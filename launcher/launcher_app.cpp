@@ -283,9 +283,20 @@ LauncherApp::LauncherApp(const std::filesystem::path &root_dir) {
     audio_.set_volume(state_.settings.chime_volume);
     page_ = global_cfg_.auto_enter_last_game ? Page::Home : Page::Trilogy;
     init_embers();
+
+    // RetroAchievements (Softcore) client initialization + silent token auto-login if configured
+    ra_username_input_ = global_cfg_.ra_username;
+    if (ra_client_.init({}, root_dir / "cache" / "ra_badges")) {
+        const std::string tok = ra::unprotect_token(global_cfg_.ra_token_protected);
+        if (!global_cfg_.ra_username.empty() && !tok.empty()) {
+            ra_token_persisted_ = true;
+            ra_client_.login_with_token(global_cfg_.ra_username, tok);
+        }
+    }
 }
 
 LauncherApp::~LauncherApp() {
+    ra_client_.shutdown();
     if (update_thread_.joinable()) {
         update_thread_.join();
     }
@@ -539,9 +550,14 @@ void LauncherApp::select_game(GameId id, bool enter_hub) {
         trophy_status_ = 0;
         trophy_selected_ = 0;
         trophy_scroll_ = 0;
+        ra_scroll_ = 0;
+        ra_edit_field_ = 0;
+        ra_loaded_hash_.clear();
+        ra_badges_prefetched_ = false;
         saves_subtab_ = 0;
         tools_subtab_ = 0;
         armed_delete_slot_ = -1;
+        sync_ra_for_active_game(true);
     }
     if (global_cfg_.last_game != id) {
         global_cfg_.last_game = id;
@@ -2527,19 +2543,350 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
     }
 }
 
+void LauncherApp::sync_ra_for_active_game(bool force) {
+    const ra::Snapshot snap = ra_client_.snapshot();
+    if (!snap.logged_in) return;
+
+    std::string hash;
+    if (active_game_ == GameId::Koudelka) {
+        ra::compute_ps1_disc_hash(state_.paths.game_dir, hash);
+    } else {
+        ra::compute_ps2_disc_hash(state_.paths.game_dir / "disc1_files", hash);
+    }
+
+    if (hash.empty()) {
+        if (force || !ra_loaded_hash_.empty()) {
+            ra_loaded_hash_.clear();
+            ra_badges_prefetched_ = false;
+            ra_client_.unload_game();
+        }
+        return;
+    }
+
+    if (force || hash != ra_loaded_hash_) {
+        ra_loaded_hash_ = hash;
+        ra_badges_prefetched_ = false;
+        ra_client_.load_game_by_hash(hash);
+    }
+}
+
+void LauncherApp::poll_ra_state() {
+    ra_client_.idle();
+    const ra::Snapshot snap = ra_client_.snapshot();
+    if (snap.logged_in && !ra_token_persisted_ && !snap.token.empty()) {
+        const std::string enc = ra::protect_token(snap.token);
+        if (!enc.empty()) {
+            global_cfg_.ra_username = snap.username;
+            global_cfg_.ra_token_protected = enc;
+            save_global_config(state_.paths.root_dir, global_cfg_);
+            ra_token_persisted_ = true;
+            ra_password_input_.clear();
+            show_toast("Signed in to RetroAchievements as " + snap.display_name + " (Softcore)");
+            sync_ra_for_active_game(true);
+        }
+    } else if (snap.logged_in && ra_loaded_hash_.empty() && !snap.game_loading && !snap.game_loaded) {
+        sync_ra_for_active_game(false);
+    }
+    if (snap.game_loaded && !ra_badges_prefetched_ && !snap.achievements.empty()) {
+        ra_badges_prefetched_ = true;
+        ra_client_.prefetch_badges(128);
+    }
+}
+
+void LauncherApp::render_ra_trophies(ID2D1RenderTarget *rt, D2D1_RECT_F area, float y, const Palette &pal) {
+    const float pad = 22.0f;
+    const float x = area.left + pad;
+    const float w = area.right - area.left - pad * 2.0f;
+    const ra::Snapshot snap = ra_client_.snapshot();
+    const D2D1_COLOR_F ra_blue = col_rgba(88, 166, 255);
+    const D2D1_COLOR_F ra_gold = col_rgba(250, 204, 72);
+
+    // 1. Account / Sign-in Card
+    if (!snap.logged_in) {
+        const float card_h = 248.0f;
+        const float card_w = std::min(680.0f, w);
+        const float cx = x + (w - card_w) * 0.5f;
+        const D2D1_RECT_F cr{cx, y + 12.0f, cx + card_w, y + 12.0f + card_h};
+        const D2D1_ROUNDED_RECT crr = D2D1::RoundedRect(cr, 12.0f, 12.0f);
+        fill_hgrad_rounded(rt, crr, col_rgba(16, 24, 44, 240), col_rgba(22, 34, 62, 240));
+        ID2D1SolidColorBrush *b = nullptr;
+        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(ra_blue, 0.72f), &b)) && b) {
+            rt->DrawRoundedRectangle(crr, b, 1.4f);
+            b->Release();
+        }
+
+        draw_text(rt, "RETROACHIEVEMENTS (SOFTCORE)", fmt_pill_,
+                  D2D1::RectF(cr.left + 22, cr.top + 16, cr.right - 22, cr.top + 34), ra_gold);
+        draw_text(rt, "Sign in once to sync achievements across Koudelka, Shadow Hearts, Covenant & From the New World.",
+                  fmt_small_, D2D1::RectF(cr.left + 22, cr.top + 36, cr.right - 22, cr.top + 56), pal.text_dim);
+
+        const auto draw_input = [&](const std::string &id, int field_idx, const std::string &label,
+                                    const std::string &value, bool mask, float fy) {
+            draw_text(rt, label, fmt_small_, D2D1::RectF(cr.left + 22, fy, cr.left + 130, fy + 32), pal.text_dim,
+                      DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            const D2D1_RECT_F ir{cr.left + 132, fy, cr.right - 24, fy + 32};
+            const bool editing = (ra_edit_field_ == field_idx);
+            const bool hov = (hovered_id_ == id);
+            ID2D1SolidColorBrush *ib = nullptr;
+            if (SUCCEEDED(rt->CreateSolidColorBrush(editing ? col_rgba(26, 40, 74, 250) : (hov ? pal.card_hover : col_rgba(12, 16, 28, 240)), &ib)) && ib) {
+                rt->FillRoundedRectangle(D2D1::RoundedRect(ir, 6, 6), ib);
+                ib->Release();
+            }
+            if (SUCCEEDED(rt->CreateSolidColorBrush(editing ? ra_gold : (hov ? ra_blue : pal.border), &ib)) && ib) {
+                rt->DrawRoundedRectangle(D2D1::RoundedRect(ir, 6, 6), ib, editing ? 1.6f : 1.0f);
+                ib->Release();
+            }
+            std::string shown = mask ? std::string(value.size(), '*') : value;
+            if (editing) shown += "|";
+            else if (shown.empty()) shown = (field_idx == 1) ? "Click to enter RetroAchievements username" : "Click to enter password (never saved)";
+            draw_text(rt, shown, fmt_body_, D2D1::RectF(ir.left + 10, ir.top, ir.right - 10, ir.bottom),
+                      value.empty() && !editing ? pal.text_dim : col_rgba(244, 248, 255),
+                      DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            hits_.push_back({id, ir, [this, field_idx]() {
+                ra_edit_field_ = field_idx;
+            }, nullptr, false});
+        };
+
+        draw_input("ra_in_user", 1, "Username", ra_username_input_, false, cr.top + 68.0f);
+        draw_input("ra_in_pass", 2, "Password", ra_password_input_, true, cr.top + 110.0f);
+
+        const std::string btn_lbl = snap.logging_in ? "Signing in..." : "Sign In to RetroAchievements";
+        draw_button(rt, "ra_btn_login", D2D1::RectF(cr.left + 132, cr.top + 154, cr.left + 382, cr.top + 190),
+                    btn_lbl, with_a(ra_blue, 0.35f), ra_blue, col_rgba(255, 252, 244), false, [this]() {
+                        if (ra_username_input_.empty() || ra_password_input_.empty()) {
+                            show_toast("Enter both RetroAchievements username and password.");
+                            return;
+                        }
+                        ra_edit_field_ = 0;
+                        ra_token_persisted_ = false;
+                        ra_client_.login_with_password(ra_username_input_, ra_password_input_);
+                        ra_password_input_.clear();
+                    });
+
+        const std::string note = !snap.login_error.empty()
+            ? ("Error: " + snap.login_error)
+            : (!snap.status_message.empty()
+                ? snap.status_message
+                : "Password is used once to obtain a revocable token encrypted with Windows DPAPI.");
+        draw_text(rt, note, fmt_small_, D2D1::RectF(cr.left + 22, cr.top + 202, cr.right - 22, cr.bottom - 10),
+                  !snap.login_error.empty() ? col_rgba(255, 130, 130) : pal.text_dim);
+        return;
+    }
+
+    // 2. Signed-In Account & Game Summary Bar
+    const D2D1_RECT_F bar{x, y, x + w, y + 62.0f};
+    fill_hgrad_rounded(rt, D2D1::RoundedRect(bar, 10, 10), col_rgba(16, 26, 52, 238), col_rgba(22, 36, 68, 238));
+    {
+        ID2D1SolidColorBrush *b = nullptr;
+        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(ra_blue, 0.7f), &b)) && b) {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(bar, 10, 10), b, 1.2f);
+            b->Release();
+        }
+    }
+
+    const std::string user_hdr = "Signed in as " + snap.display_name + "  •  " +
+                                 std::to_string(snap.score_softcore) + " Softcore pts  •  Softcore Mode";
+    draw_text(rt, user_hdr, fmt_body_, D2D1::RectF(bar.left + 16, bar.top + 8, bar.right - 230, bar.top + 30), ra_gold);
+
+    std::string sub_line;
+    if (snap.game_loaded) {
+        const int pct = snap.num_total > 0 ? static_cast<int>((snap.num_unlocked * 100u) / snap.num_total) : 0;
+        sub_line = snap.game_title + "  •  " + std::to_string(snap.num_unlocked) + " / " +
+                   std::to_string(snap.num_total) + " Unlocked (" + std::to_string(pct) + "%)  •  " +
+                   std::to_string(snap.points_unlocked) + "/" + std::to_string(snap.points_total) + " pts";
+        if (!snap.rich_presence.empty()) sub_line += "  •  " + snap.rich_presence;
+    } else if (snap.game_loading) {
+        sub_line = "Loading RetroAchievements set for " + std::string(game_profile(active_game_).full_title) + "...";
+    } else if (snap.game_unrecognized) {
+        sub_line = "Unrecognized disc hash (" + ra_loaded_hash_ + ") — patched/non-standard ELF; RA inactive.";
+    } else if (ra_loaded_hash_.empty()) {
+        sub_line = "Disc not staged yet for " + std::string(game_profile(active_game_).full_title) + " — install game to match RA hash.";
+    } else {
+        sub_line = snap.status_message.empty() ? "Ready" : snap.status_message;
+    }
+    draw_text(rt, sub_line, fmt_small_, D2D1::RectF(bar.left + 16, bar.top + 34, bar.right - 230, bar.top + 54), pal.text_dim);
+
+    draw_button(rt, "ra_btn_refresh", D2D1::RectF(bar.right - 208, bar.top + 14, bar.right - 116, bar.top + 46),
+                "Refresh", pal.card_hover, ra_blue, col_rgba(235, 244, 255), false, [this]() {
+                    sync_ra_for_active_game(true);
+                });
+    draw_button(rt, "ra_btn_logout", D2D1::RectF(bar.right - 108, bar.top + 14, bar.right - 14, bar.top + 46),
+                "Sign Out", col_rgba(74, 24, 34, 230), col_rgba(220, 102, 112), col_rgba(255, 220, 224), false, [this]() {
+                    ra_client_.logout();
+                    global_cfg_.ra_username.clear();
+                    global_cfg_.ra_token_protected.clear();
+                    save_global_config(state_.paths.root_dir, global_cfg_);
+                    ra_username_input_.clear();
+                    ra_password_input_.clear();
+                    ra_loaded_hash_.clear();
+                    ra_token_persisted_ = false;
+                    ra_badges_prefetched_ = false;
+                    show_toast("Signed out of RetroAchievements.");
+                });
+
+    y += 72.0f;
+
+    // 3. Status Filter Strip (All / Unlocked / Locked)
+    static const char *const kRaSt[3] = {"All", "Unlocked", "Locked"};
+    float fx = x;
+    for (int st = 0; st < 3; ++st) {
+        const float pw = (st == 0) ? 58.0f : 82.0f;
+        const D2D1_RECT_F fr{fx, y, fx + pw, y + 26.0f};
+        const bool active = (ra_status_filter_ == st);
+        const std::string fid = "ra_st_" + std::to_string(st);
+        ID2D1SolidColorBrush *b = nullptr;
+        if (SUCCEEDED(rt->CreateSolidColorBrush(active ? with_a(ra_blue, 0.35f) : (hovered_id_ == fid ? pal.card_hover : pal.card_bg), &b)) && b) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(fr, 12, 12), b);
+            b->Release();
+        }
+        if (SUCCEEDED(rt->CreateSolidColorBrush(active ? ra_blue : pal.border, &b)) && b) {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(fr, 12, 12), b, active ? 1.4f : 1.0f);
+            b->Release();
+        }
+        draw_text(rt, kRaSt[st], fmt_small_, fr, active ? col_rgba(255, 252, 244) : pal.text_dim,
+                  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        hits_.push_back({fid, fr, [this, st]() {
+            ra_status_filter_ = st;
+            ra_scroll_ = 0;
+        }, nullptr, false});
+        fx += pw + 8.0f;
+    }
+    y += 34.0f;
+
+    // 4. Filtered RA Achievement List with Cached PNG Badges
+    std::vector<const ra::AchievementItem *> items;
+    items.reserve(snap.achievements.size());
+    for (const auto &a : snap.achievements) {
+        if (ra_status_filter_ == 1 && !a.unlocked) continue;
+        if (ra_status_filter_ == 2 && a.unlocked) continue;
+        items.push_back(&a);
+    }
+
+    if (items.empty()) {
+        const D2D1_RECT_F er{x, y + 12.0f, x + w, y + 116.0f};
+        fill_hgrad_rounded(rt, D2D1::RoundedRect(er, 10, 10), pal.card_bg, lerp_col(pal.card_bg, pal.bg_bot, 0.4f));
+        const std::string msg = snap.game_loading
+            ? "Fetching RetroAchievements list..."
+            : (snap.game_loaded ? "No achievements match this filter."
+                                : "No RetroAchievements set loaded for this game. Built-in Nocturne Trophies remain active.");
+        draw_text(rt, msg, fmt_body_, er, pal.text_dim, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        return;
+    }
+
+    const float row_h = 66.0f;
+    const float row_gap = 6.0f;
+    const float list_h = std::max(120.0f, area.bottom - y - 14.0f);
+    const int visible = std::max(1, static_cast<int>(list_h / (row_h + row_gap)));
+    const int max_scroll = std::max(0, static_cast<int>(items.size()) - visible);
+    ra_scroll_ = std::clamp(ra_scroll_, 0, max_scroll);
+
+    for (int i = 0; i < visible && (ra_scroll_ + i) < static_cast<int>(items.size()); ++i) {
+        const ra::AchievementItem &a = *items[static_cast<std::size_t>(ra_scroll_ + i)];
+        const float ry = y + static_cast<float>(i) * (row_h + row_gap);
+        const D2D1_RECT_F rr{x, ry, x + w, ry + row_h};
+        const D2D1_ROUNDED_RECT rrr = D2D1::RoundedRect(rr, 8, 8);
+        fill_hgrad_rounded(rt, rrr,
+                           a.unlocked ? col_rgba(20, 32, 58, 232) : pal.card_bg,
+                           a.unlocked ? col_rgba(26, 40, 66, 232) : lerp_col(pal.card_bg, pal.bg_bot, 0.35f));
+        ID2D1SolidColorBrush *b = nullptr;
+        if (SUCCEEDED(rt->CreateSolidColorBrush(a.unlocked ? with_a(ra_gold, 0.72f) : pal.border, &b)) && b) {
+            rt->DrawRoundedRectangle(rrr, b, a.unlocked ? 1.3f : 0.9f);
+            b->Release();
+        }
+
+        // Cached 48x48 badge PNG
+        const D2D1_RECT_F br{rr.left + 10.0f, rr.top + 9.0f, rr.left + 58.0f, rr.top + 57.0f};
+        const std::filesystem::path bpath = ra_client_.badge_cache_path(a.badge_name, !a.unlocked);
+        if (ID2D1Bitmap *bmp = (!bpath.empty() ? load_bitmap_cached(rt, bpath, 64, 64) : nullptr)) {
+            rt->DrawBitmap(bmp, br, a.unlocked ? 1.0f : 0.65f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        } else {
+            if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(12, 18, 34, 240), &b)) && b) {
+                rt->FillRoundedRectangle(D2D1::RoundedRect(br, 6, 6), b);
+                b->Release();
+            }
+            draw_text(rt, "RA", fmt_pill_, br, a.unlocked ? ra_gold : pal.text_dim,
+                      DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        }
+
+        // Title + Description
+        const float tx = rr.left + 70.0f;
+        draw_text(rt, a.title, fmt_body_, D2D1::RectF(tx, rr.top + 10.0f, rr.right - 140.0f, rr.top + 32.0f),
+                  a.unlocked ? col_rgba(255, 250, 238) : pal.text);
+        draw_text(rt, a.description, fmt_small_, D2D1::RectF(tx, rr.top + 34.0f, rr.right - 140.0f, rr.bottom - 8.0f),
+                  pal.text_dim);
+
+        // Right-side points + unlocked/type pill
+        const std::string pts_lbl = std::to_string(a.points) + " pts";
+        draw_text(rt, pts_lbl, fmt_body_, D2D1::RectF(rr.right - 130.0f, rr.top + 10.0f, rr.right - 14.0f, rr.top + 32.0f),
+                  ra_gold, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+        std::string status_lbl = a.unlocked ? "UNLOCKED" : (a.type == 1 ? "MISSABLE" : (a.type == 2 ? "PROGRESSION" : (a.type == 3 ? "WIN" : "LOCKED")));
+        draw_text(rt, status_lbl, fmt_small_, D2D1::RectF(rr.right - 130.0f, rr.top + 34.0f, rr.right - 14.0f, rr.bottom - 8.0f),
+                  a.unlocked ? pal.good : (a.type == 1 ? pal.warn : pal.text_dim),
+                  DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    }
+}
+
 void LauncherApp::render_trophies(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal) {
     const float pad = 22.0f;
     const float x = area.left + pad;
     const float w = area.right - area.left - pad * 2.0f;
     float y = area.top + 14.0f;
 
-    // Header + Status Filter Pills + Reveal Secrets
+    // Header + Source Toggle (Nocturne / RetroAchievements) + Achievement Mode
     const int tot = static_cast<int>(state_.trophies.size());
+    {
+        float hdr_x = x;
+        draw_text(rt, "Trophy Gallery", fmt_h1_, D2D1::RectF(hdr_x, y, hdr_x + 210, y + 30), pal.accent);
+        hdr_x += 190.0f;
+
+        const auto src_pill = [&](const std::string &id, float pw, const std::string &lbl, bool active, D2D1_COLOR_F ac, std::function<void()> fn) {
+            const D2D1_RECT_F r{hdr_x, y + 2, hdr_x + pw, y + 28};
+            const bool hov = (hovered_id_ == id);
+            ID2D1SolidColorBrush *b = nullptr;
+            if (SUCCEEDED(rt->CreateSolidColorBrush(active ? with_a(ac, 0.35f) : (hov ? pal.card_hover : pal.card_bg), &b)) && b) {
+                rt->FillRoundedRectangle(D2D1::RoundedRect(r, 13, 13), b);
+                b->Release();
+            }
+            if (SUCCEEDED(rt->CreateSolidColorBrush(active ? ac : pal.border, &b)) && b) {
+                rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 13, 13), b, active ? 1.5f : 1.0f);
+                b->Release();
+            }
+            draw_text(rt, lbl, fmt_small_, r, active ? col_rgba(255, 252, 244) : pal.text_dim,
+                      DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            hits_.push_back({id, r, std::move(fn), nullptr, false});
+            hdr_x += pw + 8.0f;
+        };
+
+        src_pill("tr_src_nocturne", 96.0f, "Nocturne", trophy_source_ == 0, pal.accent, [this]() {
+            audio_.play(SoundCue::TabSwitch);
+            trophy_source_ = 0;
+            ra_edit_field_ = 0;
+        });
+        src_pill("tr_src_ra", 148.0f, "RetroAchievements", trophy_source_ == 1, col_rgba(88, 166, 255), [this]() {
+            audio_.play(SoundCue::TabSwitch);
+            trophy_source_ = 1;
+            sync_ra_for_active_game(false);
+        });
+
+        // Global Achievement Mode selector (Both [default] / Nocturne Only / RetroAchievements Only)
+        const std::string mode_txt = std::string("Mode: ") + ra::mode_label(global_cfg_.achievement_mode);
+        src_pill("tr_ach_mode", 186.0f, mode_txt, false, col_rgba(250, 204, 72), [this]() {
+            const int next = (static_cast<int>(global_cfg_.achievement_mode) + 1) % static_cast<int>(ra::AchievementMode::Count);
+            global_cfg_.achievement_mode = static_cast<ra::AchievementMode>(next);
+            save_global_config(state_.paths.root_dir, global_cfg_);
+            show_toast(std::string("Achievement Mode: ") + ra::mode_label(global_cfg_.achievement_mode));
+            audio_.play(SoundCue::Click);
+        });
+    }
+
+    if (trophy_source_ == 1) {
+        render_ra_trophies(rt, area, y + 38.0f, pal);
+        return;
+    }
+
     if (tot == 0) {
         const GameProfile &prof = game_profile(active_game_);
-        draw_text(rt, "Trophy Gallery", fmt_h1_, D2D1::RectF(x, y, x + 280, y + 30), pal.accent);
-        draw_text(rt, std::string(prof.full_title) + "  •  Chronicle Pending",
-                  fmt_body_, D2D1::RectF(x + 186, y + 6, x + 640, y + 28), pal.text_dim);
         y += 56.0f;
 
         const float card_w = std::min(680.0f, w);
@@ -2586,9 +2933,9 @@ void LauncherApp::render_trophies(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
     }
 
     const int pct = tot > 0 ? (state_.trophies_unlocked * 100 / tot) : 0;
-    draw_text(rt, "Trophy Gallery", fmt_h1_, D2D1::RectF(x, y, x + 280, y + 30), pal.accent);
+    y += 36.0f;
     draw_text(rt, std::to_string(state_.trophies_unlocked) + " / " + std::to_string(tot) + " Unlocked  (" + std::to_string(pct) + "%)",
-              fmt_body_, D2D1::RectF(x + 186, y + 6, x + 440, y + 28), pal.text_dim);
+              fmt_body_, D2D1::RectF(x, y + 4, x + 320, y + 26), pal.text_dim);
 
     float rx = x + w;
     const auto top_pill = [&](const std::string &id, float pw, const std::string &lbl, bool active, D2D1_COLOR_F active_c, std::function<void()> fn) {
@@ -9787,6 +10134,7 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             const bool foreground = (GetForegroundWindow() == hwnd);
             poll_gamepad();
             poll_coop_lobby();
+            poll_ra_state();
             if (!foreground && page_ != Page::RingDojo && page_ != Page::Coop) {
                 return 0;  // Pause 60 Hz background repaints when unfocused to save GPU/CPU
             }
@@ -9835,6 +10183,33 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_CHAR: {
+        if (page_ == Page::Trophies && trophy_source_ == 1 && ra_edit_field_ != 0) {
+            std::string *target = (ra_edit_field_ == 1) ? &ra_username_input_ : &ra_password_input_;
+            const std::size_t max_len = (ra_edit_field_ == 1) ? 40u : 64u;
+            const wchar_t ch = static_cast<wchar_t>(wp);
+            if (ch == L'\b') {
+                if (!target->empty()) target->pop_back();
+            } else if (ch == L'\t') {
+                ra_edit_field_ = (ra_edit_field_ == 1) ? 2 : 1;
+            } else if (ch == L'\r') {
+                if (ra_edit_field_ == 1 && ra_password_input_.empty()) {
+                    ra_edit_field_ = 2;
+                } else if (!ra_username_input_.empty() && !ra_password_input_.empty()) {
+                    ra_edit_field_ = 0;
+                    ra_token_persisted_ = false;
+                    ra_client_.login_with_password(ra_username_input_, ra_password_input_);
+                    ra_password_input_.clear();
+                } else {
+                    ra_edit_field_ = 0;
+                }
+            } else if (ch == 27) {
+                ra_edit_field_ = 0;
+            } else if (ch >= 32 && ch < 127 && target->size() < max_len) {
+                target->push_back(static_cast<char>(ch));
+            }
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
         if (page_ == Page::Coop && coop_edit_field_ != 0) {
             std::string *target = nullptr;
             std::size_t max_len = 48;
@@ -10022,7 +10397,11 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (page_ == Page::Settings) {
             settings_scroll_ = std::clamp(settings_scroll_ - (delta > 0 ? 48.0f : -48.0f), 0.0f, settings_max_scroll_);
         } else if (page_ == Page::Trophies) {
-            trophy_scroll_ = std::max(0, trophy_scroll_ + (delta > 0 ? -1 : 1));
+            if (trophy_source_ == 1) {
+                ra_scroll_ = std::max(0, ra_scroll_ + (delta > 0 ? -1 : 1));
+            } else {
+                trophy_scroll_ = std::max(0, trophy_scroll_ + (delta > 0 ? -1 : 1));
+            }
         } else if (page_ == Page::SavesMedia) {
             media_scroll_ = std::clamp(media_scroll_ - (delta > 0 ? 64.0f : -64.0f), 0.0f, media_max_scroll_);
         } else if (page_ == Page::Tools && tools_subtab_ == 1) {
@@ -10090,6 +10469,13 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (reader_zoom_idx_ == 0) reader_pan_x_ = reader_pan_y_ = 0.0f;
             }
             InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        if (page_ == Page::Trophies && trophy_source_ == 1 && ra_edit_field_ != 0) {
+            if (wp == VK_ESCAPE) {
+                ra_edit_field_ = 0;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
             return 0;
         }
         if (page_ == Page::Coop && coop_edit_field_ != 0) {

@@ -6,6 +6,8 @@
 #include "hires_sleep.hpp"
 #include "mod_engine.hpp"
 #include "mod_overlays.hpp"
+#include "ra_overlay.hpp"
+#include "retroachievements.hpp"
 #include "stick_map.hpp"
 
 #include "ps2/disc.hpp"
@@ -320,6 +322,13 @@ achievements::Manager g_achievements(achievements::CatalogGame::FromTheNewWorld)
 achievements::Manager g_achievements(achievements::CatalogGame::Covenant);
 #endif
 achievements::ToastPicture g_toast_picture;
+ra::Client g_ra_client;
+ra::ToastOverlay g_ra_toast_overlay;
+ra::ToastCard g_ra_toast_card;
+ra::AchievementMode g_ach_mode = ra::AchievementMode::Both;
+std::atomic<bool> g_ra_active{false};
+std::atomic<int> g_ra_last_disc{-1};
+std::atomic<int> g_ra_pending_slot{0};
 SDL_Texture *g_toast_texture = nullptr;
 int g_toast_texture_w = 0, g_toast_texture_h = 0;
 
@@ -1747,7 +1756,31 @@ void menu_paint(bool show_again) {
             v.ach_total = g_achievements.total_count();
             if (g_menu.on_achievements_page()) ach_snapshot = g_achievements.entries();
         }
-        if (g_menu.on_achievements_page()) v.ach_entries = &ach_snapshot;
+        if (g_menu.on_achievements_page()) {
+            v.ach_entries = &ach_snapshot;
+            const ra::Snapshot rsnap = g_ra_client.snapshot();
+            if (!ra::ra_enabled(g_ach_mode)) {
+                v.ra_connected = false;
+                v.ra_status_line = "RA: Disabled (Nocturne Only mode)";
+                v.ra_rich_presence.clear();
+            } else if (rsnap.logged_in) {
+                v.ra_connected = true;
+                if (rsnap.game_loaded) {
+                    v.ra_status_line = "RA: " + rsnap.display_name + " (" +
+                                       std::to_string(rsnap.num_unlocked) + "/" +
+                                       std::to_string(rsnap.num_total) + " Softcore)";
+                } else if (rsnap.game_unrecognized) {
+                    v.ra_status_line = "RA: " + rsnap.display_name + " (Unrecognized disc hash)";
+                } else {
+                    v.ra_status_line = "RA: " + (rsnap.status_message.empty() ? rsnap.display_name : rsnap.status_message);
+                }
+                v.ra_rich_presence = rsnap.rich_presence;
+            } else {
+                v.ra_connected = false;
+                v.ra_status_line = rsnap.logging_in ? "RA: Connecting..." : "RA: Not signed in (configure in Launcher)";
+                v.ra_rich_presence.clear();
+            }
+        }
         {
             std::lock_guard<std::mutex> mlk(g_mod_mutex);
             v.active_mod_count = static_cast<int>(g_mod_engine.active_mod_count());
@@ -2147,10 +2180,23 @@ void poll_achievements_emulation() {
     }
     {
         static std::uint32_t s_ach_poll_div = 0;
-        if ((++s_ach_poll_div % 6u) == 0u) {
+        if (ra::nocturne_enabled(g_ach_mode) && (++s_ach_poll_div % 6u) == 0u) {
             std::lock_guard<std::mutex> lk(g_ach_mutex);
             g_achievements.poll_ram(ps2::disc::active_disc() + 1);
         }
+    }
+    if (g_ra_active.load(std::memory_order_relaxed)) {
+        const int cur_disc = ps2::disc::active_disc();
+        if (cur_disc != g_ra_last_disc.load(std::memory_order_relaxed)) {
+            g_ra_last_disc.store(cur_disc, std::memory_order_relaxed);
+            std::string boot_prog, why, hash;
+            std::vector<std::uint8_t> elf;
+            if (ps2::disc::read_boot_elf(boot_prog, elf, why) &&
+                ra::compute_ps2_hash_from_elf(boot_prog, elf.data(), elf.size(), hash)) {
+                g_ra_client.change_disc_by_hash(hash);
+            }
+        }
+        g_ra_client.do_frame();
     }
     poll_autosave_emulation();
 }
@@ -2225,14 +2271,40 @@ void tick_achievement_toast() {
 #endif
     achievements::ToastRenderSpec spec;
     achievements::ToastTickResult res;
-    {
+    if (ra::nocturne_enabled(g_ach_mode)) {
         std::lock_guard<std::mutex> lk(g_ach_mutex);
         res = g_achievements.tick_toast_step(audio_seconds(), w, h, g_toast_theme, spec);
     }
+    if (g_ra_active.load(std::memory_order_relaxed)) {
+        auto ra_toasts = g_ra_client.drain_toasts();
+        if (!ra_toasts.empty()) {
+            if (g_beep_on) g_beep_request = 5;
+            g_ra_toast_overlay.push_all(std::move(ra_toasts));
+        }
+    }
     static std::uint64_t s_toast_serial = 0;
     static int s_toast_theme = -1, s_toast_w = 0, s_toast_h = 0, s_toast_last_x = -99999;
-    if (achievements::Manager::apply_toast_render(spec, g_toast_picture, s_toast_serial, s_toast_theme, s_toast_w, s_toast_h, s_toast_last_x))
-        res.changed = true;
+    static bool s_showing_ra_toast = false;
+    if (spec.active) {
+        s_showing_ra_toast = false;
+        if (achievements::Manager::apply_toast_render(spec, g_toast_picture, s_toast_serial, s_toast_theme, s_toast_w, s_toast_h, s_toast_last_x))
+            res.changed = true;
+    } else if (g_ra_toast_overlay.has_active_or_queued() || s_showing_ra_toast) {
+        const bool ra_changed = g_ra_toast_overlay.tick(g_ra_client, w, h, g_ra_toast_card);
+        if (ra_changed || (s_showing_ra_toast && !g_ra_toast_card.active)) {
+            g_toast_picture.active = g_ra_toast_card.active;
+            g_toast_picture.rgba = g_ra_toast_card.rgba;
+            g_toast_picture.width = g_ra_toast_card.width;
+            g_toast_picture.height = g_ra_toast_card.height;
+            g_toast_picture.x = g_ra_toast_card.x;
+            g_toast_picture.y = g_ra_toast_card.y;
+            s_showing_ra_toast = g_ra_toast_card.active;
+            res.changed = true;
+        }
+    } else {
+        if (achievements::Manager::apply_toast_render(spec, g_toast_picture, s_toast_serial, s_toast_theme, s_toast_w, s_toast_h, s_toast_last_x))
+            res.changed = true;
+    }
     if (res.chime && g_beep_on) g_beep_request = 5;
     if (res.changed) {
 #ifdef PS2_GPU
@@ -2423,6 +2495,7 @@ void do_slot_save(int slot, bool from_menu) {
     g_cached_thumb_slot = -1;
     if (from_menu) close_menu("Save Slot");
     g_note_wanted = true;
+    g_ra_pending_slot.store(g_save_slot, std::memory_order_relaxed);
     ps2::quick_request_slot(ps2::QuickKey::save, g_save_slot);
 }
 
@@ -2432,6 +2505,7 @@ void do_slot_load(int slot, bool from_menu) {
     if (from_menu) close_menu(is_auto ? "Load Autosave" : "Load Slot");
     g_autosave_reset_gen.fetch_add(1u, std::memory_order_release);
     g_note_wanted = true;
+    g_ra_pending_slot.store(is_auto ? ps2::kAutosaveSlot : g_save_slot, std::memory_order_relaxed);
     ps2::quick_request_slot(ps2::QuickKey::load, is_auto ? ps2::kAutosaveSlot : g_save_slot);
     if (g_coop.active() && g_coop.has_authority()) {
         g_coop_quickload_sync_frames.store(3, std::memory_order_release);
@@ -2739,6 +2813,9 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
                 break;
             }
             if (ps2::quick_delete_slot(s)) {
+                std::error_code ec;
+                const std::string sp = ps2::quick_slot_state_path(s);
+                if (!sp.empty()) std::filesystem::remove(sp + ".ra", ec);
                 g_cached_thumb_slot = -1;
                 set_notice("Deleted " + lbl);
                 if (g_beep_on) g_beep_request = 3;
@@ -3346,6 +3423,12 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
     case Command::coop_ping_toggle:
         g_coop.set_allow_pings(!g_coop.settings().allow_pings);
         break;
+    case Command::ra_disconnect:
+        g_ra_client.logout();
+        g_ra_active.store(false, std::memory_order_relaxed);
+        set_notice("Disconnected from RetroAchievements");
+        menu_paint(false);
+        break;
     case Command::quit:
         std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");
         ps2::flush_memory_card();  // right away, as when the window is closed
@@ -3669,6 +3752,13 @@ void show_notice() {
             }
         }
         if (n.kind == 2 && g_pipe) g_pipe->flush();  // the sound from before the load (the tone comes on top of the game's sound, so it stays)
+        if (g_ra_active.load(std::memory_order_relaxed) && (n.kind == 1 || n.kind == 2)) {
+            const std::string sp = ps2::quick_slot_state_path(g_ra_pending_slot.load(std::memory_order_relaxed));
+            if (!sp.empty()) {
+                if (n.kind == 1) g_ra_client.save_state_sidecar(sp);
+                else if (n.kind == 2) g_ra_client.load_state_sidecar(sp);
+            }
+        }
         if (g_beep_on && n.kind > 0) g_beep_request = n.kind;
         refresh_title();
     } else if (!g_notice_text.empty() && static_cast<Sint32>(SDL_GetTicks() - g_notice_until) >= 0) {
@@ -4856,6 +4946,46 @@ bool open_window(bool fullscreen) {
         g_achievements.select_game(ach_game);
         g_achievements.load(ps2::quick_folder("achievements.json"));
     }
+    {
+        const std::filesystem::path root = ra::find_launcher_root(std::filesystem::path(g_keys_path).parent_path());
+        const ra::StoredConfig rcfg = ra::load_stored_config(root);
+        g_ach_mode = rcfg.mode;
+        if (ra::ra_enabled(g_ach_mode) && !rcfg.username.empty() && !rcfg.token.empty()) {
+            auto ps2_mem_reader = [](std::uint32_t address, std::uint8_t *buffer, std::uint32_t num_bytes) -> std::uint32_t {
+                if (!buffer || num_bytes == 0) return 0;
+                if (address < ps2::kRamSize) {
+                    const std::uint32_t avail = ps2::kRamSize - address;
+                    const std::uint32_t take = std::min(num_bytes, avail);
+                    std::memcpy(buffer, ps2::g_ram + address, take);
+                    return take;
+                }
+                if (address >= 0x02000000u && address < 0x02004000u) {
+                    const std::uint32_t off = address - 0x02000000u;
+                    const std::uint32_t avail = 0x4000u - off;
+                    const std::uint32_t take = std::min(num_bytes, avail);
+                    for (std::uint32_t i = 0; i < take; ++i) {
+                        buffer[i] = ps2::ld8(ps2::kScratchpadBase + off + i);
+                    }
+                    return take;
+                }
+                std::memset(buffer, 0, num_bytes);
+                return 0;
+            };
+            if (g_ra_client.init(std::move(ps2_mem_reader), root / "cache" / "ra_badges")) {
+                g_ra_client.login_with_token(rcfg.username, rcfg.token);
+                std::string boot_prog, why, hash;
+                std::vector<std::uint8_t> elf;
+                if (ps2::disc::read_boot_elf(boot_prog, elf, why) &&
+                    ra::compute_ps2_hash_from_elf(boot_prog, elf.data(), elf.size(), hash)) {
+                    g_ra_client.load_game_by_hash(hash);
+                    g_ra_last_disc.store(ps2::disc::active_disc(), std::memory_order_relaxed);
+                    std::fprintf(stderr, "[ra] RetroAchievements (Softcore) initialized for %s (hash %s)\n",
+                                 rcfg.username.c_str(), hash.c_str());
+                }
+                g_ra_active.store(true, std::memory_order_relaxed);
+            }
+        }
+    }
     // The inner resolution: PS2_SCALE when it is set, else the 'scale' line of keys.ini (the quick menu writes it), else 1. It is read
     // when the graphics start (run_window, after this), so setting it here is in time.
     g_scale_locked = !ps2::os::env("PS2_SCALE").empty();
@@ -5257,6 +5387,7 @@ int run_window(const std::function<int()> &emulate) {
         if (idle) g_waits.idle.store(g_waits.idle.load() + WaitLog::ms(t1));
     }
     emulation.join();
+    g_ra_client.shutdown();
     fmvplayer::shutdown();
     g_achievements.flush();
     screenshot::wait_pending();

@@ -5,6 +5,7 @@
 
 #include "achievements_catalog.hpp"
 #include "mod_engine.hpp"
+#include "retroachievements.hpp"
 
 #include <array>
 #include <cstdint>
@@ -66,6 +67,10 @@ struct GlobalLauncherConfig {
     // Window state & UI localization
     bool launcher_maximized = false;
     std::string ui_language = "en";
+    // RetroAchievements (Softcore; token stored DPAPI-encrypted, raw password never persisted)
+    ra::AchievementMode achievement_mode = ra::AchievementMode::Both;
+    std::string ra_username;
+    std::string ra_token_protected;
 };
 
 struct UpdateCheckResult {

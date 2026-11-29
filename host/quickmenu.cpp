@@ -1275,6 +1275,10 @@ bool Menu::click_at(int x, int y, Command &out_cmd) {
             toggle_reveal_secrets();
             return true;
         }
+        if (ach_ra_disconnect_rect_.contains(x, y)) {
+            out_cmd = Command::ra_disconnect;
+            return true;
+        }
         if (ach_back_rect_.contains(x, y)) {
             back();
             return true;
@@ -1936,6 +1940,33 @@ void Menu::draw_achievements(int window_width, int window_height, const Values &
         ui_draw::draw_pill(surf, rx, ctrl_y, pill_h, ui_draw::FontStyle::Sans, pill_px, true, lbl, bg, bdr, tc);
         ach_status_rects_[st] = {out.x + rx, out.y + ctrl_y, sw, pill_h};
         rx -= spx(6.0f, 4);
+    }
+
+    // RetroAchievements live status pill + Disconnect button (when connected)
+    ach_ra_disconnect_rect_ = {};
+    if (!values.ra_status_line.empty()) {
+        const int ra_y = bar_y - spx(4.0f, 2);
+        int ra_rx = inner_x + inner_w;
+        if (values.ra_connected) {
+            const std::string dlbl = "Disconnect RA";
+            const int dw = ui_draw::measure_text(ui_draw::FontStyle::Sans, pill_px, true, dlbl).width + spx(16.0f, 10);
+            ra_rx -= dw;
+            ui_draw::draw_pill(surf, ra_rx, ra_y, pill_h - spx(4.0f, 2), ui_draw::FontStyle::Sans, pill_px, true, dlbl,
+                               ui_draw::rgba(74, 24, 34, 235), ui_draw::rgba(220, 102, 112, 230),
+                               ui_draw::rgba(255, 214, 218, 255));
+            ach_ra_disconnect_rect_ = {out.x + ra_rx, out.y + ra_y, dw, pill_h - spx(4.0f, 2)};
+            ra_rx -= spx(8.0f, 4);
+        }
+        std::string rtxt = values.ra_status_line;
+        if (!values.ra_rich_presence.empty()) rtxt += "  |  " + values.ra_rich_presence;
+        const int max_rw = std::max(120, ra_rx - (inner_x + bar_w + spx(170.0f, 100)));
+        rtxt = ui_draw::fit_text_px(ui_draw::FontStyle::Sans, pill_px, true, rtxt, max_rw);
+        const int rw = ui_draw::measure_text(ui_draw::FontStyle::Sans, pill_px, true, rtxt).width + spx(16.0f, 10);
+        const int rpx = std::max(inner_x + bar_w + spx(160.0f, 96), ra_rx - rw);
+        const std::uint32_t rbg = values.ra_connected ? ui_draw::rgba(18, 34, 68, 235) : ui_draw::rgba(30, 32, 46, 220);
+        const std::uint32_t rbdr = values.ra_connected ? ui_draw::rgba(88, 166, 255, 235) : ui_draw::rgba(110, 118, 140, 200);
+        const std::uint32_t rtc = values.ra_connected ? ui_draw::rgba(250, 216, 110, 255) : ui_draw::rgba(176, 184, 206, 230);
+        ui_draw::draw_pill(surf, rpx, ra_y, pill_h - spx(4.0f, 2), ui_draw::FontStyle::Sans, pill_px, true, rtxt, rbg, rbdr, rtc);
     }
 
     // Divider line

@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
-project(ps2-native-recomp CXX)
+if(NOT CMAKE_C_COMPILER AND CMAKE_CXX_COMPILER)
+    string(REGEX REPLACE "clang\\+\\+" "clang" _nocturne_c_compiler "${CMAKE_CXX_COMPILER}")
+    if(NOT _nocturne_c_compiler STREQUAL CMAKE_CXX_COMPILER)
+        set(CMAKE_C_COMPILER "${_nocturne_c_compiler}" CACHE FILEPATH "C compiler derived from CMAKE_CXX_COMPILER")
+    endif()
+endif()
+project(ps2-native-recomp C CXX)
 
 # Only clang builds the project (Clang, AppleClang, llvm-mingw; emcc is clang too): the vector units use clang builtins such as
 # __builtin_elementwise_min and __builtin_reduce_or (ps2/vu_ops.hpp) that GCC and MSVC lack. Stop here with a clear message
@@ -44,6 +50,60 @@ if(NOT EMSCRIPTEN AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/lua/nocturne_lua.c
     target_include_directories(nocturne_lua54 PUBLIC "${CMAKE_SOURCE_DIR}/third_party/lua")
     target_compile_definitions(nocturne_lua54 PUBLIC NOCTURNE_MOD_ENGINE_WITH_LUA54=1)
     target_compile_options(nocturne_lua54 PRIVATE -w)
+endif()
+
+# Embedded RetroAchievements rcheevos static library (MIT-licensed C99; Softcore client + runtime + MD5)
+if(NOT EMSCRIPTEN AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/rcheevos/include/rc_client.h")
+    add_library(nocturne_rcheevos STATIC
+        third_party/rcheevos/src/api/rc_api_common.c
+        third_party/rcheevos/src/api/rc_api_info.c
+        third_party/rcheevos/src/api/rc_api_runtime.c
+        third_party/rcheevos/src/api/rc_api_user.c
+        third_party/rcheevos/src/client/rc_client.c
+        third_party/rcheevos/src/client/rc_client_async.c
+        third_party/rcheevos/src/client/rc_client_do_frame.c
+        third_party/rcheevos/src/client/rc_client_game.c
+        third_party/rcheevos/src/client/rc_client_info.c
+        third_party/rcheevos/src/client/rc_client_load.c
+        third_party/rcheevos/src/client/rc_client_server.c
+        third_party/rcheevos/src/client/rc_client_user.c
+        third_party/rcheevos/src/runtime/rc_alloc.c
+        third_party/rcheevos/src/runtime/rc_condition.c
+        third_party/rcheevos/src/runtime/rc_condset.c
+        third_party/rcheevos/src/runtime/rc_consoleinfo.c
+        third_party/rcheevos/src/runtime/rc_format.c
+        third_party/rcheevos/src/runtime/rc_lboard.c
+        third_party/rcheevos/src/runtime/rc_memref.c
+        third_party/rcheevos/src/runtime/rc_operand.c
+        third_party/rcheevos/src/runtime/rc_richpresence.c
+        third_party/rcheevos/src/runtime/rc_runtime.c
+        third_party/rcheevos/src/runtime/rc_runtime_progress.c
+        third_party/rcheevos/src/runtime/rc_trigger.c
+        third_party/rcheevos/src/runtime/rc_typed_value.c
+        third_party/rcheevos/src/runtime/rc_value.c
+        third_party/rcheevos/src/util/md5.c
+        third_party/rcheevos/src/util/rc_compat.c
+        third_party/rcheevos/src/util/rc_util.c
+        third_party/rcheevos/src/util/rc_version.c)
+    target_include_directories(nocturne_rcheevos PUBLIC
+        "${CMAKE_SOURCE_DIR}/third_party/rcheevos/include"
+        "${CMAKE_SOURCE_DIR}/third_party/rcheevos/src/util")
+    target_compile_definitions(nocturne_rcheevos PUBLIC NOCTURNE_WITH_RCHEEVOS=1)
+    target_compile_options(nocturne_rcheevos PRIVATE -w -std=c99)
+    find_package(Threads REQUIRED)
+    target_link_libraries(nocturne_rcheevos PUBLIC Threads::Threads)
+    if(WIN32)
+        target_link_libraries(nocturne_rcheevos PUBLIC winhttp crypt32)
+    endif()
+endif()
+
+if(NOT EMSCRIPTEN AND EXISTS "${CMAKE_SOURCE_DIR}/host/retroachievements.cpp")
+    add_library(nocturne_ra STATIC host/retroachievements.cpp)
+    target_include_directories(nocturne_ra PUBLIC "${CMAKE_SOURCE_DIR}/host")
+    target_compile_options(nocturne_ra PRIVATE -Wall -Wextra)
+    if(TARGET nocturne_rcheevos)
+        target_link_libraries(nocturne_ra PUBLIC nocturne_rcheevos)
+    endif()
 endif()
 
 # Apply ThinLTO ONLY to core runtime & engine executables (NEVER to 300+ generated PS2 game.dll units,
@@ -989,6 +1049,18 @@ if(NOT EMSCRIPTEN)
     foreach(_lto_tgt ps2runtime psxruntime nocturne_ps2 nocturne_psx psxrun sh2launcher)
         nocturne_enable_thin_lto(${_lto_tgt})
     endforeach()
+
+    if(TARGET nocturne_ra)
+        foreach(_ra_tgt sh2launcher ps2launchertest nocturne_ps2 nocturne_psx ps2run psxrun ps2padtest)
+            if(TARGET ${_ra_tgt})
+                target_link_libraries(${_ra_tgt} PRIVATE nocturne_ra)
+            endif()
+        endforeach()
+        add_executable(ps2ratest EXCLUDE_FROM_ALL tests/ra_test.cpp)
+        target_include_directories(ps2ratest PRIVATE host)
+        target_compile_options(ps2ratest PRIVATE -Wall -Wextra)
+        target_link_libraries(ps2ratest PRIVATE nocturne_ra)
+    endif()
 endif()
 
 # Wave E: Disc-free Turn-Authority Co-op unit & loopback UDP integration test: ninja ps2cooptest

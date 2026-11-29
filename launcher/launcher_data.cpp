@@ -492,6 +492,12 @@ GlobalLauncherConfig load_global_config(const std::filesystem::path &root_dir) {
                 cfg.dojo_best_perfect = std::max(0, std::atoi(v.c_str()));
             } else if (k == "ui_language" && !v.empty()) {
                 cfg.ui_language = to_lower(v);
+            } else if (k == "achievement_mode") {
+                cfg.achievement_mode = ra::parse_mode(v);
+            } else if (k == "ra_username") {
+                cfg.ra_username = v;
+            } else if (k == "ra_token") {
+                cfg.ra_token_protected = v;
             }
         }
     }
@@ -541,6 +547,9 @@ bool save_global_config(const std::filesystem::path &root_dir, const GlobalLaunc
     text = upsert_ini_setting(text, "dojo_best_streak", std::to_string(std::max(0, cfg.dojo_best_streak)));
     text = upsert_ini_setting(text, "dojo_best_perfect", std::to_string(std::max(0, cfg.dojo_best_perfect)));
     text = upsert_ini_setting(text, "ui_language", cfg.ui_language.empty() ? "en" : cfg.ui_language);
+    text = upsert_ini_setting(text, "achievement_mode", ra::mode_word(cfg.achievement_mode));
+    text = upsert_ini_setting(text, "ra_username", cfg.ra_username);
+    text = upsert_ini_setting(text, "ra_token", cfg.ra_token_protected);
     return write_text_atomic(path, text);
 }
 
@@ -2362,6 +2371,8 @@ bool delete_save_slot(const LauncherPaths &paths, int slot) {
     std::filesystem::remove(paths.states_dir / (base + ".meta"), ec);
     std::filesystem::remove(paths.states_dir / (base + ".thumb"), ec);
     std::filesystem::remove(paths.states_dir / (base + ".state.ps2"), ec);
+    std::filesystem::remove(paths.states_dir / (base + ".state.ra"), ec);
+    std::filesystem::remove(paths.game_dir / (base + ".state.ra"), ec);
     return existed;
 }
 

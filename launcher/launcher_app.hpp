@@ -67,6 +67,7 @@ public:
     GlobalLauncherConfig &global_config() { return global_cfg_; }
     void set_page(Page p);
     void set_trophy_tier(int tier_filter);
+    void set_trophy_source(int src) { trophy_source_ = (src == 1) ? 1 : 0; }
     void set_reveal_secrets(bool show);
     void set_saves_subtab(int subtab);  // 0 = Save States, 1 = Screenshots
     void set_tools_subtab(int subtab);  // 0 = System Health, 1 = HD Packs & Mods, 2 = Updates
@@ -280,10 +281,25 @@ private:
     float settings_scroll_ = 0.0f;
     float settings_max_scroll_ = 0.0f;
     int trophy_tier_ = -1;       // -1 = All, 0..6 = Tier
+    int trophy_source_ = 0;      // 0 = Nocturne Built-in, 1 = RetroAchievements
     int trophy_status_ = 0;      // 0 = All, 1 = Unlocked, 2 = Locked
     bool reveal_secrets_ = false;
     int trophy_selected_ = 0;
     int trophy_scroll_ = 0;
+
+    // RetroAchievements Launcher integration
+    ra::Client ra_client_;
+    int ra_status_filter_ = 0;   // 0 = All, 1 = Unlocked, 2 = Locked
+    int ra_scroll_ = 0;
+    int ra_edit_field_ = 0;      // 0 = none, 1 = username, 2 = password
+    std::string ra_username_input_;
+    std::string ra_password_input_;
+    std::string ra_loaded_hash_;
+    bool ra_token_persisted_ = false;
+    bool ra_badges_prefetched_ = false;
+    void sync_ra_for_active_game(bool force = false);
+    void poll_ra_state();
+    void render_ra_trophies(ID2D1RenderTarget *rt, D2D1_RECT_F area, float y, const Palette &pal);
     int saves_subtab_ = 0;       // 0 = Save States, 1 = Screenshots
     int tools_subtab_ = 0;       // 0 = System Health, 1 = HD Packs & Mods, 2 = Updates
     int packs_view_mode_ = 0;    // 0 = Texture Packs, 1 = Video Packs, 2 = Gameplay Mods

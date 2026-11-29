@@ -37,7 +37,9 @@ enum class Command {
     fast_disc, switch_disc, slot_picker_toggle, autosave, turbo_speed, keys, change_keys, key_edit, key_defaults,
     // Wave E: Live Co-op Controls
     coop_pass_control, coop_resync, coop_slot_1, coop_slot_2, coop_slot_3, coop_slot_4,
-    coop_auto_turn, coop_relay_combos, coop_hud_toggle, coop_ping_toggle
+    coop_auto_turn, coop_relay_combos, coop_hud_toggle, coop_ping_toggle,
+    // RetroAchievements
+    ra_disconnect
 };
 
 struct Values {
@@ -133,6 +135,9 @@ struct Values {
     const std::vector<achievements::Entry> *ach_entries = nullptr;
     int ach_unlocked = 0;
     int ach_total = 0;
+    bool ra_connected = false;
+    std::string ra_status_line;
+    std::string ra_rich_presence;
 
     // Mods page (Layer 1-3 live viewer & hot-toggle + per-mod settings)
     struct ModSettingRow {
@@ -323,6 +328,7 @@ private:
     Rect ach_tier_rects_[8]{};
     Rect ach_status_rects_[3]{};
     Rect ach_secret_rect_{};
+    Rect ach_ra_disconnect_rect_{};
     Rect ach_back_rect_{};
     Rect ach_scroll_rect_{};
 

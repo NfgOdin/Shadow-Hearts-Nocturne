@@ -15,6 +15,8 @@
 #include "mod_engine.hpp"
 #include "mod_overlays.hpp"
 #include "psx_achievements.hpp"
+#include "ra_overlay.hpp"
+#include "retroachievements.hpp"
 #include "screenshot.hpp"
 #include "stretch.hpp"
 #include "ui_draw.hpp"
@@ -1861,6 +1863,49 @@ int main(int argc, char **argv) {
 
     psx_ach::Tracker kdl_trophies;
     kdl_trophies.load(game_dir / "achievements.json");
+    ra::Client kdl_ra_client;
+    ra::ToastOverlay kdl_ra_toast_overlay;
+    ra::ToastCard kdl_ra_toast_card;
+    ra::AchievementMode kdl_ach_mode = ra::AchievementMode::Both;
+    bool kdl_ra_active = false;
+    {
+        const fs::path ra_root = ra::find_launcher_root(game_dir);
+        const ra::StoredConfig rcfg = ra::load_stored_config(ra_root);
+        kdl_ach_mode = rcfg.mode;
+        if (ra::ra_enabled(kdl_ach_mode) && !rcfg.username.empty() && !rcfg.token.empty()) {
+            auto ps1_mem_reader = [&](std::uint32_t address, std::uint8_t *buffer, std::uint32_t num_bytes) -> std::uint32_t {
+                if (!buffer || num_bytes == 0) return 0;
+                if (address < psx::kRamSize) {
+                    const std::uint32_t avail = psx::kRamSize - address;
+                    const std::uint32_t take = std::min(num_bytes, avail);
+                    std::memcpy(buffer, sys.mem.ram + address, take);
+                    return take;
+                }
+                if (address >= 0x200000u && address < 0x200400u) {
+                    const std::uint32_t off = address - 0x200000u;
+                    const std::uint32_t avail = 0x400u - off;
+                    const std::uint32_t take = std::min(num_bytes, avail);
+                    std::memcpy(buffer, sys.mem.scratchpad + off, take);
+                    return take;
+                }
+                std::memset(buffer, 0, num_bytes);
+                return 0;
+            };
+            if (kdl_ra_client.init(std::move(ps1_mem_reader), ra_root / "cache" / "ra_badges")) {
+                kdl_ra_client.login_with_token(rcfg.username, rcfg.token);
+                std::string kdl_hash;
+                if (ra::compute_ps1_disc_hash(game_dir, kdl_hash)) {
+                    kdl_ra_client.load_game_by_hash(kdl_hash);
+                    std::fprintf(stderr, "[koudelka][ra] RetroAchievements (Softcore) initialized for %s (hash %s)\n",
+                                 rcfg.username.c_str(), kdl_hash.c_str());
+                }
+                kdl_ra_active = true;
+                if (!load_state_arg.empty()) {
+                    kdl_ra_client.load_state_sidecar(load_state_arg);
+                }
+            }
+        }
+    }
     cards::Collection kdl_cards;
     {
         fs::path nocturne_root = game_dir;
@@ -2345,6 +2390,7 @@ int main(int argc, char **argv) {
                 step_menu_item(tab, row, 1);
             } else if (row == 1) {
                 if (save_koudelka_slot(states_dir, cfg.save_slot, sys, gpu, mdec, spu)) {
+                    if (kdl_ra_active) kdl_ra_client.save_state_sidecar(slot_path(cfg.save_slot));
                     invalidate_slot_preview();
                     show_toast("Saved State to Slot " + std::to_string(cfg.save_slot));
                 } else {
@@ -2352,6 +2398,7 @@ int main(int argc, char **argv) {
                 }
             } else if (row == 2) {
                 if (psx::load_state_file(slot_path(cfg.save_slot), sys, gpu, mdec, spu)) {
+                    if (kdl_ra_active) kdl_ra_client.load_state_sidecar(slot_path(cfg.save_slot));
                     sound_pipe.flush();
                     if (coop_session.active() && coop_session.has_authority()) coop_session.broadcast_checkpoint(true);
                     show_toast("Loaded State from Slot " + std::to_string(cfg.save_slot));
@@ -2790,6 +2837,7 @@ int main(int argc, char **argv) {
                         invalidate_slot_preview();
                         if (shift_held) {
                             if (psx::load_state_file(slot_path(kp_slot), sys, gpu, mdec, spu)) {
+                                if (kdl_ra_active) kdl_ra_client.load_state_sidecar(slot_path(kp_slot));
                                 sound_pipe.flush();
                                 if (coop_session.active() && coop_session.has_authority()) {
                                     coop_session.broadcast_checkpoint(true);
@@ -2800,6 +2848,7 @@ int main(int argc, char **argv) {
                             }
                         } else {
                             if (save_koudelka_slot(states_dir, kp_slot, sys, gpu, mdec, spu)) {
+                                if (kdl_ra_active) kdl_ra_client.save_state_sidecar(slot_path(kp_slot));
                                 invalidate_slot_preview();
                                 show_toast("Saved State to Slot " + std::to_string(kp_slot));
                             } else {
@@ -3145,7 +3194,14 @@ int main(int argc, char **argv) {
             }
             const double now_poll = steady_seconds();
             sound_pipe.frame(now_poll);
-            if ((sys.frame_count % 15u) == 0u) {
+            if (kdl_ra_active) {
+                kdl_ra_client.do_frame();
+                auto ra_toasts = kdl_ra_client.drain_toasts();
+                if (!ra_toasts.empty()) {
+                    kdl_ra_toast_overlay.push_all(std::move(ra_toasts));
+                }
+            }
+            if (ra::nocturne_enabled(kdl_ach_mode) && (sys.frame_count % 15u) == 0u) {
                 kdl_trophies.poll_ram(sys.mem.ram, sys.cdrom.active_disc(), now_poll);
                 const auto recent_trophies = kdl_trophies.take_recent_unlocks();
                 for (const auto &u : recent_trophies) {
@@ -3314,13 +3370,14 @@ int main(int argc, char **argv) {
             }
 
             const double now = steady_seconds();
-            const bool trophy_toast = !photo_mode && kdl_trophies.has_active_toast(now);
+            const bool trophy_toast = !photo_mode && ra::nocturne_enabled(kdl_ach_mode) && kdl_trophies.has_active_toast(now);
+            const bool ra_toast_active = !photo_mode && kdl_ra_active && kdl_ra_toast_overlay.has_active_or_queued();
             const bool show_photo_bar = photo_mode && !menu_open && photo_show_bar;
             const bool show_mod_hud = !photo_mode && !menu_open &&
                 (!kdl_mod_engine.hud_widgets().empty() || !kdl_mod_engine.canvas_cmds().empty());
             const bool show_mod_dev = !menu_open && kdl_mod_engine.dev_mode() && kdl_mod_inspector_open;
             const bool toast_active = !toast_msg.empty() && now < toast_until;
-            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev;
+            const bool need_full_ui = menu_open || trophy_toast || ra_toast_active || show_photo_bar || show_mod_hud || show_mod_dev;
             const bool need_hud_strip = !need_full_ui && ((!photo_mode && (cfg.perf_hud != 0 || turbo_active)) || toast_active);
 
             const std::uint32_t *ui_ptr = nullptr;
@@ -3366,6 +3423,18 @@ int main(int argc, char **argv) {
                                    sys.cdrom.active_disc(), gpu.scale, toast_msg, toast_until, now,
                                    coop_session.active() ? coop_session.kdl_turn_diag() : std::string());
                 if (trophy_toast) kdl_trophies.draw_active_toast(ui_surf, cfg.toast_theme, now);
+                if (ra_toast_active) {
+                    kdl_ra_toast_overlay.tick(kdl_ra_client, uw, uh, kdl_ra_toast_card);
+                    if (kdl_ra_toast_card.active && !kdl_ra_toast_card.rgba.empty()) {
+                        const int ry = trophy_toast ? (kdl_ra_toast_card.y + 92) : kdl_ra_toast_card.y;
+                        ui_surf.blit_rgba_fit(kdl_ra_toast_card.x, ry,
+                                              static_cast<int>(kdl_ra_toast_card.width),
+                                              static_cast<int>(kdl_ra_toast_card.height),
+                                              kdl_ra_toast_card.rgba.data(),
+                                              static_cast<int>(kdl_ra_toast_card.width),
+                                              static_cast<int>(kdl_ra_toast_card.height), 0.0f);
+                    }
+                }
                 if (show_photo_bar) {
                     draw_photo_mode_bar(ui_surf, gpu.photo_zoom, gpu.photo_roll_deg,
                                         gpu.photo_pan_x, gpu.photo_pan_y, photo_frozen, gpu.photo_hide_hud);
@@ -3437,13 +3506,14 @@ int main(int argc, char **argv) {
             SDL_RenderCopy(renderer, tex, nullptr, &dst);
 
             const double now = steady_seconds();
-            const bool trophy_toast = !photo_mode && kdl_trophies.has_active_toast(now);
+            const bool trophy_toast = !photo_mode && ra::nocturne_enabled(kdl_ach_mode) && kdl_trophies.has_active_toast(now);
+            const bool ra_toast_active = !photo_mode && kdl_ra_active && kdl_ra_toast_overlay.has_active_or_queued();
             const bool show_photo_bar = photo_mode && !menu_open && photo_show_bar;
             const bool show_mod_hud = !photo_mode && !menu_open &&
                 (!kdl_mod_engine.hud_widgets().empty() || !kdl_mod_engine.canvas_cmds().empty());
             const bool show_mod_dev = !menu_open && kdl_mod_engine.dev_mode() && kdl_mod_inspector_open;
             const bool toast_active = !toast_msg.empty() && now < toast_until;
-            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev;
+            const bool need_full_ui = menu_open || trophy_toast || ra_toast_active || show_photo_bar || show_mod_hud || show_mod_dev;
             const bool need_hud_strip = !need_full_ui && ((!photo_mode && (cfg.perf_hud != 0 || turbo_active)) || toast_active);
             if (need_hud_strip && win_w > 0 && win_h > 0) {
                 int uw = 960, uh = 720;
@@ -3498,6 +3568,18 @@ int main(int argc, char **argv) {
                                    coop_session.active() ? coop_session.kdl_turn_diag() : std::string());
                 if (trophy_toast) {
                     kdl_trophies.draw_active_toast(ui_surf, cfg.toast_theme, now);
+                }
+                if (ra_toast_active) {
+                    kdl_ra_toast_overlay.tick(kdl_ra_client, uw, uh, kdl_ra_toast_card);
+                    if (kdl_ra_toast_card.active && !kdl_ra_toast_card.rgba.empty()) {
+                        const int ry = trophy_toast ? (kdl_ra_toast_card.y + 92) : kdl_ra_toast_card.y;
+                        ui_surf.blit_rgba_fit(kdl_ra_toast_card.x, ry,
+                                              static_cast<int>(kdl_ra_toast_card.width),
+                                              static_cast<int>(kdl_ra_toast_card.height),
+                                              kdl_ra_toast_card.rgba.data(),
+                                              static_cast<int>(kdl_ra_toast_card.width),
+                                              static_cast<int>(kdl_ra_toast_card.height), 0.0f);
+                    }
                 }
                 if (show_photo_bar) {
                     draw_photo_mode_bar(ui_surf, gpu.photo_zoom, gpu.photo_roll_deg,
@@ -3595,6 +3677,7 @@ int main(int argc, char **argv) {
         fps_smooth = (dt_smooth > 0.0001) ? (1.0 / dt_smooth) : 60.0;
     }
 
+    kdl_ra_client.shutdown();
     sys.hw.memcards[0].save();
     if (coop_session.active()) {
         coop_session.mirror_memcard_file(memcard_path.string());
