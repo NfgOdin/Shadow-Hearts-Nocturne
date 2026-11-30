@@ -152,6 +152,7 @@ struct Settings {
     bool fast_disc = true;
     bool autosave = true;           // rolling area-transition autosave (autosave.state)
     int turbo_speed = 3;            // 2, 3, 4, or 0 = Max (Hold Tab / F3 / Select+R2)
+    bool turbo_ring_pause = false;  // Issue #13: auto-suspend F3/L3 fast-forward during Judgment Rings
     int toast_theme = 0;            // 0..3 (achievements::ToastTheme)
 
     // HD Texture Packs, Video Packs, Gameplay Mods & Runtime Dumpers
@@ -169,7 +170,7 @@ struct Settings {
     bool launcher_chimes = true;
     bool launcher_hero_screenshot = true;
     bool launcher_fullscreen = false;
-    std::string cover_mode = "auto";  // "auto" (custom or default placeholder) or "crest" (procedural Gothic crest)
+    std::string cover_mode = "crest"; // "crest" (procedural Gothic crest, default) or "auto" (custom or bundled cover art)
 };
 
 struct TrophyEntry {

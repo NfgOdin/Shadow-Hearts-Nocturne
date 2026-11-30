@@ -7,6 +7,7 @@
 
 #include "card_album.hpp"
 #include "npc_duel_prompt.hpp"
+#include "coop_overlay.hpp"
 #include "coop_session.hpp"
 #include "hires_sleep.hpp"
 #include "hotkeys.hpp"
@@ -1345,6 +1346,7 @@ int main(int argc, char **argv) {
     coop::LaunchConfig coop_cfg;
     coop::parse_coop_cli_args(argc, argv, coop::GameKind::Koudelka, coop_cfg);
     coop::CoopSession coop_session;
+    coop::CoopOverlayState coop_overlay;
     fs::path coop_dir;
     if (coop_cfg.enabled) {
         coop_dir = game_dir / "coop_saves" / (coop_cfg.settings.campaign_name.empty() ? "nocturne_coop" : coop_cfg.settings.campaign_name);
@@ -2518,6 +2520,11 @@ int main(int argc, char **argv) {
             }
             if (ev.type == SDL_QUIT) {
                 running = false;
+            } else if (!photo_mode && coop_session.active() && [&]() {
+                bool dummy_dirty = false;
+                return coop_overlay.handle_sdl_event(ev, coop_session, menu_open, dummy_dirty);
+            }()) {
+                continue;
             } else if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_MINIMIZED) {
                 win_minimized = true;
                 if (!coop_session.active() && audio_dev != 0) sound_pipe.set_paused(true);
@@ -2859,7 +2866,7 @@ int main(int argc, char **argv) {
             }
             coop::PadSample lp;
             lp.frame = static_cast<std::uint32_t>(sys.frame_count);
-            if (menu_open) {
+            if (menu_open || coop_overlay.capturing_keyboard()) {
                 lp.buttons = 0xFFFFu;
                 lp.lx = lp.ly = lp.rx = lp.ry = 0x80u;
             } else {
@@ -3319,8 +3326,9 @@ int main(int argc, char **argv) {
             const bool show_mod_hud = !photo_mode && !menu_open &&
                 (!kdl_mod_engine.hud_widgets().empty() || !kdl_mod_engine.canvas_cmds().empty());
             const bool show_mod_dev = !menu_open && kdl_mod_engine.dev_mode() && kdl_mod_inspector_open;
+            const bool show_coop_ov = !photo_mode && !menu_open && coop_overlay.has_visible_content(coop_session);
             const bool toast_active = !toast_msg.empty() && now < toast_until;
-            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev;
+            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov;
             const bool need_hud_strip = !need_full_ui && ((!photo_mode && (cfg.perf_hud != 0 || turbo_active)) || toast_active);
 
             const std::uint32_t *ui_ptr = nullptr;
@@ -3375,6 +3383,7 @@ int main(int argc, char **argv) {
                     mod_overlays::draw_hud_widgets(ui_surf, kdl_mod_engine.hud_widgets());
                 }
                 if (show_mod_dev) mod_overlays::draw_dev_inspector(ui_surf, kdl_mod_engine, sys.mem.ram, psx::kRamSize);
+                if (show_coop_ov) coop_overlay.draw(ui_surf, coop_session);
                 if (menu_open) {
                     if (menu_tab == 2) ensure_slot_preview();
                     draw_quick_menu_overlay(ui_surf, menu_tab, menu_cursor, list_scroll,
@@ -3442,8 +3451,9 @@ int main(int argc, char **argv) {
             const bool show_mod_hud = !photo_mode && !menu_open &&
                 (!kdl_mod_engine.hud_widgets().empty() || !kdl_mod_engine.canvas_cmds().empty());
             const bool show_mod_dev = !menu_open && kdl_mod_engine.dev_mode() && kdl_mod_inspector_open;
+            const bool show_coop_ov = !photo_mode && !menu_open && coop_overlay.has_visible_content(coop_session);
             const bool toast_active = !toast_msg.empty() && now < toast_until;
-            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev;
+            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov;
             const bool need_hud_strip = !need_full_ui && ((!photo_mode && (cfg.perf_hud != 0 || turbo_active)) || toast_active);
             if (need_hud_strip && win_w > 0 && win_h > 0) {
                 int uw = 960, uh = 720;
@@ -3509,6 +3519,9 @@ int main(int argc, char **argv) {
                 }
                 if (show_mod_dev) {
                     mod_overlays::draw_dev_inspector(ui_surf, kdl_mod_engine, sys.mem.ram, psx::kRamSize);
+                }
+                if (show_coop_ov) {
+                    coop_overlay.draw(ui_surf, coop_session);
                 }
                 if (menu_open) {
                     if (menu_tab == 2) ensure_slot_preview();

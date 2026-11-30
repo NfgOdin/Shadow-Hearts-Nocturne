@@ -35,7 +35,7 @@ struct Config {
     double mouse_deadzone = 0; // 0 to 0.9: how far the stick jumps out as soon as the mouse moves
     int look = -1;             // the picture look (F2) written in keys.ini, -1 when the file has no 'look' line
     int scale = 0;             // the inner resolution (1 to gpu_max_scale) used at the next start, 0 when the file has no 'scale' line
-    int sharp_2d = -1;         // how upscaled 2D art is filtered (0 soft, 1 sharp, 2 sharpest) at the next start, -1 when the file has no line
+    int sharp_2d = -1;         // how upscaled 2D art is filtered (0 soft, 1 sharp, 2 sharpest, 3 hd_crisp) at the next start, -1 when the file has no line
     int sharp_3d = 0;          // 1 = sharp-bilinear 3D texture filter (PS2_SHARP_3D=1), 0 = classic PS2 bilinear
     std::string pace;          // the picture pace ('30', '60', 'off', ...; ps2/pace.hpp) used at the next start, "" when the file has no 'pace' line
     std::string gpu;           // the graphics chip ('auto', 'low_power', or a chip name) used at the next start, "" when the file has no 'gpu' line
@@ -66,6 +66,7 @@ struct Config {
     int ring_hud = 0;          // Wave F: 0 = off, 1 = live battle Judgment Ring streak & accuracy HUD pill
     int strict_ring_challenge = 0; // Wave F: 0 = off, 1 = live no-miss Strict Ring Challenge badge
     int turbo_speed = 3;       // Turbo / Fast-Forward speed multiplier (15 = 1.5x, 2 = 2x, 3 = 3x, 4 = 4x, or 0 = Max/Uncapped)
+    int turbo_ring_pause = 0;  // Issue #13: 1 = auto-suspend toggled Fast-Forward (F3/L3) during Judgment Rings, 0 = off
     int brightness = 0;        // -50 .. +50 (percent offset)
     int contrast = 100;        //  50 .. 150 (percent)
     int saturation = 100;      //   0 .. 200 (percent)

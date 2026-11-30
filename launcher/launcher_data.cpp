@@ -739,6 +739,7 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
         else if (k == "sharp_2d") {
             if (vl == "soft" || vl == "0") s.sharp_2d = "soft";
             else if (vl == "sharp" || vl == "1") s.sharp_2d = "sharp";
+            else if (vl == "hd_crisp" || vl == "hdcrisp" || vl == "3") s.sharp_2d = "hd_crisp";
             else s.sharp_2d = "sharpest";
         } else if (k == "sharp_3d") s.sharp_3d = parse_bool(v, false);
         else if (k == "deinterlace") s.deinterlace = parse_bool(v, true);
@@ -820,6 +821,7 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
                 if (n == 2 || n == 3 || n == 4) s.turbo_speed = n;
             }
         }
+        else if (k == "turbo_ring_pause") s.turbo_ring_pause = parse_bool(v, false);
         else if (k == "toast_theme") s.toast_theme = achievements::catalog_parse_toast_theme(v);
         else if (k == "hd_textures") s.hd_textures = parse_bool(v, true);
         else if (k == "hd_fmv") s.hd_fmv = parse_bool(v, true);
@@ -833,7 +835,7 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
         else if (k == "launcher_chimes") s.launcher_chimes = parse_bool(v, true);
         else if (k == "launcher_hero_screenshot") s.launcher_hero_screenshot = parse_bool(v, true);
         else if (k == "launcher_fullscreen") s.launcher_fullscreen = parse_bool(v, false);
-        else if (k == "cover_mode") s.cover_mode = (vl == "crest") ? "crest" : "auto";
+        else if (k == "cover_mode") s.cover_mode = (vl == "auto") ? "auto" : "crest";
         else if (k == "settings_schema") schema = std::atoi(v.c_str());
     }
     if (schema < 2) {
@@ -938,6 +940,7 @@ bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s
     set("fast_disc", s.fast_disc ? "on" : "off");
     set("autosave", s.autosave ? "on" : "off");
     set("turbo_speed", s.turbo_speed <= 0 ? "max" : (s.turbo_speed == 15 ? "1.5x" : (std::to_string(s.turbo_speed) + "x")));
+    set("turbo_ring_pause", s.turbo_ring_pause ? "on" : "off");
     set("toast_theme", achievements::catalog_toast_theme_word(s.toast_theme));
     set("hd_textures", s.hd_textures ? "on" : "off");
     set("hd_fmv", s.hd_fmv ? "on" : "off");
@@ -951,7 +954,7 @@ bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s
     set("launcher_chimes", s.launcher_chimes ? "on" : "off");
     set("launcher_hero_screenshot", s.launcher_hero_screenshot ? "on" : "off");
     set("launcher_fullscreen", s.launcher_fullscreen ? "on" : "off");
-    set("cover_mode", (s.cover_mode == "crest") ? "crest" : "auto");
+    set("cover_mode", (s.cover_mode == "auto") ? "auto" : "crest");
     return write_text_atomic(keys_ini_path, text);
 }
 
@@ -1988,9 +1991,12 @@ bool install_flagship_sh1_mod(LauncherState &state, std::string *out_msg) {
     const std::filesystem::path dst = state.paths.mods_dir / "ChronicleUnleashed";
     std::filesystem::create_directories(dst / "scripts", ec);
 
-    // Prefer copying from repo assets/mods/sh1/ChronicleUnleashed if present
+    // Prefer copying from repo assets/mods (or _staging) if present
     const std::filesystem::path sr = state.paths.scripts_root.empty() ? state.paths.root_dir : state.paths.scripts_root;
-    const std::filesystem::path repo_src = sr / "assets" / "mods" / "sh1" / "ChronicleUnleashed";
+    std::filesystem::path repo_src = sr / "assets" / "mods" / "sh1" / "ChronicleUnleashed";
+    if (!std::filesystem::is_directory(repo_src, ec)) {
+        repo_src = sr / "assets" / "mods" / "_staging" / "sh1" / "ChronicleUnleashed";
+    }
     if (std::filesystem::is_directory(repo_src, ec)) {
         std::filesystem::copy(repo_src, dst,
                               std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
@@ -2116,7 +2122,10 @@ bool install_crimson_flow_mod(LauncherState &state, std::string *out_msg) {
     std::filesystem::create_directories(dst / "scripts", ec);
 
     const std::filesystem::path sr = state.paths.scripts_root.empty() ? state.paths.root_dir : state.paths.scripts_root;
-    const std::filesystem::path repo_src = sr / "assets" / "mods" / "shared" / "CrimsonFlow";
+    std::filesystem::path repo_src = sr / "assets" / "mods" / "shared" / "CrimsonFlow";
+    if (!std::filesystem::is_directory(repo_src, ec)) {
+        repo_src = sr / "assets" / "mods" / "_staging" / "shared" / "CrimsonFlow";
+    }
     if (std::filesystem::is_directory(repo_src, ec)) {
         std::filesystem::copy(repo_src, dst,
                               std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);

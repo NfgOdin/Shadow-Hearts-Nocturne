@@ -44,14 +44,15 @@ constexpr Command kAudCmds[kAudEntries] = {
     Command::bgm_volume, Command::sfx_volume, Command::none
 };
 
-// Settings > Controls & Co-op Tab (6 core + 10 Wave E Co-op + Back = 17; Numpad 0-9 / Shift+Numpad 0-9 handle save/load directly)
-constexpr int kCtlEntries = 17;
+// Settings > Controls & Co-op Tab (7 core + 11 Wave E Co-op + Back = 19; Numpad 0-9 / Shift+Numpad 0-9 handle save/load directly)
+constexpr int kCtlEntries = 19;
 constexpr Command kCtlCmds[kCtlEntries] = {
     Command::fast_disc, Command::switch_disc, Command::autosave,
-    Command::turbo_speed, Command::keys, Command::change_keys,
+    Command::turbo_speed, Command::turbo_ring_pause, Command::keys, Command::change_keys,
     Command::coop_pass_control, Command::coop_resync,
     Command::coop_slot_1, Command::coop_slot_2, Command::coop_slot_3, Command::coop_slot_4,
     Command::coop_auto_turn, Command::coop_relay_combos, Command::coop_hud_toggle, Command::coop_ping_toggle,
+    Command::coop_chat_toggle,
     Command::none
 };
 
@@ -233,9 +234,10 @@ bool is_side_command(Command c) {
     case Command::fullscreen: case Command::perf_hud: case Command::ring_hud: case Command::strict_ring: case Command::title_perf:
     case Command::master_volume: case Command::mute: case Command::audio_device: case Command::audio_stretch:
     case Command::chime_volume: case Command::bgm_volume: case Command::sfx_volume:
-    case Command::fast_disc: case Command::switch_disc: case Command::slot_picker_toggle: case Command::autosave: case Command::turbo_speed:
+    case Command::fast_disc: case Command::switch_disc: case Command::slot_picker_toggle: case Command::autosave: case Command::turbo_speed: case Command::turbo_ring_pause:
     case Command::coop_slot_1: case Command::coop_slot_2: case Command::coop_slot_3: case Command::coop_slot_4:
-    case Command::coop_auto_turn: case Command::coop_relay_combos: case Command::coop_hud_toggle: case Command::coop_ping_toggle:
+    case Command::coop_auto_turn: case Command::coop_relay_combos: case Command::coop_hud_toggle:
+    case Command::coop_ping_toggle: case Command::coop_chat_toggle:
         return true;
     default:
         return false;
@@ -324,8 +326,8 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             r.help = "Controls presentation filtering and edge sharpening applied to the final frame.";
             return r;
         case Command::sharp_2d: {
-            static const char *const kNames[] = {"Soft", "Sharp", "Sharpest"};
-            const auto name = [](int n) { return kNames[n >= 0 && n <= 2 ? n : 1]; };
+            static const char *const kNames[] = {"Soft", "Sharp", "Sharpest", "HD Crisp-AA"};
+            const auto name = [](int n) { return kNames[n >= 0 && n <= 3 ? n : 1]; };
             r.label = "2D Text & UI Sharpness";
             r.kind = WidgetKind::selector;
             r.locked = v.sharp_locked;
@@ -708,6 +710,12 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
         r.value = v.turbo_speed <= 0 ? "Max (Uncapped)" : (v.turbo_speed == 15 ? "1.5x Speed" : (std::to_string(v.turbo_speed) + "x Speed"));
         r.help = "Fast-forward multiplier with selective non-displayed frame-skipping (1.5x, 2x, 3x, 4x, or Max).";
         return r;
+    case Command::turbo_ring_pause:
+        r.label = "Auto-Pause Turbo on Judgment Ring";
+        r.kind = WidgetKind::toggle;
+        r.toggle_on = v.turbo_ring_pause;
+        r.help = "Temporarily suspends F3/L3 fast-forward while a Judgment Ring is on screen, restoring it afterward if it was on.";
+        return r;
     case Command::keys:
         r.label = "Show Current Keybindings";
         r.value = "Enter";
@@ -765,7 +773,14 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
         r.kind = WidgetKind::toggle;
         r.toggle_on = v.coop_allow_pings;
         r.value = v.coop_allow_pings ? "On" : "Off";
-        r.help = "Allows spectating teammates to send quick non-blocking pings (Nice!, Heal!, Combo!, Pass Stick!).";
+        r.help = "Allows teammates to open the F7 emote picker (Nice!, Heal!, Combo!, Pass Stick!).";
+        return r;
+    case Command::coop_chat_toggle:
+        r.label = "Co-op: Show In-Game Chat (F8)";
+        r.kind = WidgetKind::toggle;
+        r.toggle_on = v.coop_show_chat;
+        r.value = v.coop_show_chat ? "On" : "Off";
+        r.help = "Shows auto-fading room chat in the bottom-left corner during Co-op. Press F8 to type.";
         return r;
     default:
         return r;
@@ -1881,8 +1896,12 @@ void Menu::draw_achievements(int window_width, int window_height, const Values &
                        std::string(game_display_title()) + "  —  Trophy Gallery", ui_draw::rgba(246, 212, 126, 255), true);
 
     const int pct = values.ach_total > 0 ? (values.ach_unlocked * 100 / values.ach_total) : 0;
-    const std::string pct_str = std::to_string(values.ach_unlocked) + " / " + std::to_string(values.ach_total) +
-                                " Unlocked  (" + std::to_string(pct) + "%)";
+    std::string pct_str = std::to_string(values.ach_unlocked) + " / " + std::to_string(values.ach_total) +
+                          " Unlocked  (" + std::to_string(pct) + "%)";
+    if (values.ach_paused) {
+        pct_str += "   •   PAUSED BY MOD";
+        if (!values.ach_paused_by.empty()) pct_str += " (" + values.ach_paused_by + ")";
+    }
     const int bar_y = pad + spx(34.0f, 22);
     const int bar_w = std::min(spx(340.0f, 180), inner_w * 42 / 100);
     const int bar_h = spx(12.0f, 8);

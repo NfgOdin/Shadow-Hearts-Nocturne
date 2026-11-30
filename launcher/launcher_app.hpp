@@ -175,6 +175,8 @@ private:
     void reader_turn_page(int delta);
     std::filesystem::path pick_book_file_dialog(const std::wstring &title);
     void poll_coop_lobby();
+    void bind_coop_transport_callbacks();
+    void send_coop_lobby_chat();
     void trigger_ring_dojo_press();
     void launch_game_with_args(int load_slot, const std::string &extra_args, bool is_coop);
     void render_status_toast(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
@@ -344,6 +346,13 @@ private:
     coop::CoopTransport coop_net_;
     coop::LobbySettings coop_settings_{};
     std::vector<coop::LanRoomInfo> coop_lan_rooms_;
+    std::vector<coop::PublicRoomInfo> coop_public_rooms_;
+    std::uint8_t coop_public_filter_ = 0xFF; // 0xFF=All, 0=KDL, 1=SH1, 2=SH2, 3=SH3
+    std::uint64_t coop_last_public_poll_ms_ = 0;
+    bool coop_callbacks_bound_ = false;
+    std::string coop_room_note_;
+    std::vector<coop::ChatLine> coop_lobby_chat_;
+    std::string coop_chat_input_;
     bool coop_in_lobby_ = false;
     bool coop_hosting_ = false;
     bool coop_ready_ = false;
@@ -356,7 +365,7 @@ private:
     std::uint64_t coop_pending_close_ms_ = 0;
     bool game_launched_coop_ = false;
     std::string coop_join_input_ = "127.0.0.1:47192";
-    int coop_edit_field_ = 0; // 0=none, 1=join code/IP, 2=player name, 3=relay URL, 4=campaign
+    int coop_edit_field_ = 0; // 0=none, 1=join code/IP, 2=player name, 3=relay URL, 4=campaign, 5=room note, 6=lobby chat
 
     // Wave F: Judgment Ring Dojo
     RingDojo ring_dojo_;

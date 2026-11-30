@@ -4549,8 +4549,8 @@ bool init(Mode m) {
                          asked, static_cast<unsigned long long>(g_max_binding_bytes >> 20), max_sc, g_scale);
     }
     // PS2_SHARP_2D: how upscaled 2D art (text, icons, menus) is filtered, see SHARP in gs.wgsl: 0 plain bilinear, 1 sharp (the
-    // default), 2 sharpest. PS2_SHARP_3D: 1 tightens 3D bilinear texture filtering for crisper oblique floors/walls.
-    if (const char *sharp = std::getenv("PS2_SHARP_2D")) g_sharp_2d = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::atoi(sharp)), 0u, 2u);
+    // default), 2 sharpest, 3 HD Crisp-AA (diagonal-aware anti-aliased 2D UI/font upscaler). PS2_SHARP_3D: 1 tightens 3D bilinear texture filtering for crisper oblique floors/walls.
+    if (const char *sharp = std::getenv("PS2_SHARP_2D")) g_sharp_2d = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::atoi(sharp)), 0u, 3u);
     if (const char *s3 = std::getenv("PS2_SHARP_3D")) g_sharp_3d = std::atoi(s3) != 0;
     g_allocated_scale = g_scale;
     g_copy_words = (1u << 20) * g_scale * g_scale;
@@ -4994,7 +4994,21 @@ void draw(const State &st, const Vertex *v, int count) {
     }
     int sroute = 0;
     if (g_live) {  // a batch is wholly card or wholly painter, cut at a switch; lines and points are the painter's, a shape the chip draws nothing for goes with the batch it is in
-        sroute = (rec[1] & kKindMask) > 1 ? 0 : cache.route;
+        const std::uint32_t kind = rec[1] & kKindMask;
+        sroute = kind > 1 ? 0 : cache.route;
+        if (sroute == 1 && g_sharp_2d == 3u && g_scale > 1u && (flags & 2u) && !cache.mip_top) {
+            // HD Crisp-AA (PS2_SHARP_2D=3) runs in gs.wgsl's compute painter; route eligible 2D UI/font
+            // sprites and UV/axis-aligned 2D quads to the painter so large UI batches (>= PS2_GPU_HW_SWITCH_MIN)
+            // don't drop back to plain bilinear/nearest in hwdraw.wgsl, while keeping 3D geometry on hwdraw.
+            bool crisp_2d = (kind == 1u) || fst;
+            if (!crisp_2d && kind == 0u && count >= 3) {
+                const bool flat = v[0].y == v[1].y || v[1].y == v[2].y || v[2].y == v[0].y;
+                const bool upright = v[0].x == v[1].x || v[1].x == v[2].x || v[2].x == v[0].x;
+                const bool level = v[0].z == v[1].z && v[1].z == v[2].z;
+                crisp_2d = flat && upright && level;
+            }
+            if (crisp_2d) sroute = 0;
+        }
         if (sroute == 2) sroute = b.prims.empty() ? 0 : b.route;
         if (!b.prims.empty() && sroute != b.route) {
             g_why = kWhyRoute;

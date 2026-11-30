@@ -3209,26 +3209,62 @@ void load_pipeline_keys() {
         if (end != line.c_str()) keys.push_back(static_cast<std::uint32_t>(k));
     }
     for (const std::uint32_t k : keys) g_pipes_known.insert(k);
-    // On first-ever boot (no pipelines.txt yet), pre-warm the 6 most common PS2 opaque/alpha/depth pipelines
+    // On first-ever boot (no pipelines.txt yet), pre-warm the most common PS2 GS blend/depth/mask pipelines
+    // so new scenes, UI fades, additive particles, and alpha-tested meshes don't stutter on first sight.
     if (keys.empty()) {
-        auto add_seed = [&](bool blend, std::uint32_t ztest, bool zwrite) {
+        auto add_seed = [&](bool blend, std::uint32_t src, std::uint32_t dst, std::uint32_t op,
+                            std::uint32_t ztest, bool zwrite, std::uint32_t mask,
+                            bool two_pass = false, bool fix = false) {
             Look l{};
             l.ok = true;
             l.blend = blend;
-            l.src = blend ? kSrcA : kOne;
-            l.dst = blend ? kInvSrcA : kZero;
-            l.op = 0;
+            l.src = src;
+            l.dst = dst;
+            l.op = op;
             l.ztest = ztest;
             l.zwrite = zwrite;
-            l.mask = 15u;
+            l.mask = mask;
+            l.two_pass = two_pass;
+            l.fix = fix;
             keys.push_back(pipe_key(l, false, false));
+            if (two_pass) keys.push_back(pipe_key(l, true, false));
         };
-        add_seed(false, 0u, false);  // 2D opaque UI/backgrounds
-        add_seed(false, 1u, true);   // 3D opaque geometry (GEqual + Z-write)
-        add_seed(false, 2u, true);   // 3D opaque geometry (Greater + Z-write)
-        add_seed(true,  0u, false);  // 2D alpha UI/HUD
-        add_seed(true,  1u, false);  // 3D alpha effects (GEqual, no Z-write)
-        add_seed(true,  1u, true);   // 3D alpha-tested geometry
+        // Opaque 2D & 3D geometry (RGBA & RGB-only masks, Always / GEqual / Greater)
+        add_seed(false, kOne, kZero, 0u, 0u, false, 15u);
+        add_seed(false, kOne, kZero, 0u, 0u, false,  7u);
+        add_seed(false, kOne, kZero, 0u, 1u, true,  15u);
+        add_seed(false, kOne, kZero, 0u, 1u, true,   7u);
+        add_seed(false, kOne, kZero, 0u, 2u, true,  15u);
+        add_seed(false, kOne, kZero, 0u, 2u, true,   7u);
+        add_seed(false, kOne, kZero, 0u, 1u, false, 15u);
+        // Standard alpha blend (SrcA / InvSrcA) — 2D UI, 3D transparent effects, alpha-tested geometry
+        add_seed(true, kSrcA, kInvSrcA, 0u, 0u, false, 15u);
+        add_seed(true, kSrcA, kInvSrcA, 0u, 0u, false,  7u);
+        add_seed(true, kSrcA, kInvSrcA, 0u, 1u, false, 15u);
+        add_seed(true, kSrcA, kInvSrcA, 0u, 1u, false,  7u);
+        add_seed(true, kSrcA, kInvSrcA, 0u, 1u, true,  15u);
+        add_seed(true, kSrcA, kInvSrcA, 0u, 1u, true,   7u);
+        add_seed(true, kSrcA, kInvSrcA, 0u, 2u, false, 15u);
+        add_seed(true, kSrcA, kInvSrcA, 0u, 2u, true,  15u);
+        // Two-pass alpha-tested / cutout geometry (color + depth-only pass)
+        add_seed(false, kOne, kZero, 0u, 1u, true, 15u, true);
+        add_seed(true, kSrcA, kInvSrcA, 0u, 1u, true, 15u, true);
+        add_seed(true, kSrcA, kInvSrcA, 0u, 1u, true,  7u, true);
+        // Additive particles / spells / glows (SrcA/One and One/One)
+        add_seed(true, kSrcA, kOne, 0u, 0u, false, 15u);
+        add_seed(true, kSrcA, kOne, 0u, 0u, false,  7u);
+        add_seed(true, kSrcA, kOne, 0u, 1u, false, 15u);
+        add_seed(true, kSrcA, kOne, 0u, 1u, false,  7u);
+        add_seed(true, kOne,  kOne, 0u, 0u, false, 15u);
+        add_seed(true, kOne,  kOne, 0u, 1u, false, 15u);
+        add_seed(true, kOne,  kOne, 0u, 1u, false,  7u);
+        // Subtractive shadows / dark magic (RevSub: Dst - Src*SrcA)
+        add_seed(true, kSrcA, kOne, 2u, 1u, false, 15u);
+        add_seed(true, kSrcA, kOne, 2u, 1u, false,  7u);
+        // Fixed-alpha fades / screen transitions (kConst / kInvConst)
+        add_seed(true, kConst, kInvConst, 0u, 0u, false, 15u, false, true);
+        add_seed(true, kConst, kInvConst, 0u, 0u, false,  7u, false, true);
+        add_seed(true, kConst, kInvConst, 0u, 1u, false, 15u, false, true);
     }
     unsigned made = 0;
     for (const std::uint32_t k : keys) {
