@@ -82,10 +82,17 @@ bool Memcard::save() const {
     ofs.close();
     if (!ok) return false;
 #ifdef _WIN32
-    return MoveFileExA(tmp_path.c_str(), path.c_str(),
-                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    if (MoveFileExA(tmp_path.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) == 0) {
+        std::remove(tmp_path.c_str());
+        return false;
+    }
+    return true;
 #else
-    return std::rename(tmp_path.c_str(), path.c_str()) == 0;
+    if (std::rename(tmp_path.c_str(), path.c_str()) != 0) {
+        std::remove(tmp_path.c_str());
+        return false;
+    }
+    return true;
 #endif
 }
 
