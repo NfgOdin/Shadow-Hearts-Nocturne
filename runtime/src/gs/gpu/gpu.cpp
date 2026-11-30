@@ -59,6 +59,7 @@ enum Pipeline {
     kRasterGpu, kDisplayDepth,
     kPipelines
 };
+static_assert(kPipelines < 32, "skip bitmask assumes fewer than 32 pipelines");
 const char *const kEntryPoints[kPipelines] = {
     "upload", "copy_read", "copy_write", "load_clut", "display", "raster", "resolve", "snapshot", "decode",
     "raster_gpu", "display_depth"
@@ -1739,13 +1740,6 @@ inline std::uint32_t shadow_read_pixel_fmt(std::uint32_t psm, const std::uint32_
     return 0u;
 }
 
-std::uint32_t shadow_read_pixel(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y) {
-    if (g_shadow_vram.size() < kMemorySize || g_swizzle.empty()) return 0u;
-    std::uint32_t f[5];
-    fmt_words(psm, bp, bw, f);
-    return shadow_read_pixel_fmt(psm, f, x, y);
-}
-
 void shadow_write_upload(const std::uint32_t *rec, const std::uint8_t *bytes, std::size_t size) {
     if (!tex_shadow_active() || g_swizzle.empty() || !bytes || size == 0) return;
     ensure_tex_shadow();
@@ -3212,7 +3206,7 @@ void submit(WGPUTextureView present_view = nullptr) {
         }
         ++command_index;
         ++g_dispatches[c.pipeline];
-        if (c.pipeline < 31 && (skip & (1u << c.pipeline))) continue;
+        if (skip && (skip & (1u << static_cast<unsigned>(c.pipeline)))) continue;
         if (c.pipeline != current || c.mip != current_mip) {
             wt::Scope s(wt::kSetPipeline);
             wgpuComputePassEncoderSetPipeline(pass, pipeline_of(c));
@@ -3590,7 +3584,7 @@ void bench_shot(const char *tag) {
     if (const std::string spec = os::env("PS2_GPU_BENCH_SHOT_FB"); !spec.empty()) std::sscanf(spec.c_str(), "%u,%u,%u,%u", &fbp, &fbw, &w, &h);
     std::vector<std::uint32_t> rgba;
     std::uint32_t pw = 0, ph = 0;
-    display(DisplaySource{fbp, fbw, PSMCT32, 0, 0, w, h, false}, rgba, pw, ph);
+    display(DisplaySource{fbp, fbw, PSMCT32, 0, 0, w, h, false, {}}, rgba, pw, ph);
     if (std::FILE *f = os::open((prefix + "-" + tag + ".ppm").c_str(), "wb")) {
         std::fprintf(f, "P6\n%u %u\n255\n", pw, ph);
         for (std::uint32_t c : rgba) {
@@ -6067,6 +6061,35 @@ void sync_live_present_and_sampler_prefs(const ps2::VideoParams &vp) {
     }
 }
 
+static void pack_blit_tail(const ps2::VideoParams &vp, bool use_hw_tex, bool use_depth_tex, std::uint32_t *out) {
+    const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
+    float vw = sw, vh = sh;
+    if (vp.aspect_mode != 2 && sh > 0.0f) {
+        const float aspect = ps2::effective_target_aspect(vp, sw / sh);
+        vw = std::min(sw, sh * aspect);
+        vh = vw / aspect;
+    }
+    const float roll_rad = vp.photo_roll_deg * (3.1415926535f / 180.0f);
+    const std::uint32_t post_bypass =
+        (std::fabs(vp.brightness) <= 0.001f && std::fabs(vp.contrast - 1.0f) <= 0.001f &&
+         std::fabs(vp.saturation - 1.0f) <= 0.001f && std::fabs(vp.gamma - 1.0f) <= 0.001f &&
+         std::fabs(vp.color_temp) <= 0.001f && vp.scanlines <= 0.001f && vp.ssao <= 0.001f &&
+         vp.bloom <= 0.001f && vp.ssgi <= 0.001f && vp.vignette <= 0.001f &&
+         vp.film_grain <= 0.001f && !vp.filmic && vp.crt_mask == 0) ? 1u : 0u;
+    const std::uint32_t tail[post::kBlitWords - 5] = {
+        static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options(),
+        f2u(vp.brightness), f2u(vp.contrast), f2u(vp.saturation), f2u(vp.gamma), f2u(vp.scanlines),
+        f2u(vp.ssao), f2u(vp.bloom), f2u(vp.ssgi), f2u(vp.vignette), vp.filmic ? 1u : 0u,
+        g_depth_w, g_depth_h, g_depth_valid ? 1u : 0u, use_hw_tex ? 1u : 0u, use_depth_tex ? 1u : 0u,
+        vp.photo_mode ? 1u : 0u, f2u(vp.photo_pan_x), f2u(vp.photo_pan_y), f2u(vp.photo_zoom), f2u(roll_rad),
+        static_cast<std::uint32_t>(std::clamp(vp.fsr_upscale, 0, 2)), f2u(std::clamp(vp.cas_sharpen, 0.0f, 1.0f)),
+        static_cast<std::uint32_t>(std::clamp(vp.aa_mode, 0, 2)), f2u(std::clamp(vp.color_temp, -1.0f, 1.0f)),
+        f2u(std::clamp(vp.film_grain, 0.0f, 1.0f)), static_cast<std::uint32_t>(std::clamp(vp.crt_mask, 0, 2)),
+        static_cast<std::uint32_t>(g_field & 0xFFFFu), post_bypass
+    };
+    std::memcpy(out, tail, sizeof tail);
+}
+
 bool present(const DisplaySource &src) {
     if (!g_surface) return false;
     static PresentLog log;
@@ -6098,13 +6121,6 @@ bool present(const DisplaySource &src) {
     }
     g_scene_z_area = 0;
     g_scene_z_valid = false;
-    const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
-    float vw = sw, vh = sh;
-    if (vp.aspect_mode != 2 && sh > 0.0f) {
-        const float aspect = ps2::effective_target_aspect(vp, sw / sh);
-        vw = std::min(sw, sh * aspect);
-        vh = vw / aspect;
-    }
     post::drain();  // the last picture is presented before this one's acquire (safe to resize blit hardware textures now)
     sync_live_present_and_sampler_prefs(vp);
     static const bool hw_blit_disabled = std::getenv("PS2_NO_HW_BLIT") != nullptr;
@@ -6145,25 +6161,8 @@ bool present(const DisplaySource &src) {
     }
     g_blit_hw.last_used_hw_tex = use_hw_tex;
     g_blit_hw.last_used_depth_tex = use_depth_tex;
-    const float roll_rad = vp.photo_roll_deg * (3.1415926535f / 180.0f);
-    const std::uint32_t post_bypass =
-        (std::fabs(vp.brightness) <= 0.001f && std::fabs(vp.contrast - 1.0f) <= 0.001f &&
-         std::fabs(vp.saturation - 1.0f) <= 0.001f && std::fabs(vp.gamma - 1.0f) <= 0.001f &&
-         std::fabs(vp.color_temp) <= 0.001f && vp.scanlines <= 0.001f && vp.ssao <= 0.001f &&
-         vp.bloom <= 0.001f && vp.ssgi <= 0.001f && vp.vignette <= 0.001f &&
-         vp.film_grain <= 0.001f && !vp.filmic && vp.crt_mask == 0) ? 1u : 0u;
-    const std::uint32_t blit[36] = {
-        out_w, out_h, current, previous, blend ? 1u : 0u,
-        static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options(),
-        f2u(vp.brightness), f2u(vp.contrast), f2u(vp.saturation), f2u(vp.gamma), f2u(vp.scanlines),
-        f2u(vp.ssao), f2u(vp.bloom), f2u(vp.ssgi), f2u(vp.vignette), vp.filmic ? 1u : 0u,
-        g_depth_w, g_depth_h, g_depth_valid ? 1u : 0u, use_hw_tex ? 1u : 0u, use_depth_tex ? 1u : 0u,
-        vp.photo_mode ? 1u : 0u, f2u(vp.photo_pan_x), f2u(vp.photo_pan_y), f2u(vp.photo_zoom), f2u(roll_rad),
-        static_cast<std::uint32_t>(std::clamp(vp.fsr_upscale, 0, 2)), f2u(std::clamp(vp.cas_sharpen, 0.0f, 1.0f)),
-        static_cast<std::uint32_t>(std::clamp(vp.aa_mode, 0, 2)), f2u(std::clamp(vp.color_temp, -1.0f, 1.0f)),
-        f2u(std::clamp(vp.film_grain, 0.0f, 1.0f)), static_cast<std::uint32_t>(std::clamp(vp.crt_mask, 0, 2)),
-        static_cast<std::uint32_t>(g_field & 0xFFFFu), post_bypass
-    };
+    std::uint32_t blit[post::kBlitWords] = {out_w, out_h, current, previous, blend ? 1u : 0u};
+    pack_blit_tail(vp, use_hw_tex, use_depth_tex, blit + 5);
     std::memcpy(post::g_blit, blit, sizeof blit);  // written by the next submit (its job with the submit thread), before the frame's other writes
     post::g_blit_pending = true;
     g_last_field_base = current;
@@ -6710,32 +6709,8 @@ bool present_again() {
     // window's size and the picture look / color adjustments of now
     const ps2::VideoParams vp = ps2::video_params();
     sync_live_present_and_sampler_prefs(vp);
-    const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
-    float vw = sw, vh = sh;
-    if (vp.aspect_mode != 2 && sh > 0.0f) {
-        const float aspect = ps2::effective_target_aspect(vp, sw / sh);
-        vw = std::min(sw, sh * aspect);
-        vh = vw / aspect;
-    }
-    const float roll_rad = vp.photo_roll_deg * (3.1415926535f / 180.0f);
-    const std::uint32_t post_bypass =
-        (std::fabs(vp.brightness) <= 0.001f && std::fabs(vp.contrast - 1.0f) <= 0.001f &&
-         std::fabs(vp.saturation - 1.0f) <= 0.001f && std::fabs(vp.gamma - 1.0f) <= 0.001f &&
-         std::fabs(vp.color_temp) <= 0.001f && vp.scanlines <= 0.001f && vp.ssao <= 0.001f &&
-         vp.bloom <= 0.001f && vp.ssgi <= 0.001f && vp.vignette <= 0.001f &&
-         vp.film_grain <= 0.001f && !vp.filmic && vp.crt_mask == 0) ? 1u : 0u;
-    const std::uint32_t tail[post::kBlitWords - 5] = {
-        static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options(),
-        f2u(vp.brightness), f2u(vp.contrast), f2u(vp.saturation), f2u(vp.gamma), f2u(vp.scanlines),
-        f2u(vp.ssao), f2u(vp.bloom), f2u(vp.ssgi), f2u(vp.vignette), vp.filmic ? 1u : 0u,
-        g_depth_w, g_depth_h, g_depth_valid ? 1u : 0u,
-        g_blit_hw.last_used_hw_tex ? 1u : 0u, g_blit_hw.last_used_depth_tex ? 1u : 0u,
-        vp.photo_mode ? 1u : 0u, f2u(vp.photo_pan_x), f2u(vp.photo_pan_y), f2u(vp.photo_zoom), f2u(roll_rad),
-        static_cast<std::uint32_t>(std::clamp(vp.fsr_upscale, 0, 2)), f2u(std::clamp(vp.cas_sharpen, 0.0f, 1.0f)),
-        static_cast<std::uint32_t>(std::clamp(vp.aa_mode, 0, 2)), f2u(std::clamp(vp.color_temp, -1.0f, 1.0f)),
-        f2u(std::clamp(vp.film_grain, 0.0f, 1.0f)), static_cast<std::uint32_t>(std::clamp(vp.crt_mask, 0, 2)),
-        static_cast<std::uint32_t>(g_field & 0xFFFFu), post_bypass
-    };
+    std::uint32_t tail[post::kBlitWords - 5];
+    pack_blit_tail(vp, g_blit_hw.last_used_hw_tex, g_blit_hw.last_used_depth_tex, tail);
     wgpuQueueWriteBuffer(g_queue, g_blit_params, 20, tail, sizeof tail);
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     wgpuSurfaceGetCurrentTexture(g_surface, &st);

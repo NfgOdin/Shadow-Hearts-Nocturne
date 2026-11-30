@@ -526,6 +526,7 @@ bool compile_and_link(const Job &job, Timing &timing) {
         }
         args.push_back("-o");
         args.push_back(ps2::os::utf8(job.library));
+        if (job.cancel && job.cancel->load()) return false;
         Process process;
         if (!spawn(args, log, process, job.below_normal && !(job.urgent && job.urgent->load()))) {
             say("cannot start " + compiler);
@@ -534,8 +535,12 @@ bool compile_and_link(const Job &job, Timing &timing) {
         {
             std::lock_guard lock(tc.mutex);
             tc.alive.push_back(process);
+            if (tc.stopping || (job.cancel && job.cancel->load())) kill_process(process);
         }
-        const int code = wait_for(process, [&] { watch_priority(t, job); });
+        const int code = wait_for(process, [&] {
+            watch_priority(t, job);
+            if (job.cancel && job.cancel->load()) kill_process(process);
+        });
         {
             std::lock_guard lock(tc.mutex);
             for (std::size_t i = 0; i < tc.alive.size(); ++i)
@@ -546,6 +551,7 @@ bool compile_and_link(const Job &job, Timing &timing) {
         }
         release(process);
         if (code != 0) {
+            if (job.cancel && job.cancel->load()) return false;
             say("the linker stopped with code " + std::to_string(code) + ":" + log_tail(log, 6));
             return false;
         }

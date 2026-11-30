@@ -267,7 +267,7 @@ struct Pre {
     std::uint64_t lo, hi;
 };
 
-bool g_enabled = false, g_capturing = false;
+bool g_capturing = false;
 bool g_pal_refine = true;  // PS2_GPU_HW_PAL=0: no palette record, no refined looks
 bool g_dual = false;  // the device has dual-source blending: shapes with a stored-alpha rule draw once (fs_dual), else the alpha channel gets a draw of its own
 // Dual-source blending is used when the device has it (PS2_GPU_HW_DUAL=0: the fallback). On an Intel laptop (Vulkan, Windows) it is not repeatable: a draw call
@@ -354,7 +354,6 @@ void survey_batch(const Batch &b) {
     }
     std::bitset<512> fbpages;
     pages_of(s0[1], s0[2], s0[3], b.minx, b.miny, b.maxx, b.maxy, fbpages);
-    std::bitset<512> reads;
     for (std::uint32_t i = 0; i < prims; ++i) {
         const std::uint32_t *r = b.prims.data() + i * kPrimWords;
         const std::uint32_t *s = b.setups.data() + r[0] * kSetupWords;
@@ -746,7 +745,9 @@ bool g_indep = true, g_indep_exact = false;  // PS2_GPU_HW_INDEP=0 turns the che
 // looking at depth (the cut of the first version of this lane).
 thread_local std::vector<float> g_stampz;           // the highest depth stamped at the pixel in the segment
 bool g_indep_depth = true;
+#if defined(__AVX2__)
 bool g_stamp_scalar = false;  // PS2_GPU_HW_STAMP=scalar: the live path's check walks pixel by pixel (the reference of the vector version)
+#endif
 thread_local std::uint64_t g_ov_pixels = 0, g_tie_pixels = 0, g_behind_pixels = 0;  // pixels a shape of a segment covers that an earlier shape of the segment covered, of those with the same depth, and with a lower depth than the earlier one
 
 // what the independence check reads of a shape (the painter's record, 28 words, cut down to 16), so that a helper thread can own it.
@@ -938,8 +939,6 @@ void check_run(CheckJob &j) {
     std::uint32_t serial = ++g_run_serial;
 #if defined(__AVX2__)
     const bool wide = g_indep_depth && !g_stamp_scalar;
-#else
-    const bool wide = false;
 #endif
     std::uint32_t k = 0, idle = 0;
     for (;;) {
@@ -1223,7 +1222,7 @@ std::vector<std::uint8_t> walpha;
 std::vector<Rec> rec;
 std::uint32_t pgseq[512] = {};
 std::uint32_t ev = 1, uid_next = 1;
-std::uint64_t n_loads = 0, n_loads_known = 0, n_shapes_tried = 0, n_shapes_pass = 0, n_setups = 0, n_setups_known = 0;
+std::uint64_t n_loads = 0, n_loads_known = 0, n_shapes_tried = 0, n_shapes_pass = 0;
 void ensure() {
     if (!wseq.empty()) return;
     wseq.assign(kWords, 0);
@@ -2020,7 +2019,7 @@ WGPURenderPipeline build_pipeline(const Look &l, bool depth_only, bool alpha_onl
     const bool colour_draw = !depth_only && !alpha_only && g_round > 0.0f;
     const bool shifted = colour_draw && l.blend && !l.premul && l.src >= kSrcA;
     k[4].key = sv("BMODE");
-    k[4].value = !colour_draw || !l.blend && !l.premul ? 0.0 : l.premul == 1 ? 2.0 : l.premul == 2 ? 3.0 : shifted ? 1.0 : 0.0;
+    k[4].value = (!colour_draw || (!l.blend && !l.premul)) ? 0.0 : l.premul == 1 ? 2.0 : l.premul == 2 ? 3.0 : shifted ? 1.0 : 0.0;
     k[5].key = sv("BFAC");
     k[5].value = l.fix ? 1.0 : 0.0;
     k[6].key = sv("BINV");
@@ -3451,7 +3450,6 @@ const LookEntry &entry_of(const std::uint32_t *s) {
     }
     return e;
 }
-const Look &look_of(const std::uint32_t *s) { return entry_of(s).look; }
 
 // One batch of shapes, all of which the card takes: the work goes into the list. Returns false, having done nothing, when it cannot.
 // ---- textures that are pictures the card holds
@@ -4791,7 +4789,9 @@ bool live_init(Context &ctx) {
     g_indep_exact = false;
     g_indep_max = 0;
     g_indep_pix = 0;
+#if defined(__AVX2__)
     g_stamp_scalar = os::env("PS2_GPU_HW_STAMP") == "scalar";
+#endif
     if (!g_pool) {  // helper threads for the independence check
         unsigned n = os::env("PS2_ONE_THREAD").empty() ? std::clamp(std::thread::hardware_concurrency() / 4u, 2u, 4u) : 0u;  // 2 on a 4-thread laptop, 4 on a 16-thread PC
         if (const std::string t = os::env("PS2_HW_CHECK_THREADS"); !t.empty()) n = static_cast<unsigned>(std::atoi(t.c_str()));
