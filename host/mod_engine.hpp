@@ -323,6 +323,7 @@ struct InstalledMod {
     bool enabled = true;
     bool is_shared = false;
     bool coop_safe = false;
+    bool pauses_achievements = false;
     std::filesystem::path mod_dir;
     std::filesystem::path config_path;
     std::filesystem::path state_path;
@@ -960,6 +961,8 @@ public:
         coop_gameplay_hash_ = 0u;
         coop_gameplay_summary_.clear();
         coop_gameplay_paused_ = false;
+        achievements_paused_ = false;
+        achievements_paused_by_.clear();
         mod_config_paths_.clear();
         mod_dirs_.clear();
     }
@@ -1306,6 +1309,7 @@ public:
                         if (const std::string v = json_field(txt, "category"); !v.empty()) m.category = v;
                         if (const std::string v = json_field(txt, "game"); !v.empty()) m.target_game = v;
                         declared_coop_safe = (json_num_field(txt, "coop_safe", 0.0) >= 0.5);
+                        m.pauses_achievements = (json_num_field(txt, "pauses_achievements", 0.0) >= 0.5);
                         default_enabled = (json_num_field(txt, "default_enabled", 1.0) >= 0.5);
                         if (is_shared_root && !mod_matches_game(m.target_game, effective_slug)) {
                             continue;  // Filter shared mods by compatible game
@@ -1446,6 +1450,11 @@ public:
             track_watch(mdir / "mod.json");
             track_watch(mod_config_paths_[m.folder]);
 
+            if (m.pauses_achievements) {
+                achievements_paused_ = true;
+                if (!achievements_paused_by_.empty()) achievements_paused_by_ += ", ";
+                achievements_paused_by_ += m.name.empty() ? m.folder : m.name;
+            }
             if (!m.coop_safe) {
                 any_gp_mod = true;
                 if (!gp_summary.empty()) gp_summary += ", ";
@@ -1644,6 +1653,8 @@ public:
     float item_glow_pulse_speed() const noexcept { return item_glow_pulse_speed_; }
     const std::deque<std::string> &recent_logs() const noexcept { return log_ring_; }
     const std::vector<std::string> &active_mod_names() const noexcept { return active_mod_names_; }
+    bool achievements_paused() const noexcept { return achievements_paused_ && !coop_gameplay_paused_; }
+    const std::string &achievements_paused_by() const noexcept { return achievements_paused_by_; }
     std::size_t loaded_plugin_count() const noexcept { return native_plugins_.size(); }
     std::size_t texture_override_count() const noexcept { return texture_overrides_.size(); }
     std::size_t video_override_count() const noexcept { return video_overrides_.size(); }
@@ -1926,6 +1937,8 @@ private:
     bool has_on_hotkey_hook_ = false;
     bool has_semantic_hooks_ = false;
     std::vector<std::string> active_mod_names_;
+    bool achievements_paused_ = false;
+    std::string achievements_paused_by_;
     std::unordered_map<std::string, std::filesystem::path> file_overrides_;
     std::unordered_map<std::string, std::string> file_override_owners_;
     std::unordered_map<std::string, std::filesystem::path> texture_overrides_;

@@ -98,7 +98,7 @@ std::uint64_t fnv(std::uint64_t h, const void *data, std::size_t size) { return 
 std::string hex(std::uint64_t v, int digits) { return lb::hex(v, digits); }
 
 std::vector<std::string> compile_flags() {
-    std::string opt = "-O3";
+    std::string opt = "-O2";
     if (const std::string v = ps2::os::env("PS2_VU_LIVE_OPT"); !v.empty()) opt = v;
     return lb::compile_flags(opt);
 }
@@ -269,7 +269,7 @@ void start(const std::string &cache) {
     g->flags = compile_flags();
     g->keep_work = !ps2::os::env("PS2_VU_LIVE_KEEP").empty();
     if (const std::string v = ps2::os::env("PS2_VU_LIVE_JOBS"); !v.empty()) g->jobs = std::clamp<std::size_t>(std::strtoul(v.c_str(), nullptr, 10), 1, 16);
-    else g->jobs = std::clamp<std::size_t>(std::thread::hardware_concurrency() / 4, 1, 2);
+    else g->jobs = std::clamp<std::size_t>(std::thread::hardware_concurrency() / 4, 1, 4);
     if (const std::string v = ps2::os::env("PS2_VU_LIVE_DELAY_MS"); !v.empty()) g->delay_ms = std::atoi(v.c_str());
     if (const std::string v = ps2::os::env("PS2_VU_LIVE_CHUNK"); !v.empty()) g->chunk = std::clamp<std::size_t>(std::strtoul(v.c_str(), nullptr, 10), 1, 4096);
     g->with_targets = ps2::os::env("PS2_VU_LIVE_TARGETS") != "0";

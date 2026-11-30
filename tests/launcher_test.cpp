@@ -2,6 +2,7 @@
 #include "launcher_data.hpp"
 #include "mod_engine.hpp"
 #include "psx_achievements.hpp"
+#include "ring_detect.hpp"
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -228,8 +229,15 @@ void test_slots_backup_and_launch_cmd() {
     check(launcher::save_settings(st.paths.keys_ini, st.settings), "save_settings writes HD mod & Wave 3 settings");
     const auto reloaded = launcher::load_settings(st.paths.keys_ini);
     check(reloaded.tex_dump && reloaded.fmv_dump && reloaded.texture_packs == "HD_World,!HD_UI" &&
-          !reloaded.true_widescreen && !reloaded.autosave,
-          "HD texture pack order, true_widescreen, and autosave flags round-trip through keys.ini");
+          !reloaded.true_widescreen && !reloaded.autosave && reloaded.cover_mode == "crest",
+          "HD texture pack order, true_widescreen, autosave, and default cover_mode=crest round-trip through keys.ini");
+    {
+        auto auto_cov = reloaded;
+        auto_cov.cover_mode = "auto";
+        check(launcher::save_settings(st.paths.keys_ini, auto_cov) &&
+              launcher::load_settings(st.paths.keys_ini).cover_mode == "auto",
+              "cover_mode=auto round-trips through keys.ini");
+    }
 
     // Verify clear_live_caches removes both files and work subdirectories (ee-live/work-*, vu1-live/*)
     std::filesystem::create_directories(gdir / "ee-live" / "work-001", ec);
@@ -380,6 +388,25 @@ void test_wave_c_packs_mods_playtime_and_save_bundle() {
           "mod_engine::Engine loads active mod layers and skips !disabled mods");
     check(!eng.resolve_file_override("DATA/BTL_PARAM.BIN").empty(),
           "mod_engine::Engine resolves Layer 1 virtual disc file override");
+    check(!eng.achievements_paused(), "Normal mods do not pause achievements by default");
+
+    // 2b. Verify pauses_achievements manifest flag (Issue #14 Judgment Ring Assist)
+    std::filesystem::create_directories(gdir / "mods" / "ring_assist_test", ec);
+    std::ofstream(gdir / "mods" / "ring_assist_test" / "mod.json")
+        << R"({"id":"ring_assist_test","name":"Judgment Ring Assist","version":"1.0.0","coop_safe":false,"pauses_achievements":true,"default_enabled":false})";
+    {
+        mod_engine::Engine eng_ach;
+        eng_ach.load_from_game_dir(gdir, "ring_assist_test,!hardcore_ring,!alt_rebalance", true);
+        check(eng_ach.achievements_paused() && eng_ach.achievements_paused_by().find("Judgment Ring Assist") != std::string::npos,
+              "Enabling a pauses_achievements mod pauses achievements and records mod name");
+        eng_ach.set_coop_gameplay_paused(true);
+        check(!eng_ach.achievements_paused(),
+              "Suspending gameplay mods in Co-op also releases achievement pause");
+        eng_ach.load_from_game_dir(gdir, "!ring_assist_test,!hardcore_ring,!alt_rebalance", true);
+        check(!eng_ach.achievements_paused(),
+              "Disabling pauses_achievements mod resumes achievements");
+    }
+    std::filesystem::remove_all(gdir / "mods" / "ring_assist_test", ec);
 
     std::vector<std::uint8_t> fake_ram(0x200000u, 0u);
     eng.on_boot(fake_ram.data(), fake_ram.size());
@@ -1661,6 +1688,99 @@ void test_card_binder_and_judgment_ring_duel() {
     std::filesystem::remove_all(tmp, ec);
 }
 
+void test_turbo_ring_pause() {
+    // 1. Detector state machine: 0-frame entry, kReleaseGraceFrames combo-ring hold, clean exit & reset
+    nocturne::ring::Detector det;
+    check(!det.active(), "RingDetector starts inactive");
+    check(det.update(true), "RingDetector activates on frame 0 when ring appears");
+    for (int i = 1; i < nocturne::ring::kReleaseGraceFrames; ++i) {
+        check(det.update(false), "RingDetector holds active during post-ring combo grace window");
+    }
+    check(!det.update(false), "RingDetector releases after grace window expires");
+
+    // Re-trigger during grace window resets timer cleanly
+    check(det.update(true), "RingDetector re-activates on next ring");
+    check(det.update(false), "RingDetector holds on grace frame 1");
+    check(det.update(true), "RingDetector refreshes grace window on chained combo ring");
+    check(det.hold_frames() == nocturne::ring::kReleaseGraceFrames, "Grace window refreshed to full duration");
+    det.reset();
+    check(!det.active() && det.hold_frames() == 0, "RingDetector::reset clears active & hold state");
+
+    // 2. Effective turbo & non-destructive F3 restore logic
+    // F3 ON + pause_on_ring ON + ring ON -> suspended (not turned off)
+    check(!nocturne::ring::effective_turbo(true, false, true, true, false, false),
+          "F3 fast-forward suspends while Judgment Ring is active");
+    check(nocturne::ring::turbo_paused_for_ring(true, false, true, true, false, false),
+          "HUD reports TURBO PAUSED (RING) when F3 is armed and suspended");
+    // Ring finishes -> F3 restores automatically
+    check(nocturne::ring::effective_turbo(true, false, true, false, false, false),
+          "F3 fast-forward resumes automatically after Judgment Ring closes");
+    // F3 OFF -> stays OFF before, during, and after ring
+    check(!nocturne::ring::effective_turbo(false, false, true, true, false, false),
+          "Fast-forward stays OFF during ring when F3 was off");
+    check(!nocturne::ring::effective_turbo(false, false, true, false, false, false),
+          "Fast-forward stays OFF after ring when F3 was off");
+    check(!nocturne::ring::turbo_paused_for_ring(false, false, true, true, false, false),
+          "HUD does not show paused banner when F3 was off");
+    // Option OFF -> F3 stays ON during ring
+    check(nocturne::ring::effective_turbo(true, false, false, true, false, false),
+          "With auto-pause OFF, F3 stays active during ring");
+    // Explicit Tab/R3 hold overrides ring pause
+    check(nocturne::ring::effective_turbo(true, true, true, true, false, false),
+          "Explicit Tab/R3 hold overrides ring auto-pause");
+    // FMV / Co-op still always block turbo
+    check(!nocturne::ring::effective_turbo(true, true, false, false, true, false),
+          "FMV always blocks fast-forward");
+    check(!nocturne::ring::effective_turbo(true, true, false, false, false, true),
+          "Co-op always blocks fast-forward");
+
+    // 3. Launcher keys.ini round-trip for turbo_ring_pause
+    std::error_code ec;
+    const std::filesystem::path tmp = std::filesystem::temp_directory_path(ec) / "nocturne_ring_pause_test";
+    std::filesystem::remove_all(tmp, ec);
+    std::filesystem::create_directories(tmp, ec);
+    const std::filesystem::path ini = tmp / "keys.ini";
+    launcher::Settings s;
+    check(!s.turbo_ring_pause, "turbo_ring_pause defaults to OFF");
+    s.turbo_ring_pause = true;
+    check(launcher::save_settings(ini, s), "save_settings writes turbo_ring_pause");
+    const launcher::Settings loaded = launcher::load_settings(ini);
+    check(loaded.turbo_ring_pause, "load_settings round-trips turbo_ring_pause = on");
+    s.turbo_ring_pause = false;
+    check(launcher::save_settings(ini, s), "save_settings writes turbo_ring_pause = off");
+    check(!launcher::load_settings(ini).turbo_ring_pause, "load_settings round-trips turbo_ring_pause = off");
+    std::filesystem::remove_all(tmp, ec);
+
+    // 4. Per-game EE RAM probe verification (SH1 / SH2: Covenant / SH3: FTNW)
+    std::vector<std::uint8_t> ram(0x00600000u, 0u);
+    auto wr32 = [&](std::uint32_t addr, std::uint32_t v) { std::memcpy(ram.data() + addr, &v, 4u); };
+    auto wrf = [&](std::uint32_t addr, float v) { std::memcpy(ram.data() + addr, &v, 4u); };
+
+    // SH1: "Changchun" @ 0x004CAE40 + f32 spin timer @ 0x004D6BC8
+    ram[0x004CAE40u] = 'C'; ram[0x004CAE41u] = 'h';
+    check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh1, ram.data(), ram.size()), "SH1 ring OFF at 0.0f");
+    wrf(0x004D6BC8u, 1.835f);
+    check(nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh1, ram.data(), ram.size()), "SH1 ring ON when spin timer > 0");
+    wrf(0x004D6BC8u, 0.0f);
+    check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh1, ram.data(), ram.size()), "SH1 ring returns OFF at 0.0f");
+
+    // SH2: "BTL0" @ 0x00100120 + CRing* pair @ 0x0043FD38 / 0x0043FD3C
+    wr32(0x00100120u, 0x304C5442u);
+    check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh2, ram.data(), ram.size()), "SH2 ring OFF when NULL");
+    wr32(0x0043FD38u, 0x01124350u); wr32(0x0043FD3Cu, 0x01124350u);
+    check(nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh2, ram.data(), ram.size()), "SH2 ring ON when CRing* pair valid");
+    wr32(0x0043FD38u, 0u); wr32(0x0043FD3Cu, 0u);
+    check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh2, ram.data(), ram.size()), "SH2 ring returns OFF when NULL");
+
+    // SH3: "BTL " @ 0x00100D40 + CRing* pair @ 0x003C868C / 0x003C8690
+    wr32(0x00100D40u, 0x204C5442u);
+    check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh3, ram.data(), ram.size()), "SH3 ring OFF when NULL");
+    wr32(0x003C868Cu, 0x00A442D0u); wr32(0x003C8690u, 0x00A442D0u);
+    check(nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh3, ram.data(), ram.size()), "SH3 ring ON when CRing* pair valid");
+    wr32(0x003C868Cu, 0u); wr32(0x003C8690u, 0u);
+    check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh3, ram.data(), ram.size()), "SH3 ring returns OFF when NULL");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -1677,6 +1797,7 @@ int main(int argc, char **argv) {
     test_layer3_lua_and_mod_manager();
     test_koudelka_trophies_and_ram_tracker();
     test_card_binder_and_judgment_ring_duel();
+    test_turbo_ring_pause();
     test_headless_d2d_renders(dump_dir);
 
     if (SUCCEEDED(hr)) CoUninitialize();

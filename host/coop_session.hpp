@@ -72,8 +72,8 @@ public:
     // (either sender waiting for pre-handoff checkpoint ACK or spectator waiting for exact frame N).
     bool hold_emulation_frame() const { return hold_frame_; }
 
-    // True when spectator fell >6 frames behind authority and should run extra exact-locked catch-up steps
-    // (with hysteresis back down to <=2 frames so high-RTT jitter never oscillates).
+    // True when spectator fell >8 frames behind authority and should glide back up via graduated
+    // exact-locked catch-up (with hysteresis back down to <=3 frames so 83ms-RTT jitter never oscillates).
     bool wants_catchup_step() const {
         if (!active_.load(std::memory_order_acquire) || has_authority() || hold_frame_) {
             catching_up_ = false;
@@ -82,19 +82,27 @@ public:
         const std::uint32_t latest = jitter_.latest_frame();
         const std::uint32_t lag = (latest > last_frame_) ? (latest - last_frame_) : 0u;
         if (catching_up_) {
-            if (lag <= 2u) {
+            if (lag <= 3u) {
                 catching_up_ = false;
             }
-        } else if (lag > 6u) {
+        } else if (lag > 8u) {
             catching_up_ = true;
         }
         return catching_up_;
     }
 
     int catchup_steps() const {
-        // Cap at 2x so spectator CPU stays under 16.6ms (locked 60.0 FPS, tempo=1.00)
-        // instead of dipping to ~35 FPS / tempo=0.60 under 4x catch-up.
-        return wants_catchup_step() ? 2 : 1;
+        if (!wants_catchup_step()) return 1;
+        const std::uint32_t latest = jitter_.latest_frame();
+        const std::uint32_t lag = (latest > last_frame_) ? (latest - last_frame_) : 0u;
+        // 4-tier graduated glide instead of jarring binary 2x fast-forward:
+        //  - lag > 60 (>1s behind): 2.00x until back under 1s
+        //  - lag 25..60 (post-checkpoint): 1.25x (1 extra step every 4 presents)
+        //  - lag 9..24 (small drift): 1.125x (1 extra step every 8 presents — virtually invisible)
+        if (lag > 60u) return 2;
+        const std::uint32_t phase = catchup_phase_++;
+        if (lag > 24u) return ((phase & 3u) == 0u) ? 2 : 1;
+        return ((phase & 7u) == 0u) ? 2 : 1;
     }
 
     // Authority handoff & user actions
@@ -108,6 +116,7 @@ public:
     void share_trophy_unlock(const std::string &trophy_id, const std::string &trophy_name);
     void send_emote(EmoteKind emote);
     void cycle_emote_ping();
+    void send_chat(const std::string &text);
 
     // Settings updates (live from F1 -> CO-OP)
     void set_slot_owner(int party_slot, std::uint8_t player_slot);
@@ -115,6 +124,7 @@ public:
     void set_relay_combos(bool v);
     void set_show_hud(bool v);
     void set_allow_pings(bool v);
+    void set_show_chat(bool v);
     void set_debug_telemetry(bool enabled);
     bool debug_telemetry() const { return debug_telemetry_; }
     void set_engine_telemetry(const std::string &line) { engine_diag_line_ = line; }
@@ -122,6 +132,10 @@ public:
     void set_memcard_path(const std::string &mc_path) { memcard_path_ = mc_path; }
     bool mod_mismatch() const { return mod_mismatch_.load(std::memory_order_acquire); }
     const std::string &mod_mismatch_detail() const { return mod_mismatch_detail_; }
+    // coop-tuning branch only: last live telemetry snapshot received from a remote peer
+    std::string remote_telemetry(std::uint8_t slot) const {
+        return (slot < kMaxPlayers) ? remote_telemetry_[slot] : std::string();
+    }
 
     // Accessors for HUD and F1 -> CO-OP menu
     bool is_host() const { return transport_.is_host(); }
@@ -143,6 +157,9 @@ public:
     // Active HUD banner (Turn Handoff / Ring Callout / Emote Ping), nullptr if expired
     const HudBanner *active_banner() const;
 
+    // Thread-safe recent room chat lines (max_age_ms == 0 returns all up to max_lines)
+    std::vector<ChatLine> recent_chat(std::size_t max_lines = 5, std::uint64_t max_age_ms = 0) const;
+
 private:
     enum class KdlPhase : std::uint8_t {
         Unknown = 0,
@@ -153,8 +170,10 @@ private:
     };
 
     void observe_battle_ram();
+    void observe_koudelka_levels();
     void observe_koudelka_ram();
     void log_debug_event(const std::string &ev);
+    std::string format_peer_telemetry_snapshot(double tx_kbs, double rx_kbs, double retx_pct, int direct_cnt) const;
     void write_live_telemetry_if_due(bool force = false);
     void commit_authority_grant(std::uint8_t target_player, std::uint8_t party_slot, AuthorityReason reason);
     void maybe_auto_checkpoint();
@@ -210,6 +229,9 @@ private:
     std::uint32_t last_ckpt_load_ms_ = 0;
     std::string engine_diag_line_;
     std::deque<std::string> debug_events_;
+    // coop-tuning branch only: live Guest -> Host telemetry snapshots
+    std::array<std::string, kMaxPlayers> remote_telemetry_{};
+    std::array<std::uint64_t, kMaxPlayers> remote_telemetry_ms_{};
     int sync_mismatch_streak_ = 0;
     struct FrameHashEntry {
         std::uint32_t frame = 0xFFFFFFFFu;
@@ -221,6 +243,7 @@ private:
     std::array<FrameHashEntry, kSyncHashRingSize> local_hashes_{};
     std::array<FrameHashEntry, kSyncHashRingSize> remote_hashes_{};
     std::uint32_t last_sent_hash_frame_ = 0xFFFFFFFFu;
+    std::uint32_t last_ckpt_rx_frame_ = 0u;
     std::uint64_t last_hash_resync_ms_ = 0;
     std::uint32_t hash_desync_count_ = 0;
     std::uint32_t prev_authority_buttons_ = 0;
@@ -255,6 +278,12 @@ private:
     bool kdl_return_host_on_field_ = false;
     bool kdl_post_battle_levelup_ = false;
     bool kdl_synced_this_battle_ = false;
+    bool kdl_levels_primed_ = false;
+    std::array<std::uint32_t, 3> kdl_char_level_{0u, 0u, 0u};
+    std::array<std::uint32_t, 3> kdl_char_stat_sum_{0u, 0u, 0u};
+    std::uint8_t kdl_leveled_mask_ = 0u;
+    std::uint8_t kdl_active_lvlup_char_ = 0xFFu;
+    bool kdl_lvlup_screen_open_ = false;
     KdlPhase kdl_phase_ = KdlPhase::Unknown;
     std::uint8_t kdl_char_ = 0xFFu;
     std::uint32_t kdl_room_id_ = 0u;
@@ -276,7 +305,11 @@ private:
     std::uint64_t pending_grant_started_ms_ = 0;
 
     HudBanner banner_{};
+    mutable std::mutex chat_mtx_;
+    std::deque<ChatLine> chat_log_;
+    std::uint64_t last_chat_send_ms_ = 0;
     mutable bool catching_up_ = false;
+    mutable std::uint32_t catchup_phase_ = 0u;
 };
 
 // Parse CLI flags (--coop-host, --coop-join, --coop-code, --coop-relay, --coop-name, --coop-campaign, --coop-port, --coop-slots)

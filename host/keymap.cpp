@@ -162,8 +162,8 @@ std::string with_look(const std::string &file_text, int look) { return with_line
 std::string with_scale(const std::string &file_text, int scale) { return with_line(file_text, "scale", "scale = " + std::to_string(scale)); }
 
 const char *sharp_2d_word(int sharp) {
-    static const char *const kWords[] = {"soft", "sharp", "sharpest"};
-    return kWords[sharp >= 0 && sharp <= 2 ? sharp : 1];
+    static const char *const kWords[] = {"soft", "sharp", "sharpest", "hd_crisp"};
+    return kWords[sharp >= 0 && sharp <= 3 ? sharp : 1];
 }
 
 std::string with_sharp_2d(const std::string &file_text, int sharp) { return with_line(file_text, "sharp2d", std::string("sharp_2d = ") + sharp_2d_word(sharp)); }
@@ -305,9 +305,9 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
         if (name == "sharp2d") {
             const std::string v = squash(value);
             int found = -1;
-            for (int i = 0; i < 3; ++i)
+            for (int i = 0; i < 4; ++i)
                 if (v == squash(sharp_2d_word(i)) || v == std::to_string(i)) found = i;
-            if (found < 0) bad("sharp_2d is soft, sharp or sharpest, ignored");
+            if (found < 0) bad("sharp_2d is soft, sharp, sharpest or hd_crisp, ignored");
             else config.sharp_2d = found;
             continue;
         }
@@ -646,6 +646,11 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
                 const int n = std::atoi(value.c_str());
                 config.turbo_speed = (n == 2 || n == 3 || n == 4) ? n : 3;
             }
+            continue;
+        }
+        if (name == "turboringpause") {
+            const std::string v = squash(value);
+            config.turbo_ring_pause = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
             continue;
         }
         if (name == "renderer" || name == "pgxp" || name == "filter3d" || name == "vsync" ||

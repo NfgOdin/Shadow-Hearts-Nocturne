@@ -1,0 +1,46 @@
+{
+  "id": "trilogy_judgment_ring_assist",
+  "name": "Judgment Ring Assist",
+  "version": "1.0.0",
+  "author": "Nocturne",
+  "game": "all_ps2",
+  "coop_safe": false,
+  "pauses_achievements": true,
+  "default_enabled": false,
+  "category": "Accessibility",
+  "description": "Customize Judgment Ring needle speed (25% / 50% / 75% slower) and Auto-Ring (Always Hit / Always Strike) across all rings (battle, shop, lottery). Automatically pauses Achievements while enabled and suspends during online Co-op.",
+  "settings": [
+    {
+      "key": "ring_speed",
+      "label": "Ring Needle Speed",
+      "description": "Slow down the Judgment Ring needle without affecting 60 FPS animations or audio",
+      "type": "choice",
+      "default": 0,
+      "options": [
+        "100% (Normal)",
+        "75% (25% Slower)",
+        "50% (50% Slower)",
+        "25% (75% Slower)"
+      ]
+    },
+    {
+      "key": "auto_ring",
+      "label": "Auto-Ring Assist",
+      "description": "Automatically press Confirm inside each sector's Hit or Strike zone (SH2 & SH3)",
+      "type": "choice",
+      "default": 0,
+      "options": [
+        "Off",
+        "Always Hit",
+        "Always Strike"
+      ]
+    },
+    {
+      "key": "show_hud",
+      "label": "Status HUD Pill",
+      "description": "Show a corner pill reminding that Judgment Ring Assist is active (Achievements Paused)",
+      "type": "bool",
+      "default": true
+    }
+  ]
+}

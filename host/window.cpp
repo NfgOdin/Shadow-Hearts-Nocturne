@@ -1,6 +1,7 @@
 #include "window.hpp"
 #include "hotkeys.hpp"
 #include "big_stack_thread.hpp"
+#include "coop_overlay.hpp"
 #include "coop_session.hpp"
 #include "fmv_player.hpp"
 #include "hires_sleep.hpp"
@@ -8,6 +9,7 @@
 #include "mod_overlays.hpp"
 #include "ra_overlay.hpp"
 #include "retroachievements.hpp"
+#include "ring_detect.hpp"
 #include "stick_map.hpp"
 
 #include "ps2/disc.hpp"
@@ -194,6 +196,10 @@ std::atomic<bool> g_turbo_toggled{false};
 std::atomic<bool> g_pad_turbo_held{false};
 nocturne::hotkeys::HotkeyConfig g_hotkeys{};
 std::atomic<int> g_turbo_speed{3};  // 2, 3, 4, or 0 = Max
+std::atomic<bool> g_turbo_ring_pause{false};
+std::atomic<bool> g_ring_active{false};
+nocturne::ring::Detector g_ring_detector;
+nocturne::ring::DifferentialProbe g_ring_probe;
 std::atomic<double> g_emu_cpu_ms{0.0};  // main emulation thread CPU time in ms (for single-core main thread % in the title bar)
 // A short note drawn over the picture for a moment after the menu is closed ("Saved", "Loaded"): the menu asked for a quick save or load
 bool g_note_wanted = false;  // a save or load was asked by the menu: the next message about it is shown over the picture
@@ -226,6 +232,7 @@ bool g_photo_mode = false;
 coop::LaunchConfig g_coop_launch;
 std::string g_coop_game_dir;
 coop::CoopSession g_coop;
+coop::CoopOverlayState g_coop_overlay;
 std::atomic<bool> g_coop_emu_req{false};
 std::atomic<bool> g_coop_emu_ack{false};
 std::atomic<bool> g_emu_threaded{false};
@@ -388,10 +395,23 @@ void queue_audio(const std::int16_t *samples, std::size_t frames);
 void menu_paint(bool show_again = true);
 
 bool turbo_active_now() {
-    return (g_turbo_held.load(std::memory_order_relaxed) ||
-            g_pad_turbo_held.load(std::memory_order_relaxed) ||
-            g_turbo_toggled.load(std::memory_order_relaxed)) &&
-           !ps2::fmv_active() && !g_coop.active();
+    return nocturne::ring::effective_turbo(
+        g_turbo_toggled.load(std::memory_order_relaxed),
+        g_turbo_held.load(std::memory_order_relaxed) || g_pad_turbo_held.load(std::memory_order_relaxed),
+        g_turbo_ring_pause.load(std::memory_order_relaxed),
+        g_ring_active.load(std::memory_order_relaxed),
+        ps2::fmv_active(),
+        g_coop.active());
+}
+
+bool turbo_paused_for_ring_now() {
+    return nocturne::ring::turbo_paused_for_ring(
+        g_turbo_toggled.load(std::memory_order_relaxed),
+        g_turbo_held.load(std::memory_order_relaxed) || g_pad_turbo_held.load(std::memory_order_relaxed),
+        g_turbo_ring_pause.load(std::memory_order_relaxed),
+        g_ring_active.load(std::memory_order_relaxed),
+        ps2::fmv_active(),
+        g_coop.active());
 }
 
 const char *default_game_title() {
@@ -778,6 +798,7 @@ void load_keys() {
     g_ring_hud = config.ring_hud != 0;
     g_strict_ring = config.strict_ring_challenge != 0;
     g_turbo_speed.store((config.turbo_speed == 0 || config.turbo_speed == 15 || config.turbo_speed == 2 || config.turbo_speed == 3 || config.turbo_speed == 4) ? config.turbo_speed : 3, std::memory_order_relaxed);
+    g_turbo_ring_pause.store(config.turbo_ring_pause != 0, std::memory_order_relaxed);
     g_brightness = std::clamp(config.brightness, -50, 50);
     g_contrast = std::clamp(config.contrast, 50, 150);
     g_saturation = std::clamp(config.saturation, 0, 200);
@@ -1040,6 +1061,7 @@ void mouse_stick_value(std::uint8_t &x, std::uint8_t &y) {
 
 // the keyboard and the mouse as the first controller
 void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, std::uint8_t &rx, std::uint8_t &ry) {
+    if (g_coop_overlay.capturing_keyboard()) return;
     static const std::uint16_t kDpad[] = {kUp, kDown, kLeft, kRight};
     const Uint8 *keys = SDL_GetKeyboardState(nullptr);
     // mouse buttons only count while the window is the one in front (a click on another window is not for the game)
@@ -1598,7 +1620,8 @@ void menu_paint(bool show_again) {
     if (show_again) g_menu_redraw = true;
     const bool photo_bar = g_photo_mode && !g_menu.is_open() && g_photo_show_bar;
     const bool coop_hud = !g_menu.is_open() && !g_photo_mode && g_note_text.empty() && g_coop.active() && g_coop.settings().show_hud;
-    const bool hud_want = !g_menu.is_open() && !g_photo_mode && g_note_text.empty() && (g_perf_hud || g_ring_hud || g_strict_ring || turbo_active_now()) && !g_hud_text.empty();
+    const bool coop_ov_want = !g_menu.is_open() && !g_photo_mode && g_coop_overlay.has_visible_content(g_coop);
+    const bool hud_want = !g_menu.is_open() && !g_photo_mode && g_note_text.empty() && (g_perf_hud || g_ring_hud || g_strict_ring || turbo_active_now() || turbo_paused_for_ring_now()) && !g_hud_text.empty();
     bool mod_hud_want = false;
     bool mod_dev_want = false;
     {
@@ -1607,7 +1630,7 @@ void menu_paint(bool show_again) {
                        (!g_mod_engine.hud_widgets().empty() || !g_mod_engine.canvas_cmds().empty());
         mod_dev_want = !g_menu.is_open() && g_mod_engine.dev_mode() && g_mod_dev_inspector_open;
     }
-    g_overlay_on = g_menu.is_open() || photo_bar || !g_note_text.empty() || coop_hud || hud_want || mod_hud_want || mod_dev_want;
+    g_overlay_on = g_menu.is_open() || photo_bar || !g_note_text.empty() || coop_hud || coop_ov_want || hud_want || mod_hud_want || mod_dev_want;
     if (!g_overlay_on) {
 #ifdef PS2_GPU
         if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
@@ -1719,6 +1742,7 @@ void menu_paint(bool show_again) {
         v.slot_picker_on_quickkey = g_slot_picker_on_quickkey;
         v.autosave = g_autosave_on.load(std::memory_order_relaxed);
         v.turbo_speed = g_turbo_speed.load(std::memory_order_relaxed);
+        v.turbo_ring_pause = g_turbo_ring_pause.load(std::memory_order_relaxed);
         if (g_menu.on_save_states_page()) {
             for (int i = 0; i < 10; ++i) v.slots[i] = ps2::quick_slot_info(i);
             v.autosave_slot = ps2::quick_slot_info(ps2::kAutosaveSlot);
@@ -1784,6 +1808,8 @@ void menu_paint(bool show_again) {
         {
             std::lock_guard<std::mutex> mlk(g_mod_mutex);
             v.active_mod_count = static_cast<int>(g_mod_engine.active_mod_count());
+            v.ach_paused = g_mod_engine.achievements_paused();
+            v.ach_paused_by = g_mod_engine.achievements_paused_by();
             if (g_menu.on_mods_page()) {
                 v.mod_rows.clear();
                 v.mod_rows.reserve(g_installed_mods.size());
@@ -1819,6 +1845,7 @@ void menu_paint(bool show_again) {
         v.coop_relay_combos = g_coop.settings().relay_combos;
         v.coop_show_hud = g_coop.settings().show_hud;
         v.coop_allow_pings = g_coop.settings().allow_pings;
+        v.coop_show_chat = g_coop.settings().show_chat;
         v.coop_peer_count = g_coop.connected_peers();
         g_menu.draw(w, h, v, g_menu_picture);
     } else if (!g_note_text.empty()) {
@@ -1840,7 +1867,7 @@ void menu_paint(bool show_again) {
         g_menu_picture.height = h;
         g_menu_picture.rgba.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0u);
     }
-    if ((mod_hud_want || mod_dev_want) && g_menu_picture.width > 0 && g_menu_picture.height > 0) {
+    if ((mod_hud_want || mod_dev_want || coop_ov_want) && g_menu_picture.width > 0 && g_menu_picture.height > 0) {
         if (g_menu_picture.x != 0 || g_menu_picture.y != 0 || g_menu_picture.width != w || g_menu_picture.height != h) {
             std::vector<std::uint32_t> full(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0u);
             for (int ry = 0; ry < g_menu_picture.height; ++ry) {
@@ -1860,12 +1887,17 @@ void menu_paint(bool show_again) {
             g_menu_picture.height = h;
         }
         ui_draw::Surface msurf(g_menu_picture.rgba.data(), g_menu_picture.width, g_menu_picture.height);
-        std::lock_guard<std::mutex> mlk(g_mod_mutex);
-        if (mod_hud_want) {
-            mod_overlays::draw_canvas_commands(msurf, g_mod_engine.canvas_cmds());
-            mod_overlays::draw_hud_widgets(msurf, g_mod_engine.hud_widgets());
+        if (mod_hud_want || mod_dev_want) {
+            std::lock_guard<std::mutex> mlk(g_mod_mutex);
+            if (mod_hud_want) {
+                mod_overlays::draw_canvas_commands(msurf, g_mod_engine.canvas_cmds());
+                mod_overlays::draw_hud_widgets(msurf, g_mod_engine.hud_widgets());
+            }
+            if (mod_dev_want) mod_overlays::draw_dev_inspector(msurf, g_mod_engine, ps2::g_ram, ps2::kRamSize);
         }
-        if (mod_dev_want) mod_overlays::draw_dev_inspector(msurf, g_mod_engine, ps2::g_ram, ps2::kRamSize);
+        if (coop_ov_want) {
+            g_coop_overlay.draw(msurf, g_coop);
+        }
     }
     const quickmenu::Picture &p = g_menu_picture;
 #ifdef PS2_GPU
@@ -2161,6 +2193,7 @@ void poll_autosave_emulation() {
 }
 
 void poll_achievements_emulation() {
+    bool ach_paused = false;
     {
         std::lock_guard<std::mutex> mlk(g_mod_mutex);
         if (g_mod_engine.active_mod_count() > 0 || g_mod_engine.dev_mode()) {
@@ -2177,8 +2210,9 @@ void poll_achievements_emulation() {
                 if (g_mod_toast_pending.size() < 8) g_mod_toast_pending.push_back(std::move(t));
             }
         }
+        ach_paused = g_mod_engine.achievements_paused();
     }
-    {
+    if (!ach_paused) {
         static std::uint32_t s_ach_poll_div = 0;
         if (ra::nocturne_enabled(g_ach_mode) && (++s_ach_poll_div % 6u) == 0u) {
             std::lock_guard<std::mutex> lk(g_ach_mutex);
@@ -2898,7 +2932,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
             set_notice("Text and menus are set by PS2_SHARP_2D; remove it to choose here");
             break;
         }
-        g_sharp_next = (g_sharp_next + step + 3) % 3;
+        g_sharp_next = (g_sharp_next + step + 4) % 4;
         g_keys.sharp_2d = g_sharp_next;
         rewrite_keys_file([](const std::string &t) { return keymap::with_sharp_2d(t, g_sharp_next); }, "2D art filter");
         set_notice(std::string("Text and menus: ") + keymap::sharp_2d_word(g_sharp_next) + (g_sharp_next == g_sharp_now ? "" : ", used when the game starts the next time"));
@@ -3244,6 +3278,18 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         set_notice("Fast-Forward Speed (L3 Toggle / R3 Hold / F3 / Tab): " + word);
         break;
     }
+    case Command::turbo_ring_pause: {
+        const bool next = !g_turbo_ring_pause.load(std::memory_order_relaxed);
+        g_turbo_ring_pause.store(next, std::memory_order_relaxed);
+        g_keys.turbo_ring_pause = next ? 1 : 0;
+        if (!next) {
+            g_ring_detector.reset();
+            g_ring_active.store(false, std::memory_order_relaxed);
+        }
+        save_setting("turbo_ring_pause", next ? "on" : "off", "auto-pause turbo on Judgment Ring");
+        set_notice(std::string("Auto-Pause Turbo on Judgment Ring: ") + (next ? "ON" : "OFF"));
+        break;
+    }
     case Command::fullscreen: toggle_fullscreen(); break;
     case Command::perf_hud:
         g_perf_hud = !g_perf_hud;
@@ -3422,6 +3468,9 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         break;
     case Command::coop_ping_toggle:
         g_coop.set_allow_pings(!g_coop.settings().allow_pings);
+        break;
+    case Command::coop_chat_toggle:
+        g_coop.set_show_chat(!g_coop.settings().show_chat);
         break;
     case Command::ra_disconnect:
         g_ra_client.logout();
@@ -4011,6 +4060,13 @@ void poll() {
         }
         if (photo_mode_event(e)) continue;
         if (menu_event(e)) continue;
+        {
+            bool coop_ov_dirty = false;
+            if (g_coop_overlay.handle_sdl_event(e, g_coop, g_menu.is_open(), coop_ov_dirty)) {
+                if (coop_ov_dirty) menu_paint(false);
+                continue;
+            }
+        }
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_TAB && !e.key.repeat) {
             g_turbo_held.store(true, std::memory_order_relaxed);
             g_last.store(0, std::memory_order_relaxed);
@@ -4030,7 +4086,13 @@ void poll() {
                 show_key_card((std::string("key ") + SDL_GetScancodeName(e.key.keysym.scancode) + " went down").c_str());
             if (e.key.keysym.scancode == SDL_SCANCODE_F2) cycle_look();
             if (e.key.keysym.scancode == SDL_SCANCODE_F3) {
-                if (g_coop.active()) {
+                if ((e.key.keysym.mod & KMOD_CTRL) && nocturne::ring::probe_enabled()) {
+                    const std::string msg = g_ring_probe.step(ps2::g_ram, ps2::kRamSize, nocturne::active_ps2_game_slug());
+                    set_notice(msg);
+                    g_note_text = msg;
+                    g_note_until = SDL_GetTicks() + 2600;
+                    menu_paint(false);
+                } else if (g_coop.active()) {
                     const std::string msg = "Turbo disabled in Co-op";
                     set_notice(msg);
                     g_note_text = msg;
@@ -4327,9 +4389,18 @@ void pace() {
         return;
     }
     const bool idle_unfocused = psave_on && !g_win_focused.load(std::memory_order_relaxed);
+    if (g_turbo_ring_pause.load(std::memory_order_relaxed)) {
+        const bool raw_ring = nocturne::ring::probe_ram(nocturne::active_ps2_game(), ps2::g_ram, ps2::kRamSize);
+        g_ring_active.store(g_ring_detector.update(raw_ring), std::memory_order_relaxed);
+    }
     const double base_hz = ps2::g_options.pal ? 50.0 : 60.0;
     double target_hz = idle_unfocused ? 15.0 : base_hz;
     const bool turbo = turbo_active_now();
+    static bool s_prev_turbo = false;
+    if (turbo != s_prev_turbo) {
+        s_prev_turbo = turbo;
+        g_last.store(0, std::memory_order_relaxed);
+    }
     if (turbo) {
         const int mult = g_turbo_speed.load(std::memory_order_relaxed);
         const double scale = (mult == 15) ? 1.5 : static_cast<double>(mult);
@@ -4473,7 +4544,9 @@ void show_speed() {
     }
     const double hud_sec = static_cast<double>(now - hud_start) / freq;
     const bool turbo_now = turbo_active_now();
-    const bool want_hud = !g_menu.is_open() && g_note_text.empty() && (g_perf_hud || g_ring_hud || g_strict_ring || turbo_now);
+    const bool turbo_ring_paused = turbo_paused_for_ring_now();
+    const bool want_hud = !g_menu.is_open() && g_note_text.empty() &&
+                          (g_perf_hud || g_ring_hud || g_strict_ring || turbo_now || turbo_ring_paused || g_coop_overlay.has_visible_content(g_coop));
     if (hud_sec >= 0.25 || (want_hud && !hud_was_visible)) {
         const double fps = hud_sec > 0.01 ? (static_cast<double>(hud_frames) / hud_sec) : 60.0;
         const double ms = fps > 0.1 ? (1000.0 / fps) : 0.0;
@@ -4487,6 +4560,8 @@ void show_speed() {
                 std::snprintf(hbuf, sizeof hbuf, "TURBO 1.5x  |  %.0f FPS  |  %.1f ms  |  %dx %s", fps, ms, g_scale_now, api_short);
             else
                 std::snprintf(hbuf, sizeof hbuf, "TURBO %dx  |  %.0f FPS  |  %.1f ms  |  %dx %s", m, fps, ms, g_scale_now, api_short);
+        } else if (turbo_ring_paused) {
+            std::snprintf(hbuf, sizeof hbuf, "TURBO PAUSED (RING)  |  %.1f FPS  |  %dx %s", fps, g_scale_now, api_short);
         } else if (g_perf_hud) {
             std::snprintf(hbuf, sizeof hbuf, "%.1f FPS  |  %.1f ms  |  %dx %s", fps, ms, g_scale_now, api_short);
         } else {
@@ -5003,7 +5078,7 @@ bool open_window(bool fullscreen) {
     // the 2D art filter the same way: PS2_SHARP_2D, else the 'sharp_2d' line of keys.ini, else sharp (gpu.cpp reads it at its start)
     g_sharp_locked = !ps2::os::env("PS2_SHARP_2D").empty();
     if (!g_sharp_locked && g_keys.sharp_2d >= 0) ps2::os::set_env("PS2_SHARP_2D", std::to_string(g_keys.sharp_2d));
-    g_sharp_now = ps2::os::env("PS2_SHARP_2D").empty() ? 1 : std::clamp(std::atoi(ps2::os::env("PS2_SHARP_2D").c_str()), 0, 2);
+    g_sharp_now = ps2::os::env("PS2_SHARP_2D").empty() ? 1 : std::clamp(std::atoi(ps2::os::env("PS2_SHARP_2D").c_str()), 0, 3);
     g_sharp_next = g_sharp_locked ? g_sharp_now : (g_keys.sharp_2d >= 0 ? g_keys.sharp_2d : g_sharp_now);
     if (ps2::os::env("PS2_SHARP_3D").empty() && g_keys.sharp_3d >= 0) {
         ps2::os::set_env("PS2_SHARP_3D", g_keys.sharp_3d ? "1" : "0");

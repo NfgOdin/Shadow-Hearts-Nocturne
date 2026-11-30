@@ -7,7 +7,7 @@ name: release-engine
 
 on:
   push:
-    branches: [main, nightly]
+    branches: [main, nightly, coop-tuning]
     paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
 
@@ -118,7 +118,7 @@ jobs:
             "- **Existing players:** Just click **Quick Update** inside the Launcher — it pulls this automatically (or you can build locally from source instead).",
             "- **Build info:** Commit ``$shortSha`` on ``$channel`` — contains zero copyrighted game code or assets."
           ) -join "`n"
-          $isPre = if ($channel -eq "nightly") { "--prerelease" } else { "" }
+          $isPre = if ($channel -eq "nightly" -or $channel -eq "coop-tuning") { "--prerelease" } else { "" }
 
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {

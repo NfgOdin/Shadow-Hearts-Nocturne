@@ -23,13 +23,16 @@ def test_sync_bundled_mods_uses_slugs() -> None:
         assert slug_map["sh2"] == "sh2-covenant", f"unexpected sh2 slug: {slug_map['sh2']}"
         assert slug_map["sh3"] == "sh3-ftnw", f"unexpected sh3 slug: {slug_map['sh3']}"
 
-        # Test bundled mods across all games (supporting both slug-named dirs like sh2-covenant and id-named dirs)
+        # Test public catalog mods across per-game dirs + shared dir (including legacy per-game sh2-covenant copy)
         tested: list[str] = []
         for gid in ("koudelka", "sh1", "sh2", "sh3"):
             slug = slug_map[gid]
             src_candidates = [ROOT / "assets" / "mods" / slug]
             if slug != gid:
                 src_candidates.append(ROOT / "assets" / "mods" / gid)
+            # Legacy per-game copies of public shared mods (e.g. JudgmentRingAssist under games/sh2-covenant/mods/)
+            # are also upgraded via slug mapping.
+            src_candidates.append(ROOT / "assets" / "mods" / "shared")
             found_for_game = False
             for src_root in src_candidates:
                 if not src_root.is_dir():
@@ -65,6 +68,34 @@ def test_sync_bundled_mods_uses_slugs() -> None:
         print(f"PASS: sync_bundled_mods upgraded {len(tested)} game(s) ({', '.join(tested)}) and preserved settings.json")
 
 
+def test_sync_bundled_mods_prunes_staged_only() -> None:
+    with tempfile.TemporaryDirectory(prefix="nocturne_prune_test_") as td:
+        install_dir = Path(td)
+        sh1_mods = install_dir / "games" / "sh1" / "mods"
+        shared_mods = install_dir / "games" / "shared" / "mods"
+        # Official staged mods -> must be pruned
+        (sh1_mods / "ChronicleUnleashed").mkdir(parents=True)
+        (sh1_mods / "ChronicleUnleashed" / "mod.json").write_text(
+            json.dumps({"id": "sh1_chronicle_unleashed", "version": "2.0.0"}), encoding="utf-8"
+        )
+        (shared_mods / "CrimsonFlow").mkdir(parents=True)
+        (shared_mods / "CrimsonFlow" / "mod.json").write_text(
+            json.dumps({"id": "trilogy_crimson_flow", "version": "2.0.0"}), encoding="utf-8"
+        )
+        # Third-party mod sharing a folder name but with a custom ID -> must NOT be pruned
+        (sh1_mods / "CrimsonFlow").mkdir(parents=True)
+        (sh1_mods / "CrimsonFlow" / "mod.json").write_text(
+            json.dumps({"id": "custom_third_party_mod", "version": "1.0.0"}), encoding="utf-8"
+        )
+
+        upd.sync_bundled_mods(install_dir, ["sh1"])
+
+        assert not (sh1_mods / "ChronicleUnleashed").exists(), "staged ChronicleUnleashed was not pruned"
+        assert not (shared_mods / "CrimsonFlow").exists(), "staged CrimsonFlow was not pruned"
+        assert (sh1_mods / "CrimsonFlow").exists(), "custom third-party mod was wrongly pruned"
+        print("PASS: sync_bundled_mods pruned staged official mods and preserved custom mods")
+
+
 def test_parse_semver() -> None:
     assert upd._parse_semver("1.2.3") > upd._parse_semver("1.2.2")
     assert upd._parse_semver("2.0.0") > upd._parse_semver("1.9.9")
@@ -75,4 +106,5 @@ def test_parse_semver() -> None:
 if __name__ == "__main__":
     test_parse_semver()
     test_sync_bundled_mods_uses_slugs()
+    test_sync_bundled_mods_prunes_staged_only()
     print("ALL NOCTURNE UPDATER TESTS PASSED!")

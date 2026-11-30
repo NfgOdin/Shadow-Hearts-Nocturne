@@ -54,6 +54,26 @@
         "mod.json",
         "scripts/nocturne_durability.lua"
       ]
+    },
+    {
+      "id": "trilogy_judgment_ring_assist",
+      "folder": "JudgmentRingAssist",
+      "name": "Judgment Ring Assist",
+      "version": "1.0.0",
+      "author": "Nocturne",
+      "game": "all_ps2",
+      "install_scope": "shared",
+      "coop_safe": false,
+      "pauses_achievements": true,
+      "optional": true,
+      "default_enabled": false,
+      "category": "Accessibility",
+      "description": "Customize Judgment Ring needle speed (25% / 50% / 75% slower) and Auto-Ring (Always Hit / Always Strike) across all rings. Automatically pauses Achievements while enabled and suspends in Co-op.",
+      "repo_path": "assets/mods/shared/JudgmentRingAssist",
+      "files": [
+        "mod.json",
+        "scripts/judgment_ring_assist.lua"
+      ]
     }
   ]
 }

@@ -344,6 +344,7 @@ fs::path find_compiler() {
             "../compiler/bin/clang++",
             "../compiler/bin/c++",
             "tools/portable/llvm-mingw/bin/clang++",
+            "../tools/portable/llvm-mingw/bin/clang++",
             "../../tools/portable/llvm-mingw/bin/clang++",
         }) {
             fs::path p = exe / relative;

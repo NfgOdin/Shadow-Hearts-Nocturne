@@ -835,10 +835,59 @@ fn tap32(s: Setup, page: u32, n: u32, k: u32) -> u32 {
 override SHARP: u32 = 0u;
 override SHARP_3D: bool = false;
 var<private> sharp_sprite: bool = false;
+var<private> crisp_aa_sprite: bool = false;
+var<private> sprite_u_lo: i32 = 0;
+var<private> sprite_u_hi: i32 = 0;
+var<private> sprite_v_lo: i32 = 0;
+var<private> sprite_v_hi: i32 = 0;
 var<private> upscaled_source: bool = false;
 
 fn sharpen(f: f32) -> f32 {
     return clamp((f - 0.5) * f32(SCALE) * 0.5 * f32(SHARP) + 0.5, 0.0, 1.0);
+}
+
+// Diagonal-aware 2x2 anti-aliased upscaler for 2D UI & bitmap fonts (SHARP == 3: "HD Crisp-AA").
+// Keeps horizontal/vertical strokes razor-sharp while reconstructing smooth 45-degree diagonals
+// on curved serif letters and UI frames — zero atlas bleed (taps clamped to sprite texel bounds).
+fn blend4_crisp_aa(c00: u32, c10: u32, c01: u32, c11: u32, fx: f32, fy: f32) -> u32 {
+    let a = vec4<f32>(vec4<u32>(c00 & 0xFFu, (c00 >> 8u) & 0xFFu, (c00 >> 16u) & 0xFFu, c00 >> 24u));
+    let b = vec4<f32>(vec4<u32>(c10 & 0xFFu, (c10 >> 8u) & 0xFFu, (c10 >> 16u) & 0xFFu, c10 >> 24u));
+    let c = vec4<f32>(vec4<u32>(c01 & 0xFFu, (c01 >> 8u) & 0xFFu, (c01 >> 16u) & 0xFFu, c01 >> 24u));
+    let d = vec4<f32>(vec4<u32>(c11 & 0xFFu, (c11 >> 8u) & 0xFFu, (c11 >> 16u) & 0xFFu, c11 >> 24u));
+    let gain = max(f32(SCALE) * 1.20, 2.0);
+    let sx = clamp((fx - 0.5) * gain + 0.5, 0.0, 1.0);
+    let sy = clamp((fy - 0.5) * gain + 0.5, 0.0, 1.0);
+    let hx = sx * sx * (3.0 - 2.0 * sx);
+    let hy = sy * sy * (3.0 - 2.0 * sy);
+    let axis_col = lerp4(lerp4(a, b, hx), lerp4(c, d, hx), hy);
+    // Weight alpha strongly so alpha-masked PS2 bitmap fonts reconstruct crisp curved strokes.
+    let w = vec4<f32>(0.30, 0.59, 0.11, 1.50);
+    let d_main = dot(abs(a - d), w);
+    let d_anti = dot(abs(b - c), w);
+    let diff = abs(d_main - d_anti);
+    var res = axis_col;
+    if (diff > 12.0) {
+        let conf = clamp((diff - 12.0) / 36.0, 0.0, 1.0);
+        var diag_col = axis_col;
+        if (d_main < d_anti) {
+            let diag = fx - fy;
+            let along = clamp((fx + fy) * 0.5, 0.0, 1.0);
+            let mid = lerp4(a, d, along);
+            let et = clamp((abs(diag) - 0.5) * gain + 0.5, 0.0, 1.0);
+            let se = et * et * (3.0 - 2.0 * et);
+            diag_col = lerp4(mid, select(c, b, diag > 0.0), se);
+        } else {
+            let diag = (fx + fy) - 1.0;
+            let along = clamp((fx + (1.0 - fy)) * 0.5, 0.0, 1.0);
+            let mid = lerp4(c, b, along);
+            let et = clamp((abs(diag) - 0.5) * gain + 0.5, 0.0, 1.0);
+            let se = et * et * (3.0 - 2.0 * et);
+            diag_col = lerp4(mid, select(a, d, diag > 0.0), se);
+        }
+        res = lerp4(axis_col, diag_col, conf);
+    }
+    let o = vec4<u32>(clamp(res + vec4<f32>(0.5), vec4<f32>(0.0), vec4<f32>(255.0)));
+    return o.x | (o.y << 8u) | (o.z << 16u) | (o.w << 24u);
 }
 
 // One sample of an upscaled texture by its position in samples (SCALE per texel each way): the texel, then the sample in it.
@@ -884,7 +933,7 @@ fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
             return blend4(fetch_at(s, xa, ya, k), fetch_at(s, xb, ya, k), fetch_at(s, xa, yb, k), fetch_at(s, xb, yb, k), u - f32(x0), v - f32(y0));
         }
     }
-    if (!has(s, F_BILINEAR)) {
+    if (!has(s, F_BILINEAR) && !crisp_aa_sprite) {
         return fetch(s, i32(floor(uin)), i32(floor(vin)), k);
     }
     if (SCALE > 1u && upscaled_source) {
@@ -896,7 +945,17 @@ fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
     let y0 = i32(floor(v));
     var fx = u - f32(x0);
     var fy = v - f32(y0);
-    if (sharp_sprite) {
+    var ix0 = x0;
+    var ix1 = x0 + 1;
+    var iy0 = y0;
+    var iy1 = y0 + 1;
+    if (crisp_aa_sprite) {
+        // Clamp 2x2 taps strictly inside the sprite's native texel rect so tight font sheets never bleed.
+        ix0 = clamp(ix0, sprite_u_lo, sprite_u_hi);
+        ix1 = clamp(ix1, sprite_u_lo, sprite_u_hi);
+        iy0 = clamp(iy0, sprite_v_lo, sprite_v_hi);
+        iy1 = clamp(iy1, sprite_v_lo, sprite_v_hi);
+    } else if (sharp_sprite) {
         fx = sharpen(fx);
         fy = sharpen(fy);
     } else if (SHARP_3D && SCALE > 1u && !upscaled_source) {
@@ -906,10 +965,10 @@ fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
         fx = sx * sx * (3.0 - 2.0 * sx);
         fy = sy * sy * (3.0 - 2.0 * sy);
     }
-    let xa = texel_x(s, x0);
-    let xb = texel_x(s, x0 + 1);
-    let ya = texel_y(s, y0);
-    let yb = texel_y(s, y0 + 1);
+    let xa = texel_x(s, ix0);
+    let xb = texel_x(s, ix1);
+    let ya = texel_y(s, iy0);
+    let yb = texel_y(s, iy1);
     if (s.dec == 0xFFFFFFFFu && s.tpsm <= 1u) {
         // 32-bit colour: the page position and the position inside the page are separate sums of the x and the y part
         let pxa = (xa >> 6u) * 8192u + s.tf.base;
@@ -920,9 +979,23 @@ fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
         let nxb = spread_x(xb);
         let nya = spread_y(ya);
         let nyb = spread_y(yb);
-        return blend4(tap32(s, pxa + pya, nxa | nya, k), tap32(s, pxb + pya, nxb | nya, k), tap32(s, pxa + pyb, nxa | nyb, k), tap32(s, pxb + pyb, nxb | nyb, k), fx, fy);
+        let c00 = tap32(s, pxa + pya, nxa | nya, k);
+        let c10 = tap32(s, pxb + pya, nxb | nya, k);
+        let c01 = tap32(s, pxa + pyb, nxa | nyb, k);
+        let c11 = tap32(s, pxb + pyb, nxb | nyb, k);
+        if (crisp_aa_sprite) {
+            return blend4_crisp_aa(c00, c10, c01, c11, fx, fy);
+        }
+        return blend4(c00, c10, c01, c11, fx, fy);
     }
-    return blend4(fetch_at(s, xa, ya, k), fetch_at(s, xb, ya, k), fetch_at(s, xa, yb, k), fetch_at(s, xb, yb, k), fx, fy);
+    let c00 = fetch_at(s, xa, ya, k);
+    let c10 = fetch_at(s, xb, ya, k);
+    let c01 = fetch_at(s, xa, yb, k);
+    let c11 = fetch_at(s, xb, yb, k);
+    if (crisp_aa_sprite) {
+        return blend4_crisp_aa(c00, c10, c01, c11, fx, fy);
+    }
+    return blend4(c00, c10, c01, c11, fx, fy);
 }
 
 // Mip level n of the texture as a setup of its own (raster.cpp, level_setup): its base pointer and buffer width from the table, its size
@@ -1402,6 +1475,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
     upscaled_source = (data[p + 1u] & 0x100u) != 0u;
     var at: Attr;
     sharp_sprite = false;
+    crisp_aa_sprite = false;
     switch kind {
         case 0u {
             let x0 = fat(p + 4u);
@@ -1478,6 +1552,32 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let t2 = vertex_tex(p, 2u);
             var t = weighted4(t0, t1, t2, w0, w1, w2);
             t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
+            let tri_hd_override = s.dec != 0xFFFFFFFFu && ((s.dec >> 28u) & 7u) > 0u;
+            if (SHARP == 3u && SCALE > 1u && has(s, F_TME) && (rect || has(s, F_FST)) && !tri_hd_override && !upscaled_source && !mip_levels(s)) {
+                var u0 = t0.x;
+                var u1 = t1.x;
+                var u2 = t2.x;
+                var v0 = t0.y;
+                var v1 = t1.y;
+                var v2 = t2.y;
+                if (has(s, F_FST)) {
+                    u0 = u0 / 16.0; u1 = u1 / 16.0; u2 = u2 / 16.0;
+                    v0 = v0 / 16.0; v1 = v1 / 16.0; v2 = v2 / 16.0;
+                } else {
+                    let q0 = select(t0.z, 1.0, t0.z == 0.0);
+                    let q1 = select(t1.z, 1.0, t1.z == 0.0);
+                    let q2 = select(t2.z, 1.0, t2.z == 0.0);
+                    let twf = f32(1u << s.tw);
+                    let thf = f32(1u << s.th);
+                    u0 = u0 / q0 * twf; u1 = u1 / q1 * twf; u2 = u2 / q2 * twf;
+                    v0 = v0 / q0 * thf; v1 = v1 / q1 * thf; v2 = v2 / q2 * thf;
+                }
+                sprite_u_lo = i32(floor(min(u0, min(u1, u2))));
+                sprite_u_hi = max(sprite_u_lo, i32(ceil(max(u0, max(u1, u2)))) - 1);
+                sprite_v_lo = i32(floor(min(v0, min(v1, v2))));
+                sprite_v_hi = max(sprite_v_lo, i32(ceil(max(v0, max(v1, v2)))) - 1);
+                crisp_aa_sprite = true;
+            }
             at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, z_at(p, sum2(fat(p + 25u), fat(p + 26u), w1, w2)));
         }
         case 1u {
@@ -1517,10 +1617,38 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let near_y = abs(abs(dv) - abs(dy)) <= abs(dy) * 0.05;
             let exact = (abs(du) >= abs(dx) * 0.999 || abs(abs(du) - abs(dx)) <= 1.05) && (abs(dv) >= abs(dy) * 0.999 || abs(abs(dv) - abs(dy)) <= 1.05);
             rt_copy = SCALE > 1u && has(s, F_TME) && direct && s.dec == 0xFFFFFFFFu && near_x && near_y && !exact;
-            if (point && abs(du) >= abs(dx) * 0.999) {
+            // HD Crisp-AA (SHARP == 3): smooth diagonal anti-aliasing on both Nearest & Bilinear 2D UI/font sprites
+            // (including 480i interlaced 2:1 glyphs and scaled headers/banners), clamped to the sprite's own texel rect.
+            crisp_aa_sprite = SHARP == 3u && SCALE > 1u && has(s, F_TME) && !is_hd_override && !upscaled_source && !rt_copy && !mip_levels(s);
+            if (crisp_aa_sprite) {
+                var ua = a.x;
+                var ub = b.x;
+                var va = a.y;
+                var vb = b.y;
+                if (has(s, F_FST)) {
+                    ua = ua / 16.0;
+                    ub = ub / 16.0;
+                    va = va / 16.0;
+                    vb = vb / 16.0;
+                } else {
+                    var q = b.z;
+                    if (q == 0.0) {
+                        q = 1.0;
+                    }
+                    ua = ua / q * f32(1u << s.tw);
+                    ub = ub / q * f32(1u << s.tw);
+                    va = va / q * f32(1u << s.th);
+                    vb = vb / q * f32(1u << s.th);
+                }
+                sprite_u_lo = i32(floor(min(ua, ub)));
+                sprite_u_hi = max(sprite_u_lo, i32(ceil(max(ua, ub))) - 1);
+                sprite_v_lo = i32(floor(min(va, vb)));
+                sprite_v_hi = max(sprite_v_lo, i32(ceil(max(va, vb))) - 1);
+            }
+            if (point && !crisp_aa_sprite && abs(du) >= abs(dx) * 0.999) {
                 ux = f32(x);
             }
-            if (point && abs(dv) >= abs(dy) * 0.999) {
+            if (point && !crisp_aa_sprite && abs(dv) >= abs(dy) * 0.999) {
                 uy = f32(y);
             }
             let cx = f32(x);

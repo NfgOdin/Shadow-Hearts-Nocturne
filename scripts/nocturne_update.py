@@ -376,17 +376,73 @@ def _parse_semver(ver: str) -> tuple[int, ...]:
 
 
 def sync_bundled_mods(install_dir: Path, installed_games: list[str]) -> None:
-    """Upgrade already-installed official bundled mods when assets/mods/ has a newer version.
+    """Upgrade already-installed public catalog mods when assets/mods/ has a newer version.
+    Only syncs mods listed in assets/mods/catalog.json (never touches _staging/ or unreleased mods).
     Always preserves user settings (mod_config.ini, mod_state.ini, settings.json) and never
     touches custom/third-party mods.
     """
     preserve = {"settings.json", "mod_config.ini", "mod_state.ini"}
 
+    # Allowlist: only public mods explicitly listed in assets/mods/catalog.json.
+    public_folders: set[str] = set()
+    catalog_path = Path(REPO_ROOT) / "assets" / "mods" / "catalog.json"
+    if catalog_path.is_file():
+        try:
+            cat = json.loads(catalog_path.read_text(encoding="utf-8"))
+            for entry in cat.get("mods", []):
+                folder = str(entry.get("folder", "")).strip()
+                if folder:
+                    public_folders.add(folder)
+        except Exception:
+            pass
+
+    # Denylist for cleanup: official mods currently held in assets/mods/_staging/.
+    # Matches both folder name AND official mod.json "id" so custom/third-party mods are never touched.
+    staged_ids: dict[str, set[str]] = {}
+    staging_root = Path(REPO_ROOT) / "assets" / "mods" / "_staging"
+    if staging_root.is_dir():
+        for staged_json in staging_root.glob("*/*/mod.json"):
+            folder = staged_json.parent.name
+            if folder in public_folders:
+                continue
+            try:
+                meta = json.loads(staged_json.read_text(encoding="utf-8"))
+                mid = str(meta.get("id", "")).strip()
+                if mid:
+                    staged_ids.setdefault(folder, set()).add(mid)
+            except Exception:
+                continue
+
+    def _prune_staged(dst_root: Path) -> None:
+        if not staged_ids or not dst_root.is_dir():
+            return
+        for dst_mod in sorted(dst_root.iterdir()):
+            if not dst_mod.is_dir():
+                continue
+            expected_ids = staged_ids.get(dst_mod.name)
+            if not expected_ids or dst_mod.name in public_folders:
+                continue
+            dst_json = dst_mod / "mod.json"
+            if not dst_json.is_file():
+                continue
+            try:
+                dst_meta = json.loads(dst_json.read_text(encoding="utf-8"))
+                dst_id = str(dst_meta.get("id", "")).strip()
+            except Exception:
+                continue
+            if dst_id not in expected_ids:
+                continue
+            shutil.rmtree(dst_mod, ignore_errors=True)
+            print(ui.paint(
+                f"  Removed unpublished bundled mod {dst_mod.name} (staged for future release)",
+                ui.Style.YELLOW,
+            ))
+
     def _upgrade_pair(src_root: Path, dst_root: Path) -> None:
-        if not src_root.is_dir() or not dst_root.is_dir():
+        if not public_folders or not src_root.is_dir() or not dst_root.is_dir():
             return
         for src_mod in sorted(src_root.iterdir()):
-            if not src_mod.is_dir():
+            if not src_mod.is_dir() or src_mod.name not in public_folders:
                 continue
             src_json = src_mod / "mod.json"
             dst_mod = dst_root / src_mod.name
@@ -417,11 +473,14 @@ def sync_bundled_mods(install_dir: Path, installed_games: list[str]) -> None:
 
     slug_map = {g["id"]: g["slug"] for g in setup.GAMES}
     shared_src = Path(REPO_ROOT) / "assets" / "mods" / "shared"
-    # Upgrade shared mods installed in games/shared/mods/
-    _upgrade_pair(shared_src, Path(install_dir) / "games" / "shared" / "mods")
+    shared_dst = Path(install_dir) / "games" / "shared" / "mods"
+    # Prune unpublished staged mods & upgrade public shared mods in games/shared/mods/
+    _prune_staged(shared_dst)
+    _upgrade_pair(shared_src, shared_dst)
     for gid in installed_games:
         slug = slug_map.get(gid, gid)
         dst_root = Path(install_dir) / "games" / slug / "mods"
+        _prune_staged(dst_root)
         _upgrade_pair(Path(REPO_ROOT) / "assets" / "mods" / slug, dst_root)
         if slug != gid:
             _upgrade_pair(Path(REPO_ROOT) / "assets" / "mods" / gid, dst_root)

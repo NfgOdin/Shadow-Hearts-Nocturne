@@ -35,6 +35,7 @@ enum class PacketType : std::uint8_t {
     ReadyToggle = 0x06,
     LaunchTogether = 0x07,
     Leave = 0x08,
+    KickPeer = 0x09,
 
     InputFrame = 0x10,
     AuthorityGrant = 0x11,
@@ -55,6 +56,8 @@ enum class PacketType : std::uint8_t {
     TrophyShare = 0x41,
     EmotePing = 0x42,
     ModManifest = 0x43,
+    PeerTelemetry = 0x44, // coop-tuning branch only: Guest -> Host live diagnostics
+    ChatMessage = 0x45,
 
     LanBeacon = 0x50,
 
@@ -68,6 +71,10 @@ enum class PacketType : std::uint8_t {
     RelayForward = 0x86,
     RelayKeepalive = 0x87,
     RelayLeave = 0x88,
+    RelayListRooms = 0x89,
+    RelayRoomList = 0x8A,
+    RelaySetPublic = 0x8B,
+    RelayKickPeer = 0x8C,
 };
 
 enum class AuthorityReason : std::uint8_t {
@@ -138,8 +145,28 @@ struct LobbySettings {
     bool pass_the_stick = true;
     bool show_hud = true;
     bool allow_pings = true;
+    bool show_chat = true;
     bool share_trophies = true;
     bool mirror_memcard = true;
+    bool is_public = false;
+    std::string room_note;
+};
+
+struct PublicRoomInfo {
+    std::string room_code;
+    std::string host_name;
+    std::string note;
+    GameKind game = GameKind::SH2;
+    std::uint8_t player_count = 1;
+    std::uint8_t max_players = 4;
+    std::uint64_t last_seen_ms = 0;
+};
+
+struct ChatLine {
+    std::uint8_t sender_slot = 0;
+    std::string sender_name;
+    std::string text;
+    std::uint64_t received_ms = 0;
 };
 
 struct LanRoomInfo {
@@ -267,6 +294,10 @@ struct TransportCallbacks {
     std::function<void(std::uint8_t sender, const std::string &trophy_id, const std::string &trophy_name)> on_trophy_share;
     std::function<void(std::uint8_t sender, EmoteKind emote)> on_emote_ping;
     std::function<void(std::uint8_t sender, std::uint64_t gameplay_hash, const std::string &summary)> on_mod_manifest;
+    std::function<void(std::uint8_t sender, const std::string &snapshot)> on_peer_telemetry;
+    std::function<void(std::uint8_t sender, const std::string &sender_name, const std::string &text)> on_chat_message;
+    std::function<void(const std::vector<PublicRoomInfo> &rooms)> on_public_rooms_listed;
+    std::function<void(const std::string &reason)> on_kicked;
     std::function<void(const LanRoomInfo &room)> on_lan_room_found;
 };
 
@@ -312,6 +343,11 @@ public:
     void send_trophy_share(const std::string &trophy_id, const std::string &trophy_name);
     void send_emote_ping(EmoteKind emote);
     void send_mod_manifest(std::uint64_t gameplay_hash, const std::string &summary);
+    void send_peer_telemetry(const std::string &snapshot);
+    void send_chat_message(const std::string &text);
+    void set_room_public(bool is_public, const std::string &note = "");
+    void request_public_rooms(const std::string &relay_host_port, std::uint8_t game_filter = 0xFF);
+    void kick_peer(std::uint8_t target_slot, const std::string &reason = "Removed by host");
 
     // Pump incoming packets, heartbeats, hole-punching, LAN beacons, and chunked blob retransmits
     void poll();
@@ -378,6 +414,9 @@ private:
     LobbySettings lobby_cfg_{};
 
     std::array<PeerInfo, kMaxPlayers> peers_{};
+    std::vector<std::uint32_t> kicked_ipv4s_{}; // per-room-instance only; cleared on close/host_room
+    std::array<std::array<std::uint32_t, 8>, kMaxPlayers> recent_chat_seq_{};
+    std::array<std::uint8_t, kMaxPlayers> recent_chat_seq_idx_{};
     static constexpr int kInputRedundancy = 8;
     std::array<PadSample, kInputRedundancy> recent_inputs_{};
     int recent_input_count_ = 0;
