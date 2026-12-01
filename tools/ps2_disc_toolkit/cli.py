@@ -271,6 +271,7 @@ def verify_disc(image_path, out_dir, full=False):
             zero_chunk = b'\x00' * (chunk_sectors * SECTOR_SIZE)
             cur_sector = 0
             verified_bytes = 0
+            slack_files = 0
 
             def check_zero_gap(start_sec, end_sec):
                 s = start_sec
@@ -304,7 +305,15 @@ def verify_disc(image_path, out_dir, full=False):
                             sys.exit(f"[verify] MISMATCH in {fpath} near sector {sec}!")
                         pad = need_secs * SECTOR_SIZE - take
                         if pad > 0 and orig[take:] != zero_chunk[:pad]:
-                            sys.exit(f"[verify] MISMATCH in trailing padding of {fpath} at sector {sec + need_secs - 1}!")
+                            # Patched/rebuilt ISOs (e.g. UnDub / Director's Cut fan patches) can leave
+                            # non-zero slack bytes past ISO9660 file_size in the file's final sector.
+                            # All bytes within [0, file_size) were already verified 100% bit-for-bit above.
+                            slack_files += 1
+                            if slack_files <= 5:
+                                print(
+                                    f"[verify] NOTE: ignoring {pad}B non-zero trailing sector slack past EOF of "
+                                    f"{os.path.basename(fpath)} at sector {sec + need_secs - 1} (patched/rebuilt ISO)."
+                                )
                         verified_bytes += take
                         rem -= take
                         sec += need_secs
@@ -314,9 +323,10 @@ def verify_disc(image_path, out_dir, full=False):
                 check_zero_gap(cur_sector, total_sectors)
 
             elapsed = time.time() - t0
+            slack_note = f" ({slack_files} patched file(s) with non-zero EOF sector slack)" if slack_files else ""
             print(
                 f"[verify] SUCCESS: full bit-for-bit check passed "
-                f"({total_sectors} sectors, {verified_bytes / (1 << 30):.2f} GiB across {len(unique_spans)} spans) in {elapsed:.1f}s."
+                f"({total_sectors} sectors, {verified_bytes / (1 << 30):.2f} GiB across {len(unique_spans)} spans){slack_note} in {elapsed:.1f}s."
             )
             return
 
@@ -352,6 +362,15 @@ def verify_disc(image_path, out_dir, full=False):
             orig_bytes = dev.read_sectors(s, 1)
             virt_bytes = read_virtual(s, 1)
             if orig_bytes != virt_bytes:
+                # Allow non-zero EOF sector slack past ISO9660 file_size on patched/rebuilt ISOs
+                sec_start = s * SECTOR_SIZE
+                sec_end = sec_start + SECTOR_SIZE
+                valid_end = 0
+                for d_off, length, _fp, _fo in unique_spans:
+                    if d_off < sec_end and d_off + length > sec_start:
+                        valid_end = max(valid_end, min(sec_end, d_off + length) - sec_start)
+                if valid_end > 0 and valid_end < SECTOR_SIZE and orig_bytes[:valid_end] == virt_bytes[:valid_end]:
+                    continue
                 sys.exit(f"[verify] MISMATCH at sector {s}!")
 
         print(f"[verify] SUCCESS: all {len(sorted_test)} sampled sectors match {dev.format_name} container 100% bit-for-bit.")

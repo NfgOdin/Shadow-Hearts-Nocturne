@@ -392,15 +392,18 @@ void Gpu::draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2,
     auto pgxp_vert_ok = [](const Vertex &v) -> bool {
         return v.has_pgxp && std::isfinite(v.fx) && std::isfinite(v.fy) && std::isfinite(v.fz) &&
                v.fz >= 1.0f &&
-               std::fabs(v.fx - static_cast<float>(v.x)) <= 1.5f &&
-               std::fabs(v.fy - static_cast<float>(v.y)) <= 1.5f;
+               std::fabs(v.fx - static_cast<float>(v.x)) <= 1.05f &&
+               std::fabs(v.fy - static_cast<float>(v.y)) <= 1.05f;
     };
     bool use_pgxp = pgxp_enabled && pgxp_vert_ok(v0) && pgxp_vert_ok(v1) && pgxp_vert_ok(v2);
     if (use_pgxp) {
         const float min_fz = std::min({v0.fz, v1.fz, v2.fz});
         const float max_fz = std::max({v0.fz, v1.fz, v2.fz});
-        // Reject stale/mismatched GTE depth hits that warp 3D character triangles under 1/z interpolation
-        if (max_fz > min_fz * 6.0f) use_pgxp = false;
+        const int max_span = std::max(max_vx - min_vx, max_vy - min_vy);
+        // Tight depth-ratio check for character/prop triangles (<= 64px span) to reject stale
+        // raw_xy collisions across bones or depth planes that tear perspective-correct UVs.
+        const float max_z_ratio = (max_span <= 64) ? 1.65f : 3.0f;
+        if (max_fz > min_fz * max_z_ratio) use_pgxp = false;
     }
     const bool use_hw = is_hw_renderer_active();
 
@@ -1383,19 +1386,29 @@ void Gpu::execute_gp0_packet() {
         bool poly_pgxp = pgxp_enabled;
         float min_fz = 1e30f;
         float max_fz = 0.0f;
+        int poly_min_x = 32767, poly_max_x = -32768;
+        int poly_min_y = 32767, poly_max_y = -32768;
         for (int i = 0; i < nverts; ++i) {
             if (!v[i].has_pgxp || !std::isfinite(v[i].fx) || !std::isfinite(v[i].fy) || !std::isfinite(v[i].fz) ||
                 v[i].fz < 1.0f ||
-                std::fabs(v[i].fx - static_cast<float>(v[i].x)) > 1.5f ||
-                std::fabs(v[i].fy - static_cast<float>(v[i].y)) > 1.5f) {
+                std::fabs(v[i].fx - static_cast<float>(v[i].x)) > 1.05f ||
+                std::fabs(v[i].fy - static_cast<float>(v[i].y)) > 1.05f) {
                 poly_pgxp = false;
                 break;
             }
             if (v[i].fz < min_fz) min_fz = v[i].fz;
             if (v[i].fz > max_fz) max_fz = v[i].fz;
+            if (v[i].x < poly_min_x) poly_min_x = v[i].x;
+            if (v[i].x > poly_max_x) poly_max_x = v[i].x;
+            if (v[i].y < poly_min_y) poly_min_y = v[i].y;
+            if (v[i].y > poly_max_y) poly_max_y = v[i].y;
         }
-        if (poly_pgxp && max_fz > min_fz * 6.0f) {
-            poly_pgxp = false;
+        if (poly_pgxp) {
+            const int poly_span = std::max(poly_max_x - poly_min_x, poly_max_y - poly_min_y);
+            const float max_z_ratio = (poly_span <= 64) ? 1.65f : 3.0f;
+            if (max_fz > min_fz * max_z_ratio) {
+                poly_pgxp = false;
+            }
         }
         if (!poly_pgxp) {
             for (int i = 0; i < nverts; ++i) {

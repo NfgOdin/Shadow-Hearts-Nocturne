@@ -1374,10 +1374,8 @@ int main(int argc, char **argv) {
         SetEnvironmentVariableA("PS2_SCREENSHOT_PREFIX", "Koudelka");
     }
     if (!std::getenv("PS2_SCREENSHOTS_DIR")) {
-        if (const char *prof = std::getenv("USERPROFILE"); prof && *prof) {
-            const fs::path shots = fs::path(prof) / "Pictures" / "Shadow Hearts Nocturne" / "Koudelka";
-            SetEnvironmentVariableW(L"PS2_SCREENSHOTS_DIR", shots.wstring().c_str());
-        }
+        const fs::path shots = game_dir / "screenshots";
+        SetEnvironmentVariableW(L"PS2_SCREENSHOTS_DIR", shots.wstring().c_str());
     }
 #endif
 

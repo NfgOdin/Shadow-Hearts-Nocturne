@@ -24,17 +24,28 @@ constexpr Command kMainCmds[kMainEntries] = {
 };
 constexpr const char *kMainKeys[kMainEntries] = {"F1", "Ctrl+Num", "Shift+Num", "", "F4", "F12", "", "", "", ""};
 
-// Settings > Graphics Tab (45 items + Back = 46; Anisotropic Filtering hidden since 3D GS shaders sample storage buffers directly)
-constexpr int kGfxEntries = 46;
+// Settings > Graphics Tab (Display, Resolution, Widescreen, GPU Backend, HUD + Back = 19)
+constexpr int kGfxEntries = 19;
 constexpr Command kGfxCmds[kGfxEntries] = {
     Command::gfx_preset, Command::scale_pow2, Command::scale_custom_begin, Command::adaptive_scale, Command::present_mode,
+    Command::aspect, Command::true_widescreen, Command::hud_anchor, Command::fullscreen,
+    Command::gpu_adapter, Command::gpu_api, Command::gpu_submit, Command::gpu_binning,
+    Command::perf_hud, Command::ring_hud, Command::strict_ring, Command::title_perf, Command::reset_graphics, Command::none
+};
+
+// Settings > Post-FX Tab (Upscaling, AA, Filtering, Color Grading, Lighting, CRT + Back = 23)
+constexpr int kPostFxEntries = 23;
+constexpr Command kPostFxCmds[kPostFxEntries] = {
     Command::look, Command::sharp_2d, Command::sharp_3d, Command::fsr_upscale, Command::cas_sharpen, Command::aa_mode, Command::lod_bias,
-    Command::aspect, Command::true_widescreen, Command::hud_anchor, Command::brightness, Command::contrast,
-    Command::saturation, Command::color_temp, Command::gamma, Command::scanlines, Command::crt_mask, Command::film_grain, Command::deinterlace,
-    Command::ssao, Command::bloom, Command::ssgi, Command::filmic, Command::vignette,
-    Command::toast_theme, Command::gpu_adapter, Command::gpu_api, Command::gpu_submit, Command::gpu_binning,
-    Command::hd_textures, Command::hd_fmv, Command::tex_dump, Command::fmv_dump, Command::reload_packs,
-    Command::fullscreen, Command::perf_hud, Command::ring_hud, Command::strict_ring, Command::title_perf, Command::reset_graphics, Command::none
+    Command::brightness, Command::contrast, Command::saturation, Command::color_temp, Command::gamma,
+    Command::scanlines, Command::crt_mask, Command::film_grain, Command::deinterlace,
+    Command::ssao, Command::bloom, Command::ssgi, Command::filmic, Command::vignette, Command::toast_theme, Command::none
+};
+
+// Settings > HD Packs Tab (Texture & FMV Packs + Dumping + Reload + Back = 6)
+constexpr int kPacksEntries = 6;
+constexpr Command kPacksCmds[kPacksEntries] = {
+    Command::hd_textures, Command::hd_fmv, Command::tex_dump, Command::fmv_dump, Command::reload_packs, Command::none
 };
 
 // Settings > Audio Tab (7 items + Back = 8)
@@ -55,6 +66,29 @@ constexpr Command kCtlCmds[kCtlEntries] = {
     Command::coop_chat_toggle,
     Command::none
 };
+
+int tab_entry_count(SettingsTab t) {
+    switch (t) {
+    case SettingsTab::graphics: return kGfxEntries;
+    case SettingsTab::postfx: return kPostFxEntries;
+    case SettingsTab::packs: return kPacksEntries;
+    case SettingsTab::audio: return kAudEntries;
+    case SettingsTab::controls: return kCtlEntries;
+    default: return kGfxEntries;
+    }
+}
+
+Command tab_cmd_at(SettingsTab t, int idx) {
+    if (idx < 0 || idx >= tab_entry_count(t)) return Command::none;
+    switch (t) {
+    case SettingsTab::graphics: return kGfxCmds[idx];
+    case SettingsTab::postfx: return kPostFxCmds[idx];
+    case SettingsTab::packs: return kPacksCmds[idx];
+    case SettingsTab::audio: return kAudCmds[idx];
+    case SettingsTab::controls: return kCtlCmds[idx];
+    default: return Command::none;
+    }
+}
 
 constexpr int kSettingsVisible = 11;
 constexpr int kKeysVisible = 10;
@@ -260,14 +294,14 @@ struct SettingRowInfo {
 
 SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, bool typing_scale, const std::string &scale_input) {
     SettingRowInfo r;
-    if (tab == SettingsTab::graphics) {
-        if (i == kGfxEntries - 1) {
-            r.label = "Back to Pause Menu";
+    if (tab == SettingsTab::graphics || tab == SettingsTab::postfx || tab == SettingsTab::packs) {
+        if (i == tab_entry_count(tab) - 1) {
+            r.label = nocturne::i18n::tr("qm.common.back_main", "Back to Main Menu");
             r.value = "Esc";
             r.help = "Return to the main pause menu.";
             return r;
         }
-        switch (kGfxCmds[i]) {
+        switch (tab_cmd_at(tab, i)) {
         case Command::gfx_preset: {
             static const char *const kPresets[] = {"Nocturne Turbo (Vulkan)", "Balanced 1080p", "Authentic PS2", "4K Ultra"};
             r.label = "1-Click Performance Preset";
@@ -801,7 +835,7 @@ int Menu::count(const Values *) const {
     switch (page_) {
     case Page::main: return kMainEntries;
     case Page::settings:
-        return tab_ == SettingsTab::graphics ? kGfxEntries : (tab_ == SettingsTab::audio ? kAudEntries : kCtlEntries);
+        return tab_entry_count(tab_);
     case Page::keys: return key_rows_ + 2;
     case Page::achievements: return static_cast<int>(ach_filtered_.size()) + 1;  // +1 for Back
     case Page::mods: return (mod_settings_idx_ >= 0) ? (mod_settings_rows_ + 2) : (mod_rows_ + 1);  // +Reset/+Back or +Back
@@ -1087,8 +1121,7 @@ Command Menu::choose() {
             back();
             return Command::none;
         }
-        const Command c = tab_ == SettingsTab::graphics ? kGfxCmds[selected_]
-                        : (tab_ == SettingsTab::audio ? kAudCmds[selected_] : kCtlCmds[selected_]);
+        const Command c = tab_cmd_at(tab_, selected_);
         if (c == Command::change_keys) {
             settings_selected_ = selected_;
             page_ = Page::keys;
@@ -1155,8 +1188,7 @@ Command Menu::side() const {
     if (page_ != Page::settings) return Command::none;
     const int n = count();
     if (selected_ >= n - 1) return Command::none;
-    const Command c = tab_ == SettingsTab::graphics ? kGfxCmds[selected_]
-                    : (tab_ == SettingsTab::audio ? kAudCmds[selected_] : kCtlCmds[selected_]);
+    const Command c = tab_cmd_at(tab_, selected_);
     return is_side_command(c) ? c : Command::none;
 }
 
@@ -1247,7 +1279,7 @@ bool Menu::select_at(int x, int y) {
 bool Menu::click_at(int x, int y, Command &out_cmd) {
     out_cmd = Command::none;
     if (page_ == Page::settings && y >= tabs_y_ && y < tabs_y_ + tabs_h_) {
-        for (int t = 0; t < 3; ++t) {
+        for (int t = 0; t < static_cast<int>(SettingsTab::count); ++t) {
             if (x >= tab_x0_[t] && x < tab_x1_[t]) {
                 set_tab(static_cast<SettingsTab>(t));
                 return true;
@@ -1505,19 +1537,22 @@ void Menu::draw_settings(int window_width, int window_height, const Values &valu
     }
     y += spx(34.0f, 24);
 
-    // 2. Gothic Pill Tab Bar: [ Graphics ] [ Audio ] [ Controls ]
+    // 2. Gothic Pill Tab Bar: [ Graphics ] [ Post-FX ] [ HD Packs ] [ Audio ] [ Controls ]
+    const int n_tabs = static_cast<int>(SettingsTab::count);
     const int tab_h = spx(34.0f, 24);
-    const int tab_gap = spx(10.0f, 6);
-    const int tab_w = (iw - 2 * tab_gap) / 3;
+    const int tab_gap = spx(8.0f, 5);
+    const int tab_w = (iw - (n_tabs - 1) * tab_gap) / n_tabs;
     tabs_y_ = out.y + y;
     tabs_h_ = tab_h;
-    const std::string tab_names[3] = {
-        nocturne::i18n::tr("qm.tab.graphics", "Graphics & HD Packs"),
-        nocturne::i18n::tr("qm.tab.audio", "Audio & Mixing"),
-        nocturne::i18n::tr("qm.tab.controls", "Controls & Disc"),
+    const std::string tab_names[5] = {
+        nocturne::i18n::tr("qm.tab.graphics_short", "Graphics"),
+        nocturne::i18n::tr("qm.tab.postfx", "Post-FX"),
+        nocturne::i18n::tr("qm.tab.packs", "HD Packs"),
+        nocturne::i18n::tr("qm.tab.audio_short", "Audio"),
+        nocturne::i18n::tr("qm.tab.controls_short", "Controls"),
     };
-    const int tab_px = spx(13.5f, 10);
-    for (int t = 0; t < 3; ++t) {
+    const int tab_px = spx(12.5f, 9);
+    for (int t = 0; t < n_tabs; ++t) {
         const int tx = ix + t * (tab_w + tab_gap);
         const bool active = static_cast<int>(tab_) == t;
         const float trad = static_cast<float>(spx(8.0f, 5));

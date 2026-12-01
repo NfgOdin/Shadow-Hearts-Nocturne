@@ -329,11 +329,10 @@ LauncherPaths resolve_paths(const std::filesystem::path &root_dir, GameId game) 
     p.root_dir = std::filesystem::absolute(root_dir, ec).lexically_normal();
     if (p.root_dir.empty()) p.root_dir = root_dir;
 
-    // Resolve scripts/Setup.cmd root: prefer root_dir, else fall back to source_repo in launcher.ini
-    // so standalone custom installs (e.g. D:\Games\Shadow Hearts Nocturne\) still run Tools & Updates seamlessly.
+    // Resolve scripts/Setup.cmd root: prefer root_dir if it has Setup.cmd, else fall back to source_repo
+    // in launcher.ini so standalone custom installs still locate full tools & Setup.cmd seamlessly.
     p.scripts_root = p.root_dir;
-    if (!std::filesystem::is_regular_file(p.root_dir / "Shadow Hearts Nocturne Setup.cmd", ec) &&
-        !std::filesystem::is_regular_file(p.root_dir / "scripts" / "nocturne_update.py", ec)) {
+    if (!std::filesystem::is_regular_file(p.root_dir / "Shadow Hearts Nocturne Setup.cmd", ec)) {
         const GlobalLauncherConfig gcfg = load_global_config(p.root_dir);
         if (!gcfg.source_repo.empty()) {
             const std::filesystem::path sr = std::filesystem::path(gcfg.source_repo).lexically_normal();
@@ -379,7 +378,7 @@ LauncherPaths resolve_paths(const std::filesystem::path &root_dir, GameId game) 
     p.states_dir = p.game_dir / "states";
     p.logs_dir = p.game_dir / "logs";
     p.backups_dir = p.game_dir / "backups";
-    p.screenshots_dir = default_screenshots_folder(game);
+    p.screenshots_dir = p.game_dir / "screenshots";
     p.texture_packs_dir = p.game_dir / "texture_packs";
     p.video_packs_dir = p.game_dir / "video_packs";
     p.mods_dir = p.game_dir / "mods";
@@ -391,7 +390,15 @@ LauncherPaths resolve_paths(const std::filesystem::path &root_dir, GameId game) 
     p.upscale_script = p.scripts_root / "scripts" / "upscale_textures.py";
     p.upscale_fmv_script = p.scripts_root / "scripts" / "upscale_fmvs.py";
     p.update_script = p.scripts_root / "scripts" / "nocturne_update.py";
+    if (!std::filesystem::is_regular_file(p.update_script, ec) &&
+        std::filesystem::is_regular_file(p.root_dir / "scripts" / "nocturne_update.py", ec)) {
+        p.update_script = p.root_dir / "scripts" / "nocturne_update.py";
+    }
     p.mods_script = p.scripts_root / "scripts" / "nocturne_mods.py";
+    if (!std::filesystem::is_regular_file(p.mods_script, ec) &&
+        std::filesystem::is_regular_file(p.root_dir / "scripts" / "nocturne_mods.py", ec)) {
+        p.mods_script = p.root_dir / "scripts" / "nocturne_mods.py";
+    }
     p.shared_mods_dir = p.root_dir / "games" / "shared" / "mods";
     p.build_cmd = p.scripts_root / "Shadow Hearts Nocturne Setup.cmd";
     if (game == GameId::Covenant) {
@@ -2289,6 +2296,7 @@ std::array<TrilogyCardSummary, static_cast<std::size_t>(GameId::Count)> load_tri
         s.ready_to_play = s.exe_present && s.disc1_ok;
         s.occupied_slots = tmp.occupied_slots;
         s.has_autosave = tmp.autosave_slot.exists;
+        s.latest_slot = tmp.latest_slot;
         s.trophies_unlocked = tmp.trophies_unlocked;
         s.trophies_total = static_cast<int>(tmp.trophies.size());
         s.playtime_seconds = tmp.playtime.effective_total_seconds;
