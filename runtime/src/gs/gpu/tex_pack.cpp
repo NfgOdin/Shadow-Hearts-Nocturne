@@ -145,7 +145,16 @@ std::uint32_t compute_override_pool_order(std::uint64_t max_binding_bytes, std::
     // On <= 2 GB GPUs/iGPUs (PS2_LOW_VRAM=1), cap the override pool at 64 MiB (order 24) to avoid PCIe thrashing.
     const bool low_vram = (os::env("PS2_LOW_VRAM") == "1");
     const std::uint32_t max_order = low_vram ? 24u : 27u;
-    const std::uint64_t max_pool_words = 1ull << max_order;
+    std::uint64_t max_pool_words = 1ull << max_order;
+    // Honor optional user VRAM texture-pool budget (PS2_VRAM_BUDGET_MB), clamped to the shader's 512 MiB pool ceiling.
+    const std::string budget_env = os::env("PS2_VRAM_BUDGET_MB");
+    if (!budget_env.empty()) {
+        const long long mb = std::strtoll(budget_env.c_str(), nullptr, 10);
+        if (mb > 0) {
+            const std::uint64_t budget_words = static_cast<std::uint64_t>(mb) * (1024ull * 1024ull / 4ull);
+            max_pool_words = std::min<std::uint64_t>(max_pool_words, budget_words);
+        }
+    }
     const std::uint64_t avail = std::min<std::uint64_t>(capped_total - reserved_words, max_pool_words);
     std::uint32_t order = 20;
     while (order < max_order && (1ull << (order + 1u)) <= avail) ++order;

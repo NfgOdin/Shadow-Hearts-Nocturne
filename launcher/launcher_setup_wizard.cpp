@@ -1,0 +1,996 @@
+#include "launcher_internal.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <thread>
+
+#ifdef _WIN32
+#include <commdlg.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+
+namespace launcher {
+
+namespace {
+
+static std::filesystem::path browse_for_folder_win32(HWND owner, const std::wstring &title) {
+    // Prefer modern Windows 10/11 Explorer folder picker (IFileOpenDialog + FOS_PICKFOLDERS)
+    IFileOpenDialog *pfd = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pfd))) && pfd) {
+        DWORD opts = 0;
+        if (SUCCEEDED(pfd->GetOptions(&opts))) {
+            pfd->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        }
+        pfd->SetTitle(title.c_str());
+        std::filesystem::path res;
+        if (SUCCEEDED(pfd->Show(owner))) {
+            IShellItem *psi = nullptr;
+            if (SUCCEEDED(pfd->GetResult(&psi)) && psi) {
+                PWSTR path_str = nullptr;
+                if (SUCCEEDED(psi->GetDisplayName(SIGDN_FILESYSPATH, &path_str)) && path_str) {
+                    res = std::filesystem::path(path_str);
+                    CoTaskMemFree(path_str);
+                }
+                psi->Release();
+            }
+        }
+        pfd->Release();
+        return res;
+    }
+
+    // Legacy fallback
+    BROWSEINFOW bi{};
+    bi.hwndOwner = owner;
+    bi.lpszTitle = title.c_str();
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_USENEWUI;
+    PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+    if (!pidl) return {};
+    wchar_t buf[MAX_PATH * 4] = {};
+    const BOOL ok = SHGetPathFromIDListW(pidl, buf);
+    CoTaskMemFree(pidl);
+    return ok ? std::filesystem::path(buf) : std::filesystem::path{};
+}
+
+struct NativeScanResult {
+    std::string koudelka_dir;
+    std::string sh1;
+    std::string sh2_d1;
+    std::string sh2_d2;
+    std::string sh2_dc_d1;
+    std::string sh2_dc_d2;
+    std::string sh3;
+};
+
+static std::string to_lower_ascii(std::string s) {
+    for (char &c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+static std::string probe_disc_serial_native(const std::filesystem::path &p) {
+    // Scan first 512 KiB of .iso/.bin for PS1/PS2 SYSTEM.CNF / boot ELF serials (zero external deps)
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return {};
+    std::string buf(512 * 1024, '\0');
+    f.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+    const std::streamsize got = f.gcount();
+    if (got <= 0) return {};
+    buf.resize(static_cast<std::size_t>(got));
+
+    static constexpr const char *kKnownSerials[] = {
+        "SLUS_010.51", "SLUS_011.00", "SLUS_011.01", "SLUS_011.02",
+        "SLES_028.97", "SLES_128.97", "SLES_228.97", "SLES_328.97",
+        "SLUS_203.47", "SLES_508.22",
+        "SLUS_210.41", "SLUS_210.44", "SLES_530.26", "SLES_530.27",
+        "SLPS_732.14",
+        "SLUS_213.26", "SLES_543.54",
+    };
+    for (const char *ser : kKnownSerials) {
+        if (buf.find(ser) != std::string::npos) return ser;
+    }
+    return {};
+}
+
+static NativeScanResult native_scan_folder_for_discs(const std::filesystem::path &root) {
+    NativeScanResult out;
+    std::error_code ec;
+    if (!std::filesystem::is_directory(root, ec)) return out;
+
+    auto walk_dir = [&](auto &self, const std::filesystem::path &dir, int depth) -> void {
+        if (depth > 4) return;
+        std::error_code iec;
+        for (const auto &ent : std::filesystem::directory_iterator(dir, std::filesystem::directory_options::skip_permission_denied, iec)) {
+            if (iec) break;
+            const auto &p = ent.path();
+            if (ent.is_directory(iec)) {
+                const std::string dn = to_lower_ascii(p.filename().string());
+                if (!dn.empty() && dn[0] != '.' && dn != "$recycle.bin" && dn != "system volume information") {
+                    self(self, p, depth + 1);
+                }
+                continue;
+            }
+            if (!ent.is_regular_file(iec)) continue;
+            const std::string ext = to_lower_ascii(p.extension().string());
+            if (ext != ".iso" && ext != ".bin" && ext != ".cue" && ext != ".chd" && ext != ".cso") continue;
+
+            const std::string full = p.string();
+            const std::string low_name = to_lower_ascii(p.filename().string());
+            const std::string low_parent = to_lower_ascii(p.parent_path().filename().string());
+
+            // 1. Binary serial probe on uncompressed .iso / .bin
+            if (ext == ".iso" || ext == ".bin") {
+                const std::string ser = probe_disc_serial_native(p);
+                if (!ser.empty()) {
+                    if (ser.rfind("SLUS_010", 0) == 0 || ser.rfind("SLUS_011", 0) == 0 ||
+                        ser.rfind("SLES_028", 0) == 0 || ser.rfind("SLES_128", 0) == 0 ||
+                        ser.rfind("SLES_228", 0) == 0 || ser.rfind("SLES_328", 0) == 0) {
+                        if (out.koudelka_dir.empty()) out.koudelka_dir = p.parent_path().string();
+                        continue;
+                    }
+                    if (ser == "SLUS_203.47" || ser == "SLES_508.22") { if (out.sh1.empty()) out.sh1 = full; continue; }
+                    if (ser == "SLUS_210.41" || ser == "SLES_530.26") { if (out.sh2_d1.empty()) out.sh2_d1 = full; continue; }
+                    if (ser == "SLUS_210.44" || ser == "SLES_530.27") { if (out.sh2_d2.empty()) out.sh2_d2 = full; continue; }
+                    if (ser == "SLUS_213.26" || ser == "SLES_543.54") { if (out.sh3.empty()) out.sh3 = full; continue; }
+                    if (ser == "SLPS_732.14") {
+                        if (low_name.find("disc 2") != std::string::npos || low_name.find("disc2") != std::string::npos || low_name.find("d2") != std::string::npos) {
+                            if (out.sh2_dc_d2.empty()) out.sh2_dc_d2 = full;
+                        } else {
+                            if (out.sh2_dc_d1.empty()) out.sh2_dc_d1 = full;
+                        }
+                        continue;
+                    }
+                }
+            }
+
+            // 2. Smart filename fallback (for .chd / .cso or patched discs)
+            if (low_name.find("koudelka") != std::string::npos || low_parent.find("koudelka") != std::string::npos) {
+                if (out.koudelka_dir.empty()) out.koudelka_dir = p.parent_path().string();
+            } else if (low_name.find("new world") != std::string::npos || low_name.find("ftnw") != std::string::npos || low_name.find("shadow hearts 3") != std::string::npos) {
+                if (out.sh3.empty()) out.sh3 = full;
+            } else if (low_name.find("covenant") != std::string::npos || low_name.find("shadow hearts 2") != std::string::npos || low_name.find("shadow hearts ii") != std::string::npos) {
+                const bool is_d2 = (low_name.find("disc 2") != std::string::npos || low_name.find("disc2") != std::string::npos || low_name.find("(2)") != std::string::npos);
+                const bool is_jp_dc = (low_name.find("director") != std::string::npos && (low_name.find("japan") != std::string::npos || low_name.find("(jp)") != std::string::npos));
+                if (is_jp_dc) {
+                    if (is_d2) { if (out.sh2_dc_d2.empty()) out.sh2_dc_d2 = full; }
+                    else { if (out.sh2_dc_d1.empty()) out.sh2_dc_d1 = full; }
+                } else {
+                    if (is_d2) { if (out.sh2_d2.empty()) out.sh2_d2 = full; }
+                    else { if (out.sh2_d1.empty()) out.sh2_d1 = full; }
+                }
+            } else if (low_name.find("shadow hearts") != std::string::npos) {
+                if (out.sh1.empty()) out.sh1 = full;
+            }
+        }
+    };
+    walk_dir(walk_dir, root, 0);
+    return out;
+}
+
+static std::filesystem::path browse_for_disc_win32(HWND owner, const std::wstring &title) {
+    wchar_t file_buf[MAX_PATH * 4] = {};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = L"Disc Images (*.iso;*.chd;*.cso;*.bin;*.cue)\0*.iso;*.chd;*.cso;*.bin;*.cue\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = file_buf;
+    ofn.nMaxFile = static_cast<DWORD>(std::size(file_buf));
+    ofn.lpstrTitle = title.c_str();
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameW(&ofn)) {
+        return std::filesystem::path(file_buf);
+    }
+    return {};
+}
+
+static std::string json_extract_str_field(const std::string &json, const char *key) {
+    const std::string needle = std::string("\"") + key + "\":";
+    std::size_t pos = json.find(needle);
+    if (pos == std::string::npos) return {};
+    pos += needle.size();
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
+    if (pos >= json.size() || json[pos] != '"') return {};
+    ++pos;
+    std::string out;
+    while (pos < json.size() && json[pos] != '"') {
+        if (json[pos] == '\\' && pos + 1 < json.size()) {
+            const char nx = json[++pos];
+            if (nx == 'n') out.push_back('\n');
+            else if (nx == 'r') out.push_back('\r');
+            else if (nx == 't') out.push_back('\t');
+            else out.push_back(nx);
+        } else {
+            out.push_back(json[pos]);
+        }
+        ++pos;
+    }
+    return out;
+}
+
+static int run_process_streaming(const std::filesystem::path &cwd,
+                                 const std::wstring &cmd,
+                                 const std::function<void(const std::string &)> &on_line) {
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE h_read = nullptr, h_write = nullptr;
+    if (!CreatePipe(&h_read, &h_write, &sa, 0)) return -1;
+    SetHandleInformation(h_read, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.hStdOutput = h_write;
+    si.hStdError = h_write;
+    si.wShowWindow = SW_HIDE;
+
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> cmd_buf(cmd.begin(), cmd.end());
+    cmd_buf.push_back(L'\0');
+
+    DWORD exit_code = 1;
+    if (CreateProcessW(nullptr, cmd_buf.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+                       nullptr, cwd.empty() ? nullptr : cwd.wstring().c_str(), &si, &pi)) {
+        CloseHandle(h_write);
+        h_write = nullptr;
+        char buf[1024];
+        DWORD got = 0;
+        std::string pending;
+        while (ReadFile(h_read, buf, sizeof(buf), &got, nullptr) && got > 0) {
+            pending.append(buf, got);
+            std::size_t nl = 0;
+            while ((nl = pending.find_first_of("\r\n")) != std::string::npos) {
+                std::string line = pending.substr(0, nl);
+                std::size_t skip = nl + 1;
+                while (skip < pending.size() && (pending[skip] == '\r' || pending[skip] == '\n')) ++skip;
+                pending.erase(0, skip);
+                if (!line.empty()) on_line(line);
+            }
+        }
+        if (!pending.empty()) on_line(pending);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        GetExitCodeProcess(pi.hProcess, &exit_code);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+    } else {
+        on_line("[ERROR] Failed to start helper process.");
+    }
+    if (h_write) CloseHandle(h_write);
+    CloseHandle(h_read);
+    return static_cast<int>(exit_code);
+}
+
+static bool portable_toolchain_ready(const std::filesystem::path &root_dir) {
+    std::error_code ec;
+    return std::filesystem::is_regular_file(root_dir / "tools" / "portable" / "llvm-mingw" / "bin" / "clang++.exe", ec) &&
+           std::filesystem::is_regular_file(root_dir / "tools" / "portable" / "cmake" / "bin" / "cmake.exe", ec) &&
+           std::filesystem::is_regular_file(root_dir / "tools" / "portable" / "ninja" / "ninja.exe", ec) &&
+           std::filesystem::is_regular_file(root_dir / "tools" / "portable" / "python" / "python.exe", ec) &&
+           std::filesystem::is_regular_file(root_dir / "tools" / "portable" / "mingit" / "usr" / "bin" / "sh.exe", ec);
+}
+
+static std::wstring safe_win_arg_path(const std::filesystem::path &p) {
+    std::wstring s = p.wstring();
+    while (s.size() > 1 && (s.back() == L'\\' || s.back() == L'/')) {
+        if (s.size() == 3 && s[1] == L':') {
+            s += L'.';
+            break;
+        }
+        s.pop_back();
+    }
+    return s;
+}
+
+static std::wstring escape_ps_single_quoted(const std::wstring &s) {
+    std::wstring out;
+    out.reserve(s.size());
+    for (wchar_t c : s) {
+        if (c == L'\'') out += L"''";
+        else out.push_back(c);
+    }
+    return out;
+}
+
+}  // namespace
+
+void LauncherApp::open_setup_wizard(int focus_game_idx) {
+    launcher_settings_open_ = false;
+    lang_popup_open_ = false;
+    updates_page_active_ = false;
+    if (!setup_building_) {
+        setup_step_ = 0;
+        setup_build_done_ = false;
+        setup_build_ok_ = false;
+        if (focus_game_idx >= 0 && focus_game_idx < 4) {
+            for (int i = 0; i < 4; ++i) setup_selected_[i] = (i == focus_game_idx);
+        }
+    }
+    page_ = Page::SetupWizard;
+}
+
+void LauncherApp::start_setup_rom_scan(const std::filesystem::path &folder) {
+    if (folder.empty()) return;
+    {
+        std::lock_guard<std::mutex> lk(setup_mu_);
+        if (setup_scanning_ || setup_building_) return;
+        setup_scanning_ = true;
+        setup_scan_summary_ = nocturne::i18n::tr("launcher.setup.scanning", "Scanning folder for Koudelka & Shadow Hearts discs...");
+    }
+    if (setup_thread_.joinable()) setup_thread_.join();
+
+    const std::filesystem::path sr = state_.paths.scripts_root.empty() ? state_.paths.root_dir : state_.paths.scripts_root;
+    const std::filesystem::path setup_py = sr / "scripts" / "nocturne_setup.py";
+    HWND target_hwnd = hwnd_;
+
+    setup_thread_ = std::thread([this, sr, setup_py, folder, target_hwnd]() {
+        std::error_code ec;
+        std::string scan_json;
+        // Strip trailing backslash on drive roots (e.g. "D:\" -> "D:.") so Windows CommandLineToArgvW
+        // doesn't treat \" as an escaped literal quote.
+        std::wstring clean_folder = folder.wstring();
+        while (clean_folder.size() > 1 && (clean_folder.back() == L'\\' || clean_folder.back() == L'/')) {
+            if (clean_folder.size() == 3 && clean_folder[1] == L':') {
+                clean_folder += L'.';
+                break;
+            }
+            clean_folder.pop_back();
+        }
+        const std::filesystem::path portable_py = sr / "tools" / "portable" / "python" / "python.exe";
+        if (std::filesystem::is_regular_file(portable_py, ec) && std::filesystem::is_regular_file(setup_py, ec)) {
+            const std::wstring cmd = L"\"" + portable_py.wstring() + L"\" \"" + setup_py.wstring() +
+                                     L"\" --scan-json \"" + clean_folder + L"\"";
+            run_process_streaming(sr, cmd, [&](const std::string &line) {
+                const std::string prefix = "NOCTURNE_SCAN_JSON:";
+                if (line.rfind(prefix, 0) == 0) {
+                    scan_json = line.substr(prefix.size());
+                }
+            });
+        }
+
+        // Always fall back to our zero-dependency native C++ disc scanner if Python isn't installed yet
+        // (fresh portable release unzip) or returned nothing.
+        NativeScanResult native_res;
+        if (scan_json.empty()) {
+            native_res = native_scan_folder_for_discs(folder);
+        }
+
+        int found_games = 0;
+        {
+            std::lock_guard<std::mutex> lk(setup_mu_);
+            const std::string kdir   = !scan_json.empty() ? json_extract_str_field(scan_json, "koudelka_dir") : native_res.koudelka_dir;
+            const std::string sh1    = !scan_json.empty() ? json_extract_str_field(scan_json, "sh1")          : native_res.sh1;
+            const std::string sh2_d1 = !scan_json.empty() ? json_extract_str_field(scan_json, "sh2_d1")       : native_res.sh2_d1;
+            const std::string sh2_d2 = !scan_json.empty() ? json_extract_str_field(scan_json, "sh2_d2")       : native_res.sh2_d2;
+            const std::string sh2_dc1= !scan_json.empty() ? json_extract_str_field(scan_json, "sh2_dc_d1")    : native_res.sh2_dc_d1;
+            const std::string sh2_dc2= !scan_json.empty() ? json_extract_str_field(scan_json, "sh2_dc_d2")    : native_res.sh2_dc_d2;
+            const std::string sh3    = !scan_json.empty() ? json_extract_str_field(scan_json, "sh3")          : native_res.sh3;
+
+            if (!kdir.empty()) { setup_disc1_[0] = kdir; setup_selected_[0] = true; ++found_games; }
+            if (!sh1.empty())  { setup_disc1_[1] = sh1;  setup_selected_[1] = true; ++found_games; }
+            if (!sh2_d1.empty()) {
+                setup_disc1_[2] = sh2_d1;
+                if (!sh2_d2.empty()) setup_disc2_[2] = sh2_d2;
+                setup_selected_[2] = true;
+                ++found_games;
+            }
+            if (!sh2_dc1.empty()) setup_dc_d1_ = sh2_dc1;
+            if (!sh2_dc2.empty()) setup_dc_d2_ = sh2_dc2;
+            if (!sh3.empty())  { setup_disc1_[3] = sh3;  setup_selected_[3] = true; ++found_games; }
+            if (found_games > 0) {
+                setup_scan_summary_ = nocturne::i18n::tr_fmt("launcher.setup.scan_found",
+                    "Auto-detected {0} game(s) in selected folder! Review below and click Continue.",
+                    {std::to_string(found_games)});
+            } else {
+                setup_scan_summary_ = nocturne::i18n::tr("launcher.setup.scan_none",
+                    "No matching discs auto-detected in that folder — you can pick each disc manually below.");
+            }
+            setup_scanning_ = false;
+        }
+        if (target_hwnd && IsWindow(target_hwnd)) {
+            InvalidateRect(target_hwnd, nullptr, FALSE);
+        }
+    });
+}
+
+void LauncherApp::start_setup_build() {
+    std::vector<int> queue;
+    for (int i = 0; i < 4; ++i) {
+        if (setup_selected_[i] && !setup_disc1_[i].empty()) queue.push_back(i);
+    }
+    if (queue.empty()) {
+        show_toast(nocturne::i18n::tr("launcher.setup.none_selected", "Select at least one game and its disc image first."));
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(setup_mu_);
+        if (setup_building_) return;
+        setup_building_ = true;
+        setup_build_done_ = false;
+        setup_build_ok_ = false;
+        setup_progress_ = 0.05f;
+        setup_log_lines_.clear();
+        setup_status_line_ = nocturne::i18n::tr("launcher.setup.preparing", "Preparing portable build environment...");
+        setup_step_ = 2;
+    }
+    if (setup_thread_.joinable()) setup_thread_.join();
+
+    const std::filesystem::path install_dir = state_.paths.root_dir;
+    const std::filesystem::path sr = state_.paths.scripts_root.empty() ? install_dir : state_.paths.scripts_root;
+    const bool keep_sources = setup_keep_sources_;
+    const bool apply_dc = setup_apply_dc_;
+    const std::string disc1_copy[4] = {setup_disc1_[0], setup_disc1_[1], setup_disc1_[2], setup_disc1_[3]};
+    const std::string disc2_copy[4] = {setup_disc2_[0], setup_disc2_[1], setup_disc2_[2], setup_disc2_[3]};
+    const std::string dc1_copy = setup_dc_d1_;
+    const std::string dc2_copy = setup_dc_d2_;
+    HWND target_hwnd = hwnd_;
+
+    setup_thread_ = std::thread([this, queue, install_dir, sr, keep_sources, apply_dc,
+                                 disc1_copy, disc2_copy, dc1_copy, dc2_copy, target_hwnd]() {
+        auto push_log = [&](const std::string &line) {
+            std::lock_guard<std::mutex> lk(setup_mu_);
+            setup_log_lines_.push_back(line);
+            if (setup_log_lines_.size() > 240) {
+                setup_log_lines_.erase(setup_log_lines_.begin(), setup_log_lines_.begin() + 40);
+            }
+            if (target_hwnd && IsWindow(target_hwnd)) InvalidateRect(target_hwnd, nullptr, FALSE);
+        };
+        auto set_status = [&](const std::string &st, float prog) {
+            std::lock_guard<std::mutex> lk(setup_mu_);
+            setup_status_line_ = st;
+            setup_progress_ = prog;
+            if (target_hwnd && IsWindow(target_hwnd)) InvalidateRect(target_hwnd, nullptr, FALSE);
+        };
+
+        std::error_code ec;
+        bool all_ok = true;
+
+        // Phase 0: Self-heal missing open-source build kit (scripts/portable.ps1, CMakeLists.txt, builders)
+        // so even a bare portable zip or standalone Shadow Hearts Nocturne.exe can build ISOs automatically.
+        const bool need_build_kit =
+            !std::filesystem::is_regular_file(sr / "scripts" / "portable.ps1", ec) ||
+            !std::filesystem::is_regular_file(sr / "CMakeLists.txt", ec) ||
+            !std::filesystem::is_regular_file(sr / "scripts" / "sh2_build.py", ec);
+        if (need_build_kit) {
+            const std::string branch_utf8 = (global_cfg_.update_channel == "nightly") ? "nightly" : "main";
+            const std::wstring branch = (global_cfg_.update_channel == "nightly") ? L"nightly" : L"main";
+            set_status(nocturne::i18n::tr("launcher.setup.fetching_kit",
+                "Downloading Nocturne open-source build kit from GitHub (first-time only)..."), 0.08f);
+            push_log("=== Downloading open-source build kit (" + branch_utf8 + ") ===");
+            const std::wstring sr_escaped = escape_ps_single_quoted(safe_win_arg_path(sr));
+            std::wstring ps_cmd =
+                L"powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command \""
+                L"$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; "
+                L"$dst='" + sr_escaped + L"'; "
+                L"$tmp=Join-Path $env:TEMP ('nocturne_kit_' + [guid]::NewGuid().ToString('N')); "
+                L"$zip=$tmp + '.zip'; "
+                L"$url='https://github.com/NfgOdin/Shadow-Hearts-Nocturne/archive/refs/heads/" + branch + L".zip'; "
+                L"Write-Output ('Fetching ' + $url); "
+                L"Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip; "
+                L"Write-Output 'Extracting build kit...'; "
+                L"Expand-Archive -Path $zip -DestinationPath $tmp -Force; "
+                L"$inner=(Get-ChildItem -Directory $tmp | Select-Object -First 1).FullName; "
+                L"foreach ($item in @('CMakeLists.txt','LICENSE','scripts','runtime','psxruntime','recomp','host','launcher','assets','docs','tools')) { "
+                L"  $s=Join-Path $inner $item; if (Test-Path $s) { Copy-Item -Path $s -Destination $dst -Recurse -Force } "
+                L"} "
+                L"Remove-Item $zip -Force -ErrorAction SilentlyContinue; "
+                L"Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue; "
+                L"Write-Output '[OK] Build kit staged.'\"";
+            const int krc = run_process_streaming(sr, ps_cmd, push_log);
+            if (krc != 0 || !std::filesystem::is_regular_file(sr / "scripts" / "portable.ps1", ec)) {
+                push_log("[ERROR] Failed to download build kit from GitHub (exit code " + std::to_string(krc) + "). Check internet connection.");
+                all_ok = false;
+            }
+        }
+
+        // Phase 1: Auto-bootstrap portable toolchain if not present yet
+        if (all_ok && !portable_toolchain_ready(sr)) {
+            set_status(nocturne::i18n::tr("launcher.setup.bootstrapping",
+                "Downloading portable toolchain (Clang, Ninja, Python) into tools/portable/ (first-time only)..."), 0.14f);
+            const std::filesystem::path ps1 = sr / "scripts" / "portable.ps1";
+            if (!std::filesystem::is_regular_file(ps1, ec)) {
+                push_log("[ERROR] scripts/portable.ps1 not found — cannot bootstrap portable toolchain.");
+                all_ok = false;
+            } else {
+                const std::wstring cmd = L"powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File \"" +
+                                         ps1.wstring() + L"\" -SkipBusyBox";
+                const int rc = run_process_streaming(sr, cmd, push_log);
+                if (rc != 0) {
+                    push_log("[ERROR] Portable toolchain bootstrap failed with exit code " + std::to_string(rc));
+                    all_ok = false;
+                }
+            }
+        }
+
+        // Phase 2: Build each selected game using its official builder script
+        const std::filesystem::path py_exe_path = sr / "tools" / "portable" / "python" / "python.exe";
+        const std::wstring py_exe = std::filesystem::is_regular_file(py_exe_path, ec) ? py_exe_path.wstring() : L"python.exe";
+
+        static constexpr const char *kBuildScripts[4] = {
+            "koudelka_build.py", "sh1_build.py", "sh2_build.py", "sh3_build.py"
+        };
+        static constexpr const char *kGameNames[4] = {
+            "Koudelka (1898)", "Shadow Hearts (1913)", "Shadow Hearts: Covenant (1915)", "Shadow Hearts: From the New World (1929)"
+        };
+
+        if (all_ok) {
+            const float step_span = 0.80f / static_cast<float>(std::max<std::size_t>(1, queue.size()));
+            for (std::size_t qi = 0; qi < queue.size(); ++qi) {
+                const int gidx = queue[qi];
+                const float base_p = 0.18f + static_cast<float>(qi) * step_span;
+                set_status(nocturne::i18n::tr_fmt("launcher.setup.building_game",
+                    "Building {0} ({1}/{2})...",
+                    {kGameNames[gidx], std::to_string(qi + 1), std::to_string(queue.size())}), base_p);
+
+                const std::filesystem::path script = sr / "scripts" / kBuildScripts[gidx];
+                if (!std::filesystem::is_regular_file(script, ec)) {
+                    push_log(std::string("[ERROR] Builder script missing: ") + script.string());
+                    all_ok = false;
+                    break;
+                }
+
+                std::wstring cmd = L"\"" + py_exe + L"\" -X utf8 \"" + script.wstring() + L"\"";
+                if (gidx == 0) {
+                    const std::filesystem::path kpath(utf8_to_wide(disc1_copy[0]));
+                    cmd += L" --source \"" + safe_win_arg_path(kpath) + L"\"";
+                    // If the user/scanner pointed at a single-disc subfolder (e.g. ".../Koudelka (USA) (Disc 1)"),
+                    // also pass its parent folder so koudelka_build.py discovers Discs 1-4 automatically.
+                    const std::string klow = to_lower_ascii(kpath.filename().string());
+                    if ((klow.find("disc 1") != std::string::npos || klow.find("disc1") != std::string::npos) &&
+                        kpath.has_parent_path()) {
+                        cmd += L" --source \"" + safe_win_arg_path(kpath.parent_path()) + L"\"";
+                    }
+                } else if (gidx == 2) {
+                    cmd += L" --disc1 \"" + safe_win_arg_path(std::filesystem::path(utf8_to_wide(disc1_copy[2]))) + L"\"";
+                    if (!disc2_copy[2].empty()) cmd += L" --disc2 \"" + safe_win_arg_path(std::filesystem::path(utf8_to_wide(disc2_copy[2]))) + L"\"";
+                } else {
+                    cmd += L" --disc \"" + safe_win_arg_path(std::filesystem::path(utf8_to_wide(disc1_copy[gidx]))) + L"\"";
+                }
+                cmd += L" --install-dir \"" + safe_win_arg_path(install_dir) + L"\" --non-interactive --skip-app-check --jobs 2";
+                // Skip rebuilding the shared engine when prebuilt engine EXEs are already staged
+                const std::filesystem::path need_eng = install_dir / "engine" / (gidx == 0 ? "nocturne_psx.exe" : "nocturne_ps2.exe");
+                if (std::filesystem::is_regular_file(need_eng, ec)) {
+                    cmd += L" --game-dll-only";
+                }
+                cmd += keep_sources ? L" --keep-sources" : L" --delete-sources";
+
+                push_log(std::string("=== Building ") + kGameNames[gidx] + " ===");
+                const int rc = run_process_streaming(sr, cmd, push_log);
+                if (rc != 0) {
+                    push_log(std::string("[ERROR] ") + kGameNames[gidx] + " build failed (exit code " + std::to_string(rc) + ").");
+                    all_ok = false;
+                    break;
+                }
+
+                // Optional Covenant Director's Cut upgrade if requested & JP DC discs present
+                if (gidx == 2 && apply_dc && !dc1_copy.empty()) {
+                    const std::filesystem::path dc_script = sr / "scripts" / "sh2_dc_upgrade.py";
+                    if (std::filesystem::is_regular_file(dc_script, ec)) {
+                        set_status(nocturne::i18n::tr("launcher.setup.upgrading_dc",
+                            "Applying Shadow Hearts: Covenant Director's Cut upgrade..."), base_p + step_span * 0.7f);
+                        std::wstring dcmd = L"\"" + py_exe + L"\" -X utf8 \"" + dc_script.wstring() +
+                                            L"\" --dc1 \"" + safe_win_arg_path(std::filesystem::path(dc1_copy)) + L"\"";
+                        if (!dc2_copy.empty()) dcmd += L" --dc2 \"" + safe_win_arg_path(std::filesystem::path(dc2_copy)) + L"\"";
+                        dcmd += L" --install-dir \"" + safe_win_arg_path(install_dir) +
+                                L"\" --edition regular --non-interactive --skip-app-check --jobs 2";
+                        push_log("=== Applying Covenant Director's Cut Upgrade ===");
+                        const int drc = run_process_streaming(sr, dcmd, push_log);
+                        if (drc != 0) {
+                            push_log("[WARN] Director's Cut upgrade exited with code " + std::to_string(drc) + " (base game is still playable).");
+                        }
+                    }
+                }
+            }
+        }
+
+        {
+            std::lock_guard<std::mutex> lk(setup_mu_);
+            setup_building_ = false;
+            setup_build_done_ = true;
+            setup_build_ok_ = all_ok;
+            setup_progress_ = all_ok ? 1.0f : setup_progress_;
+            setup_status_line_ = all_ok
+                ? nocturne::i18n::tr("launcher.setup.done_ok", "All selected games built & ready to play!")
+                : nocturne::i18n::tr("launcher.setup.done_fail", "Build encountered an error — review the log below.");
+        }
+        if (target_hwnd && IsWindow(target_hwnd)) {
+            InvalidateRect(target_hwnd, nullptr, FALSE);
+        }
+    });
+}
+
+void LauncherApp::render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal) {
+    const float pad = 28.0f;
+    const float max_w = std::min(1020.0f, (area.right - area.left) - pad * 2.0f);
+    const float x0 = area.left + ((area.right - area.left) - max_w) * 0.5f;
+    const float x1 = x0 + max_w;
+    float y = area.top + 18.0f;
+
+    // Header row: Title + Skip / Back to Hub
+    draw_text(rt, nocturne::i18n::tr("launcher.setup.title", "Setup Walkthrough — Add Your Retail Discs"),
+              fmt_h1_, D2D1::RectF(x0, y, x1 - 160.0f, y + 34.0f), col_rgba(255, 250, 236));
+    if (!setup_building_) {
+        const D2D1_RECT_F r_skip{x1 - 148.0f, y, x1, y + 34.0f};
+        draw_button(rt, "setup_skip_hub", r_skip,
+                    nocturne::i18n::tr("launcher.setup.skip_hub", "Skip to Hub"),
+                    pal.card_bg, pal.border, pal.text_dim, false, [this]() {
+                        audio_.play(SoundCue::TabSwitch);
+                        trilogy_summaries_ = load_trilogy_summaries(state_.paths.root_dir);
+                        page_ = Page::Trilogy;
+                    });
+        register_tooltip(r_skip, nocturne::i18n::tr("launcher.tooltip.setup_skip",
+            "Close the Setup Walkthrough and return to the Soul Chronicle Hub."));
+    }
+    y += 42.0f;
+
+    // 3-step indicator pills
+    const std::string step_labels[3] = {
+        nocturne::i18n::tr("launcher.setup.step1", "1. Pick Your Discs"),
+        nocturne::i18n::tr("launcher.setup.step2", "2. Safe Defaults & Confirm"),
+        nocturne::i18n::tr("launcher.setup.step3", "3. Build & Play"),
+    };
+    const float sw = (max_w - 20.0f) / 3.0f;
+    for (int s = 0; s < 3; ++s) {
+        const D2D1_RECT_F sr{x0 + static_cast<float>(s) * (sw + 10.0f), y,
+                             x0 + static_cast<float>(s) * (sw + 10.0f) + sw, y + 30.0f};
+        const bool active = (setup_step_ == s);
+        const bool done = (setup_step_ > s);
+        if (ID2D1SolidColorBrush *bg = solid_brush(rt, active ? with_a(pal.accent_crimson, 0.72f)
+                                                              : (done ? with_a(pal.good, 0.22f) : pal.card_bg))) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(sr, 7.0f, 7.0f), bg);
+        }
+        if (ID2D1SolidColorBrush *bd = solid_brush(rt, active ? pal.border_hi : (done ? pal.good : with_a(pal.border, 0.55f)))) {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(sr, 7.0f, 7.0f), bd, active ? 1.4f : 1.0f);
+        }
+        draw_text(rt, step_labels[s], fmt_small_, sr,
+                  active ? col_rgba(255, 250, 236) : (done ? pal.good : pal.text_dim),
+                  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    }
+    y += 44.0f;
+
+    static constexpr GameId kOrder[4] = {
+        GameId::Koudelka, GameId::ShadowHearts1, GameId::Covenant, GameId::FromTheNewWorld
+    };
+    static constexpr const char *kYears[4] = {"1898", "1913", "1915", "1929"};
+
+    // =========================================================================
+    // STEP 0: PICK YOUR DISCS (1-Click Folder Scan + Per-Game Manual Pickers)
+    // =========================================================================
+    if (setup_step_ == 0) {
+        bool scanning = false;
+        std::string scan_msg;
+        {
+            std::lock_guard<std::mutex> lk(setup_mu_);
+            scanning = setup_scanning_;
+            scan_msg = setup_scan_summary_;
+        }
+
+        // Top 1-Click ROM Folder Auto-Scan Banner
+        const D2D1_RECT_F scan_card{x0, y, x1, y + 74.0f};
+        fill_hgrad_rounded(rt, D2D1::RoundedRect(scan_card, 10.0f, 10.0f),
+                           with_a(pal.accent_crimson, 0.26f), pal.card_bg);
+        if (ID2D1SolidColorBrush *bd = solid_brush(rt, with_a(pal.accent, 0.62f))) {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(scan_card, 10.0f, 10.0f), bd, 1.2f);
+        }
+        draw_text(rt, nocturne::i18n::tr("launcher.setup.byod_hdr", "Bring Your Own Discs (BYOD) — 100% Local & Portable"),
+                  fmt_card_title_, D2D1::RectF(scan_card.left + 16, scan_card.top + 10, scan_card.right - 260, scan_card.top + 32),
+                  col_rgba(255, 250, 236));
+        draw_text(rt, scan_msg.empty()
+                      ? nocturne::i18n::tr("launcher.setup.byod_sub", "Point to your ROM folder to auto-detect all 4 games (.iso, .chd, .cso, .bin/.cue), or pick individual discs below.")
+                      : scan_msg,
+                  fmt_small_, D2D1::RectF(scan_card.left + 16, scan_card.top + 36, scan_card.right - 260, scan_card.bottom - 8),
+                  scan_msg.empty() ? pal.text_dim : pal.accent);
+
+        const D2D1_RECT_F r_scan{scan_card.right - 242.0f, scan_card.top + 16.0f, scan_card.right - 16.0f, scan_card.bottom - 16.0f};
+        draw_button(rt, "setup_scan_folder", r_scan,
+                    scanning ? nocturne::i18n::tr("launcher.setup.scanning_short", "Scanning...")
+                             : nocturne::i18n::tr("launcher.setup.scan_btn", "Scan ROM Folder..."),
+                    pal.accent_crimson, pal.border_hi, col_rgba(255, 250, 236), true, [this]() {
+                        const auto dir = browse_for_folder_win32(hwnd_, L"Select your PS1 / PS2 ROMs folder to auto-detect Koudelka & Shadow Hearts discs");
+                        if (!dir.empty()) start_setup_rom_scan(dir);
+                    });
+        register_tooltip(r_scan, nocturne::i18n::tr("launcher.tooltip.setup_scan",
+            "Auto-scan a folder (and subfolders) for Koudelka (4 discs), Shadow Hearts, Covenant (2 discs), and From the New World."));
+        y += 88.0f;
+
+        // 4 Per-Game Disc Picker Cards
+        const float row_h = 84.0f;
+        const float row_gap = 10.0f;
+        int ready_to_build = 0;
+
+        for (int i = 0; i < 4; ++i) {
+            const GameId gid = kOrder[i];
+            const GameProfile &gp = game_profile(gid);
+            const TrilogyCardSummary &gs = trilogy_summaries_[static_cast<std::size_t>(gid)];
+            const bool sel = setup_selected_[i];
+            const bool has_d1 = !setup_disc1_[i].empty();
+            if (sel && has_d1) ++ready_to_build;
+
+            const D2D1_RECT_F cr{x0, y, x1, y + row_h};
+            const D2D1_ROUNDED_RECT crr = D2D1::RoundedRect(cr, 9.0f, 9.0f);
+            if (ID2D1SolidColorBrush *bg = solid_brush(rt, sel ? with_a(pal.accent_crimson, 0.22f) : pal.card_bg)) {
+                rt->FillRoundedRectangle(crr, bg);
+            }
+            if (ID2D1SolidColorBrush *bd = solid_brush(rt, sel ? pal.border_hi : with_a(pal.border, 0.55f))) {
+                rt->DrawRoundedRectangle(crr, bd, sel ? 1.4f : 1.0f);
+            }
+
+            // Checkbox
+            const D2D1_RECT_F chk{cr.left + 14.0f, cr.top + 28.0f, cr.left + 40.0f, cr.top + 54.0f};
+            draw_button(rt, "setup_chk_" + std::to_string(i), chk, sel ? "✓" : "",
+                        sel ? pal.accent_crimson : col_rgba(20, 18, 32),
+                        sel ? pal.border_hi : pal.border, col_rgba(255, 250, 236), false, [this, i]() {
+                            audio_.play(SoundCue::Click);
+                            setup_selected_[i] = !setup_selected_[i];
+                        });
+            register_tooltip(chk, nocturne::i18n::tr("launcher.tooltip.setup_chk",
+                "Include or exclude this game from the installation queue."));
+
+            // Title + Status + Path
+            const float tx0 = chk.right + 14.0f;
+            const float right_btns_w = (i == 2) ? 276.0f : 156.0f;
+            const float tx1 = cr.right - right_btns_w - 16.0f;
+            draw_text(rt, std::string(kYears[i]) + "  •  " + gp.full_title, fmt_card_title_,
+                      D2D1::RectF(tx0, cr.top + 10.0f, tx1, cr.top + 32.0f), col_rgba(255, 250, 236));
+
+            std::string sub;
+            D2D1_COLOR_F sub_col = pal.text_dim;
+            if (has_d1) {
+                sub = std::filesystem::path(setup_disc1_[i]).filename().string();
+                if (i == 2 && !setup_disc2_[2].empty()) {
+                    sub += "  +  " + std::filesystem::path(setup_disc2_[2]).filename().string();
+                }
+                sub_col = pal.good;
+            } else if (gs.ready_to_play) {
+                sub = nocturne::i18n::tr("launcher.setup.already_installed", "Already installed & ready (pick a disc only if you want to rebuild)");
+                sub_col = pal.accent;
+            } else {
+                sub = (i == 0)
+                    ? nocturne::i18n::tr("launcher.setup.koudelka_hint", "Select the folder containing Koudelka Discs 1-4 (.chd or .bin/.cue)")
+                    : nocturne::i18n::tr("launcher.setup.disc_hint", "No disc selected yet — click Browse Disc... or use Scan ROM Folder above");
+            }
+            draw_text(rt, sub, fmt_small_, D2D1::RectF(tx0, cr.top + 38.0f, tx1, cr.bottom - 10.0f), sub_col);
+
+            // Browse button(s)
+            if (i == 2) {
+                const D2D1_RECT_F b1{cr.right - 270.0f, cr.top + 22.0f, cr.right - 144.0f, cr.bottom - 22.0f};
+                const D2D1_RECT_F b2{cr.right - 134.0f, cr.top + 22.0f, cr.right - 14.0f, cr.bottom - 22.0f};
+                draw_button(rt, "setup_browse_d1_2", b1,
+                            nocturne::i18n::tr("launcher.setup.disc1_btn", "Disc 1..."),
+                            pal.card_hover, pal.border, pal.text, false, [this]() {
+                                const auto p = browse_for_disc_win32(hwnd_, L"Select Shadow Hearts: Covenant Disc 1 (.iso / .chd / .cso)");
+                                if (!p.empty()) { setup_disc1_[2] = p.string(); setup_selected_[2] = true; }
+                            });
+                register_tooltip(b1, nocturne::i18n::tr("launcher.tooltip.setup_browse", "Browse for a retail disc image (.iso, .chd, .cso, .bin/.cue)."));
+                draw_button(rt, "setup_browse_d2_2", b2,
+                            nocturne::i18n::tr("launcher.setup.disc2_btn", "Disc 2..."),
+                            pal.card_hover, pal.border, pal.text, false, [this]() {
+                                const auto p = browse_for_disc_win32(hwnd_, L"Select Shadow Hearts: Covenant Disc 2 (.iso / .chd / .cso)");
+                                if (!p.empty()) { setup_disc2_[2] = p.string(); setup_selected_[2] = true; }
+                            });
+                register_tooltip(b2, nocturne::i18n::tr("launcher.tooltip.setup_browse_d2", "Browse for Shadow Hearts: Covenant Disc 2 (optional, recommended)."));
+            } else {
+                const D2D1_RECT_F b1{cr.right - 150.0f, cr.top + 22.0f, cr.right - 14.0f, cr.bottom - 22.0f};
+                draw_button(rt, "setup_browse_" + std::to_string(i), b1,
+                            (i == 0) ? nocturne::i18n::tr("launcher.setup.folder_btn", "Pick Folder...")
+                                     : nocturne::i18n::tr("launcher.setup.browse_btn", "Browse Disc..."),
+                            pal.card_hover, pal.border, pal.text, false, [this, i]() {
+                                const auto p = (i == 0)
+                                    ? browse_for_folder_win32(hwnd_, L"Select folder containing Koudelka Discs 1-4 (.chd or .bin/.cue)")
+                                    : browse_for_disc_win32(hwnd_, L"Select retail PS2 disc image (.iso / .chd / .cso)");
+                                if (!p.empty()) { setup_disc1_[i] = p.string(); setup_selected_[i] = true; }
+                            });
+                register_tooltip(b1, nocturne::i18n::tr("launcher.tooltip.setup_browse", "Browse for a retail disc image (.iso, .chd, .cso, .bin/.cue)."));
+            }
+            y += row_h + row_gap;
+        }
+
+        // Bottom Continue button
+        const float by = area.bottom - 64.0f;
+        const D2D1_RECT_F r_next{x1 - 210.0f, by, x1, by + 44.0f};
+        draw_button(rt, "setup_next_step", r_next,
+                    nocturne::i18n::tr("launcher.setup.continue_btn", "Continue →"),
+                    ready_to_build > 0 ? pal.accent_crimson : col_rgba(40, 38, 52),
+                    ready_to_build > 0 ? pal.border_hi : pal.border,
+                    ready_to_build > 0 ? col_rgba(255, 250, 236) : pal.text_dim,
+                    ready_to_build > 0, [this, ready_to_build]() {
+                        if (ready_to_build <= 0) {
+                            show_toast(nocturne::i18n::tr("launcher.setup.none_selected", "Select at least one game and its disc image first."));
+                            return;
+                        }
+                        audio_.play(SoundCue::TabSwitch);
+                        setup_step_ = 1;
+                    });
+        register_tooltip(r_next, nocturne::i18n::tr("launcher.tooltip.setup_continue",
+            "Proceed to review safe defaults and start building your selected game(s)."));
+        return;
+    }
+
+    // =========================================================================
+    // STEP 1: SAFE DEFAULTS & CONFIRM
+    // =========================================================================
+    if (setup_step_ == 1) {
+        const std::filesystem::path sr = state_.paths.scripts_root.empty() ? state_.paths.root_dir : state_.paths.scripts_root;
+        const bool tc_ready = portable_toolchain_ready(sr);
+
+        // Summary Card
+        const D2D1_RECT_F sum_r{x0, y, x1, y + 130.0f};
+        if (ID2D1SolidColorBrush *bg = solid_brush(rt, pal.card_bg)) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(sum_r, 10.0f, 10.0f), bg);
+        }
+        if (ID2D1SolidColorBrush *bd = solid_brush(rt, with_a(pal.border, 0.60f))) {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(sum_r, 10.0f, 10.0f), bd, 1.0f);
+        }
+        draw_text(rt, nocturne::i18n::tr("launcher.setup.ready_queue", "GAMES QUEUED TO INSTALL"), fmt_pill_,
+                  D2D1::RectF(sum_r.left + 16, sum_r.top + 12, sum_r.right - 16, sum_r.top + 28), pal.accent);
+
+        float qy = sum_r.top + 34.0f;
+        for (int i = 0; i < 4; ++i) {
+            if (!setup_selected_[i] || setup_disc1_[i].empty()) continue;
+            const GameProfile &gp = game_profile(kOrder[i]);
+            const std::string line = std::string("•  ") + gp.full_title + "  —  " + std::filesystem::path(setup_disc1_[i]).filename().string();
+            draw_text(rt, line, fmt_small_, D2D1::RectF(sum_r.left + 20, qy, sum_r.right - 16, qy + 20), pal.text);
+            qy += 22.0f;
+        }
+        y += 144.0f;
+
+        // Safe Defaults Toggle Card
+        const D2D1_RECT_F opt_r{x0, y, x1, y + 150.0f};
+        if (ID2D1SolidColorBrush *bg = solid_brush(rt, pal.card_bg)) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(opt_r, 10.0f, 10.0f), bg);
+        }
+        if (ID2D1SolidColorBrush *bd = solid_brush(rt, with_a(pal.border, 0.60f))) {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(opt_r, 10.0f, 10.0f), bd, 1.0f);
+        }
+        draw_text(rt, nocturne::i18n::tr("launcher.setup.options_hdr", "SAFE DEFAULTS & OPTIONAL EXTRAS"), fmt_pill_,
+                  D2D1::RectF(opt_r.left + 16, opt_r.top + 12, opt_r.right - 16, opt_r.top + 28), pal.accent);
+
+        // Toggle 1: Keep original ISO/CHD files untouched
+        const D2D1_RECT_F r_keep{opt_r.left + 16, opt_r.top + 38, opt_r.right - 16, opt_r.top + 76};
+        draw_button(rt, "setup_keep_iso", r_keep,
+                    (setup_keep_sources_ ? "[✓]  " : "[ ]  ") +
+                    nocturne::i18n::tr("launcher.setup.keep_sources", "Keep my original ISO / CHD files untouched (Recommended)"),
+                    setup_keep_sources_ ? with_a(pal.good, 0.18f) : col_rgba(22, 20, 34),
+                    setup_keep_sources_ ? pal.good : pal.border, pal.text, false, [this]() {
+                        audio_.play(SoundCue::Click);
+                        setup_keep_sources_ = !setup_keep_sources_;
+                    });
+        register_tooltip(r_keep, nocturne::i18n::tr("launcher.tooltip.setup_keep",
+            "When checked, your original disc images are never deleted after building."));
+
+        // Toggle 2: Optional Covenant Director's Cut (only if Covenant is queued)
+        if (setup_selected_[2] && !setup_disc1_[2].empty()) {
+            const D2D1_RECT_F r_dc{opt_r.left + 16, opt_r.top + 88, opt_r.right - 16, opt_r.top + 126};
+            draw_button(rt, "setup_dc_toggle", r_dc,
+                        (setup_apply_dc_ ? "[✓]  " : "[ ]  ") +
+                        nocturne::i18n::tr("launcher.setup.apply_dc", "Also apply Shadow Hearts: Covenant Director's Cut upgrade (requires JP DC discs)"),
+                        setup_apply_dc_ ? with_a(pal.accent_crimson, 0.28f) : col_rgba(22, 20, 34),
+                        setup_apply_dc_ ? pal.border_hi : pal.border, pal.text, false, [this]() {
+                            audio_.play(SoundCue::Click);
+                            setup_apply_dc_ = !setup_apply_dc_;
+                            if (setup_apply_dc_ && setup_dc_d1_.empty()) {
+                                const auto p = browse_for_disc_win32(hwnd_, L"Select JP Shadow Hearts II: Director's Cut Disc 1");
+                                if (!p.empty()) setup_dc_d1_ = p.string();
+                            }
+                        });
+            register_tooltip(r_dc, nocturne::i18n::tr("launcher.tooltip.setup_dc",
+                "Optional clean-room upgrade that merges JP Director's Cut content into your Covenant build."));
+        }
+        y += 164.0f;
+
+        // Portable Toolchain status banner
+        const D2D1_RECT_F tc_r{x0, y, x1, y + 54.0f};
+        if (ID2D1SolidColorBrush *bg = solid_brush(rt, tc_ready ? with_a(pal.good, 0.14f) : with_a(pal.accent, 0.14f))) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(tc_r, 8.0f, 8.0f), bg);
+        }
+        if (ID2D1SolidColorBrush *bd = solid_brush(rt, tc_ready ? with_a(pal.good, 0.55f) : with_a(pal.accent, 0.55f))) {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(tc_r, 8.0f, 8.0f), bd, 1.0f);
+        }
+        draw_text(rt, tc_ready
+                      ? nocturne::i18n::tr("launcher.setup.tc_ready", "✓ Portable Build Toolchain is ready — no extra downloads required.")
+                      : nocturne::i18n::tr("launcher.setup.tc_auto", "First-time setup: Portable Clang/Ninja/Python (~400 MB) will auto-download into tools/portable/ — 100% self-contained."),
+                  fmt_small_, D2D1::RectF(tc_r.left + 16, tc_r.top + 8, tc_r.right - 16, tc_r.bottom - 8),
+                  tc_ready ? pal.good : pal.accent, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+        // Bottom Back + Build buttons
+        const float by = area.bottom - 64.0f;
+        const D2D1_RECT_F r_back{x0, by, x0 + 150.0f, by + 44.0f};
+        draw_button(rt, "setup_back_step", r_back,
+                    nocturne::i18n::tr("launcher.setup.back_btn", "← Back"),
+                    pal.card_bg, pal.border, pal.text, false, [this]() {
+                        audio_.play(SoundCue::TabSwitch);
+                        setup_step_ = 0;
+                    });
+        register_tooltip(r_back, nocturne::i18n::tr("launcher.tooltip.setup_back", "Return to disc selection."));
+
+        const D2D1_RECT_F r_go{x1 - 260.0f, by, x1, by + 44.0f};
+        draw_button(rt, "setup_start_build", r_go,
+                    nocturne::i18n::tr("launcher.setup.build_btn", "Install & Build Games"),
+                    pal.accent_crimson, pal.border_hi, col_rgba(255, 250, 236), true, [this]() {
+                        audio_.play(SoundCue::Click);
+                        start_setup_build();
+                    });
+        register_tooltip(r_go, nocturne::i18n::tr("launcher.tooltip.setup_build",
+            "Recompile your selected retail disc(s) locally into games/<slug>/game.dll and create mods folders."));
+        return;
+    }
+
+    // =========================================================================
+    // STEP 2: LIVE BUILD PROGRESS & LOG
+    // =========================================================================
+    std::string st_line;
+    float prog = 0.0f;
+    bool done = false;
+    bool ok = false;
+    std::vector<std::string> log_copy;
+    {
+        std::lock_guard<std::mutex> lk(setup_mu_);
+        st_line = setup_status_line_;
+        prog = setup_progress_;
+        done = setup_build_done_;
+        ok = setup_build_ok_;
+        log_copy = setup_log_lines_;
+    }
+
+    draw_text(rt, st_line, fmt_card_title_, D2D1::RectF(x0, y, x1, y + 28.0f),
+              done ? (ok ? pal.good : pal.warn) : col_rgba(255, 250, 236));
+    y += 34.0f;
+
+    // Progress Bar
+    const D2D1_RECT_F pbar{x0, y, x1, y + 14.0f};
+    if (ID2D1SolidColorBrush *bg = solid_brush(rt, col_rgba(22, 20, 36))) {
+        rt->FillRoundedRectangle(D2D1::RoundedRect(pbar, 7.0f, 7.0f), bg);
+    }
+    const float fw = std::max(14.0f, (pbar.right - pbar.left) * std::clamp(prog, 0.0f, 1.0f));
+    fill_hgrad_rounded(rt, D2D1::RoundedRect(D2D1::RectF(pbar.left, pbar.top, pbar.left + fw, pbar.bottom), 7.0f, 7.0f),
+                       ok ? pal.good : pal.accent_crimson, ok ? pal.accent : pal.accent);
+    y += 28.0f;
+
+    // Live Output Log Box
+    const float by = area.bottom - 64.0f;
+    const D2D1_RECT_F log_r{x0, y, x1, by - 16.0f};
+    if (ID2D1SolidColorBrush *lbg = solid_brush(rt, col_rgba(12, 11, 20, 0.94f))) {
+        rt->FillRoundedRectangle(D2D1::RoundedRect(log_r, 9.0f, 9.0f), lbg);
+    }
+    if (ID2D1SolidColorBrush *lbd = solid_brush(rt, with_a(pal.border, 0.55f))) {
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(log_r, 9.0f, 9.0f), lbd, 1.0f);
+    }
+    const float line_h = 18.0f;
+    const int max_lines = std::max(1, static_cast<int>((log_r.bottom - log_r.top - 20.0f) / line_h));
+    const int start_idx = std::max(0, static_cast<int>(log_copy.size()) - max_lines);
+    float ly = log_r.top + 10.0f;
+    for (int i = start_idx; i < static_cast<int>(log_copy.size()); ++i) {
+        const std::string &ln = log_copy[static_cast<std::size_t>(i)];
+        D2D1_COLOR_F col = pal.text_dim;
+        if (ln.find("[ERROR]") != std::string::npos) col = pal.warn;
+        else if (ln.find("===") != std::string::npos || ln.find("[OK]") != std::string::npos) col = pal.accent;
+        draw_text(rt, ln, fmt_small_, D2D1::RectF(log_r.left + 12.0f, ly, log_r.right - 12.0f, ly + line_h), col);
+        ly += line_h;
+    }
+
+    if (done) {
+        const D2D1_RECT_F r_done{x1 - 240.0f, by, x1, by + 44.0f};
+        draw_button(rt, "setup_finish_play", r_done,
+                    ok ? nocturne::i18n::tr("launcher.setup.play_now_btn", "Enter Soul Chronicle →")
+                       : nocturne::i18n::tr("launcher.setup.try_again_btn", "← Back to Discs"),
+                    ok ? pal.accent_crimson : pal.card_hover, pal.border_hi, col_rgba(255, 250, 236), ok, [this, ok]() {
+                        audio_.play(SoundCue::TabSwitch);
+                        trilogy_summaries_ = load_trilogy_summaries(state_.paths.root_dir);
+                        if (ok) {
+                            page_ = Page::Trilogy;
+                        } else {
+                            setup_step_ = 0;
+                        }
+                    });
+        register_tooltip(r_done, ok
+            ? nocturne::i18n::tr("launcher.tooltip.setup_finish", "Return to the Soul Chronicle Hub and launch your newly built game!")
+            : nocturne::i18n::tr("launcher.tooltip.setup_retry", "Return to disc selection to adjust paths and retry."));
+    }
+}
+
+}  // namespace launcher
+
+#endif

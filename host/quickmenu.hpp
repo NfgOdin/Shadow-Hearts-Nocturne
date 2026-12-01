@@ -13,7 +13,7 @@
 
 namespace quickmenu {
 
-enum class SettingsTab : int { graphics = 0, audio = 1, controls = 2, count = 3 };
+enum class SettingsTab : int { graphics = 0, postfx = 1, packs = 2, audio = 3, controls = 4, count = 5 };
 enum class SavePickerMode : int { browse = 0, save_pick = 1, load_pick = 2 };
 
 enum class Command {
@@ -37,9 +37,7 @@ enum class Command {
     fast_disc, switch_disc, slot_picker_toggle, autosave, turbo_speed, turbo_ring_pause, keys, change_keys, key_edit, key_defaults,
     // Wave E: Live Co-op Controls
     coop_pass_control, coop_resync, coop_slot_1, coop_slot_2, coop_slot_3, coop_slot_4,
-    coop_auto_turn, coop_relay_combos, coop_hud_toggle, coop_ping_toggle, coop_chat_toggle,
-    // RetroAchievements
-    ra_disconnect
+    coop_auto_turn, coop_relay_combos, coop_hud_toggle, coop_ping_toggle, coop_chat_toggle
 };
 
 struct Values {
@@ -138,9 +136,6 @@ struct Values {
     int ach_total = 0;
     bool ach_paused = false;
     std::string ach_paused_by;
-    bool ra_connected = false;
-    std::string ra_status_line;
-    std::string ra_rich_presence;
 
     // Mods page (Layer 1-3 live viewer & hot-toggle + per-mod settings)
     struct ModSettingRow {
@@ -332,7 +327,6 @@ private:
     Rect ach_tier_rects_[8]{};
     Rect ach_status_rects_[3]{};
     Rect ach_secret_rect_{};
-    Rect ach_ra_disconnect_rect_{};
     Rect ach_back_rect_{};
     Rect ach_scroll_rect_{};
 
@@ -340,7 +334,7 @@ private:
     int entry_x_ = 0, entry_y_ = 0, entry_w_ = 0, entry_h_ = 0;
     int rows_y_ = 0, footer_y_ = 0, visible_count_ = 0;
     int tabs_y_ = 0, tabs_h_ = 0;
-    int tab_x0_[3] = {}, tab_x1_[3] = {};
+    int tab_x0_[5] = {}, tab_x1_[5] = {};
     Rect settings_scroll_rect_{};
     Rect keys_scroll_rect_{};
 };

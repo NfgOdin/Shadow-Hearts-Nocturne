@@ -597,6 +597,11 @@ def main() -> int:
     os.makedirs(GAME_DIR, exist_ok=True)
     shutil.copy2(src_dll, dst_dll)
     print(f"  Staged game module: {dst_dll}")
+    try:
+        import nocturne_mods
+        nocturne_mods.ensure_mods_folders(install_dir, "sh2-covenant")
+    except Exception:
+        pass
     if not args.game_dll_only:
         ui.build_and_stage_shared_engine(install_dir, args.jobs, targets=["sh2launcher", "nocturne_ps2"])
     # Clean up legacy per-game EXE after successful game.dll migration

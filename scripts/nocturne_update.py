@@ -382,6 +382,13 @@ def sync_bundled_mods(install_dir: Path, installed_games: list[str]) -> None:
     touches custom/third-party mods.
     """
     preserve = {"settings.json", "mod_config.ini", "mod_state.ini"}
+    try:
+        import nocturne_mods
+        nocturne_mods.ensure_mods_folders(install_dir, None)
+        for _gslug in installed_games:
+            nocturne_mods.ensure_mods_folders(install_dir, _gslug)
+    except Exception:
+        pass
 
     # Allowlist: only public mods explicitly listed in assets/mods/catalog.json.
     public_folders: set[str] = set()

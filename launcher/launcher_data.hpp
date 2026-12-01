@@ -5,7 +5,6 @@
 
 #include "achievements_catalog.hpp"
 #include "mod_engine.hpp"
-#include "retroachievements.hpp"
 
 #include <array>
 #include <cstdint>
@@ -67,10 +66,6 @@ struct GlobalLauncherConfig {
     // Window state & UI localization
     bool launcher_maximized = false;
     std::string ui_language = "en";
-    // RetroAchievements (Softcore; token stored DPAPI-encrypted, raw password never persisted)
-    ra::AchievementMode achievement_mode = ra::AchievementMode::Both;
-    std::string ra_username;
-    std::string ra_token_protected;
 };
 
 struct UpdateCheckResult {
@@ -381,6 +376,7 @@ struct TrilogyCardSummary {
     bool ready_to_play = false;
     int occupied_slots = 0;
     bool has_autosave = false;
+    int latest_slot = -1;  // 0..9 or 10 (Autosave), -1 if none
     int trophies_unlocked = 0;
     int trophies_total = 0;
     double playtime_seconds = 0.0;
