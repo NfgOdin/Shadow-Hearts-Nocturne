@@ -786,12 +786,32 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--non-interactive", action="store_true", help="Do not prompt interactively")
     ap.add_argument("--check-first-run", action="store_true", help="Exit 0 if no games installed yet, 1 if at least one game is installed")
     ap.add_argument("--print-install-dir", action="store_true", help="Print the active install_dir and exit")
+    ap.add_argument("--scan-json", metavar="FOLDER", default=None, help="Scan a ROM folder and emit a machine-readable JSON summary for the Launcher")
     args = ap.parse_args(argv)
 
     cfg = ui.load_install_config()
     install_dir = ui.resolve_install_dir(args.install_dir)
     jobs = args.jobs if args.jobs > 0 else int(cfg.get("jobs") or ui.recommended_compile_jobs()[0])
 
+    if args.scan_json is not None:
+        import json as _json
+        found = scan_folder_for_discs(args.scan_json)
+        k_discs = found.get("koudelka_discs") or {}
+        k_dirs = sorted(found.get("koudelka_dirs") or [])
+        payload = {
+            "ok": True,
+            "folder": args.scan_json,
+            "koudelka_dir": k_dirs[0] if k_dirs else (os.path.dirname(next(iter(k_discs.values()))) if k_discs else ""),
+            "koudelka_count": len(k_discs),
+            "sh1": found.get("sh1") or "",
+            "sh2_d1": found.get("sh2_d1") or "",
+            "sh2_d2": found.get("sh2_d2") or "",
+            "sh2_dc_d1": found.get("sh2_dc_d1") or "",
+            "sh2_dc_d2": found.get("sh2_dc_d2") or "",
+            "sh3": found.get("sh3") or "",
+        }
+        print("NOCTURNE_SCAN_JSON:" + _json.dumps(payload, ensure_ascii=False))
+        return 0
     if args.print_install_dir:
         print(install_dir)
         return 0

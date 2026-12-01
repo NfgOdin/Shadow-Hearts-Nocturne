@@ -1,78 +1,164 @@
 name: release-tag
 
-# Publishes a clean GitHub Release whenever a version tag (v*) is pushed.
-# Attaches ONLY the 1-click installer (`Install Shadow Hearts Nocturne.cmd`) so
-# players have a single unambiguous download, while the background `engine-nightly`
-# / `engine-main` releases power 3-5 second Quick Updates automatically.
+# Publishes a 100% portable, Quiver-compatible Windows x64 ZIP release whenever a
+# version tag (v*) is pushed (or manually triggered via workflow_dispatch).
+# Naming format: Nocturne-main-<TAG>-Win.zip (or Nocturne-nightly-<TAG>-Win.zip for prereleases).
+# Contains ZERO copyrighted game code or assets — users supply their own legally dumped discs.
 
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.0.0-B2)'
+        required: true
 
 permissions:
   contents: write
 
 jobs:
-  publish-release:
-    name: Publish GitHub Release (${{ github.ref_name }})
-    runs-on: ubuntu-latest
+  publish-portable-release:
+    name: Portable Windows x64 Release (${{ github.ref_name }})
+    runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
-      - name: Create GitHub Release with Install Shadow Hearts Nocturne.cmd
+      - name: Cache portable toolchain & SDKs
+        uses: actions/cache@v4
+        with:
+          path: |
+            tools/portable
+            third_party/sdl2
+            third_party/wgpu-native
+          key: win-engine-deps-${{ hashFiles('scripts/portable.ps1', 'scripts/fetch_sdl2.sh', 'scripts/fetch_wgpu.sh') }}
+
+      - name: Bootstrap portable llvm-mingw, CMake, Ninja, SDL2, wgpu-native
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "tools/portable/llvm-mingw/bin/clang++.exe")) {
+            & .\scripts\portable.ps1 -SkipBusyBox
+          }
+          . .\tools\portable\env.ps1
+          if (-not (Test-Path "third_party/sdl2/include/SDL2/SDL.h")) {
+            bash scripts/fetch_sdl2.sh
+          }
+          if (-not (Test-Path "third_party/wgpu-native/lib/libwgpu_native.a")) {
+            bash scripts/fetch_wgpu.sh
+          }
+
+      - name: Build sh2launcher, nocturne_ps2, nocturne_psx
+        shell: pwsh
+        run: |
+          . .\tools\portable\env.ps1
+          cmake -S . -B build/engine -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_CXX_COMPILER=clang++ `
+            -DPS2_WGPU_DIR="$PWD/third_party/wgpu-native" `
+            -DCMAKE_PREFIX_PATH="$PWD/third_party/sdl2"
+          ninja -C build/engine sh2launcher nocturne_ps2 nocturne_psx eerecomp psxrecomp vurecomp chdunpack
+
+      - name: Package Portable Quiver-Compatible ZIP & Publish Release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          IS_PRE=""
-          if [[ "$TAG" == *-* ]]; then
-            IS_PRE="--prerelease"
-          fi
+          $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG } else { "${{ github.ref_name }}" }
+          $isPre = $tag -like '*-*'
+          $chan = if ($isPre) { 'nightly' } else { 'main' }
+          $zipName = "Nocturne-$chan-$tag-Win.zip"
 
-          cat <<'EOF' > release_notes.md
-          ## 🌙 Shadow Hearts: Nocturne — Beta Pre-Release (`__TAG__`)
+          $stage = Join-Path $env:RUNNER_TEMP "nocturne_portable_stage"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path "$stage/engine", "$stage/assets/lang", "$stage/scripts" | Out-Null
 
-          The complete native Windows static-recompilation PC port of the **Koudelka & Shadow Hearts Quadrilogy** (PS1 + PS2), unified inside a single Gothic Direct2D Command Hub (`Shadow Hearts Nocturne.exe`).
+          Copy-Item "build/engine/sh2launcher.exe" "$stage/Shadow Hearts Nocturne.exe"
+          Copy-Item "build/engine/nocturne_ps2.exe" "$stage/engine/nocturne_ps2.exe"
+          Copy-Item "build/engine/nocturne_psx.exe" "$stage/engine/nocturne_psx.exe"
+          Copy-Item "Shadow Hearts Nocturne Setup.cmd" "$stage/"
+          Copy-Item "Install Shadow Hearts Nocturne.cmd" "$stage/"
+          if (Test-Path "Launch Mod Studio.cmd") { Copy-Item "Launch Mod Studio.cmd" "$stage/" }
+          if (Test-Path "docs/MODDING_GUIDE.md") {
+            New-Item -ItemType Directory -Force -Path "$stage/docs" | Out-Null
+            Copy-Item "docs/MODDING_GUIDE.md" "$stage/docs/" -Force
+          }
+          if (Test-Path "LICENSE") { Copy-Item "LICENSE" "$stage/" }
 
-          > **Bring Your Own Discs (BYOD):** This download contains **zero** copyrighted game code, Sony BIOS files, or assets. Supply your own legally dumped NTSC-U disc images (`.iso`, `.chd`, `.cso`, or `.bin`/`.cue`) during the guided 6-step setup.
+          if (Test-Path "third_party/sdl2/bin/SDL2.dll") { Copy-Item "third_party/sdl2/bin/SDL2.dll" "$stage/" }
+          foreach ($dll in @("libc++.dll", "libunwind.dll", "libwinpthread-1.dll")) {
+            $src = "tools/portable/llvm-mingw/bin/$dll"
+            if (Test-Path $src) { Copy-Item $src "$stage/" }
+          }
+          foreach ($dll in @("dxcompiler.dll", "dxil.dll")) {
+            $src = "third_party/dxc/$dll"
+            if (Test-Path $src) { Copy-Item $src "$stage/" }
+          }
 
-          ---
+          if (Test-Path "assets/lang") { Copy-Item "assets/lang/*.json" "$stage/assets/lang/" -Force }
+          if (Test-Path "assets/mods/catalog.json") {
+            New-Item -ItemType Directory -Force -Path "$stage/assets/mods" | Out-Null
+            Copy-Item "assets/mods/catalog.json" "$stage/assets/mods/" -Force
+          }
+          Copy-Item "scripts/*.py" "$stage/scripts/" -Force
+          if (Test-Path "scripts/portable.ps1") { Copy-Item "scripts/portable.ps1" "$stage/scripts/" -Force }
+          if (Test-Path "scripts/fetch_sdl2.sh") { Copy-Item "scripts/fetch_sdl2.sh" "$stage/scripts/" -Force }
+          if (Test-Path "scripts/fetch_wgpu.sh") { Copy-Item "scripts/fetch_wgpu.sh" "$stage/scripts/" -Force }
+          if (Test-Path "CMakeLists.txt") { Copy-Item "CMakeLists.txt" "$stage/" -Force }
+          New-Item -ItemType Directory -Force -Path "$stage/build/engine" | Out-Null
+          foreach ($tool in @("eerecomp.exe", "psxrecomp.exe", "vurecomp.exe", "chdunpack.exe")) {
+            if (Test-Path "build/engine/$tool") { Copy-Item "build/engine/$tool" "$stage/build/engine/" -Force }
+          }
+          foreach ($srcDir in @("runtime", "psxruntime", "recomp", "host", "launcher")) {
+            if (Test-Path $srcDir) { Copy-Item $srcDir "$stage/$srcDir" -Recurse -Force }
+          }
+          if ($chan -eq "nightly") {
+            Set-Content -Encoding UTF8 "$stage/launcher.ini" "update_channel = nightly"
+          }
 
-          ### ⬇️ How to Install (1 Click)
-          1. Download **`Install Shadow Hearts Nocturne.cmd`** below.
-          2. Double-click it *(if Windows SmartScreen appears, click **More info → Run anyway** — it is a plain-text script you can inspect in Notepad)*.
-          3. Follow the **6-Step Setup Walkthrough** to scan your disc folder and compile your locally owned `game.dll` modules.
-          4. Launch **`Shadow Hearts Nocturne.exe`** and play!
+          Compress-Archive -Path "$stage/*" -DestinationPath $zipName -Force
 
-          ---
+          # Package standalone Nocturne Mod Studio (Beta) zip for modders
+          $modStudioZip = "Nocturne-Mod-Studio-Beta-$tag.zip"
+          $msStage = Join-Path $env:RUNNER_TEMP "nocturne_mod_studio_stage"
+          if (Test-Path $msStage) { Remove-Item $msStage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path "$msStage/scripts", "$msStage/docs" | Out-Null
+          if (Test-Path "Launch Mod Studio.cmd") { Copy-Item "Launch Mod Studio.cmd" "$msStage/" }
+          if (Test-Path "scripts/nocturne_mod_studio.py") { Copy-Item "scripts/nocturne_mod_studio.py" "$msStage/scripts/" }
+          if (Test-Path "docs/MODDING_GUIDE.md") { Copy-Item "docs/MODDING_GUIDE.md" "$msStage/docs/" }
+          if (Test-Path "LICENSE") { Copy-Item "LICENSE" "$msStage/" }
+          Compress-Archive -Path "$msStage/*" -DestinationPath $modStudioZip -Force
 
-          ### ✨ What's Included in `__TAG__`
-          - **⚡ New Shared Engine + Per-Game `game.dll` Fast-Update Architecture:**
-            - `Shadow Hearts Nocturne.exe` is the only user-facing EXE in the root, backed by `engine/nocturne_ps2.exe` and `engine/nocturne_psx.exe`.
-            - Compile each game once into `games/<slug>/game.dll`; future **Quick Updates** swap the shared engine in **~3–5 seconds** with zero game recompiling!
-            - Automatic one-time migration for existing installs (preserves all saves, `keys.ini`, mods, and unpacked discs).
-            - Direct shortcut / Steam launch support via `Shadow Hearts Nocturne.exe --play <koudelka|sh1|sh2|sh3>`.
-          - **🎮 All 4 Quadrilogy Titles Supported:**
-            - **Koudelka (1898, PS1 — 4 Discs):** Native R3000A + GTE static recomp, D3D11 Hardware GPU (`1×`–`8×`), PGXP, Sharp-3D filtering, 24-bit Smooth De-Dithering, 4 Visual Presets, XA/SPU1 audio, seamless 4-disc auto-swap, Trophy system.
-            - **Shadow Hearts (1913, PS2):** Full AOT static recomp, True 16:9 Hor+ (1:1 2D field protection), 75 Trophies, Area Autosave, Offline `.PKB` Extractor.
-            - **Shadow Hearts: Covenant (1915, PS2 — 2 Discs):** Full AOT static recomp (`MWo3` overlays), seamless Disc 1 ↔ 2 auto-swap, True 16:9 / 21:9 / 32:9 Hor+, 110 Trophies, Area Autosave, Offline `.PKB` Extractor.
-            - **Shadow Hearts: From the New World (1929, PS2):** Full AOT static recomp (`.CPX` overlays), True Widescreen Hor+, Live Trophy System, Area Autosave, `1×`–`64×` scaling.
-          - **👥 Online & LAN Turn-Authority Co-op Multiplayer:** Built-in Co-op Lobby + Relay room codes, party slot ownership, Relay Combos, Co-op Trophy Sync, and isolated `coop_saves/`.
-          - **🎨 Wave G Visuals & Tools:** SSAO, HDR Bloom, SSGI, Filmic Tone Mapping, AMD CAS, FSR 1.0, FXAA, Photo Mode (`F4`), Judgment Ring Dojo & Strict Ring HUD, Gameplay Mod Engine (`.pnach` + file overrides), HD Texture & FMV Packs.
+          $notes = @(
+            "## Shadow Hearts: Nocturne — Portable Windows x64 Release (``$tag``)",
+            "",
+            "> **Created by the NfgBro's — NfgOdin & NfgAnarchy**",
+            "> **100% Portable & Bring Your Own Discs (BYOD):** Zero copyrighted game files included. All saves, states, screenshots, mods, and configs stay strictly inside the extracted folder (nothing written to Documents, Pictures, AppData, or ProgramData). Compatible with **Quiver** and other recompilation launchers.",
+            "",
+            "### Quick Start",
+            "1. Download and unzip **``$zipName``** anywhere on your PC.",
+            "2. Run **``Shadow Hearts Nocturne.exe``** (or double-click **``Shadow Hearts Nocturne Setup.cmd``** to scan your retail discs and build your local ``game.dll`` modules).",
+            "3. Play **Koudelka (1898)**, **Shadow Hearts (1913)**, **Covenant (1915)**, and **From the New World (1929)** from the unified Soul Chronicle Hub!",
+            "",
+            "### Modders — Nocturne Mod Studio (Beta)",
+            "- Download **``$modStudioZip``** (or run **``Launch Mod Studio.cmd``** inside the main portable bundle) to start creating, validating, and hot-reloading Lua/PNACH/C++ mods for all 4 games."
+          ) -join "`n"
+          Set-Content -Encoding UTF8 "release_notes.md" $notes
 
-          📖 **Full Tutorials & Troubleshooting:** See the [README](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/blob/nightly/README.md).
-          EOF
-
-          sed -i "s/__TAG__/$TAG/g" release_notes.md
-
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "Shadow Hearts: Nocturne $TAG" --notes-file release_notes.md $IS_PRE
-            gh release upload "$TAG" "Install Shadow Hearts Nocturne.cmd" --clobber
-          else
-            gh release create "$TAG" "Install Shadow Hearts Nocturne.cmd" \
-              --title "Shadow Hearts: Nocturne $TAG" \
-              --notes-file release_notes.md \
-              --target "$TAG" \
-              $IS_PRE
-          fi
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            if ($isPre) {
+              gh release edit $tag --title "Shadow Hearts: Nocturne $tag" --notes-file release_notes.md --prerelease
+            } else {
+              gh release edit $tag --title "Shadow Hearts: Nocturne $tag" --notes-file release_notes.md
+            }
+            gh release upload $tag $zipName $modStudioZip --clobber
+          } else {
+            if ($isPre) {
+              gh release create $tag $zipName $modStudioZip --title "Shadow Hearts: Nocturne $tag" --notes-file release_notes.md --target $tag --prerelease
+            } else {
+              gh release create $tag $zipName $modStudioZip --title "Shadow Hearts: Nocturne $tag" --notes-file release_notes.md --target $tag
+            }
+          }

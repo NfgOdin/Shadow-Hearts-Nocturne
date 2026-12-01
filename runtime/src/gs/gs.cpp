@@ -14,6 +14,7 @@
 #include "ps2/os.hpp"
 #include "ps2/state.hpp"
 #include "ps2/system.hpp"
+#include "ps2/video.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -860,7 +861,21 @@ void write(std::uint32_t reg, std::uint64_t value) {
         load_clut(c.tex0);
         break;
     }
-    case 0x18: case 0x19: s.ctx[reg - 0x18].xyoffset = value; break;
+    case 0x18: case 0x19: {
+        // When Deinterlace is ON in interlaced video modes (SMODE2.INT=1), strip the PS2 SDK's
+        // odd-field +0.5px (+8 in 12.4 fixed point) vertical interlace offset (sceGsSetHalfOffset)
+        // so games like Shadow Hearts 1 (NTSC-U & PAL) render crisp and steady at high resolution
+        // without vertical jitter or blurry 50/50 field blending.
+        std::uint64_t xyoff = value;
+        if (gpu_on() && g_odd_field && (g_smode2 & 1u) != 0u && ps2::video_params().deinterlace) {
+            const std::uint32_t ofy = static_cast<std::uint32_t>((xyoff >> 32) & 0xFFFFu);
+            if ((ofy & 0xFu) == 8u) {
+                xyoff = (xyoff & 0x00000000FFFFFFFFull) | (static_cast<std::uint64_t>((ofy - 8u) & 0xFFFFu) << 32);
+            }
+        }
+        s.ctx[reg - 0x18].xyoffset = xyoff;
+        break;
+    }
     case 0x1A: s.prmodecont = value; break;
     case 0x1B: s.prmode = value; break;
     case 0x1C: s.texclut = value; break;

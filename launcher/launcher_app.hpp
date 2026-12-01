@@ -47,7 +47,9 @@ enum class Page : int {
     RingDojo = 6,
     Library = 7,
     CardAlbum = 8,
-    Count = 9
+    Links = 9,
+    SetupWizard = 10,
+    Count = 11
 };
 
 class LauncherApp {
@@ -155,6 +157,14 @@ private:
     void render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_trophies(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_saves_media(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
+    void render_screenshots_gallery(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
+    void render_archives(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
+    void render_updates_view(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
+    void render_links(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
+    void open_setup_wizard(int focus_game_idx = -1);
+    void start_setup_rom_scan(const std::filesystem::path &folder);
+    void start_setup_build();
+    void render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_ring_dojo(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
@@ -180,6 +190,10 @@ private:
     void trigger_ring_dojo_press();
     void launch_game_with_args(int load_slot, const std::string &extra_args, bool is_coop);
     void render_status_toast(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
+    void register_tooltip(D2D1_RECT_F rect, const std::string &text);
+    void render_hover_tooltip(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
+    void render_launcher_settings_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
+    void render_lang_popup(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
     void render_focus_ring(ID2D1RenderTarget *rt, const Palette &pal);
     void render_lightbox(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
     void draw_medallion_d2d(ID2D1RenderTarget *rt, float cx, float cy, float r, int tier_index,
@@ -273,12 +287,22 @@ private:
     bool gamepad_nav_active_ = false;
     bool gamepad_connected_ = false;
     bool gamepad_is_sony_ = false;
+    bool gp_primed_ = false;
     std::uint32_t gp_prev_mask_ = 0;
+    std::uint32_t gp_raw_prev_mask_ = 0;
+    float gp_action_cooldown_until_ = 0.0f;
     int gp_repeat_dx_ = 0;
     int gp_repeat_dy_ = 0;
     float gp_repeat_next_ = 0.0f;
 
     // Per-page scroll & filter state
+    int animus_selected_idx_ = 2;  // 0=Koudelka (1898), 1=SH1 (1913), 2=Covenant (1915), 3=FTNW (1929)
+    int settings_subtab_ = 0;      // 0=Graphics, 1=Post-FX, 2=Gameplay, 3=Advanced & Maintenance
+    int archives_subtab_ = 0;      // 0=Trophies, 1=Screenshots, 2=Ring Dojo, 3=Grimoire, 4=Card Album
+    bool updates_page_active_ = false;
+    bool launcher_settings_open_ = false;
+    bool lang_popup_open_ = false;
+    D2D1_RECT_F lang_flag_rect_{};
     float settings_scroll_ = 0.0f;
     float settings_max_scroll_ = 0.0f;
     int trophy_tier_ = -1;       // -1 = All, 0..6 = Tier
@@ -338,9 +362,10 @@ private:
     std::string catalog_pending_toast_;
     bool catalog_needs_refresh_ = false;
 
-    // Bottom status toast
+    // Bottom status toast & universal hover tooltip
     std::string status_toast_;
     float status_toast_until_ = 0.0f;
+    std::string hover_tooltip_text_;
 
     // Wave E: Co-op Lobby state
     coop::CoopTransport coop_net_;
@@ -428,6 +453,26 @@ private:
     bool card_music_scanned_ = false;
     void sync_card_music(bool force_next = false);
     D2D1_POINT_2F mouse_pt_{0.0f, 0.0f};
+
+    // Native In-Launcher Setup Walkthrough (launcher_setup_wizard.cpp)
+    int setup_step_ = 0;
+    bool setup_selected_[4] = {false, false, false, false};
+    std::string setup_disc1_[4];
+    std::string setup_disc2_[4];
+    std::string setup_dc_d1_;
+    std::string setup_dc_d2_;
+    bool setup_keep_sources_ = true;
+    bool setup_apply_dc_ = false;
+    bool setup_scanning_ = false;
+    bool setup_building_ = false;
+    bool setup_build_done_ = false;
+    bool setup_build_ok_ = false;
+    float setup_progress_ = 0.0f;
+    std::string setup_status_line_;
+    std::string setup_scan_summary_;
+    std::vector<std::string> setup_log_lines_;
+    std::mutex setup_mu_;
+    std::thread setup_thread_;
 };
 
 }  // namespace launcher

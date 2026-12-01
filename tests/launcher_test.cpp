@@ -612,14 +612,14 @@ void test_headless_d2d_renders(const std::string &dump_dir) {
         app.set_gamepad_nav_preview(true, "trilogy_card_1", true);
         const std::filesystem::path p = out_dir / "launcher_trilogy_gamepad.png";
         check(app.render_to_png(p, 1220, 740), "Direct2D Trilogy Triptych with gamepad focus ring succeeded");
-        app.gamepad_navigate(-1, 0);
-        check(app.focused_id() == "trilogy_card_0", "Gamepad Left on Quadrilogy moves focus from Covenant -> Shadow Hearts 1");
-        app.gamepad_navigate(-1, 0);
-        check(app.focused_id() == "trilogy_card_3", "Gamepad Left from Shadow Hearts 1 focuses Koudelka (Card #1)");
-        app.gamepad_navigate(1, 0);
-        check(app.focused_id() == "trilogy_card_0", "Gamepad Right from Koudelka returns to Shadow Hearts 1");
+        app.gamepad_navigate(0, -1);
+        check(app.focused_id() == "trilogy_card_0", "Gamepad Up on vertical Animus timeline moves focus from Covenant -> Shadow Hearts 1");
+        app.gamepad_navigate(0, -1);
+        check(app.focused_id() == "trilogy_card_3", "Gamepad Up from Shadow Hearts 1 focuses Koudelka (1898)");
         app.gamepad_navigate(0, 1);
-        check(app.focused_id() == "quad_archives", "Gamepad Down from Quadrilogy cards focuses centered Archives & Lore banner");
+        check(app.focused_id() == "trilogy_card_0", "Gamepad Down from Koudelka returns to Shadow Hearts 1");
+        app.gamepad_navigate(1, 0);
+        check(app.focused_id() == "animus_play_now", "Gamepad Right from vertical timeline jumps to Play/Continue CTA");
         app.set_gamepad_nav_preview(false, "", false);
         if (dump_dir.empty()) std::filesystem::remove(p, ec);
     }
