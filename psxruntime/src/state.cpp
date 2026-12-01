@@ -6,11 +6,9 @@
 #include "psx/system.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
-#include <memory>
 #include <sstream>
 #ifdef _WIN32
 #define NOMINMAX
@@ -115,215 +113,95 @@ bool load_state_stream(std::istream &ifs, System &sys, Gpu &gpu, Mdec &mdec, Spu
     const bool is_v1 = (std::memcmp(magic, kStateMagicV1, sizeof(kStateMagicV1)) == 0);
     if (!is_v1 && !is_v2 && !is_v3) return false;
 
-    // Stage fixed-size state off-line so a truncated/corrupt file never clobbers the live session.
-    struct Staged {
-        decltype(sys.cpu) cpu{};
-        decltype(sys.gte) gte{};
-        std::array<std::uint8_t, kRamSize> ram{};
-        std::array<std::uint8_t, kScratchpadSize> scratchpad{};
-        std::uint32_t i_stat = 0, i_mask = 0, dpcr = 0, dicr = 0;
-        Hardware::DmaChannel dma[7] = {};
-        Hardware::Timer timers[3] = {};
-        std::uint32_t dma_irq_delay[7] = {};
-        int disc = 1;
-
-        std::vector<std::uint16_t> vram;
-        std::uint32_t draw_mode = 0, tex_window = 0, gpustat = 0, disp_mode = 0;
-        int clip_x1 = 0, clip_y1 = 0, clip_x2 = 0, clip_y2 = 0;
-        int offset_x = 0, offset_y = 0;
-        int disp_vram_x = 0, disp_vram_y = 0, disp_h1 = 0, disp_h2 = 0, disp_v1 = 0, disp_v2 = 0;
-        bool display_disabled = false, is_24bit = false;
-        bool force_set_mask = false, check_mask_before_draw = false;
-
-        std::array<std::uint8_t, 64> iq_y{};
-        std::array<std::uint8_t, 64> iq_uv{};
-        std::array<std::int16_t, 64> scale_table{};
-
-        std::vector<std::uint8_t> spu_ram;
-        std::array<Spu::Voice, Spu::kNumVoices> voices{};
-        std::array<std::uint16_t, 0x100> spu_regs{};
-        std::uint16_t spucnt = 0, spustat = 0;
-        std::uint32_t transfer_addr = 0, kon = 0, koff = 0, endx = 0, irq_addr = 0;
-        std::int16_t main_vol_l = 0x7FFF, main_vol_r = 0x7FFF, cd_vol_l = 0x7FFF, cd_vol_r = 0x7FFF;
-        bool has_frame_count = false;
-        std::uint64_t frame_count = 0;
-    };
-    auto st = std::make_unique<Staged>();
-    st->vram.resize(gpu.vram.size());
-    st->spu_ram.resize(spu.ram.size());
-
-    if (!rd(&st->cpu, sizeof(st->cpu))) return false;
-    if (st->cpu.load_reg >= 32u) st->cpu.load_reg = 0u;
-    if (st->cpu.next_load_reg >= 32u) st->cpu.next_load_reg = 0u;
-    st->cpu.r[0] = 0u;
-    if (!rd(&st->gte, sizeof(st->gte))) return false;
-    if (!rd(st->ram.data(), kRamSize)) return false;
-    if (!rd(st->scratchpad.data(), kScratchpadSize)) return false;
-
-    if (!rd(&st->i_stat, sizeof(st->i_stat))) return false;
-    if (!rd(&st->i_mask, sizeof(st->i_mask))) return false;
-    if (!rd(st->dma, sizeof(st->dma))) return false;
-    if (!rd(&st->dpcr, sizeof(st->dpcr))) return false;
-    if (!rd(&st->dicr, sizeof(st->dicr))) return false;
-    if (!rd(st->timers, sizeof(st->timers))) return false;
-    if (!rd(&st->disc, sizeof(st->disc))) return false;
-
-    if (!rd(st->vram.data(), st->vram.size() * sizeof(std::uint16_t))) return false;
-    if (!rd(&st->draw_mode, sizeof(st->draw_mode))) return false;
-    if (!rd(&st->tex_window, sizeof(st->tex_window))) return false;
-    if (!rd(&st->clip_x1, sizeof(st->clip_x1))) return false;
-    if (!rd(&st->clip_y1, sizeof(st->clip_y1))) return false;
-    if (!rd(&st->clip_x2, sizeof(st->clip_x2))) return false;
-    if (!rd(&st->clip_y2, sizeof(st->clip_y2))) return false;
-    if (!rd(&st->offset_x, sizeof(st->offset_x))) return false;
-    if (!rd(&st->offset_y, sizeof(st->offset_y))) return false;
-    if (!rd(&st->gpustat, sizeof(st->gpustat))) return false;
-    if (!rd(&st->disp_vram_x, sizeof(st->disp_vram_x))) return false;
-    if (!rd(&st->disp_vram_y, sizeof(st->disp_vram_y))) return false;
-    if (!rd(&st->disp_h1, sizeof(st->disp_h1))) return false;
-    if (!rd(&st->disp_h2, sizeof(st->disp_h2))) return false;
-    if (!rd(&st->disp_v1, sizeof(st->disp_v1))) return false;
-    if (!rd(&st->disp_v2, sizeof(st->disp_v2))) return false;
-    if (!rd(&st->disp_mode, sizeof(st->disp_mode))) return false;
-    if (!rd(&st->display_disabled, sizeof(st->display_disabled))) return false;
-    if (!rd(&st->is_24bit, sizeof(st->is_24bit))) return false;
-
-    if (!rd(st->iq_y.data(), st->iq_y.size())) return false;
-    if (!rd(st->iq_uv.data(), st->iq_uv.size())) return false;
-    if (!rd(st->scale_table.data(), st->scale_table.size() * sizeof(std::int16_t))) return false;
-
-    if (!rd(st->spu_ram.data(), st->spu_ram.size())) return false;
-    if (!rd(st->voices.data(), st->voices.size() * sizeof(Spu::Voice))) return false;
-    if (!rd(st->spu_regs.data(), st->spu_regs.size() * sizeof(std::uint16_t))) return false;
-    if (!rd(&st->spucnt, sizeof(st->spucnt))) return false;
-    if (!rd(&st->transfer_addr, sizeof(st->transfer_addr))) return false;
-
-    // Backup live BIOS/CDROM state before deserializing variable-length v2/v3 sections so we can roll back on error.
-    std::string bios_backup, cdrom_backup;
-    if (is_v2 || is_v3) {
-        std::ostringstream bss(std::ios::binary), css(std::ios::binary);
-        sys.bios.serialize_state(bss);
-        sys.cdrom.serialize_state(css);
-        bios_backup = bss.str();
-        cdrom_backup = css.str();
-
-        auto rollback_bios_cdrom = [&]() {
-            std::istringstream bi(bios_backup, std::ios::binary);
-            std::istringstream ci(cdrom_backup, std::ios::binary);
-            sys.bios.deserialize_state(bi);
-            sys.cdrom.deserialize_state(ci);
-        };
-
-        if (!sys.bios.deserialize_state(ifs) || !sys.cdrom.deserialize_state(ifs) ||
-            !rd(st->dma_irq_delay, sizeof(st->dma_irq_delay)) ||
-            !rd(&st->main_vol_l, sizeof(st->main_vol_l)) ||
-            !rd(&st->main_vol_r, sizeof(st->main_vol_r)) ||
-            !rd(&st->cd_vol_l, sizeof(st->cd_vol_l)) ||
-            !rd(&st->cd_vol_r, sizeof(st->cd_vol_r)) ||
-            !rd(&st->kon, sizeof(st->kon)) ||
-            !rd(&st->koff, sizeof(st->koff)) ||
-            !rd(&st->endx, sizeof(st->endx)) ||
-            !rd(&st->irq_addr, sizeof(st->irq_addr))) {
-            rollback_bios_cdrom();
-            return false;
-        }
-        if (is_v3) {
-            if (!rd(&st->spustat, sizeof(st->spustat)) ||
-                !rd(&st->force_set_mask, sizeof(st->force_set_mask)) ||
-                !rd(&st->check_mask_before_draw, sizeof(st->check_mask_before_draw))) {
-                rollback_bios_cdrom();
-                return false;
-            }
-            std::uint64_t fc = sys.frame_count;
-            if (rd(&fc, sizeof(fc))) {
-                st->has_frame_count = true;
-                st->frame_count = fc;
-            }
-        }
-    }
-
-    // All reads succeeded — commit staged state atomically to live subsystems.
-    sys.cpu = st->cpu;
-    sys.gte = st->gte;
-    std::memcpy(sys.mem.ram, st->ram.data(), kRamSize);
-    std::memcpy(sys.mem.scratchpad, st->scratchpad.data(), kScratchpadSize);
+    if (!rd(&sys.cpu, sizeof(sys.cpu))) return false;
+    // Sanitize loaded CPU delay-slot register indices against corrupt state OOB writes.
+    if (sys.cpu.load_reg >= 32u) sys.cpu.load_reg = 0u;
+    if (sys.cpu.next_load_reg >= 32u) sys.cpu.next_load_reg = 0u;
+    sys.cpu.r[0] = 0u;
+    if (!rd(&sys.gte, sizeof(sys.gte))) return false;
+    if (!rd(sys.mem.ram, kRamSize)) return false;
+    if (!rd(sys.mem.scratchpad, kScratchpadSize)) return false;
     sys.mem.mark_code_dirty(0, kRamSize);
 
-    sys.hw.i_stat = st->i_stat;
-    sys.hw.i_mask = st->i_mask;
-    std::memcpy(sys.hw.dma, st->dma, sizeof(sys.hw.dma));
-    sys.hw.dpcr = st->dpcr;
-    sys.hw.dicr = st->dicr;
-    std::memcpy(sys.hw.timers, st->timers, sizeof(sys.hw.timers));
-    if (is_v2 || is_v3) {
-        std::memcpy(sys.hw.dma_irq_delay, st->dma_irq_delay, sizeof(sys.hw.dma_irq_delay));
-    }
-    sys.cdrom.set_active_disc_immediate(st->disc);
+    if (!rd(&sys.hw.i_stat, sizeof(sys.hw.i_stat))) return false;
+    if (!rd(&sys.hw.i_mask, sizeof(sys.hw.i_mask))) return false;
+    if (!rd(sys.hw.dma, sizeof(sys.hw.dma))) return false;
+    if (!rd(&sys.hw.dpcr, sizeof(sys.hw.dpcr))) return false;
+    if (!rd(&sys.hw.dicr, sizeof(sys.hw.dicr))) return false;
+    if (!rd(sys.hw.timers, sizeof(sys.hw.timers))) return false;
 
-    gpu.vram = std::move(st->vram);
-    gpu.draw_mode = st->draw_mode;
-    gpu.tex_window = st->tex_window;
-    gpu.clip_x1 = std::clamp(st->clip_x1, 0, Gpu::kVramWidth - 1);
-    gpu.clip_y1 = std::clamp(st->clip_y1, 0, Gpu::kVramHeight - 1);
-    gpu.clip_x2 = std::clamp(st->clip_x2, 0, Gpu::kVramWidth - 1);
-    gpu.clip_y2 = std::clamp(st->clip_y2, 0, Gpu::kVramHeight - 1);
-    gpu.offset_x = st->offset_x;
-    gpu.offset_y = st->offset_y;
-    gpu.gpustat = st->gpustat;
-    gpu.disp_vram_x = std::clamp(st->disp_vram_x, 0, Gpu::kVramWidth - 1);
-    gpu.disp_vram_y = std::clamp(st->disp_vram_y, 0, Gpu::kVramHeight - 1);
-    gpu.disp_h1 = st->disp_h1;
-    gpu.disp_h2 = st->disp_h2;
-    gpu.disp_v1 = st->disp_v1;
-    gpu.disp_v2 = st->disp_v2;
-    gpu.disp_mode = st->disp_mode;
-    gpu.display_disabled = st->display_disabled;
-    gpu.is_24bit = st->is_24bit;
-    if (is_v3) {
-        gpu.force_set_mask = st->force_set_mask;
-        gpu.check_mask_before_draw = st->check_mask_before_draw;
-        if (st->has_frame_count) sys.frame_count = st->frame_count;
-    } else {
-        gpu.force_set_mask = (gpu.gpustat & (1u << 11)) != 0;
-        gpu.check_mask_before_draw = (gpu.gpustat & (1u << 12)) != 0;
-    }
+    int disc = 1;
+    if (!rd(&disc, sizeof(disc))) return false;
+    sys.cdrom.set_active_disc_immediate(disc);
+
+    if (!rd(gpu.vram.data(), gpu.vram.size() * sizeof(std::uint16_t))) return false;
+    if (!rd(&gpu.draw_mode, sizeof(gpu.draw_mode))) return false;
+    if (!rd(&gpu.tex_window, sizeof(gpu.tex_window))) return false;
+    if (!rd(&gpu.clip_x1, sizeof(gpu.clip_x1))) return false;
+    if (!rd(&gpu.clip_y1, sizeof(gpu.clip_y1))) return false;
+    if (!rd(&gpu.clip_x2, sizeof(gpu.clip_x2))) return false;
+    if (!rd(&gpu.clip_y2, sizeof(gpu.clip_y2))) return false;
+    if (!rd(&gpu.offset_x, sizeof(gpu.offset_x))) return false;
+    if (!rd(&gpu.offset_y, sizeof(gpu.offset_y))) return false;
+    if (!rd(&gpu.gpustat, sizeof(gpu.gpustat))) return false;
+    if (!rd(&gpu.disp_vram_x, sizeof(gpu.disp_vram_x))) return false;
+    if (!rd(&gpu.disp_vram_y, sizeof(gpu.disp_vram_y))) return false;
+    gpu.disp_vram_x = std::clamp(gpu.disp_vram_x, 0, Gpu::kVramWidth - 1);
+    gpu.disp_vram_y = std::clamp(gpu.disp_vram_y, 0, Gpu::kVramHeight - 1);
+    if (!rd(&gpu.disp_h1, sizeof(gpu.disp_h1))) return false;
+    if (!rd(&gpu.disp_h2, sizeof(gpu.disp_h2))) return false;
+    if (!rd(&gpu.disp_v1, sizeof(gpu.disp_v1))) return false;
+    if (!rd(&gpu.disp_v2, sizeof(gpu.disp_v2))) return false;
+    if (!rd(&gpu.disp_mode, sizeof(gpu.disp_mode))) return false;
+    if (!rd(&gpu.display_disabled, sizeof(gpu.display_disabled))) return false;
+    if (!rd(&gpu.is_24bit, sizeof(gpu.is_24bit))) return false;
     gpu.sync_hires_from_vram();
 
-    mdec.iq_y = st->iq_y;
-    mdec.iq_uv = st->iq_uv;
-    mdec.scale_table = st->scale_table;
-    // Clear transient MDEC decode/FIFO state so loading out of an FMV never leaks stale blocks.
-    mdec.cmd_header = 0;
-    mdec.words_remaining = 0;
-    mdec.active_cmd = 0;
-    mdec.in_halfwords.clear();
-    mdec.out_fifo.clear();
+    if (!rd(mdec.iq_y.data(), mdec.iq_y.size())) return false;
+    if (!rd(mdec.iq_uv.data(), mdec.iq_uv.size())) return false;
+    if (!rd(mdec.scale_table.data(), mdec.scale_table.size() * sizeof(std::int16_t))) return false;
 
-    spu.ram = std::move(st->spu_ram);
-    spu.voices = st->voices;
+    if (!rd(spu.ram.data(), spu.ram.size())) return false;
+    if (!rd(spu.voices.data(), spu.voices.size() * sizeof(Spu::Voice))) return false;
     for (auto &v : spu.voices) {
         v.block_idx = std::clamp(v.block_idx, 0, 28);
         v.cur_addr &= Spu::kSpuRamMask;
     }
     if (clear_audio) spu.clear_xa_queue();
     spu.rebuild_active_voice_mask();
-    spu.regs = st->spu_regs;
-    spu.spucnt = st->spucnt;
-    spu.transfer_addr = st->transfer_addr;
+    if (!rd(spu.regs.data(), spu.regs.size() * sizeof(std::uint16_t))) return false;
+    if (!rd(&spu.spucnt, sizeof(spu.spucnt))) return false;
+    if (!rd(&spu.transfer_addr, sizeof(spu.transfer_addr))) return false;
+
     if (is_v2 || is_v3) {
-        spu.main_vol_l = st->main_vol_l;
-        spu.main_vol_r = st->main_vol_r;
-        spu.cd_vol_l = st->cd_vol_l;
-        spu.cd_vol_r = st->cd_vol_r;
-        spu.kon = st->kon;
-        spu.koff = st->koff;
-        spu.endx = st->endx;
-        spu.irq_addr = st->irq_addr;
+        if (!sys.bios.deserialize_state(ifs)) return false;
+        if (!sys.cdrom.deserialize_state(ifs)) return false;
+        if (!rd(sys.hw.dma_irq_delay, sizeof(sys.hw.dma_irq_delay))) return false;
+        if (!rd(&spu.main_vol_l, sizeof(spu.main_vol_l))) return false;
+        if (!rd(&spu.main_vol_r, sizeof(spu.main_vol_r))) return false;
+        if (!rd(&spu.cd_vol_l, sizeof(spu.cd_vol_l))) return false;
+        if (!rd(&spu.cd_vol_r, sizeof(spu.cd_vol_r))) return false;
+        if (!rd(&spu.kon, sizeof(spu.kon))) return false;
+        if (!rd(&spu.koff, sizeof(spu.koff))) return false;
+        if (!rd(&spu.endx, sizeof(spu.endx))) return false;
+        if (!rd(&spu.irq_addr, sizeof(spu.irq_addr))) return false;
     }
     if (is_v3) {
-        spu.spustat = st->spustat;
+        if (!rd(&spu.spustat, sizeof(spu.spustat))) return false;
+        if (!rd(&gpu.force_set_mask, sizeof(gpu.force_set_mask))) return false;
+        if (!rd(&gpu.check_mask_before_draw, sizeof(gpu.check_mask_before_draw))) return false;
+        std::uint64_t fc = sys.frame_count;
+        if (rd(&fc, sizeof(fc))) {
+            sys.frame_count = fc;
+        }
+    } else {
+        gpu.force_set_mask = (gpu.gpustat & (1u << 11)) != 0;
+        gpu.check_mask_before_draw = (gpu.gpustat & (1u << 12)) != 0;
     }
-
+    gpu.clip_x1 = std::clamp(gpu.clip_x1, 0, Gpu::kVramWidth - 1);
+    gpu.clip_y1 = std::clamp(gpu.clip_y1, 0, Gpu::kVramHeight - 1);
+    gpu.clip_x2 = std::clamp(gpu.clip_x2, 0, Gpu::kVramWidth - 1);
+    gpu.clip_y2 = std::clamp(gpu.clip_y2, 0, Gpu::kVramHeight - 1);
     sys.hw.update_cpu_irq(sys);
     pgxp::clear();
 
@@ -345,17 +223,10 @@ bool save_state_file(const std::string &path, const System &sys, const Gpu &gpu,
         return false;
     }
 #ifdef _WIN32
-    if (MoveFileExA(tmp_path.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) == 0) {
-        std::remove(tmp_path.c_str());
-        return false;
-    }
-    return true;
+    return MoveFileExA(tmp_path.c_str(), path.c_str(),
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 #else
-    if (std::rename(tmp_path.c_str(), path.c_str()) != 0) {
-        std::remove(tmp_path.c_str());
-        return false;
-    }
-    return true;
+    return std::rename(tmp_path.c_str(), path.c_str()) == 0;
 #endif
 }
 

@@ -1332,24 +1332,18 @@ bool present_composite_impl(ID3D11Device *dev, ID3D11DeviceContext *ctx,
                             const GpuHwBackend::PresentParams &p,
                             ComPtr<ID3D11Texture2D> &ui_tex, ComPtr<ID3D11ShaderResourceView> &ui_srv,
                             int &ui_tex_w, int &ui_tex_h,
-                            const std::uint32_t *ui_rgba, int ui_w, int ui_h, int ui_dst_h, bool ui_dirty,
-                            bool &device_lost) {
-    device_lost = false;
-    if (p.win_w > 0 && p.win_h > 0 && (!bb_rtv || p.win_w != sc_w || p.win_h != sc_h)) {
+                            const std::uint32_t *ui_rgba, int ui_w, int ui_h, int ui_dst_h, bool ui_dirty) {
+    if (p.win_w > 0 && p.win_h > 0 && (p.win_w != sc_w || p.win_h != sc_h)) {
         ctx->OMSetRenderTargets(0, nullptr, nullptr);
         bb_rtv.Reset();
-        const HRESULT hr_resize = sc->ResizeBuffers(0, static_cast<UINT>(p.win_w), static_cast<UINT>(p.win_h),
-                                                    DXGI_FORMAT_UNKNOWN, swap_flags);
-        if (SUCCEEDED(hr_resize)) {
+        if (SUCCEEDED(sc->ResizeBuffers(0, static_cast<UINT>(p.win_w), static_cast<UINT>(p.win_h),
+                                        DXGI_FORMAT_UNKNOWN, swap_flags))) {
             ComPtr<ID3D11Texture2D> bb;
             if (SUCCEEDED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), &bb))) {
                 dev->CreateRenderTargetView(bb.Get(), nullptr, &bb_rtv);
                 sc_w = p.win_w;
                 sc_h = p.win_h;
             }
-        } else if (hr_resize == DXGI_ERROR_DEVICE_REMOVED || hr_resize == DXGI_ERROR_DEVICE_RESET) {
-            device_lost = true;
-            return false;
         }
     }
     if (!bb_rtv) return false;
@@ -1457,7 +1451,6 @@ bool present_composite_impl(ID3D11Device *dev, ID3D11DeviceContext *ctx,
     if (hr_present == DXGI_ERROR_DEVICE_REMOVED || hr_present == DXGI_ERROR_DEVICE_RESET) {
         std::fprintf(stderr, "[psx-gpu-hw] D3D11 device lost (HRESULT 0x%08lX); falling back to software renderer\n",
                      static_cast<unsigned long>(hr_present));
-        device_lost = true;
         return false;
     }
     return true;
@@ -1482,7 +1475,6 @@ bool GpuHwBackend::present_direct(const std::uint16_t *vram_1x, const PresentPar
     const float v0 = static_cast<float>((p.disp_y * s) % (Gpu::kVramHeight * s)) / rt_h;
     const float du = static_cast<float>(p.base_w * s) / rt_w;
     const float dv = static_cast<float>(p.base_h * s) / rt_h;
-    bool device_lost = false;
     const bool ok = present_composite_impl(impl_->device.Get(), impl_->ctx.Get(),
                            impl_->swapchain.Get(), impl_->bb_rtv, impl_->sc_w, impl_->sc_h,
                            impl_->allow_tearing, impl_->swap_flags,
@@ -1491,9 +1483,9 @@ bool GpuHwBackend::present_direct(const std::uint16_t *vram_1x, const PresentPar
                            impl_->rs.Get(), impl_->blend_opaque.Get(), impl_->blend_ui_alpha.Get(),
                            impl_->rt_srv.Get(), u0, v0, du, dv, 1.0f / rt_w, 1.0f / rt_h,
                            p, impl_->ui_tex, impl_->ui_srv, impl_->ui_tex_w, impl_->ui_tex_h,
-                           ui_rgba, ui_w, ui_h, ui_dst_h, ui_dirty, device_lost);
+                           ui_rgba, ui_w, ui_h, ui_dst_h, ui_dirty);
     impl_->invalidate_draw_state();
-    if (device_lost) {
+    if (!ok) {
         impl_->swapchain.Reset();
         impl_->bb_rtv.Reset();
         impl_->available = false;
@@ -1537,7 +1529,6 @@ bool GpuHwBackend::present_sw_direct(const std::uint32_t *rgba, int w, int h, co
     }
     const float inv_w = (w > 0) ? (1.0f / static_cast<float>(w)) : 0.0f;
     const float inv_h = (h > 0) ? (1.0f / static_cast<float>(h)) : 0.0f;
-    bool device_lost = false;
     const bool ok = present_composite_impl(impl_->device.Get(), impl_->ctx.Get(),
                            impl_->swapchain.Get(), impl_->bb_rtv, impl_->sc_w, impl_->sc_h,
                            impl_->allow_tearing, impl_->swap_flags,
@@ -1546,9 +1537,9 @@ bool GpuHwBackend::present_sw_direct(const std::uint32_t *rgba, int w, int h, co
                            impl_->rs.Get(), impl_->blend_opaque.Get(), impl_->blend_ui_alpha.Get(),
                            srv, 0.0f, 0.0f, 1.0f, 1.0f, inv_w, inv_h,
                            p, impl_->ui_tex, impl_->ui_srv, impl_->ui_tex_w, impl_->ui_tex_h,
-                           ui_rgba, ui_w, ui_h, ui_dst_h, ui_dirty, device_lost);
+                           ui_rgba, ui_w, ui_h, ui_dst_h, ui_dirty);
     impl_->invalidate_draw_state();
-    if (device_lost) {
+    if (!ok) {
         impl_->swapchain.Reset();
         impl_->bb_rtv.Reset();
         impl_->available = false;

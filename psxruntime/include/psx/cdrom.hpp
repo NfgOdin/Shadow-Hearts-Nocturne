@@ -63,8 +63,6 @@ public:
 
     // Active disc (1-based: 1..4) and seamless 4-disc swap (simulates lid open -> close -> spinup).
     int active_disc() const noexcept { return active_disc_; }
-    int pending_swap_disc() const noexcept { return pending_swap_disc_; }
-    int target_disc() const noexcept { return (pending_swap_disc_ > 0) ? pending_swap_disc_ : active_disc_; }
     int disc_count() const noexcept { return static_cast<int>(discs_.size()); }
     bool set_active_disc_immediate(int disc_num);
     bool swap_disc(int disc_num);

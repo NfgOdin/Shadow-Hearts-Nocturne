@@ -108,30 +108,19 @@ bool load_psx_game_dll(const std::filesystem::path &dll_path, psx::System &sys, 
     const auto layout_fn = reinterpret_cast<psx::PsxGameLayoutFn>(dlsym(mod, "nocturne_psx_game_layout"));
     const auto init_fn = reinterpret_cast<psx::PsxGameInitFn>(dlsym(mod, "nocturne_psx_game_init"));
 #endif
-    auto close_mod = [&]() {
-#ifdef _WIN32
-        if (mod) FreeLibrary(mod);
-#else
-        if (mod) dlclose(mod);
-#endif
-        mod = nullptr;
-    };
     if (!abi_fn || !layout_fn || !init_fn) {
-        close_mod();
         err_out = "Invalid PS1 game.dll (missing nocturne_psx_game_* exports): " + dll_path.string();
         return false;
     }
     const std::uint32_t dll_abi = abi_fn();
     const std::uint64_t dll_layout = layout_fn();
     if (dll_abi != psx::kPsxGameAbiVersion || dll_layout != psx::psx_game_dll_layout()) {
-        close_mod();
         err_out = "ABI mismatch in " + dll_path.string() + " (game.dll ABI " + std::to_string(dll_abi) +
                   " != engine ABI " + std::to_string(psx::kPsxGameAbiVersion) +
                   "). Please run Shadow Hearts Nocturne Updater/Setup to rebuild Koudelka's game module.";
         return false;
     }
     if (!init_fn(&psx_host, &sys)) {
-        close_mod();
         err_out = "nocturne_psx_game_init() failed for " + dll_path.string();
         return false;
     }
@@ -871,17 +860,15 @@ void draw_quick_menu_overlay(ui_draw::Surface &surf, int tab, int cursor, int sc
             }
         }
     } else if (tab == 5) {
-        const int ad = sys.cdrom.target_disc();
-        const bool swap_pending = (sys.cdrom.pending_swap_disc() > 0 && sys.cdrom.pending_swap_disc() != sys.cdrom.active_disc());
+        const int ad = sys.cdrom.active_disc();
         labels[0] = "Active Disc (1-4)";
         labels[1] = "Fast Disc Loading (8x Data)";
         labels[2] = "Turbo / Fast-Forward (F3)";
         labels[3] = "Turbo Speed Multiplier";
         labels[4] = "Resume Game";
         labels[5] = "Save Memcard & Quit";
-        std::snprintf(buf, sizeof buf, "Disc %d (SLUS-01%s)%s", ad,
-                      ad == 1 ? "051" : (ad == 2 ? "100" : (ad == 3 ? "101" : "102")),
-                      swap_pending ? " [Pending]" : "");
+        std::snprintf(buf, sizeof buf, "Disc %d (SLUS-01%s)", ad,
+                      ad == 1 ? "051" : (ad == 2 ? "100" : (ad == 3 ? "101" : "102")));
         vals[0] = buf;
         vals[1] = sys.cdrom.fast_loading() ? "On (Auto 1x/2x XA/FMV)" : "Off (1x/2x PS1 CD)";
         vals[2] = turbo_toggle ? "On" : "Off";
@@ -1387,10 +1374,8 @@ int main(int argc, char **argv) {
         SetEnvironmentVariableA("PS2_SCREENSHOT_PREFIX", "Koudelka");
     }
     if (!std::getenv("PS2_SCREENSHOTS_DIR")) {
-        if (const char *prof = std::getenv("USERPROFILE"); prof && *prof) {
-            const fs::path shots = fs::path(prof) / "Pictures" / "Shadow Hearts Nocturne" / "Koudelka";
-            SetEnvironmentVariableW(L"PS2_SCREENSHOTS_DIR", shots.wstring().c_str());
-        }
+        const fs::path shots = game_dir / "screenshots";
+        SetEnvironmentVariableW(L"PS2_SCREENSHOTS_DIR", shots.wstring().c_str());
     }
 #endif
 
@@ -2267,8 +2252,7 @@ int main(int argc, char **argv) {
             }
         } else if (tab == 5) {  // DISC & SYSTEM
             if (row == 0) {
-                const int cur = sys.cdrom.target_disc();
-                const int nd = ((cur - 1 + 4 + dir) % 4) + 1;
+                const int nd = ((sys.cdrom.active_disc() - 1 + 4 + dir) % 4) + 1;
                 sys.cdrom.swap_disc(nd);
                 show_toast("Swapping to Koudelka Disc " + std::to_string(nd) + "...");
             } else if (row == 1) {
@@ -2346,7 +2330,7 @@ int main(int argc, char **argv) {
             gpu.photo_roll_deg = 0.0f;
             photo_frozen = false;
             photo_step_once = false;
-            sound_pipe.set_paused(menu_open && !coop_session.active());
+            sound_pipe.set_paused(menu_open);
             show_toast("Photo Mode Exited");
         }
     };
@@ -2541,7 +2525,7 @@ int main(int argc, char **argv) {
                 continue;
             } else if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_MINIMIZED) {
                 win_minimized = true;
-                if (cfg.power_save != 0 && !coop_session.active() && audio_dev != 0) sound_pipe.set_paused(true);
+                if (!coop_session.active() && audio_dev != 0) sound_pipe.set_paused(true);
             } else if (ev.type == SDL_WINDOWEVENT &&
                        (ev.window.event == SDL_WINDOWEVENT_RESTORED || ev.window.event == SDL_WINDOWEVENT_MAXIMIZED)) {
                 if (win_minimized) {
@@ -2566,12 +2550,6 @@ int main(int argc, char **argv) {
                 if (!joy || SDL_JoystickInstanceID(joy) == ev.cdevice.which) {
                     SDL_GameControllerClose(controller);
                     controller = nullptr;
-                    for (int ji = 0; ji < SDL_NumJoysticks(); ++ji) {
-                        if (SDL_IsGameController(ji)) {
-                            controller = SDL_GameControllerOpen(ji);
-                            if (controller) break;
-                        }
-                    }
                 }
             } else if (ev.type == SDL_MOUSEMOTION && menu_open && ev.motion.which != SDL_TOUCH_MOUSEID) {
                 int ux = 0, uy = 0;
@@ -2811,15 +2789,13 @@ int main(int argc, char **argv) {
                     }
 #endif
                     if (shift_held != ctrl_held) {
+                        cfg.save_slot = kp_slot;
+                        keys_text = keymap::with_setting(keys_text, "save_slot", std::to_string(cfg.save_slot));
+                        persist_keys();
+                        invalidate_slot_preview();
                         if (shift_held) {
                             if (psx::load_state_file(slot_path(kp_slot), sys, gpu, mdec, spu)) {
-                                cfg.save_slot = kp_slot;
-                                keys_text = keymap::with_setting(keys_text, "save_slot", std::to_string(cfg.save_slot));
-                                persist_keys();
-                                invalidate_slot_preview();
                                 sound_pipe.flush();
-                                next_frame_deadline = steady_seconds();
-                                last_frame_t = next_frame_deadline;
                                 if (coop_session.active() && coop_session.has_authority()) {
                                     coop_session.broadcast_checkpoint(true);
                                 }
@@ -2828,13 +2804,8 @@ int main(int argc, char **argv) {
                                 show_toast("Slot " + std::to_string(kp_slot) + " is Empty");
                             }
                         } else {
-                            cfg.save_slot = kp_slot;
-                            keys_text = keymap::with_setting(keys_text, "save_slot", std::to_string(cfg.save_slot));
-                            persist_keys();
                             if (save_koudelka_slot(states_dir, kp_slot, sys, gpu, mdec, spu)) {
                                 invalidate_slot_preview();
-                                next_frame_deadline = steady_seconds();
-                                last_frame_t = next_frame_deadline;
                                 show_toast("Saved State to Slot " + std::to_string(kp_slot));
                             } else {
                                 show_toast("Save State Failed");
@@ -2950,13 +2921,6 @@ int main(int argc, char **argv) {
 
         const bool pad_turbo = nocturne::hotkeys::pad_chord_active(g_psx_raw_pad_mask, vex.hotkeys.ffw_hold_pad);
         const bool turbo_active = !coop_session.active() && !menu_open && !photo_mode && (kb[SDL_SCANCODE_TAB] || turbo_toggle || pad_turbo);
-        static bool prev_turbo_active = false;
-        if (prev_turbo_active && !turbo_active) {
-            // Drain fast-forwarded audio backlog immediately so releasing Turbo doesn't stall 400ms on sound_pipe.full().
-            sound_pipe.flush();
-            next_frame_deadline = steady_seconds();
-        }
-        prev_turbo_active = turbo_active;
         const int turbo_mul = (cfg.turbo_speed <= 0) ? 4 : (cfg.turbo_speed == 15 ? 15 : std::clamp(cfg.turbo_speed, 2, 4));
 
         if (photo_mode && !menu_open) {
@@ -3302,8 +3266,6 @@ int main(int argc, char **argv) {
                                 return m;
                             };
                             const auto res = npc_duel::prompt_and_run_challenge(kdl_cards.file_path.parent_path(), *room_npc, kdl_cards, -1, sdl_gp_poll);
-                            next_frame_deadline = steady_seconds();
-                            last_frame_t = next_frame_deadline;
                             if (audio_dev != 0) {
                                 sound_pipe.set_paused(false);
                                 SDL_PauseAudioDevice(audio_dev, 0);
@@ -3322,7 +3284,6 @@ int main(int argc, char **argv) {
         static std::string last_coop_title_sig;
         const std::string coop_sig = coop_session.active() ? coop_session.status_summary() : std::string();
         if (sys.cdrom.active_disc() != last_disc_shown || coop_sig != last_coop_title_sig) {
-            const bool disc_changed = (last_disc_shown > 0 && sys.cdrom.active_disc() != last_disc_shown);
             last_disc_shown = sys.cdrom.active_disc();
             last_coop_title_sig = coop_sig;
             char title[256];
@@ -3332,16 +3293,11 @@ int main(int argc, char **argv) {
                 std::snprintf(title, sizeof(title), "Koudelka (1898 Prequel) — Disc %d/4", last_disc_shown);
             }
             SDL_SetWindowTitle(window, title);
-            if (disc_changed) {
-                show_toast("Disc " + std::to_string(last_disc_shown) + "/4 Active");
-            }
         }
 
         // Present game frame + independent window-resolution UI overlay (skip GPU blits while minimized or unfocused)
         int fw = 0, fh = 0;
         const bool skip_blit = (idle_minimized || idle_unfocused) && !menu_open;
-        double present_elapsed = 0.0;
-        bool presented_with_vsync = false;
         if (!skip_blit && gpu.direct_present_active()) {
             int win_w = 0, win_h = 0;
             SDL_GetWindowSizeInPixels(window, &win_w, &win_h);
@@ -3409,11 +3365,7 @@ int main(int argc, char **argv) {
             } else if (need_full_ui && win_w > 0 && win_h > 0) {
                 int uw = 960, uh = 720;
                 get_ui_size(uw, uh);
-                const std::size_t need_px = static_cast<std::size_t>(uw) * static_cast<std::size_t>(uh);
-                if (ui_rgba.size() != need_px) {
-                    ui_rgba.resize(need_px);
-                }
-                std::memset(ui_rgba.data(), 0, need_px * sizeof(std::uint32_t));
+                ui_rgba.assign(static_cast<std::size_t>(uw * uh), 0u);
                 ui_draw::Surface ui_surf(ui_rgba.data(), uw, uh);
                 draw_hud_and_toast(ui_surf, !photo_mode && cfg.perf_hud != 0, fps_smooth,
                                    !photo_mode && turbo_active, turbo_mul,
@@ -3445,21 +3397,12 @@ int main(int argc, char **argv) {
                 ui_dst_h = win_h;
                 ui_dirty = true;
             }
-            const double pres_t0 = steady_seconds();
-            const bool pres_ok = gpu.present_direct(dst.x, dst.y, dst.w, dst.h, win_w, win_h,
-                                                    cfg.sharp_2d <= 0,
-                                                    static_cast<float>(cfg.brightness) * 0.01f,
-                                                    static_cast<float>(cfg.contrast) * 0.01f,
-                                                    static_cast<float>(cfg.scanlines) * 0.01f,
-                                                    ui_ptr, ui_w, ui_h, ui_dst_h, ui_dirty);
-            present_elapsed = steady_seconds() - pres_t0;
-            presented_with_vsync = pres_ok && gpu.vsync;
-            if (!pres_ok && !gpu.direct_present_active() && !renderer) {
-                // D3D11 device lost: lazily initialize SDL fallback renderer so the window never stays blank.
-                renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
-                if (!renderer) renderer = SDL_CreateRenderer(window, -1, 0);
-                show_toast("D3D11 Device Lost — Switched to Software Renderer");
-            }
+            gpu.present_direct(dst.x, dst.y, dst.w, dst.h, win_w, win_h,
+                               cfg.sharp_2d <= 0,
+                               static_cast<float>(cfg.brightness) * 0.01f,
+                               static_cast<float>(cfg.contrast) * 0.01f,
+                               static_cast<float>(cfg.scanlines) * 0.01f,
+                               ui_ptr, ui_w, ui_h, ui_dst_h, ui_dirty);
         } else {
             if (!skip_blit) {
                 gpu.present_rgba8888(frame_rgba, fw, fh);
@@ -3636,12 +3579,8 @@ int main(int argc, char **argv) {
             const double target_frame_sec = 1.0 / target_fps;
             next_frame_deadline += target_frame_sec;
             const double now_after_audio = steady_seconds();
-            const double rem = next_frame_deadline - now_after_audio;
-            if (presented_with_vsync && !idle_unfocused && rem > 0.0 && rem < 0.004) {
-                // On 59.94/60 Hz displays, DXGI Present(1, 0) already locked to VBlank; absorb small
-                // phase jitter instead of sleeping across the next VBlank (while still capping 120/144+ Hz).
-                next_frame_deadline = now_after_audio;
-            } else if (rem > 0.0) {
+            if (now_after_audio < next_frame_deadline) {
+                const double rem = next_frame_deadline - now_after_audio;
                 if (rem > 0.0008) {
                     host_pace::sleep_seconds_hires(rem - 0.0005);
                 }
@@ -3653,7 +3592,7 @@ int main(int argc, char **argv) {
                 // trigger uncapped catch-up bursts (70-100+ FPS) on the following frames.
                 next_frame_deadline = now_after_audio;
             }
-            sound_pipe.note_wait((steady_seconds() - wait_t0) + (presented_with_vsync ? present_elapsed : 0.0));
+            sound_pipe.note_wait(steady_seconds() - wait_t0);
         } else {
             next_frame_deadline = steady_seconds();
             if (menu_open && !coop_session.active()) {

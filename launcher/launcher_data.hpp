@@ -376,6 +376,7 @@ struct TrilogyCardSummary {
     bool ready_to_play = false;
     int occupied_slots = 0;
     bool has_autosave = false;
+    int latest_slot = -1;  // 0..9 or 10 (Autosave), -1 if none
     int trophies_unlocked = 0;
     int trophies_total = 0;
     double playtime_seconds = 0.0;

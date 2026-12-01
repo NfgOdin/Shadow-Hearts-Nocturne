@@ -13,7 +13,7 @@
 
 namespace quickmenu {
 
-enum class SettingsTab : int { graphics = 0, audio = 1, controls = 2, count = 3 };
+enum class SettingsTab : int { graphics = 0, postfx = 1, packs = 2, audio = 3, controls = 4, count = 5 };
 enum class SavePickerMode : int { browse = 0, save_pick = 1, load_pick = 2 };
 
 enum class Command {
@@ -334,7 +334,7 @@ private:
     int entry_x_ = 0, entry_y_ = 0, entry_w_ = 0, entry_h_ = 0;
     int rows_y_ = 0, footer_y_ = 0, visible_count_ = 0;
     int tabs_y_ = 0, tabs_h_ = 0;
-    int tab_x0_[3] = {}, tab_x1_[3] = {};
+    int tab_x0_[5] = {}, tab_x1_[5] = {};
     Rect settings_scroll_rect_{};
     Rect keys_scroll_rect_{};
 };

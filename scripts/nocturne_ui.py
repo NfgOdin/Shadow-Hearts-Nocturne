@@ -20,6 +20,31 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
 INSTALL_CONFIG_PATH = os.path.join(REPO_ROOT, "install_config.json")
 
+
+def ensure_portable_tools_on_path(repo_root: str = REPO_ROOT) -> None:
+    """Prepend tools/portable/{llvm-mingw/bin,cmake/bin,ninja,python,mingit/usr/bin,busybox}
+    onto PATH so builders work even when launched directly from Shadow Hearts Nocturne.exe
+    without dot-sourcing tools/portable/env.ps1 first."""
+    portable = os.path.join(repo_root, "tools", "portable")
+    if not os.path.isdir(portable):
+        return
+    candidates = [
+        os.path.join(portable, "llvm-mingw", "bin"),
+        os.path.join(portable, "cmake", "bin"),
+        os.path.join(portable, "ninja"),
+        os.path.join(portable, "python"),
+        os.path.join(portable, "mingit", "usr", "bin"),
+        os.path.join(portable, "busybox"),
+    ]
+    existing = os.environ.get("PATH", "")
+    existing_lower = {p.strip().lower() for p in existing.split(os.pathsep) if p.strip()}
+    add = [p for p in candidates if os.path.isdir(p) and p.lower() not in existing_lower]
+    if add:
+        os.environ["PATH"] = os.pathsep.join(add) + (os.pathsep + existing if existing else "")
+
+
+ensure_portable_tools_on_path()
+
 # Dedicated exit code when the user declines to close a running app and cancels cleanly.
 EXIT_USER_CANCELLED = 10
 
@@ -747,6 +772,19 @@ def sync_launcher_source_repo(target_root: str, repo_root: str = REPO_ROOT) -> N
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     os.replace(tmp, ini_path)
+
+    # Also stage self-contained updater helper scripts into standalone installs so
+    # Quick Update keeps working even if the user later moves or deletes the source repo.
+    dst_scripts = os.path.join(target_abs, "scripts")
+    os.makedirs(dst_scripts, exist_ok=True)
+    for fname in ("nocturne_update.py", "nocturne_ui.py", "nocturne_setup.py", "nocturne_mods.py"):
+        src_f = os.path.join(repo_abs, "scripts", fname)
+        dst_f = os.path.join(dst_scripts, fname)
+        if os.path.isfile(src_f):
+            try:
+                shutil.copy2(src_f, dst_f)
+            except OSError:
+                pass
 
 
 def stage_shared_runtime_dlls(target_root: str, build_dir: str = "") -> None:
