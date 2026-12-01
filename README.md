@@ -8,14 +8,22 @@
 
 [![Branch: Nightly](https://img.shields.io/badge/Branch-nightly-9B1B30?style=for-the-badge)](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/tree/nightly)
 [![Windows CI](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/actions/workflows/ci.yml/badge.svg)](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/actions/workflows/ci.yml)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6?style=for-the-badge&logo=windows)](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases)
-[![Release](https://img.shields.io/github/v/release/NfgOdin/Shadow-Hearts-Nocturne?include_prereleases&style=for-the-badge&color=9B1B30&label=Latest%20Release)](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6?style=for-the-badge&logo=windows)](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/1.0.0-B1/R-1.0.0-B1.zip)
+[![Release](https://img.shields.io/github/v/release/NfgOdin/Shadow-Hearts-Nocturne?style=for-the-badge&color=9B1B30&label=Latest%20Release)](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/1.0.0-B1/R-1.0.0-B1.zip)
 [![License: MIT](https://img.shields.io/badge/License-MIT-C8A45D?style=for-the-badge)](LICENSE)
 [![Games](https://img.shields.io/badge/Quadrilogy-Koudelka%20%7C%20SH1%20%7C%20SH2%20%7C%20SH3-2B1B3D?style=for-the-badge)](#supported-collection-titles)
 
+<br>
+
+[![Download Latest Release (R-1.0.0-B1.zip)](https://img.shields.io/badge/%E2%AC%87%20DOWNLOAD%20NEWEST%20RELEASE%20HERE-R--1.0.0--B1.zip-9B1B30?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/1.0.0-B1/R-1.0.0-B1.zip)
+
+<sub><b>1-Click Direct Download:</b> Starts downloading immediately — unzip and double-click <code>Install Shadow Hearts Nocturne.cmd</code> (you do <b>not</b> need to download the background <code>engine-*</code> auto-updater releases).</sub>
+
+<br>
+
 *Unified inside a single 1890s Gothic Direct2D Command Hub (`Shadow Hearts Nocturne.exe`), powered by native C++20 static recompilation (`psxrecomp` + customized `ps2-native-recomp`) with a Shared Engine + Per-Game `game.dll` architecture for fast Quick Updates, a clean-room *Covenant* Director's Cut Upgrader, *Koudelka* high-poly `.glb` 3D Model Swaps, Online & LAN Co-op (Beta), a 4-Layer Lua/C++ Mod Engine, an interactive Grimoire Archives Library, and a Collectible Card Album.*
 
-[**✨ What's New in Nightly**](#whats-new-in-nightly-vs-main) · [**🏁 Stable Release (`main`)**](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/tree/main) · [**⬇ Download Installer**](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases) · [**🚀 Quick Start**](#quick-start-5-minutes-to-play) · [**📖 All Tutorials**](#complete-step-by-step-tutorials) · [**🛠 FAQ**](#troubleshooting--faq)
+[**✨ What's New in Nightly**](#whats-new-in-nightly-vs-main) · [**🏁 Stable Release (`main`)**](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/tree/main) · [**⬇ Direct Download (`R-1.0.0-B1.zip`)**](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/1.0.0-B1/R-1.0.0-B1.zip) · [**🚀 Quick Start**](#quick-start-5-minutes-to-play) · [**📖 All Tutorials**](#complete-step-by-step-tutorials) · [**🛠 FAQ**](#troubleshooting--faq)
 
 </div>
 
@@ -232,7 +240,7 @@ Play through *Koudelka* (up to 3 players) or *Shadow Hearts I / II / III* (up to
 
 ## Quick Start (5 Minutes to Play)
 
-1. **Download [`Install Shadow Hearts Nocturne.cmd`](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases)** (a single ~14 KB script—no Git, Python, or Visual Studio needed).
+1. **Direct-download [`R-1.0.0-B1.zip`](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/1.0.0-B1/R-1.0.0-B1.zip)** and unzip it to get **`Install Shadow Hearts Nocturne.cmd`** (no Git, Python, or Visual Studio needed).
 2. **Double-click `Install Shadow Hearts Nocturne.cmd`** *(if Windows SmartScreen appears, click **More info → Run anyway**—it is plain readable text you can inspect in Notepad)*.
 3. Follow the **6-Step Guided Setup Walkthrough**:
    - Choose which game(s) to install (**All 4** or any single game).
@@ -251,7 +259,7 @@ Click any tutorial below to expand it (all Table of Contents links jump directly
 <details>
 <summary><b>1. Fresh Install Walkthrough (No Git or Visual Studio Required)</b></summary>
 
-1. Download **`Install Shadow Hearts Nocturne.cmd`** from the [Releases page](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases).
+1. Direct-download [**`R-1.0.0-B1.zip`**](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/1.0.0-B1/R-1.0.0-B1.zip) and extract **`Install Shadow Hearts Nocturne.cmd`** (or browse [all Releases](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases)).
 2. Place it anywhere (e.g., Desktop or Downloads) and double-click it.
 3. Choose your release channel (**Main** for Stable releases, or **Nightly** for latest Beta updates).
 4. Choose an install directory outside `C:\Program Files\` (e.g., `C:\ShadowHeartsNocturne` or `D:\Games\ShadowHeartsNocturne`) to avoid Windows UAC permission prompts.

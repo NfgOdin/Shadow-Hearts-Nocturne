@@ -399,20 +399,9 @@ std::filesystem::path default_folder() {
     if (const std::string env_dir = ps2::os::env("PS2_SCREENSHOTS_DIR"); !env_dir.empty()) {
         folder = ps2::os::path(env_dir);
     } else {
-        std::filesystem::path base;
-#ifdef _WIN32
-        PWSTR wpath = nullptr;
-        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &wpath)) && wpath) {
-            base = std::filesystem::path(wpath);
-            CoTaskMemFree(wpath);
-        } else if (const std::string profile = ps2::os::env("USERPROFILE"); !profile.empty()) {
-            base = ps2::os::path(profile) / "Pictures";
-        }
-#else
-        if (const std::string home = ps2::os::env("HOME"); !home.empty()) base = ps2::os::path(home) / "Pictures";
-#endif
-        if (base.empty()) base = std::filesystem::current_path();
-        folder = base / "Shadow Hearts Nocturne" / "Covenant";
+        // 100% portable: keep screenshots inside the game's working folder (never write to Pictures/Documents/AppData)
+        std::error_code cwd_ec;
+        folder = std::filesystem::current_path(cwd_ec) / "screenshots";
     }
     std::error_code ec;
     std::filesystem::create_directories(folder, ec);

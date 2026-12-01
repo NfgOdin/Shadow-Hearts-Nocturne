@@ -473,8 +473,8 @@ std::int64_t Gte::rtps_core(int vidx, int sf, bool lm, bool last) {
             const double p_fx = (vx_d * static_cast<double>(h) / vz_d) + (static_cast<double>(ofx) / 65536.0);
             const double p_fy = (vy_d * static_cast<double>(h) / vz_d) + (static_cast<double>(ofy) / 65536.0);
             if (std::isfinite(p_fx) && std::isfinite(p_fy) &&
-                std::fabs(p_fx - static_cast<double>(sx[2])) <= 4.0 &&
-                std::fabs(p_fy - static_cast<double>(sy[2])) <= 4.0) {
+                std::fabs(p_fx - static_cast<double>(sx[2])) <= 1.15 &&
+                std::fabs(p_fy - static_cast<double>(sy[2])) <= 1.15) {
                 fx = static_cast<float>(p_fx);
                 fy = static_cast<float>(p_fy);
                 fz = static_cast<float>(vz_d);

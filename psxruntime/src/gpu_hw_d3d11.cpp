@@ -479,10 +479,6 @@ bool compile_or_load_dxbc(const char *src, const char *tag, const char *entry, c
     ComPtr<ID3DBlob> blob, err_blob;
     if (FAILED(D3DCompile(src, std::strlen(src), tag, nullptr, nullptr, entry, target,
                           D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &blob, &err_blob)) || !blob) {
-        if (err_blob) {
-            std::fprintf(stderr, "[psx-gpu-hw] shader compile error (%s/%s): %s\n",
-                         tag, entry, static_cast<const char *>(err_blob->GetBufferPointer()));
-        }
         return false;
     }
     const auto *bytes = static_cast<const std::uint8_t *>(blob->GetBufferPointer());
@@ -571,7 +567,6 @@ struct GpuHwBackend::Impl {
     ComPtr<ID3D11DepthStencilView> glb_dsv;
     ComPtr<ID3D11DepthStencilState> glb_ds_state;
     ComPtr<ID3D11RasterizerState> glb_rs;
-    ComPtr<ID3D11SamplerState> glb_samp_linear;
     ComPtr<ID3D11Texture2D> glb_white_tex;
     ComPtr<ID3D11ShaderResourceView> glb_white_srv;
     ComPtr<ID3D11Texture2D> glb_flat_nrm_tex;
@@ -870,9 +865,55 @@ bool GpuHwBackend::init(int initial_scale) {
         if (FAILED(hr)) return false;
     }
 
+    auto load_or_compile_dxbc = [](const char *entry, const char *target, std::vector<std::uint8_t> &out_bc) -> bool {
+        // Compute FNV-1a 64-bit hash of HLSL source + entry + target for automatic cache invalidation.
+        std::uint64_t h = 14695981039346656037ull;
+        auto mix_str = [&](const char *s) {
+            for (; *s; ++s) { h ^= static_cast<std::uint8_t>(*s); h *= 1099511628211ull; }
+            h ^= 0xFFu; h *= 1099511628211ull;
+        };
+        mix_str(kHlslSource);
+        mix_str(entry);
+        mix_str(target);
+
+        std::filesystem::path cache_file;
+        if (const char *dir = std::getenv("NOCTURNE_SHADER_CACHE_DIR"); dir && dir[0]) {
+            char fname[96];
+            std::snprintf(fname, sizeof fname, "psx_%s_%016llx.dxbc", entry, static_cast<unsigned long long>(h));
+            cache_file = std::filesystem::path(dir) / fname;
+            std::ifstream ifs(cache_file, std::ios::binary | std::ios::ate);
+            if (ifs.is_open()) {
+                const auto sz = ifs.tellg();
+                if (sz > 32 && sz < 8 * 1024 * 1024) {
+                    out_bc.resize(static_cast<std::size_t>(sz));
+                    ifs.seekg(0);
+                    if (ifs.read(reinterpret_cast<char *>(out_bc.data()), sz)) return true;
+                }
+            }
+        }
+
+        ComPtr<ID3DBlob> blob, err_blob;
+        if (FAILED(D3DCompile(kHlslSource, std::strlen(kHlslSource), "psx_hw.hlsl",
+                              nullptr, nullptr, entry, target,
+                              D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &blob, &err_blob)) || !blob) {
+            return false;
+        }
+        const auto *bytes = static_cast<const std::uint8_t *>(blob->GetBufferPointer());
+        out_bc.assign(bytes, bytes + blob->GetBufferSize());
+        if (!cache_file.empty()) {
+            std::error_code ec;
+            std::filesystem::create_directories(cache_file.parent_path(), ec);
+            std::ofstream ofs(cache_file, std::ios::binary | std::ios::trunc);
+            if (ofs.is_open()) {
+                ofs.write(reinterpret_cast<const char *>(out_bc.data()), static_cast<std::streamsize>(out_bc.size()));
+            }
+        }
+        return true;
+    };
+
     std::vector<std::uint8_t> vs_bc, ps_bc;
-    if (!compile_or_load_dxbc(kHlslSource, "psx", "vs_main", "vs_4_0", vs_bc)) return false;
-    if (!compile_or_load_dxbc(kHlslSource, "psx", "ps_main", "ps_4_0", ps_bc)) return false;
+    if (!load_or_compile_dxbc("vs_main", "vs_4_0", vs_bc)) return false;
+    if (!load_or_compile_dxbc("ps_main", "ps_4_0", ps_bc)) return false;
 
     if (FAILED(impl_->device->CreateVertexShader(vs_bc.data(), vs_bc.size(), nullptr, &impl_->vs))) return false;
     if (FAILED(impl_->device->CreatePixelShader(ps_bc.data(), ps_bc.size(), nullptr, &impl_->ps))) return false;
@@ -1672,11 +1713,13 @@ float4 ps_glb(GlbPSIn i) : SV_Target {
     // 1. Lazy-init D3D11 .glb pipeline once
     if (!impl_->glb_pipeline_init_attempted) {
         impl_->glb_pipeline_init_attempted = true;
-        std::vector<std::uint8_t> vs_bc, ps_bc;
-        if (compile_or_load_dxbc(kGlbHlsl, "psx_glb", "vs_glb", "vs_5_0", vs_bc) &&
-            compile_or_load_dxbc(kGlbHlsl, "psx_glb", "ps_glb", "ps_5_0", ps_bc)) {
-            impl_->device->CreateVertexShader(vs_bc.data(), vs_bc.size(), nullptr, &impl_->vs_glb);
-            impl_->device->CreatePixelShader(ps_bc.data(), ps_bc.size(), nullptr, &impl_->ps_glb);
+        ComPtr<ID3DBlob> vs_blob, ps_blob, err_blob;
+        if (SUCCEEDED(D3DCompile(kGlbHlsl, std::strlen(kGlbHlsl), "glb.hlsl", nullptr, nullptr,
+                                 "vs_glb", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs_blob, &err_blob)) &&
+            SUCCEEDED(D3DCompile(kGlbHlsl, std::strlen(kGlbHlsl), "glb.hlsl", nullptr, nullptr,
+                                 "ps_glb", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps_blob, &err_blob))) {
+            impl_->device->CreateVertexShader(vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(), nullptr, &impl_->vs_glb);
+            impl_->device->CreatePixelShader(ps_blob->GetBufferPointer(), ps_blob->GetBufferSize(), nullptr, &impl_->ps_glb);
             D3D11_INPUT_ELEMENT_DESC ied[] = {
                 {"POSITION",     0, DXGI_FORMAT_R32G32B32_FLOAT,    0, offsetof(model_swap::GlbVertex, px),      D3D11_INPUT_PER_VERTEX_DATA, 0},
                 {"NORMAL",       0, DXGI_FORMAT_R32G32B32_FLOAT,    0, offsetof(model_swap::GlbVertex, nx),      D3D11_INPUT_PER_VERTEX_DATA, 0},
@@ -1685,7 +1728,7 @@ float4 ps_glb(GlbPSIn i) : SV_Target {
                 {"BLENDINDICES", 0, DXGI_FORMAT_R8G8B8A8_UINT,      0, offsetof(model_swap::GlbVertex, joints),  D3D11_INPUT_PER_VERTEX_DATA, 0},
                 {"BLENDWEIGHT",  0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(model_swap::GlbVertex, weights), D3D11_INPUT_PER_VERTEX_DATA, 0},
             };
-            impl_->device->CreateInputLayout(ied, 6, vs_bc.data(), vs_bc.size(), &impl_->layout_glb);
+            impl_->device->CreateInputLayout(ied, 6, vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(), &impl_->layout_glb);
 
             D3D11_BUFFER_DESC cbd{};
             cbd.Usage = D3D11_USAGE_DEFAULT;
@@ -1722,16 +1765,21 @@ float4 ps_glb(GlbPSIn i) : SV_Target {
             make_1x1(0xFFFFFFFFu, impl_->glb_white_tex, impl_->glb_white_srv);
             make_1x1(0xFFFF8080u, impl_->glb_flat_nrm_tex, impl_->glb_flat_nrm_srv);
 
-            D3D11_SAMPLER_DESC sd{};
-            sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-            sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
-            sd.MaxLOD = D3D11_FLOAT32_MAX;
-            impl_->device->CreateSamplerState(&sd, &impl_->glb_samp_linear);
+            if (!impl_->samp_linear) {
+                D3D11_SAMPLER_DESC sd{};
+                sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+                sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+                sd.MaxLOD = D3D11_FLOAT32_MAX;
+                impl_->device->CreateSamplerState(&sd, &impl_->samp_linear);
+            }
 
             impl_->glb_pipeline_ready = (impl_->vs_glb && impl_->ps_glb && impl_->layout_glb &&
                                          impl_->glb_cbo && impl_->glb_bones_cbo && impl_->glb_ds_state &&
-                                         impl_->glb_rs && impl_->glb_samp_linear &&
+                                         impl_->glb_rs && impl_->samp_linear &&
                                          impl_->glb_white_srv && impl_->glb_flat_nrm_srv);
+        } else if (err_blob) {
+            std::fprintf(stderr, "[model_swap][d3d11] shader compile error: %s\n",
+                         static_cast<const char *>(err_blob->GetBufferPointer()));
         }
     }
     if (!impl_->glb_pipeline_ready) return false;
@@ -1893,7 +1941,7 @@ float4 ps_glb(GlbPSIn i) : SV_Target {
         gm.normal_srv ? gm.normal_srv.Get() : impl_->glb_flat_nrm_srv.Get(),
     };
     impl_->ctx->PSSetShaderResources(0, 2, srvs);
-    ID3D11SamplerState *samps[1] = {impl_->glb_samp_linear.Get()};
+    ID3D11SamplerState *samps[1] = {impl_->samp_linear.Get()};
     impl_->ctx->PSSetSamplers(0, 1, samps);
 
     impl_->ctx->DrawIndexed(gm.index_count, 0, 0);

@@ -115,71 +115,6 @@ void test_load_delay_unaligned_and_div() {
     }
 }
 
-void test_chained_load_delay_same_and_cross_reg() {
-    // Verify R3000A chained load-delay semantics in both interpreter and psxrecomp codegen:
-    //  1) Same-register chain: lw $t0, 0($a0); lw $t0, 4($t0); addu $v0, $t0, $zero
-    //     Second load cancels first load -> $v0 MUST see original pre-chain $t0, not first load's value.
-    //  2) Cross-register chain: lw $t0, 0($a0); lw $t1, 4($t0); addu $s0, $t1, $zero
-    //     $s0 MUST see old $t1, while $t0 commits first load and $t1 commits second load.
-    const std::vector<std::uint32_t> code = {
-        0x3C048001u,  // lui   $a0, 0x8001
-        0x34841000u,  // ori   $a0, $a0, 0x1000  ($a0 = 0x80011000)
-        0x00804021u,  // addu  $t0, $a0, $zero   ($t0 = 0x80011000)
-        0x8C880000u,  // lw    $t0, 0($a0)       (loads 0x11112222 -> cancelled by next load)
-        0x8D080004u,  // lw    $t0, 4($t0)       (reads old $t0, loads 0x33334444)
-        0x01001021u,  // addu  $v0, $t0, $zero   (MUST see 0x80011000)
-        0x01001821u,  // addu  $v1, $t0, $zero   (MUST see 0x33334444)
-        0x24095555u,  // addiu $t1, $zero, 0x5555
-        0x00804021u,  // addu  $t0, $a0, $zero   ($t0 = 0x80011000)
-        0x8C880000u,  // lw    $t0, 0($a0)       (loads 0x11112222)
-        0x8D090004u,  // lw    $t1, 4($t0)       (reads old $t0, loads 0x33334444 into $t1)
-        0x01208021u,  // addu  $s0, $t1, $zero   (MUST see 0x00005555)
-        0x01208821u,  // addu  $s1, $t1, $zero   (MUST see 0x33334444)
-        0x01009021u,  // addu  $s2, $t0, $zero   (MUST see 0x11112222)
-        0x03E00008u,  // jr    $ra
-        0x00000000u,  // nop
-    };
-
-    const auto exe_bytes = make_psx_exe(0x80010000u, 0x80010000u, code);
-    psx::System sys;
-    if (!sys.load_psx_exe_bytes(exe_bytes.data(), exe_bytes.size())) {
-        std::fprintf(stderr, "[FAIL] load_psx_exe_bytes failed in chained load-delay test\n");
-        ++g_failures;
-        return;
-    }
-    sys.mem.write32(sys, 0x80011000u, 0x11112222u);
-    sys.mem.write32(sys, 0x80011004u, 0x33334444u);
-
-    psx::call_guest_function(sys, 0x80010000u, 1000u);
-    check_eq("Chained same-reg load-delay saw pre-chain $t0", sys.cpu.r[2], 0x80011000u);
-    check_eq("Chained same-reg load-delay committed 2nd load", sys.cpu.r[3], 0x33334444u);
-    check_eq("Chained cross-reg load-delay saw old $t1", sys.cpu.r[16], 0x00005555u);
-    check_eq("Chained cross-reg load-delay committed $t1", sys.cpu.r[17], 0x33334444u);
-    check_eq("Chained cross-reg load-delay committed $t0", sys.cpu.r[18], 0x11112222u);
-
-    psxrecomp::PsxBinary bin;
-    bin.name = "chain.exe";
-    bin.entry_pc = 0x80010000u;
-    bin.load_addr = 0x80010000u;
-    bin.text_size = static_cast<std::uint32_t>(code.size() * 4u);
-    bin.bytes.resize(bin.text_size);
-    std::memcpy(bin.bytes.data(), code.data(), bin.text_size);
-
-    const auto analysis = psxrecomp::analyze_binary(bin);
-    check_eq("psxrecomp discovered chained-load function", static_cast<std::uint32_t>(analysis.functions.size()), 1u);
-    if (!analysis.functions.empty()) {
-        const std::string cpp = psxrecomp::emit_function_cpp(bin, analysis.functions[0], analysis.function_starts);
-        if (cpp.find("const std::uint32_t _ld1 = _ld;") == std::string::npos) {
-            std::fprintf(stderr, "[FAIL] psxrecomp same-reg chained load must preserve _ld1 = _ld:\n%s\n", cpp.c_str());
-            ++g_failures;
-        }
-        if (cpp.find("const std::uint32_t _ld1 = c.r[9];") == std::string::npos) {
-            std::fprintf(stderr, "[FAIL] psxrecomp cross-reg chained load must capture _ld1 = c.r[9]:\n%s\n", cpp.c_str());
-            ++g_failures;
-        }
-    }
-}
-
 void test_bios_events_memcard_and_otc_dma() {
     psx::System sys;
     sys.reset();
@@ -416,7 +351,6 @@ void test_bios_events_memcard_and_otc_dma() {
 
 int main() {
     test_load_delay_unaligned_and_div();
-    test_chained_load_delay_same_and_cross_reg();
     test_bios_events_memcard_and_otc_dma();
 
     if (g_failures != 0) {

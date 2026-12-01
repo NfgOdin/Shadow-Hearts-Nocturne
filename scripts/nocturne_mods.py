@@ -250,6 +250,90 @@ def install_catalog_mod(install_dir: Path, game_slug: str, mod_id: str, channel:
     }
 
 
+_GAME_MOD_LABELS: dict[str, tuple[str, str]] = {
+    "koudelka": ("Koudelka (1898)", "PS1 — Nemeton Monastery"),
+    "sh1": ("Shadow Hearts (1913)", "PS2 — The Malice Awakens"),
+    "sh2-covenant": ("Shadow Hearts: Covenant (1915)", "PS2 — The Covenant Chronicles"),
+    "sh3-ftnw": ("Shadow Hearts: From the New World (1929)", "PS2 — The New World"),
+}
+
+
+def _shared_mods_readme_text() -> str:
+    return (
+        "# Shadow Hearts: Nocturne — Shared Mods Folder (`games/shared/mods/`)\n\n"
+        "Mods placed in this folder are **shared across all 4 Quadrilogy titles**\n"
+        "(*Koudelka*, *Shadow Hearts*, *Shadow Hearts: Covenant*, and *Shadow Hearts: From the New World*).\n\n"
+        "## How to Install a Mod\n"
+        "1. Place each mod in its own subfolder here — for example:\n"
+        "   `games/shared/mods/MyAwesomeMod/mod.json` (plus `main.lua`, `.pnach`, or `.dll`).\n"
+        "2. Open **Shadow Hearts Nocturne.exe → Mods & Packs** to toggle mods ON/OFF or adjust load order.\n"
+        "3. Or drag-and-drop / import a `.nocturne-mod` `.zip` package directly inside the Launcher.\n\n"
+        "## Game-Specific vs. Shared Mods\n"
+        "- **Shared mods (this folder):** Cross-game Lua helpers, HUD/QoL utilities, or Judgment Ring tools.\n"
+        "- **Per-game mods:** Put title-specific mods inside `games/<slug>/mods/`:\n"
+        "  - `games/koudelka/mods/`\n"
+        "  - `games/sh1/mods/`\n"
+        "  - `games/sh2-covenant/mods/`\n"
+        "  - `games/sh3-ftnw/mods/`\n\n"
+        "## Creating Your Own Mods\n"
+        "- Launch **Nocturne Mod Studio (Beta)** via `Launch Mod Studio.cmd` in the main Nocturne folder.\n"
+        "- Press **`F5`** in-game (when launched in `--mod-dev` mode) to hot-reload Lua scripts live.\n"
+        "- Read **`docs/MODDING_GUIDE.md`** for the full 4-layer Lua / PNACH / C++ SDK reference and RAM maps.\n\n"
+        "## Creators & Links\n"
+        "- **Created by the NfgBro's — NfgOdin & NfgAnarchy**\n"
+        "- **GitHub:** https://github.com/NfgOdin/Shadow-Hearts-Nocturne\n"
+        "- **Issues & Feedback:** https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues\n"
+    )
+
+
+def _game_mods_readme_text(game_slug: str) -> str:
+    title, subtitle = _GAME_MOD_LABELS.get(game_slug, (game_slug, "Shadow Hearts: Nocturne"))
+    extra_hint = (
+        "- *Koudelka* also supports high-poly `.glb` 3D character model swaps inside mod folders!\n"
+        if game_slug == "koudelka"
+        else "- PS2 titles support Lua 5.4 scripts, `.pnach` patches, C++ plugins, and HD Texture / FMV packs.\n"
+    )
+    return (
+        f"# {title} — Mods Folder (`games/{game_slug}/mods/`)\n\n"
+        f"*{subtitle}*\n\n"
+        f"This folder holds gameplay mods specifically for **{title}**.\n"
+        "For cross-game mods that apply to all 4 titles, use **`games/shared/mods/`** instead.\n\n"
+        "## How to Place & Enable Mods\n"
+        f"1. Drop each mod into its own subfolder here — for example:\n"
+        f"   `games/{game_slug}/mods/MyMod/mod.json` (alongside `main.lua`, `.pnach`, assets, or `.dll`).\n"
+        "2. Open **Shadow Hearts Nocturne.exe**, select this game, and open **Mods & Packs**.\n"
+        "3. Toggle any mod ON or OFF, reorder load priority, or browse the online Mod Catalog.\n\n"
+        "## Modding & Tutorial Resources\n"
+        f"{extra_hint}"
+        "- Run **`Launch Mod Studio.cmd`** (in the Nocturne root folder) to build, validate, and test mods\n"
+        "  with live RAM maps and **`F5`** hot-reload.\n"
+        "- Full scripting & packaging guide: **`docs/MODDING_GUIDE.md`**\n\n"
+        "## Creators & Links\n"
+        "- **Created by the NfgBro's — NfgOdin & NfgAnarchy**\n"
+        "- **GitHub:** https://github.com/NfgOdin/Shadow-Hearts-Nocturne\n"
+        "- **Issues & Feedback:** https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues\n"
+    )
+
+
+def ensure_mods_folders(install_dir: str | Path, game_slug: str | None = None) -> None:
+    """Create games/shared/mods/ (and games/<slug>/mods/ if given) with starter README.md files."""
+    root = Path(install_dir)
+    shared_dir = root / "games" / "shared" / "mods"
+    shared_dir.mkdir(parents=True, exist_ok=True)
+    shared_readme = shared_dir / "README.md"
+    if not shared_readme.exists():
+        shared_readme.write_text(_shared_mods_readme_text(), encoding="utf-8")
+
+    if game_slug:
+        slug = norm_slug(game_slug)
+        if slug and slug != "shared":
+            game_mods = root / "games" / slug / "mods"
+            game_mods.mkdir(parents=True, exist_ok=True)
+            game_readme = game_mods / "README.md"
+            if not game_readme.exists():
+                game_readme.write_text(_game_mods_readme_text(slug), encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Shadow Hearts: Nocturne Mod Catalog CLI")
     ap.add_argument("--list", action="store_true", help="List available catalog mods as JSON")

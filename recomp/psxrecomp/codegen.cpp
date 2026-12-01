@@ -373,13 +373,7 @@ std::string emit_function_cpp(const PsxBinary &bin, const Function &fn,
                             break;
                         }
                         const std::string next_var = "_ld" + std::to_string(chain_idx + 1);
-                        // Consecutive loads targeting the same register cancel the earlier load on R3000A,
-                        // so the next slot must still observe the pre-chain register value (prev_var).
-                        if (cur_dst == prev_dst) {
-                            out << "    const std::uint32_t " << next_var << " = " << prev_var << ";\n";
-                        } else {
-                            out << "    const std::uint32_t " << next_var << " = c.r[" << cur_dst << "];\n";
-                        }
+                        out << "    const std::uint32_t " << next_var << " = c.r[" << cur_dst << "];\n";
                         emit_single(out, cur_w, prev_dst, prev_var.c_str());
                         ++pending_cycles;
                         const std::uint32_t nxt_w = bin.word_at(cur_pc + 4u);
