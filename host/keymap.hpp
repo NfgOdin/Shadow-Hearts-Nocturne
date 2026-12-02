@@ -44,8 +44,11 @@ struct Config {
     // Live Graphics / Display controls
     int aspect = 0;            // 0 = 4:3 (stock), 1 = 16:9, 2 = stretch, 3 = auto, 4 = 16:10, 5 = 21:9, 6 = 32:9
     bool aspect_explicit = false; // true when keys.ini explicitly set 'aspect'
+    int fmv_keep_43 = 0;       // [BETA] 0 = off (match display aspect), 1 = pillarbox FMV cutscenes to 4:3
     int hud_anchor = 0;        // 0 = Off (stock), 1 = Ultrawide Only (21:9/32:9), 2 = All Widescreen (16:10+)
-    int anisotropy = 1;        // 1 = Off (stock), 4 = 4x, 8 = 8x, 16 = 16x
+    int anisotropy = 16;       // 1 = Off, 4 = 4x, 8 = 8x, 16 = 16x (default 16x for crisp 3D textures)
+    int force_bilinear_3d = 0; // [BETA] 1 = force bilinear filtering on point-sampled 3D triangles
+    int ssaa_downsample = 0;   // [BETA] 1 = 4x4 Lanczos-2 anti-ringing super-res downsample filter
     int dedither = 0;          // 0 = Authentic PS1 4x4 Bayer Dither (stock), 1 = 24-Bit Smooth De-Dither
     int visual_preset = 0;     // 0 = Custom/Raw, 1 = Gothic Noir, 2 = Crisp Classic, 3 = Vibrant HD
     int cas_sharpen = 0;       // Wave G: AMD CAS Contrast-Adaptive Sharpening (0..100%; 1 treated as 50% for Koudelka legacy)
@@ -107,8 +110,10 @@ struct Config {
     std::string texture_packs;       // comma-separated pack priority list ("PackA,PackB,!DisabledPack")
     std::string video_packs;         // comma-separated HD video pack priority list ("VidPackA,!Disabled")
     std::string active_mods;         // comma-separated gameplay mod priority list ("ModA,ModB,!DisabledMod")
+    std::string active_cheats;       // pipe-separated active cheat IDs ("file.pnach::Cheat Name|...")
     int mod_dev_mode = 0;            // 0 = off (default), 1 = developer hot-reload + F9 reload + F10 Modder Inspector
     int allow_native_plugins = 0;    // 0 = off (default), 1 = opt-in Layer 4 native .dll mod plugins
+    int experimental_beta = 0;       // 0 = Greenlit stable only (default), 1 = unlock Experimental / Beta features
     int settings_schema = 0;         // 2 = Pure Stock 1x one-time migration completed
 };
 
@@ -151,7 +156,7 @@ Config defaults();
 void parse(const std::string &text, Config &config, std::vector<std::string> &problems);
 
 std::string input_name(int input);              // "Left Shift", "Left Mouse"
-std::string default_file_text();                // keys.ini as written on the first start
+std::string default_file_text(bool is_ps1 = false); // keys.ini as written on the first start
 std::string card_text(const Config &config);    // the lines of the key card
 // the program's own keys cannot be given to the game: F1, F2, F5, F8, F9, F11
 bool is_reserved(int input);

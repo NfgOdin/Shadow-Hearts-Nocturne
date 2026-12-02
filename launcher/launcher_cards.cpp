@@ -399,17 +399,28 @@ void LauncherApp::render_card_album(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
     // Top Navigation Bar: Back (if Trilogy), Title, Mode Switcher (Binder / Deck Builder / Judgment Ring Duel), Essence
     float title_x = area.left + pad_x;
     if (card_album_from_trilogy_) {
-        const D2D1_RECT_F back_r{title_x, y + 2.0f, title_x + 132.0f, y + 32.0f};
-        draw_button(rt, "album_back", back_r, "< Quadrilogy",
+        const D2D1_RECT_F back_r{title_x, y + 2.0f, title_x + 174.0f, y + 32.0f};
+        draw_button(rt, "album_back", back_r,
+                    nocturne::i18n::tr("launcher.back_collection", "< Émigré Collection"),
                     col_rgba(24, 18, 34, 0.90f), pal.border, pal.accent, false, [this]() {
                         audio_.play(SoundCue::TabSwitch);
                         card_inspect_id_.clear();
                         return_to_trilogy();
                     });
-        title_x += 144.0f;
+        title_x += 186.0f;
     }
 
-    draw_text(rt, "NOCTURNE CARD BINDER", fmt_h2_,
+    if (card_view_mode_ == 2 && !card_duel_started_) {
+        const auto dv = card_game::validate_deck(card_collection_.active_deck, &card_collection_);
+        card_duel_use_trial_ = !dv.valid;
+        card_duel_.start(card_duel_use_trial_ ? card_game::trial_deck_ids() : card_collection_.active_deck,
+                         card_duel_opp_idx_, card_duel_use_trial_, card_duel_live_ring_);
+        card_duel_started_ = true;
+        card_duel_selected_hand_ = -1;
+        card_last_reward_msg_.clear();
+    }
+
+    draw_text(rt, nocturne::i18n::tr("launcher.cards.title", "SOUL TAROT [BETA]"), fmt_h2_,
               D2D1::RectF(title_x, y - 1.0f, title_x + 250.0f, y + 22.0f), pal.accent);
     const std::string stats_sub =
         std::to_string(card_collection_.unique_cards_owned()) + "/" + std::to_string(cards::catalog().size()) +

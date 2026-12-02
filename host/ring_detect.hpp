@@ -15,6 +15,7 @@
 #include "game_profile.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -86,6 +87,30 @@ inline std::uint32_t rd32(const std::uint8_t *ram, std::size_t ram_size, std::ui
     return v;
 }
 
+inline float rdf32(const std::uint8_t *ram, std::size_t ram_size, std::uint32_t addr) noexcept {
+    const std::uint32_t bits = rd32(ram, ram_size, addr);
+    float f = 0.0f;
+    std::memcpy(&f, &bits, 4u);
+    return f;
+}
+
+// Per-session SH1 CRing tracker (caches CRing address and detects frozen/ended needles).
+struct Sh1Tracker {
+    std::uint32_t cached_obj = 0u;
+    int scan_cd = 0;
+    float prev_angle = 0.0f;
+    bool has_prev = false;
+    int static_frames = 0;
+
+    void reset() noexcept {
+        cached_obj = 0u;
+        scan_cd = 0;
+        prev_angle = 0.0f;
+        has_prev = false;
+        static_frames = 0;
+    }
+};
+
 // Optional runtime override (PS2_RING_ADDR=0x00XXXXXX) for live verification of candidate
 // per-game active-ring flags before baking verified addresses into probe_ram().
 inline std::uint32_t env_override_addr() noexcept {
@@ -109,8 +134,9 @@ inline bool probe_enabled() noexcept {
 }
 
 // Per-game live Judgment Ring on-screen RAM probe (SH1 / SH2: Covenant / SH3: FTNW).
-// Only reads verified addresses guarded by each game's RAM signature; never guesses.
-inline bool probe_ram(Ps2GameProfile game, const std::uint8_t *ram, std::size_t ram_size) noexcept {
+// Only reads verified CRing structs guarded by each game's RAM signature; never guesses.
+inline bool probe_ram(Ps2GameProfile game, const std::uint8_t *ram, std::size_t ram_size,
+                      Sh1Tracker *sh1 = nullptr) noexcept {
     if (!ram || ram_size < 0x00500000u) return false;
 
     if (const std::uint32_t ov = env_override_addr(); ov != 0u && ov < ram_size) {
@@ -120,32 +146,125 @@ inline bool probe_ram(Ps2GameProfile game, const std::uint8_t *ram, std::size_t 
     switch (game) {
     case Ps2GameProfile::Sh1: {
         // Shadow Hearts (NTSC-U SLUS-20347): verify "Changchun" @ 0x004CAE40.
-        // Verified live via PS2_RING_PROBE=1: static main-ELF BSS f32 at 0x004D6BC8 holds the
-        // active Judgment Ring spin timer/angle (0.0f idle, > 0.0f while spinning).
+        // Inspect the live CRing C++ object (vtable 0x004D4A60, fast-path 0x00AEBD60,
+        // parent ptr 0x00AEA474, rev_cur +0x070, needle +0x074, sectors +0x42F0).
+        // Issue #19: do NOT rely on BSS 0x004D6BC8 (it stays non-zero during exploration).
         if (rd8(ram, ram_size, 0x004CAE40u) != 'C' || rd8(ram, ram_size, 0x004CAE41u) != 'h') return false;
-        const std::uint32_t bits = rd32(ram, ram_size, 0x004D6BC8u);
-        if (bits == 0u) return false;
-        float timer = 0.0f;
-        std::memcpy(&timer, &bits, 4u);
-        return timer > 0.0f && timer < 600.0f;
+
+        constexpr std::uint32_t kSh1Vtable = 0x004D4A60u;
+        constexpr std::uint32_t kSh1ParentPtr = 0x00AEA474u;
+        constexpr std::uint32_t kSh1FastObj = 0x00AEBD60u;
+        constexpr std::uint32_t kSh1ObjSize = 0x4560u;
+
+        auto is_valid_sh1_ring = [&](std::uint32_t addr) -> bool {
+            if (addr < 0x00100000u || (addr & 3u) != 0u) return false;
+            if (static_cast<std::size_t>(addr) + kSh1ObjSize > ram_size) return false;
+            if (rd32(ram, ram_size, addr) != kSh1Vtable) return false;
+            const float rev = rdf32(ram, ram_size, addr + 0x070u);
+            if (!std::isfinite(rev) || rev <= 0.15f || rev >= 12.0f) return false;
+            // Require at least one valid active hit sector in CRing + 0x42F0 (stride 0x18)
+            for (std::uint32_t i = 0; i < 6u; ++i) {
+                const std::uint32_t s = addr + 0x42F0u + i * 0x18u;
+                const float st = rdf32(ram, ram_size, s + 0x04u);
+                const float ed = rdf32(ram, ram_size, s + 0x08u);
+                if (std::isfinite(st) && std::isfinite(ed) &&
+                    st >= 0.0f && st < 360.0f && ed > st && ed <= 360.5f) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        std::uint32_t obj = 0u;
+        if (sh1 && sh1->cached_obj != 0u && is_valid_sh1_ring(sh1->cached_obj)) {
+            obj = sh1->cached_obj;
+        }
+        if (obj == 0u) {
+            const std::uint32_t parent_ptr = rd32(ram, ram_size, kSh1ParentPtr);
+            if (is_valid_sh1_ring(parent_ptr)) obj = parent_ptr;
+        }
+        if (obj == 0u && is_valid_sh1_ring(kSh1FastObj)) {
+            obj = kSh1FastObj;
+        }
+        if (obj == 0u) {
+            bool do_scan = true;
+            if (sh1) {
+                if (sh1->scan_cd > 0) {
+                    --sh1->scan_cd;
+                    do_scan = false;
+                } else {
+                    sh1->scan_cd = 15;
+                }
+            }
+            if (do_scan && ram_size > 0x00800000u + kSh1ObjSize) {
+                const std::uint32_t scan_end = static_cast<std::uint32_t>(
+                    std::min<std::size_t>(0x01400000u, ram_size - kSh1ObjSize)) & ~3u;
+                for (std::uint32_t a = 0x00800000u; a < scan_end; a += 4u) {
+                    if (rd32(ram, ram_size, a) == kSh1Vtable && is_valid_sh1_ring(a)) {
+                        obj = a;
+                        break;
+                    }
+                }
+            }
+        }
+        if (sh1) sh1->cached_obj = obj;
+        if (obj == 0u) {
+            if (sh1) { sh1->has_prev = false; sh1->static_frames = 0; }
+            return false;
+        }
+
+        const float angle = rdf32(ram, ram_size, obj + 0x074u);
+        if (!std::isfinite(angle) || angle <= 0.01f || angle >= 360.0f) {
+            if (sh1) { sh1->prev_angle = angle; sh1->has_prev = true; sh1->static_frames = 0; }
+            return false;
+        }
+        if (sh1) {
+            if (sh1->has_prev) {
+                const float delta = angle - sh1->prev_angle;
+                if (delta < -10.0f) {
+                    sh1->static_frames = 0;
+                } else if (std::fabs(delta) < 0.001f) {
+                    ++sh1->static_frames;
+                    if (sh1->static_frames >= 10) {
+                        sh1->prev_angle = angle;
+                        return false;
+                    }
+                } else {
+                    sh1->static_frames = 0;
+                }
+            }
+            sh1->prev_angle = angle;
+            sh1->has_prev = true;
+        }
+        return true;
     }
     case Ps2GameProfile::Sh2: {
         // Shadow Hearts: Covenant (NTSC-U SLUS-21041/21044 + DC): verify "BTL0" @ 0x00100120.
-        // Verified live via PS2_RING_PROBE=1: static main-ELF BSS active CRing* pointer pair at
-        // 0x0043FD38 / 0x0043FD3C (both NULL when idle, equal valid EE RAM ptr while ring is active).
+        // Active CRing* pointer pair @ 0x0043FD38 / 0x0043FD3C.
+        // Issue #19: also require live state == 3 (intro) or 4 (spinning) at +0x046 and
+        // active sector count 1..12 at +0x0FC so Options menus and Ring tutorials stay at full FF.
         if (rd32(ram, ram_size, 0x00100120u) != 0x304C5442u) return false;
         const std::uint32_t p0 = rd32(ram, ram_size, 0x0043FD38u);
         const std::uint32_t p1 = rd32(ram, ram_size, 0x0043FD3Cu);
-        return p0 >= 0x00100000u && p0 < 0x02000000u && (p0 & 3u) == 0u && p0 == p1;
+        if (p0 < 0x00100000u || (p0 & 3u) != 0u || p0 != p1) return false;
+        if (static_cast<std::size_t>(p0) + 0x500u > ram_size) return false;
+        const std::uint8_t state = rd8(ram, ram_size, p0 + 0x046u);
+        const std::uint32_t sec_count = rd32(ram, ram_size, p0 + 0x0FCu);
+        return (state == 3u || state == 4u) && sec_count >= 1u && sec_count <= 12u;
     }
     case Ps2GameProfile::Sh3: {
         // Shadow Hearts: From the New World (NTSC-U SLUS-21326): verify "BTL " @ 0x00100D40.
-        // Verified live via PS2_RING_PROBE=1: static main-ELF BSS active CRing* pointer pair at
-        // 0x003C868C / 0x003C8690 (both NULL when idle, equal valid EE RAM ptr while ring is active).
+        // Active CRing* pointer pair @ 0x003C868C / 0x003C8690.
+        // Issue #19: require live state == 3 (intro) or 4 (spinning) at +0x045 and
+        // active sector count 1..12 at +0x158 so menus/tutorials stay at full FF.
         if (rd32(ram, ram_size, 0x00100D40u) != 0x204C5442u) return false;
         const std::uint32_t p0 = rd32(ram, ram_size, 0x003C868Cu);
         const std::uint32_t p1 = rd32(ram, ram_size, 0x003C8690u);
-        return p0 >= 0x00100000u && p0 < 0x02000000u && (p0 & 3u) == 0u && p0 == p1;
+        if (p0 < 0x00100000u || (p0 & 3u) != 0u || p0 != p1) return false;
+        if (static_cast<std::size_t>(p0) + 0x560u > ram_size) return false;
+        const std::uint8_t state = rd8(ram, ram_size, p0 + 0x045u);
+        const std::uint32_t sec_count = rd32(ram, ram_size, p0 + 0x158u);
+        return (state == 3u || state == 4u) && sec_count >= 1u && sec_count <= 12u;
     }
     }
     return false;

@@ -382,6 +382,7 @@ LauncherPaths resolve_paths(const std::filesystem::path &root_dir, GameId game) 
     p.texture_packs_dir = p.game_dir / "texture_packs";
     p.video_packs_dir = p.game_dir / "video_packs";
     p.mods_dir = p.game_dir / "mods";
+    p.cheats_dir = p.game_dir / "cheats";
     p.library_dir = p.root_dir / "library";
     p.mods_textures_dir = p.game_dir / "mods" / "textures";
     p.mods_fmv_dir = p.game_dir / "mods" / "fmv";
@@ -499,6 +500,8 @@ GlobalLauncherConfig load_global_config(const std::filesystem::path &root_dir) {
                 cfg.dojo_best_perfect = std::max(0, std::atoi(v.c_str()));
             } else if (k == "ui_language" && !v.empty()) {
                 cfg.ui_language = to_lower(v);
+            } else if (k == "experimental_beta") {
+                cfg.experimental_beta = parse_bool(v, cfg.experimental_beta);
             }
         }
     }
@@ -548,6 +551,7 @@ bool save_global_config(const std::filesystem::path &root_dir, const GlobalLaunc
     text = upsert_ini_setting(text, "dojo_best_streak", std::to_string(std::max(0, cfg.dojo_best_streak)));
     text = upsert_ini_setting(text, "dojo_best_perfect", std::to_string(std::max(0, cfg.dojo_best_perfect)));
     text = upsert_ini_setting(text, "ui_language", cfg.ui_language.empty() ? "en" : cfg.ui_language);
+    text = upsert_ini_setting(text, "experimental_beta", cfg.experimental_beta ? "on" : "off");
     return write_text_atomic(path, text);
 }
 
@@ -742,6 +746,20 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
             if (vl == "fifo") s.present_mode = "Fifo";
             else if (vl == "immediate") s.present_mode = "Immediate";
             else s.present_mode = "Mailbox";
+        } else if (k == "vsync") {
+            s.psx_vsync = parse_bool(v, false);
+        } else if (k == "hdr_mode") {
+            if (vl == "auto" || vl == "1") s.hdr_mode = 1;
+            else if (vl == "on" || vl == "2" || vl == "true") s.hdr_mode = 2;
+            else s.hdr_mode = 0;
+        } else if (k == "hdr_peak_nits") {
+            s.hdr_peak_nits = std::clamp(std::atoi(v.c_str()), 400, 1600);
+        } else if (k == "hdr_paper_white") {
+            s.hdr_paper_white = std::clamp(std::atoi(v.c_str()), 80, 400);
+        } else if (k == "fmv_upscale") {
+            if (vl == "standard" || vl == "1" || vl == "on" || vl == "true") s.fmv_upscale = 1;
+            else if (vl == "strong" || vl == "2" || vl == "high") s.fmv_upscale = 2;
+            else s.fmv_upscale = 0;
         } else if (k == "look") s.look = v;
         else if (k == "sharp_2d") {
             if (vl == "soft" || vl == "0") s.sharp_2d = "soft";
@@ -771,6 +789,9 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
         else if (k == "audio_stretch") s.audio_stretch = parse_bool(v, true);
         else if (k == "fast_disc") s.fast_disc = parse_bool(v, true);
         else if (k == "true_widescreen") s.true_widescreen = parse_bool(v, true);
+        else if (k == "fmv_keep_43") s.fmv_keep_43 = parse_bool(v, false);
+        else if (k == "force_bilinear_3d") s.force_bilinear_3d = parse_bool(v, false);
+        else if (k == "ssaa_downsample") s.ssaa_downsample = parse_bool(v, false);
         else if (k == "hud_anchor") {
             if (vl == "off" || vl == "0") s.hud_anchor = 0;
             else if (vl == "ultrawide" || vl == "1") s.hud_anchor = 1;
@@ -809,7 +830,8 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
         else if (k == "gpu_submit_thread") s.gpu_submit_thread = parse_bool(v, true);
         else if (k == "title_perf") s.title_perf = parse_bool(v, false);
         else if (k == "renderer") s.renderer = (vl == "sw" || vl == "cpu" || vl == "0") ? 0 : 1;
-        else if (k == "pgxp") s.pgxp = parse_bool(v, true);
+        else if (k == "pgxp") s.pgxp = parse_bool(v, false);
+        else if (k == "kdl_pad_modern") s.kdl_pad_modern = parse_bool(v, false);
         else if (k == "filter_3d") {
             if (vl == "nearest" || vl == "0") s.filter_3d = 0;
             else if (vl == "bilinear" || vl == "1") s.filter_3d = 1;
@@ -829,6 +851,7 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
             }
         }
         else if (k == "turbo_ring_pause") s.turbo_ring_pause = parse_bool(v, false);
+        else if (k == "experimental_beta") s.experimental_beta = parse_bool(v, false);
         else if (k == "toast_theme") s.toast_theme = achievements::catalog_parse_toast_theme(v);
         else if (k == "hd_textures") s.hd_textures = parse_bool(v, true);
         else if (k == "hd_fmv") s.hd_fmv = parse_bool(v, true);
@@ -838,6 +861,7 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
         else if (k == "texture_packs") s.texture_packs = v;
         else if (k == "video_packs") s.video_packs = v;
         else if (k == "active_mods") s.active_mods = v;
+        else if (k == "active_cheats") s.active_cheats = v;
         else if (k == "launcher_hide_on_play") s.launcher_hide_on_play = parse_bool(v, true);
         else if (k == "launcher_chimes") s.launcher_chimes = parse_bool(v, true);
         else if (k == "launcher_hero_screenshot") s.launcher_hero_screenshot = parse_bool(v, true);
@@ -893,6 +917,9 @@ bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s
     set("scale", std::to_string(std::clamp(s.scale, 1, 64)));
     set("aspect", kAspectWords[std::clamp(s.aspect, 0, 6)]);
     set("true_widescreen", s.true_widescreen ? "on" : "off");
+    set("fmv_keep_43", s.fmv_keep_43 ? "on" : "off");
+    set("force_bilinear_3d", s.force_bilinear_3d ? "on" : "off");
+    set("ssaa_downsample", s.ssaa_downsample ? "on" : "off");
     set("hud_anchor", s.hud_anchor == 0 ? "off" : (s.hud_anchor == 1 ? "ultrawide" : "all"));
     set("anisotropy", std::to_string(s.anisotropy));
     set("dedither", s.dedither ? "on" : "off");
@@ -911,6 +938,7 @@ bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s
     set("title_perf", s.title_perf ? "on" : "off");
     set("renderer", s.renderer == 0 ? "cpu" : "d3d11");
     set("pgxp", s.pgxp ? "on" : "off");
+    set("kdl_pad_modern", s.kdl_pad_modern ? "on" : "off");
     set("filter_3d", s.filter_3d == 0 ? "nearest" : (s.filter_3d == 1 ? "bilinear" : "sharp"));
     set("vram_budget", std::to_string(std::clamp(s.vram_budget, 0, 8192)));
     set("vram_guard", s.vram_guard ? "on" : "off");
@@ -921,6 +949,17 @@ bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s
     set("fps_speed_sync", "on");
     set("gpu_api", s.gpu_api);
     set("present_mode", s.present_mode);
+    set("vsync", s.psx_vsync ? "on" : "off");
+    {
+        static const char *const kHdrKeys[3] = {"off", "auto", "on"};
+        set("hdr_mode", kHdrKeys[std::clamp(s.hdr_mode, 0, 2)]);
+    }
+    set("hdr_peak_nits", std::to_string(std::clamp(s.hdr_peak_nits, 400, 1600)));
+    set("hdr_paper_white", std::to_string(std::clamp(s.hdr_paper_white, 80, 400)));
+    {
+        static const char *const kFmvKeys[3] = {"off", "standard", "strong"};
+        set("fmv_upscale", kFmvKeys[std::clamp(s.fmv_upscale, 0, 2)]);
+    }
     set("look", s.look);
     set("sharp_2d", s.sharp_2d);
     set("sharp_3d", s.sharp_3d ? "on" : "off");
@@ -948,6 +987,7 @@ bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s
     set("autosave", s.autosave ? "on" : "off");
     set("turbo_speed", s.turbo_speed <= 0 ? "max" : (s.turbo_speed == 15 ? "1.5x" : (std::to_string(s.turbo_speed) + "x")));
     set("turbo_ring_pause", s.turbo_ring_pause ? "on" : "off");
+    set("experimental_beta", s.experimental_beta ? "on" : "off");
     set("toast_theme", achievements::catalog_toast_theme_word(s.toast_theme));
     set("hd_textures", s.hd_textures ? "on" : "off");
     set("hd_fmv", s.hd_fmv ? "on" : "off");
@@ -957,6 +997,7 @@ bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s
     set("texture_packs", s.texture_packs);
     set("video_packs", s.video_packs);
     set("active_mods", s.active_mods);
+    set("active_cheats", s.active_cheats);
     set("launcher_hide_on_play", s.launcher_hide_on_play ? "on" : "off");
     set("launcher_chimes", s.launcher_chimes ? "on" : "off");
     set("launcher_hero_screenshot", s.launcher_hero_screenshot ? "on" : "off");
@@ -1482,7 +1523,8 @@ void load_texture_packs(LauncherState &state) {
         std::uint64_t sz = 0;
         for (const auto &it : std::filesystem::recursive_directory_iterator(dir, std::filesystem::directory_options::skip_permission_denied, sec)) {
             if (!it.is_regular_file(sec)) continue;
-            if (to_lower(it.path().extension().string()) == ".png") {
+            const std::string ext = to_lower(it.path().extension().string());
+            if (ext == ".png" || ext == ".dds") {
                 ++cnt;
                 sz += it.file_size(sec);
             }
@@ -1544,6 +1586,41 @@ void load_texture_packs(LauncherState &state) {
 
     load_video_packs(state);
     load_mods(state);
+    load_cheats(state);
+}
+
+void load_cheats(LauncherState &state) {
+    const bool is_ps1 = (state.game_id == GameId::Koudelka);
+    state.cheats = cheat_engine::discover_cheats(state.paths.game_dir, is_ps1, state.settings.active_cheats);
+}
+
+bool toggle_cheat(LauncherState &state, std::size_t index) {
+    if (index >= state.cheats.size()) return false;
+    state.cheats[index].enabled = !state.cheats[index].enabled;
+    state.settings.active_cheats = cheat_engine::serialize_active_cheats_spec(state.cheats);
+    return true;
+}
+
+bool import_cheat_file(const LauncherPaths &paths, const std::filesystem::path &src_path, std::string *out_msg) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(src_path, ec)) {
+        if (out_msg) *out_msg = "Cheat file not found.";
+        return false;
+    }
+    const std::string ext = to_lower(src_path.extension().string());
+    if (ext != ".pnach" && ext != ".txt" && ext != ".cht") {
+        if (out_msg) *out_msg = "Unsupported cheat format (use .pnach for PS2 or .txt/.cht for PS1).";
+        return false;
+    }
+    std::filesystem::create_directories(paths.cheats_dir, ec);
+    const std::filesystem::path dst = paths.cheats_dir / src_path.filename();
+    std::filesystem::copy_file(src_path, dst, std::filesystem::copy_options::overwrite_existing, ec);
+    if (ec) {
+        if (out_msg) *out_msg = "Could not copy cheat file to cheats/ folder.";
+        return false;
+    }
+    if (out_msg) *out_msg = "Imported cheat file: " + src_path.filename().string();
+    return true;
 }
 
 void load_video_packs(LauncherState &state) {
@@ -2405,6 +2482,91 @@ bool backup_memcard(const LauncherPaths &paths, std::filesystem::path *out_backu
     return true;
 }
 
+bool import_emulator_memcard(const LauncherPaths &paths, GameId game, const std::filesystem::path &src_path,
+                             std::filesystem::path *out_backup_path, std::string *out_msg) {
+    std::error_code ec;
+    if (src_path.empty() || !std::filesystem::is_regular_file(src_path, ec)) {
+        if (out_msg) *out_msg = "Selected save is not a standard memory card file (folder cards are not supported yet).";
+        return false;
+    }
+
+    const bool is_ps1 = (game == GameId::Koudelka);
+    const std::uintmax_t expected_size = is_ps1 ? 131072ull : 8650752ull;
+    const std::uintmax_t actual_size = std::filesystem::file_size(src_path, ec);
+    if (ec || actual_size != expected_size) {
+        if (out_msg) {
+            *out_msg = is_ps1
+                ? "Invalid PS1 memory card: expected an exact 128 KB (131,072 byte) raw .mcr/.mcd file."
+                : "Invalid PS2 memory card: expected an exact 8 MB (8,650,752 byte) PCSX2 .ps2 file.";
+        }
+        return false;
+    }
+
+    std::ifstream in(src_path, std::ios::binary);
+    if (!in) {
+        if (out_msg) *out_msg = "Could not open selected memory card file.";
+        return false;
+    }
+    char hdr[32]{};
+    in.read(hdr, is_ps1 ? 2 : 28);
+    if (!in) {
+        if (out_msg) *out_msg = "Could not read memory card header.";
+        return false;
+    }
+    if (is_ps1) {
+        if (hdr[0] != 'M' || hdr[1] != 'C') {
+            if (out_msg) *out_msg = "Unrecognized PS1 memory card header (expected 'MC' magic).";
+            return false;
+        }
+    } else {
+        static constexpr char kPs2Magic[] = "Sony PS2 Memory Card Format ";
+        if (std::memcmp(hdr, kPs2Magic, 28) != 0) {
+            if (out_msg) *out_msg = "Unrecognized PS2 memory card header (expected Sony PS2 Memory Card Format).";
+            return false;
+        }
+    }
+    in.close();
+
+    if (std::filesystem::exists(paths.memcard_path, ec) &&
+        std::filesystem::equivalent(src_path, paths.memcard_path, ec)) {
+        if (out_msg) *out_msg = "Selected file is already this game's active memory card.";
+        return true;
+    }
+
+    std::filesystem::path bak_path;
+    if (std::filesystem::is_regular_file(paths.memcard_path, ec)) {
+        std::string bak_err;
+        if (!backup_memcard(paths, &bak_path, &bak_err)) {
+            if (out_msg) *out_msg = "Import aborted — could not back up existing memory card: " + bak_err;
+            return false;
+        }
+        if (out_backup_path) *out_backup_path = bak_path;
+    }
+
+    std::filesystem::create_directories(paths.memcard_path.parent_path(), ec);
+    const std::filesystem::path tmp = paths.memcard_path.wstring() + L".import.tmp";
+    std::filesystem::copy_file(src_path, tmp, std::filesystem::copy_options::overwrite_existing, ec);
+    if (ec) {
+        if (out_msg) *out_msg = "Failed to copy memory card: " + ec.message();
+        return false;
+    }
+    std::filesystem::rename(tmp, paths.memcard_path, ec);
+    if (ec) {
+        std::error_code rm_ec;
+        std::filesystem::remove(tmp, rm_ec);
+        if (out_msg) *out_msg = "Failed to activate imported memory card: " + ec.message();
+        return false;
+    }
+
+    if (out_msg) {
+        *out_msg = "Imported " + src_path.filename().string() + " -> " + paths.memcard_path.filename().string();
+        if (!bak_path.empty()) {
+            *out_msg += " (previous card backed up to backups/" + bak_path.filename().string() + ")";
+        }
+    }
+    return true;
+}
+
 bool export_save_bundle(const LauncherPaths &paths, std::filesystem::path *out_bundle_path, std::string *out_msg) {
     std::error_code ec;
     struct Entry {
@@ -3079,7 +3241,7 @@ std::vector<LibraryItem> default_library_catalog() {
            "Original PS2 manual covering Johnny Garland, Shania, Stock Gauge, Double Actions, and Stellar Charts.",
            "1929 • Game Manual", LibraryKind::Manual, static_cast<int>(GameId::FromTheNewWorld), false),
 
-        // Official Strategy Guides (Quadrilogy Walkthroughs & Compendiums)
+        // Official Strategy Guides (Émigré Collection Walkthroughs & Compendiums)
         mk("guide_koudelka", "Koudelka — Official Strategy Guide", "Prima / Official Walkthrough (1999)",
            "Complete room-by-room Nemeton Monastery map guide, puzzle solutions, boss strategies, and weapon/magic tables.",
            "1898 • Strategy Guide", LibraryKind::StrategyGuide, static_cast<int>(GameId::Koudelka), false),

@@ -79,6 +79,6 @@ Double-click [`Shadow Hearts Nocturne Setup.cmd`](Shadow%20Hearts%20Nocturne%20S
 - Unpacks your NTSC-U Disc 1 & Disc 2 images (`.iso`, `.chd`, `.cso`, or `.bin`/`.cue`) directly into `games\sh2-covenant\disc1_files\` and `disc2_files\`, deduplicates shared files via NTFS hardlinks, verifies bit-for-bit against your source images, and optionally offers to delete your original source images.
 - Automatically upgrades and cleans up legacy `games\sh2-covenant\disc.iso` / `disc2.iso` copies if present.
 - Preserves your saves (`memcard.ps2`) and keybindings (`keys.ini`).
-- Translates the game executable, all 3 overlays (`OPENING.BIN`, `FIELD.BIN`, `BATTLE.BIN`), and any recorded VU1/VU0 vector programs, then stages **`Shadow Hearts Nocturne.exe`** (Quadrilogy Launcher), **`engine\nocturne_ps2.exe`** (Shared PS2 Engine), and **`games\sh2-covenant\game.dll`** (Game Module).
+- Translates the game executable, all 3 overlays (`OPENING.BIN`, `FIELD.BIN`, `BATTLE.BIN`), and any recorded VU1/VU0 vector programs, then stages **`Shadow Hearts Nocturne.exe`** (Émigré Collection Launcher), **`engine\nocturne_ps2.exe`** (Shared PS2 Engine), and **`games\sh2-covenant\game.dll`** (Game Module).
 
 Once built, double-click **`Shadow Hearts Nocturne.exe`** for the Launcher, or use [`Shadow Hearts Nocturne Setup.cmd`](Shadow%20Hearts%20Nocturne%20Setup.cmd) (`[5]`–`[8]`, `[P]`) to launch any game directly!

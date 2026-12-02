@@ -23,14 +23,15 @@ bool write_png(const std::filesystem::path &path, const std::uint32_t *rgba, std
 // Returns the saved path (empty on failure). Runs PNG encoding synchronously or asynchronously via save_game_async.
 std::filesystem::path save_game(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height);
 void save_game_async(std::vector<std::uint32_t> rgba, std::uint32_t width, std::uint32_t height,
-                     std::filesystem::path *out_path = nullptr);
+                     std::filesystem::path *out_path = nullptr, float target_aspect = 0.0f);
 
 // Saves an achievement screenshot asynchronously with the toast RGBA composited in the top-right corner
 // as "Achievement_<SanitizedName>_<YYYY-MM-DD>.png" inside default_folder().
 void save_achievement_async(const std::string &achievement_name,
                             std::vector<std::uint32_t> game_rgba, std::uint32_t game_w, std::uint32_t game_h,
                             std::vector<std::uint32_t> toast_rgba, std::uint32_t toast_w, std::uint32_t toast_h,
-                            std::uint32_t win_w, std::uint32_t win_h, std::uint32_t toast_x, std::uint32_t toast_y);
+                            std::uint32_t win_w, std::uint32_t win_h, std::uint32_t toast_x, std::uint32_t toast_y,
+                            float target_aspect = 0.0f);
 
 // Waits for any in-flight background screenshot writes to finish cleanly before process exit.
 void wait_pending();

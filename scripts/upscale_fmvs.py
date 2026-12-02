@@ -45,8 +45,8 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 FFMPEG_URLS = (
-    "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
     "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+    "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
 )
 
 HEX16_RE = re.compile(r"^([0-9a-fA-F]{16})(?:$|[_-])")
@@ -77,25 +77,28 @@ def find_ffmpeg(root: Path = REPO_ROOT) -> Optional[Path]:
 
 
 def _download_with_progress(url: str, dst: Path) -> None:
-    req = urllib.request.Request(url, headers={"User-Agent": "ShadowHeartsCovenant-Port/1.0"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+    with urllib.request.urlopen(req, timeout=45) as resp:
         total = int(resp.headers.get("Content-Length") or 0)
         done = 0
         last_pct = -10
         t0 = time.perf_counter()
         with dst.open("wb") as out:
             while True:
-                chunk = resp.read(256 * 1024)
+                chunk = resp.read(1024 * 1024)
                 if not chunk:
                     break
                 out.write(chunk)
                 done += len(chunk)
+                elapsed = time.perf_counter() - t0
+                if elapsed > 12.0 and (done / elapsed) < (150 * 1024):
+                    raise RuntimeError(f"Mirror throttled ({done / elapsed / 1024:.0f} KiB/s); switching mirror")
                 if total > 0:
                     pct = int(done * 100 / total)
                     if pct >= last_pct + 10 or done == total:
                         mb = done / (1024 * 1024)
                         tmb = total / (1024 * 1024)
-                        spd = mb / max(0.05, time.perf_counter() - t0)
+                        spd = mb / max(0.05, elapsed)
                         print(f"  [ffmpeg] Downloading: {pct:3d}% ({mb:5.1f}/{tmb:5.1f} MiB @ {spd:.1f} MiB/s)", flush=True)
                         last_pct = pct
 
@@ -329,12 +332,14 @@ def upscale_single_fmv(
                 raise RuntimeError(f"realesrgan-ncnn-vulkan failed (rc={res.returncode}): {res.stderr.strip()}")
 
             # 2c) Encode upscaled segment to H.264 MP4 (exact CFR, yuv420p for Media Foundation)
+            # Apply subtle Contrast-Adaptive Sharpening (cas=0.35) to counter Real-ESRGAN soapiness on 3D CGI
             hd_seg = work / f"hd_{si:04d}.mp4"
             subprocess.run(
                 [
                     str(ffmpeg_exe), "-hide_banner", "-loglevel", "error", "-y",
                     "-framerate", fps_str,
                     "-i", str(out_dir / "f_%06d.png"),
+                    "-vf", "cas=0.35",
                     "-c:v", "libx264", "-crf", str(crf), "-preset", "fast",
                     "-pix_fmt", "yuv420p",
                     "-r", fps_str,

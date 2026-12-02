@@ -350,6 +350,45 @@ void test_pgxp_and_d3d11_hw_renderer() {
         gpu.present_rgba8888(hw_frame, hw_w, hw_h);
         check_eq("D3D11 8x width == 2560", static_cast<std::uint32_t>(hw_w), 2560u);
         check_eq("D3D11 8x height == 1920", static_cast<std::uint32_t>(hw_h), 1920u);
+
+        // 4. Issue #20 Regression: GP0(0x80) CopyVram on a HW-drawn framebuffer must copy the live D3D11 3D scene
+        //    (not stale 1x CPU vram[]), while pure CPU-uploaded textures/CLUTs remain 100% bit-exact.
+        gpu.set_scale(2);
+        // Fill (0,0,64,64) with stale dark blue in 1x CPU VRAM + RT
+        gpu.write_gp0(0x02FF0000u);  // FillRect B=255, G=0, R=0
+        gpu.write_gp0(0x00000000u);
+        gpu.write_gp0((64u << 16) | 64u);
+        // Set draw clip (0,0)-(63,63), draw offset (0,0)
+        gpu.write_gp0(0xE3000000u);
+        gpu.write_gp0(0xE4000000u | (63u << 10) | 63u);
+        gpu.write_gp0(0xE5000000u);
+        // Draw bright green flat triangle covering (0,0)-(63,63) on D3D11 HW (does NOT touch 1x CPU vram[])
+        gpu.write_gp0(0x2000FF00u);  // R=0, G=255, B=0
+        gpu.write_gp0(0x00000000u);  // (0, 0)
+        gpu.write_gp0(0x00000040u);  // (64, 0)
+        gpu.write_gp0(0x00400000u);  // (0, 64)
+        // CopyVram (0,0) -> (128,0) 32x32
+        gpu.write_gp0(0x80000000u);
+        gpu.write_gp0(0x00000000u);
+        gpu.write_gp0(0x00000080u);  // dx=128, dy=0
+        gpu.write_gp0((32u << 16) | 32u);
+        const std::uint16_t copied_px = gpu.vram[8 * psx::Gpu::kVramWidth + (128 + 8)];
+        const std::uint32_t copied_g5 = (copied_px >> 5) & 0x1Fu;
+        const std::uint32_t copied_b5 = (copied_px >> 10) & 0x1Fu;
+        check_eq("D3D11 CopyVram live RT green >= 28", (copied_g5 >= 28u) ? 1u : 0u, 1u);
+        check_eq("D3D11 CopyVram not stale blue", (copied_b5 <= 2u) ? 1u : 0u, 1u);
+
+        // Pure CPU-uploaded 16-bit data (no HW triangles drawn there) must stay 100% bit-exact across CopyVram
+        gpu.write_gp0(0xA0000000u);
+        gpu.write_gp0(0x00000100u);  // x=256, y=0
+        gpu.write_gp0((1u << 16) | 2u);  // 2x1 pixels
+        gpu.write_gp0(0xABCD1234u);
+        gpu.write_gp0(0x80000000u);
+        gpu.write_gp0(0x00000100u);  // sx=256, sy=0
+        gpu.write_gp0(0x00000140u);  // dx=320, dy=0
+        gpu.write_gp0((1u << 16) | 2u);
+        check_eq("CopyVram CPU-only pixel 0 bit-exact", gpu.vram[320], 0x1234u);
+        check_eq("CopyVram CPU-only pixel 1 bit-exact", gpu.vram[321], 0xABCDu);
     }
 }
 

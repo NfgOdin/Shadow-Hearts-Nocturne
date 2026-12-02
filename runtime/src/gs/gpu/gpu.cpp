@@ -2132,7 +2132,8 @@ void plan_decodes(std::uint32_t prims) {
         }
     }
     if (!g_decode) return;
-    const bool big = prims > kDecodePrims, cache = g_dec_on && !hw::enabled();
+    const bool hw_active = g_live || (g_bench.capturing && hw::enabled());
+    const bool big = prims > kDecodePrims, cache = g_dec_on && !hw_active;
     if (!big && !(cache && g_dec_small)) return;  // a small batch decodes nothing, but may read what is kept
     ++g_dec_batch;
     static const int kKey[] = {12, 13, 14, 15, 16, 17, 20, 22};
@@ -2379,7 +2380,7 @@ void finish_tiles(bool all) {
 }
 
 // The tile helper may build the lists (tiles.hpp); see flush_batch.
-bool tiles_to_helper() { return tiles::threaded() && !g_live && !g_bench.capturing && !g_profile_out && !hw::enabled(); }
+bool tiles_to_helper() { return tiles::threaded() && !g_live && !g_bench.capturing && !g_profile_out; }
 
 bool gpu_binning_pref() {
     const int ov = g_gpu_bin_override.load(std::memory_order_acquire);
@@ -2395,7 +2396,7 @@ bool gpu_binning_pref() {
 }
 
 bool gpu_binning_active() {
-    if (g_live || g_bench.capturing || g_profile_out || hw::enabled() || !g_pipelines[kRasterGpu]) return false;
+    if (g_live || g_bench.capturing || g_profile_out || !g_pipelines[kRasterGpu]) return false;
     return gpu_binning_pref();
 }
 
@@ -3278,22 +3279,26 @@ void submit(WGPUTextureView present_view = nullptr) {
         WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rd);
         const float w = static_cast<float>(g_surface_width), h = static_cast<float>(g_surface_height);
         const ps2::VideoParams vp = ps2::video_params();
-        float vx = 0.0f, vy = 0.0f, vw = w, vh = h;
-        if (vp.aspect_mode != 2 && h > 0.0f) {
-            const float aspect = ps2::effective_target_aspect(vp, w / h);
-            vw = std::min(w, h * aspect);
-            vh = vw / aspect;
-            vx = (w - vw) * 0.5f;
-            vy = (h - vh) * 0.5f;
-        }
-        wgpuRenderPassEncoderSetViewport(rp, vx, vy, vw, vh, 0.0f, 1.0f);
-        wgpuRenderPassEncoderSetPipeline(rp, g_blit);
-        WGPUBindGroup active_blit = g_blit_hw.groups[g_blit_hw.active_slot] ? g_blit_hw.groups[g_blit_hw.active_slot] : g_blit_group;
-        wgpuRenderPassEncoderSetBindGroup(rp, 0, active_blit, 0, nullptr);
-        wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
-        if (g_fmv.on && g_fmv.group && g_fmv.pipeline && g_fmv.width > 0 && g_fmv.height > 0) {
-            // Smart aspect-fit: preserve HD MP4's native aspect ratio cleanly inside the window (never squishing 16:9 into 4:3)
-            const float fmv_aspect = static_cast<float>(g_fmv.width) / static_cast<float>(g_fmv.height);
+        const bool draw_hd_fmv = g_fmv.on && g_fmv.group && g_fmv.pipeline && g_fmv.width > 0 && g_fmv.height > 0;
+        if (!draw_hd_fmv) {
+            float vx = 0.0f, vy = 0.0f, vw = w, vh = h;
+            if (vp.aspect_mode != 2 && h > 0.0f) {
+                const float aspect = ps2::effective_present_aspect(vp, w / h);
+                vw = std::min(w, h * aspect);
+                vh = vw / aspect;
+                vx = (w - vw) * 0.5f;
+                vy = (h - vh) * 0.5f;
+            }
+            wgpuRenderPassEncoderSetViewport(rp, vx, vy, vw, vh, 0.0f, 1.0f);
+            wgpuRenderPassEncoderSetPipeline(rp, g_blit);
+            WGPUBindGroup active_blit = g_blit_hw.groups[g_blit_hw.active_slot] ? g_blit_hw.groups[g_blit_hw.active_slot] : g_blit_group;
+            wgpuRenderPassEncoderSetBindGroup(rp, 0, active_blit, 0, nullptr);
+            wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
+        } else {
+            // Smart aspect-fit: preserve HD MP4's native aspect ratio (or 4:3 if fmv_keep_43) cleanly on black pillarboxes
+            const float fmv_aspect = vp.fmv_keep_43
+                ? (4.0f / 3.0f)
+                : (static_cast<float>(g_fmv.width) / static_cast<float>(g_fmv.height));
             float fw = w, fh = h, fx = 0.0f, fy = 0.0f;
             if (vp.aspect_mode != 2) {
                 fw = std::min(w, h * fmv_aspect);
@@ -3951,6 +3956,10 @@ std::uint32_t make_setup(const State &st, std::uint64_t attr, std::uint32_t *w) 
     if (c.fba & 1u) flags |= 4096u;
     if ((c.tex0 >> 34) & 1u) flags |= 8192u;
     if ((c.tex1 >> 5) & 1u) flags |= 16384u;
+    // [BETA] Optional Forced Bilinear on 3D textured triangles (keeps 2D sprites/FST UI crisp)
+    if ((flags & 2u) && !(flags & 16384u) && (attr & 7u) != 6u && !(attr & 0x100u) && ps2::video_params().force_bilinear_3d) {
+        flags |= 16384u;
+    }
     if ((st.texa >> 15) & 1u) flags |= 32768u;
     const std::uint32_t zpsm = 0x30u | (static_cast<std::uint32_t>(c.zbuf >> 24) & 0xFu);
     w[0] = flags;
@@ -4874,22 +4883,39 @@ void draw(const State &st, const Vertex *v, int count) {
     Vertex v_hud_scaled[3];
     const bool hide_hud = ps2::photo_hide_hud_active();
     const float hud_scale = ps2::hud_pillar_scale();
-    if ((hide_hud || hud_scale < 0.999f) && count > 0 && count <= 3) {
+    const int fb_w_raw = static_cast<int>(setup[2]) * 64;
+    if ((hide_hud || hud_scale < 0.999f) && count > 0 && count <= 3 && fb_w_raw >= 512) {
         const bool zte_flag = (flags & 512u) != 0;
-        const bool zwrite_flag = zte_flag && !(flags & 32u);
-        if (!zwrite_flag || prim == 6 || fst) {
-            const bool is_fb_tex = (flags & 2u) && (setup[12] == setup[1] || rendered(cache.tex, setup[14]));
-            if (!is_fb_tex) {
-                float rminx = sx(v[0]), rmaxx = rminx, rminy = sy(v[0]), rmaxy = rminy;
-                for (int i = 1; i < count; ++i) {
-                    const float px = sx(v[i]), py = sy(v[i]);
-                    rminx = std::min(rminx, px);
-                    rmaxx = std::max(rmaxx, px);
-                    rminy = std::min(rminy, py);
-                    rmaxy = std::max(rmaxy, py);
+        const std::uint32_t ztst = (setup[7] >> 8) & 3u;
+        const bool zwrite_flag = zte_flag && (ztst >= 2u) && !(flags & 32u);
+        bool has_perspective_q = false;
+        if ((flags & 2u) && zte_flag && ztst >= 2u && prim != 6 && !fst) {
+            for (int i = 0; i < count; ++i) {
+                if (v[i].q > 0.0f && std::fabs(v[i].q - 1.0f) > 1e-3f) {
+                    has_perspective_q = true;
+                    break;
                 }
-                const float fb_w = static_cast<float>(std::clamp<int>(static_cast<int>(setup[2]) * 64, 512, 640));
-                const bool is_fullscreen_fill = (rminx <= 12.0f && rminy <= 12.0f && rmaxx >= fb_w - 24.0f && rmaxy >= 200.0f && !(flags & 2u));
+            }
+        }
+        const bool is_3d_depth = zwrite_flag || has_perspective_q;
+        if (!is_3d_depth || prim == 6 || fst) {
+            float rminx = sx(v[0]), rmaxx = rminx, rminy = sy(v[0]), rmaxy = rminy;
+            for (int i = 1; i < count; ++i) {
+                const float px = sx(v[i]), py = sy(v[i]);
+                rminx = std::min(rminx, px);
+                rmaxx = std::max(rmaxx, px);
+                rminy = std::min(rminy, py);
+                rmaxy = std::max(rmaxy, py);
+            }
+            const float fb_w = static_cast<float>(std::clamp<int>(fb_w_raw, 512, 640));
+            const bool is_fb_tex = (flags & 2u) && (setup[12] == setup[1] || rendered(cache.tex, setup[14]));
+            const bool is_fb_postfx = is_fb_tex && (setup[12] == setup[1] ||
+                                      ((rmaxx - rminx) >= fb_w * 0.45f && (rmaxy - rminy) >= 96.0f));
+            if (!is_fb_postfx) {
+                const bool is_fullscreen_fill =
+                    !(flags & 2u) &&
+                    ((rminx <= 12.0f && rminy <= 12.0f && rmaxx >= fb_w - 24.0f && rmaxy >= 200.0f) ||
+                     (prim == 6 && rminy <= 2.0f && rmaxy >= 220.0f && (rmaxx - rminx) >= 31.0f));
                 if (!is_fullscreen_fill) {
                     if (hide_hud) return;
                     const float center_vx = static_cast<float>(ofx) + (fb_w * 0.5f) * 16.0f;
@@ -4997,20 +5023,22 @@ void draw(const State &st, const Vertex *v, int count) {
         const std::uint32_t kind = rec[1] & kKindMask;
         sroute = kind > 1 ? 0 : cache.route;
         if (sroute == 1 && g_scale > 1u && (flags & 2u) && !cache.mip_top) {
-            // 1. Upscaled bilinear 2D sprites (kind == 1, e.g. SH1 pre-rendered background & combat backdrop tiles)
-            //    must run in gs.wgsl's compute painter where lines 1664-1669 clamp UV sampling strictly inside the
-            //    sprite's native texel rect — preventing black VRAM padding seam lines at 4K/6x/8K internal scale.
-            // 2. HD Crisp-AA (PS2_SHARP_2D=3) also routes eligible flat/FST 2D UI quads to gs.wgsl.
-            bool route_to_painter = (kind == 1u) && ((flags & 16384u) != 0u || g_sharp_2d == 3u);
-            if (!route_to_painter && g_sharp_2d == 3u) {
-                bool crisp_2d = fst;
-                if (!crisp_2d && kind == 0u && count >= 3) {
+            // 1. Upscaled bilinear 2D sprites (kind == 1) and flat axis-aligned 2D quads (kind == 0 with FST or
+            //    screen-aligned constant-Z rect, e.g. SH1 pre-rendered backgrounds, combat backdrops, and HUD tiles)
+            //    must run in gs.wgsl's compute painter where 2x2 bilinear taps are clamped strictly inside the
+            //    primitive's native texel rect — eliminating black VRAM padding seam lines at 2x-8K scale.
+            // 2. HD Crisp-AA (PS2_SHARP_2D=3) also routes eligible 2D sprites and flat/FST quads to gs.wgsl.
+            const bool want_2d_painter = ((flags & 16384u) != 0u) || (g_sharp_2d == 3u);
+            bool route_to_painter = (kind == 1u) && want_2d_painter;
+            if (!route_to_painter && want_2d_painter) {
+                bool is_2d_quad = fst;
+                if (!is_2d_quad && kind == 0u && count >= 3) {
                     const bool flat = v[0].y == v[1].y || v[1].y == v[2].y || v[2].y == v[0].y;
                     const bool upright = v[0].x == v[1].x || v[1].x == v[2].x || v[2].x == v[0].x;
                     const bool level = v[0].z == v[1].z && v[1].z == v[2].z;
-                    crisp_2d = flat && upright && level;
+                    is_2d_quad = flat && upright && level;
                 }
-                route_to_painter = crisp_2d;
+                route_to_painter = is_2d_quad;
             }
             if (route_to_painter) sroute = 0;
         }
@@ -6087,11 +6115,12 @@ bool present(const DisplaySource &src) {
         return true;
     }
     const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
+    static const bool weave_1x_on = std::getenv("PS2_WEAVE_1X") != nullptr;
     static const bool weave_env_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
-    // At upscaled HD/4K/8K resolutions (g_scale > 1), gs.cpp strips the odd-field +0.5px XYOFFSET interlace
-    // jitter directly when vp.deinterlace is enabled, avoiding the blurry 50/50 temporal field blend.
-    // Keep 50/50 field weave only at native 1x resolution where interlaced fields look like a CRT.
-    const bool blend = src.halved && g_scale == 1u && g_have_previous && g_last_width == src.width && g_last_height == src.height && vp.deinterlace && !weave_env_off;
+    // gs.cpp strips the +0.5px (+8) XYOFFSET interlace jitter on all interlaced fields when
+    // vp.deinterlace is enabled, keeping every field crisp and rock-steady at 1x-8x without
+    // blurry 50/50 temporal field ghosting (opt-in legacy 1x CRT blend via PS2_WEAVE_1X=1).
+    const bool blend = weave_1x_on && src.halved && g_scale == 1u && g_have_previous && g_last_width == src.width && g_last_height == src.height && vp.deinterlace && !weave_env_off;
     const std::uint32_t param = display_params(src, current);
     push_display(src, current, param);
     // Resolve active PS2 GS Z-buffer on GPU into half-res g_depth only when SSAO or SSGI is active
@@ -6109,7 +6138,7 @@ bool present(const DisplaySource &src) {
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
     float vw = sw, vh = sh;
     if (vp.aspect_mode != 2 && sh > 0.0f) {
-        const float aspect = ps2::effective_target_aspect(vp, sw / sh);
+        const float aspect = ps2::effective_present_aspect(vp, sw / sh);
         vw = std::min(sw, sh * aspect);
         vh = vw / aspect;
     }
@@ -6162,7 +6191,8 @@ bool present(const DisplaySource &src) {
          vp.film_grain <= 0.001f && !vp.filmic && vp.crt_mask == 0) ? 1u : 0u;
     const std::uint32_t blit[36] = {
         out_w, out_h, current, previous, blend ? 1u : 0u,
-        static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options(),
+        static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh),
+        ps2::video_options() | (vp.ssaa_downsample ? 8u : 0u),
         f2u(vp.brightness), f2u(vp.contrast), f2u(vp.saturation), f2u(vp.gamma), f2u(vp.scanlines),
         f2u(vp.ssao), f2u(vp.bloom), f2u(vp.ssgi), f2u(vp.vignette), vp.filmic ? 1u : 0u,
         g_depth_w, g_depth_h, g_depth_valid ? 1u : 0u, use_hw_tex ? 1u : 0u, use_depth_tex ? 1u : 0u,
@@ -6721,7 +6751,7 @@ bool present_again() {
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
     float vw = sw, vh = sh;
     if (vp.aspect_mode != 2 && sh > 0.0f) {
-        const float aspect = ps2::effective_target_aspect(vp, sw / sh);
+        const float aspect = ps2::effective_present_aspect(vp, sw / sh);
         vw = std::min(sw, sh * aspect);
         vh = vw / aspect;
     }
@@ -6733,7 +6763,8 @@ bool present_again() {
          vp.bloom <= 0.001f && vp.ssgi <= 0.001f && vp.vignette <= 0.001f &&
          vp.film_grain <= 0.001f && !vp.filmic && vp.crt_mask == 0) ? 1u : 0u;
     const std::uint32_t tail[post::kBlitWords - 5] = {
-        static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options(),
+        static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh),
+        ps2::video_options() | (vp.ssaa_downsample ? 8u : 0u),
         f2u(vp.brightness), f2u(vp.contrast), f2u(vp.saturation), f2u(vp.gamma), f2u(vp.scanlines),
         f2u(vp.ssao), f2u(vp.bloom), f2u(vp.ssgi), f2u(vp.vignette), vp.filmic ? 1u : 0u,
         g_depth_w, g_depth_h, g_depth_valid ? 1u : 0u,

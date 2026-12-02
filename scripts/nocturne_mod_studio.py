@@ -787,6 +787,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <button onclick="showTab('assets',this)">4. Assets &amp; Layers</button>
   <button onclick="showTab('sdk',this)">5. RAM Map &amp; C++ SDK</button>
   <button onclick="showTab('test',this)">6. Conflicts &amp; Dev Tools</button>
+  <button onclick="showTab('cheats',this)">7. Cheats (.pnach / PS1 .txt)</button>
+  <button onclick="showTab('texconv',this)">8. PCSX2 .DDS Converter</button>
 </nav>
 
 <main>
@@ -936,6 +938,49 @@ HTML_PAGE = r"""<!DOCTYPE html>
       </div>
     </div>
   </div>
+
+  <!-- TAB 7: CHEATS STUDIO -->
+  <div id="tab-cheats" class="tab-pane">
+    <div class="grid2">
+      <div class="card">
+        <h3>Drop-in Cheats Editor (<code>games/&lt;game&gt;/cheats/</code>)</h3>
+        <p style="color:var(--dim);margin-top:0">Paste PCSX2 <code>.pnach</code> cheats (supports <code>[Sections]</code>, <code>00/10/20/30/40/60/D0/E0</code>) or Koudelka PS1 GameShark <code>.txt</code> codes (<code>30/80/50/D0-D3/E0-E3</code>). Active cheats automatically pause Achievements &amp; Co-op.</p>
+        <div class="row">
+          <label>Filename</label><input id="cheatFile" type="text" value="custom_cheats.pnach">
+          <select id="cheatFmt">
+            <option value="pnach">PS2 (.pnach)</option>
+            <option value="ps1_txt">PS1 GameShark (.txt)</option>
+          </select>
+        </div>
+        <textarea id="cheatEditor" class="code-box" style="min-height:240px" placeholder="[Infinite Cash]&#10;patch=1,EE,20500000,extended,000F423F"></textarea>
+        <div class="row" style="margin-top:10px">
+          <button onclick="doValidateCheat()">Validate Opcodes</button>
+          <button class="primary" onclick="doSaveCheat()">Save to cheats/ Folder</button>
+        </div>
+        <div id="cheatValBox" style="margin-top:8px;font-size:12px;"></div>
+      </div>
+      <div class="card">
+        <h3>Installed Cheat Files</h3>
+        <button onclick="refreshCheats()" style="margin-bottom:10px">Refresh cheats/</button>
+        <div id="cheatList" style="color:var(--dim)">Click Refresh to list cheat files for the active game.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 8: PCSX2 .DDS TEXTURE PACK CONVERTER -->
+  <div id="tab-texconv" class="tab-pane">
+    <div class="card">
+      <h3>PCSX2 (.dds / .png) &rarr; Nocturne HD Texture Pack Converter</h3>
+      <p style="color:var(--dim);margin-top:0">Converts PCSX2 HD texture packs (supports uncompressed RGBA8/BGRA8 + BC1/DXT1, BC2/DXT3, BC3/DXT5, BC4, BC5 &amp; BC7 <code>.dds</code>) into Nocturne's hash format inside <code>games/&lt;game&gt;/texture_packs/</code> using the native multi-threaded <code>nocturne_texconv.exe</code> engine.</p>
+      <div class="row"><label>Source PCSX2 Pack Folder</label><input id="tcInput" type="text" placeholder="C:\Path\To\PCSX2_HD_Pack"></div>
+      <div class="row"><label>Output Pack Name (optional)</label><input id="tcName" type="text" placeholder="(defaults to source folder name)"></div>
+      <div class="row"><label>Match Threshold (MAE)</label><input id="tcThresh" type="number" step="0.5" value="18.0"></div>
+      <div class="row" style="margin-top:10px">
+        <button class="primary" onclick="doConvertPcsx2Pack()">Convert Pack to texture_packs/</button>
+      </div>
+      <pre id="tcLog" class="code-box" style="min-height:180px;margin-top:10px;white-space:pre-wrap">Ready.</pre>
+    </div>
+  </div>
 </main>
 
 <div class="status-bar">
@@ -962,6 +1007,66 @@ function showTab(name, btn) {
   document.getElementById("tab-" + name).classList.add("active");
   btn.classList.add("active");
   if (name === "test") refreshConflicts();
+  if (name === "cheats") refreshCheats();
+}
+async function refreshCheats() {
+  const game = document.getElementById("gameSelect").value;
+  const fmtSel = document.getElementById("cheatFmt");
+  if (game === "koudelka") { fmtSel.value = "ps1_txt"; if (document.getElementById("cheatFile").value === "custom_cheats.pnach") document.getElementById("cheatFile").value = "koudelka_cheats.txt"; }
+  const r = await api("/api/cheats?game=" + encodeURIComponent(game));
+  const box = document.getElementById("cheatList");
+  const list = r.cheats || [];
+  if (!list.length) { box.innerHTML = "<p>No cheat files yet in <code>games/" + game + "/cheats/</code>.</p>"; return; }
+  box.innerHTML = list.map((c, idx) =>
+    `<div style="padding:8px;border:1px solid var(--border);border-radius:6px;margin-bottom:6px;cursor:pointer" onclick="loadCheatIntoEditor(${idx})">` +
+    `<b>${c.filename}</b> <span style="color:var(--dim)">(${c.op_count} ops, ${c.sections.length} section(s))</span>` +
+    (c.code_patch_count ? ` <span class="warn">[${c.code_patch_count} code patch(es)]</span>` : "") + `</div>`
+  ).join("");
+  STATE._cheats = list;
+}
+function loadCheatIntoEditor(idx) {
+  const c = (STATE._cheats || [])[idx];
+  if (!c) return;
+  document.getElementById("cheatFile").value = c.filename;
+  document.getElementById("cheatFmt").value = c.format;
+  document.getElementById("cheatEditor").value = c.content;
+  doValidateCheat();
+}
+async function doValidateCheat() {
+  const r = await api("/api/validate_cheat", { content: document.getElementById("cheatEditor").value, format: document.getElementById("cheatFmt").value });
+  const el = document.getElementById("cheatValBox");
+  let html = r.ok ? `<span class="ok">Valid: ${r.op_count} op(s) across ${Math.max(1,(r.sections||[]).length)} section(s).</span>`
+                  : `<span class="err">${(r.errors||[]).join("<br>")}</span>`;
+  if ((r.warnings || []).length) html += `<div class="warn" style="margin-top:4px">${r.warnings.join("<br>")}</div>`;
+  el.innerHTML = html;
+}
+async function doSaveCheat() {
+  const game = document.getElementById("gameSelect").value;
+  const r = await api("/api/save_cheat", {
+    game,
+    filename: document.getElementById("cheatFile").value,
+    format: document.getElementById("cheatFmt").value,
+    content: document.getElementById("cheatEditor").value,
+  });
+  setStatus(r.ok ? r.message : ("Error: " + r.error), r.ok ? "ok" : "err");
+  if (r.ok) refreshCheats();
+  else doValidateCheat();
+}
+async function doConvertPcsx2Pack() {
+  const game = document.getElementById("gameSelect").value;
+  const input_dir = document.getElementById("tcInput").value.trim();
+  if (!input_dir) { setStatus("Enter a source PCSX2 pack folder path first.", "err"); return; }
+  const logEl = document.getElementById("tcLog");
+  logEl.textContent = "Converting PCSX2 pack (extracting reference textures if needed + matching .dds/.png)...";
+  setStatus("Converting PCSX2 pack...", "warn");
+  const r = await api("/api/convert_pcsx2_pack", {
+    game,
+    input_dir,
+    pack_name: document.getElementById("tcName").value.trim(),
+    threshold: parseFloat(document.getElementById("tcThresh").value || "18.0"),
+  });
+  logEl.textContent = (r.logs || []).join("\n") + "\n\n" + (r.message || "");
+  setStatus(r.message || (r.ok ? "Done!" : "Failed"), r.ok ? "ok" : "err");
 }
 
 function getPayload() {
@@ -1305,6 +1410,13 @@ def create_server(install_dir: str, default_game: str):
                 slug = (qs.get("game") or [default_game])[0]
                 self._send_json({"conflicts": detect_game_conflicts(install_dir, slug)})
                 return
+            if parsed.path == "/api/cheats":
+                slug = (qs.get("game") or [default_game])[0]
+                if REPO_ROOT not in sys.path:
+                    sys.path.insert(0, REPO_ROOT)
+                from tools.mod_studio.cheats_helper import list_game_cheats
+                self._send_json({"cheats": list_game_cheats(install_dir, slug)})
+                return
             self.send_error(404)
 
         def do_POST(self):
@@ -1340,6 +1452,36 @@ def create_server(install_dir: str, default_game: str):
                 self._send_json(generate_cpp_plugin_scaffold(
                     install_dir, str(body.get("game") or default_game),
                     str(body.get("folder") or "MyCustomMod"), str(body.get("name") or "My Custom Mod"),
+                ))
+                return
+            if self.path == "/api/validate_cheat":
+                if REPO_ROOT not in sys.path:
+                    sys.path.insert(0, REPO_ROOT)
+                from tools.mod_studio.cheats_helper import validate_cheat_text
+                self._send_json(validate_cheat_text(str(body.get("content") or ""), str(body.get("format") or "pnach")))
+                return
+            if self.path == "/api/save_cheat":
+                if REPO_ROOT not in sys.path:
+                    sys.path.insert(0, REPO_ROOT)
+                from tools.mod_studio.cheats_helper import save_cheat_file
+                self._send_json(save_cheat_file(
+                    install_dir,
+                    str(body.get("game") or default_game),
+                    str(body.get("filename") or "custom_cheats.pnach"),
+                    str(body.get("content") or ""),
+                    str(body.get("format") or "pnach"),
+                ))
+                return
+            if self.path == "/api/convert_pcsx2_pack":
+                if REPO_ROOT not in sys.path:
+                    sys.path.insert(0, REPO_ROOT)
+                from tools.mod_studio.pack_helper import run_pcsx2_pack_conversion
+                self._send_json(run_pcsx2_pack_conversion(
+                    install_dir,
+                    str(body.get("game") or default_game),
+                    str(body.get("input_dir") or ""),
+                    str(body.get("pack_name") or ""),
+                    float(body.get("threshold") or 18.0),
                 ))
                 return
             if self.path == "/api/open_folder":

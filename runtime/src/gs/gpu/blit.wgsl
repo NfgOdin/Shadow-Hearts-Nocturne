@@ -563,6 +563,56 @@ fn photo_transform_uv(uv: vec2<f32>) -> vec2<f32> {
     return d + vec2<f32>(0.5 - blit.photo_pan_x, 0.5 - blit.photo_pan_y);
 }
 
+// [BETA] 4x4 Lanczos-2 Super-Resolution Downsample / SSAA Reconstruction with anti-ringing clamp
+fn lanczos2_w(x: f32) -> f32 {
+    let ax = abs(x);
+    if (ax < 0.0001) { return 1.0; }
+    if (ax >= 2.0) { return 0.0; }
+    let px = 3.14159265 * ax;
+    return (sin(px) * sin(px * 0.5)) / (px * px * 0.5);
+}
+
+fn lanczos2_scene(uv: vec2<f32>) -> vec3<f32> {
+    let dim = vec2<f32>(max(f32(blit.width), 1.0), max(f32(blit.height), 1.0));
+    let inv = 1.0 / dim;
+    let p = uv * dim - vec2<f32>(0.5);
+    let base = floor(p);
+    let f = p - base;
+    let wx0 = lanczos2_w(-1.0 - f.x);
+    let wx1 = lanczos2_w( 0.0 - f.x);
+    let wx2 = lanczos2_w( 1.0 - f.x);
+    let wx3 = lanczos2_w( 2.0 - f.x);
+    let wy0 = lanczos2_w(-1.0 - f.y);
+    let wy1 = lanczos2_w( 0.0 - f.y);
+    let wy2 = lanczos2_w( 1.0 - f.y);
+    let wy3 = lanczos2_w( 2.0 - f.y);
+
+    var acc = vec3<f32>(0.0);
+    var wsum: f32 = 0.0;
+    var cmin = vec3<f32>(1e9);
+    var cmax = vec3<f32>(-1e9);
+
+    let wxs = array<f32, 4>(wx0, wx1, wx2, wx3);
+    let wys = array<f32, 4>(wy0, wy1, wy2, wy3);
+    for (var j: i32 = 0; j < 4; j = j + 1) {
+        let wy = wys[j];
+        let py = (base.y + f32(j - 1) + 0.5) * inv.y;
+        for (var i: i32 = 0; i < 4; i = i + 1) {
+            let w = wxs[i] * wy;
+            let px = (base.x + f32(i - 1) + 0.5) * inv.x;
+            let s = scene_linear(clamp(vec2<f32>(px, py), vec2<f32>(0.0), vec2<f32>(1.0)));
+            acc = acc + s * w;
+            wsum = wsum + w;
+            if ((i == 1 || i == 2) && (j == 1 || j == 2)) {
+                cmin = min(cmin, s);
+                cmax = max(cmax, s);
+            }
+        }
+    }
+    let res = acc / max(wsum, 0.0001);
+    return clamp(res, cmin, cmax);
+}
+
 @fragment
 fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     let uv = photo_transform_uv(in.uv);
@@ -570,7 +620,9 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
     var c: vec3<f32>;
-    if (blit.width > blit.out_width + blit.out_width / 16u || blit.height > blit.out_height + blit.out_height / 16u) {
+    if ((blit.options & 8u) != 0u) {
+        c = lanczos2_scene(uv);
+    } else if (blit.width > blit.out_width + blit.out_width / 16u || blit.height > blit.out_height + blit.out_height / 16u) {
         c = reduced_scene(uv);
     } else if (blit.fsr_upscale != 0u) {
         c = fsr_easu(uv);

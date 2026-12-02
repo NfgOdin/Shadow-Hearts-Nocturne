@@ -257,6 +257,98 @@ def test_msc_hooks_and_us_font_sanitizer() -> None:
     assert b"%i32" in m_tr.data
     assert all(b < 0x80 for b in m_tr.data)
 
+    # 5. Idempotency: re-applying .MSC hooks on already-hooked scripts must succeed cleanly
+    assert msc.hook_ca02_nahash(hooked) == hooked
+    nd_hooked = msc.hook_nd04a_deeper_neam(raw_nd)
+    assert msc.hook_nd04a_deeper_neam(nd_hooked) == nd_hooked
+
+
+def test_field_bin_tailor_shifted_and_idempotent() -> None:
+    import tempfile
+
+    def build_synthetic_field_bin(base: int, tailor_va: int, is_dc: bool) -> bytes:
+        total_len = (tailor_va - base) + 0x10000
+        buf = bytearray(total_len)
+        struct.pack_into("<3I", buf, 0, 0x336F574D, total_len, base)
+        pos = tailor_va - base + 0x100
+        # 130 struct offset loads (lw $v0, off($s0), rs=16 != 29)
+        for i in range(130):
+            imm = 0x14C + (i % 20) * 4 + (4 if is_dc else 0)
+            w = (0x23 << 26) | (16 << 21) | (2 << 16) | imm
+            struct.pack_into("<I", buf, pos, w)
+            pos += 4
+        # 6 TAILOR.DAT indices (addiu $a1, $zero, 25..30 vs 26..31)
+        for i in range(6):
+            imm = 25 + i + (1 if is_dc else 0)
+            w = (0x2405 << 16) | imm
+            struct.pack_into("<I", buf, pos, w)
+            pos += 4
+        # 2 dress loop bounds (slti $v0, $s1, 10 vs 11)
+        for _ in range(2):
+            imm = 11 if is_dc else 10
+            w = (0x0A << 26) | (17 << 21) | (2 << 16) | imm
+            struct.pack_into("<I", buf, pos, w)
+            pos += 4
+        return bytes(buf)
+
+    # 1. Standard NTSC-U (0x533630) + JP DC (0x5354E0)
+    us_fb = build_synthetic_field_bin(0x500000, 0x533630, is_dc=False)
+    dc_fb = build_synthetic_field_bin(0x500000, 0x5354E0, is_dc=True)
+    patched, stats = dc.patch_field_bin_tailor(us_fb, dc_fb, base_serial="SLUS_210.41")
+    assert stats["field_offset_plus4"] == 130
+    assert stats["tailor_index_plus1"] == 6
+    assert stats["dress_loop_10_to_11"] == 2
+
+    # 2. Idempotency: running again on already-patched FIELD.BIN must succeed with already_patched=1
+    patched2, stats2 = dc.patch_field_bin_tailor(patched, dc_fb, base_serial="SLUS_210.41")
+    assert stats2.get("already_patched") == 1
+    assert patched2 == patched
+
+    # 3. Shifted DC window (e.g., pre-patched English/UnDub DC ISO whose FIELD.BIN sits at US address 0x533630!)
+    dc_us_addr_fb = build_synthetic_field_bin(0x500000, 0x533630, is_dc=True)
+    patched3, stats3 = dc.patch_field_bin_tailor(us_fb, dc_us_addr_fb, base_serial="SLUS_210.41")
+    assert stats3["field_offset_plus4"] == 130
+    assert stats3["tailor_index_plus1"] == 6
+    assert stats3["dress_loop_10_to_11"] == 2
+    assert patched3 == patched
+
+    # 4. Already-32-entry TAILOR.DAT idempotency
+    def make_td32() -> bytes:
+        entries = [(b"mdl\x00", struct.pack("<4I", i, i, i, i)) for i in range(31)]
+        n = 22
+        offs = []
+        pool = bytearray()
+        for i in range(n):
+            offs.append(len(pool))
+            pool += b"\x00" if i == 21 else f"D{i}\x00".encode("ascii")
+        entries.append((b"msg\x00", struct.pack("<H", n) + struct.pack(f"<{n}H", *offs) + bytes(pool)))
+        first = (8 + 8 * len(entries) + 15) & ~15
+        body = bytearray()
+        eoffs = []
+        for _, d in entries:
+            eoffs.append(first + len(body))
+            body += d + bytes(-len(d) % 16)
+        hdr = bytearray(first)
+        struct.pack_into("<II", hdr, 0, len(entries), first + len(body))
+        for i, (t, _) in enumerate(entries):
+            hdr[8 + 8 * i : 12 + 8 * i] = t
+            struct.pack_into("<I", hdr, 12 + 8 * i, eoffs[i])
+        return bytes(hdr) + bytes(body)
+
+    td32 = make_td32()
+    merged32 = dc.patch_tailor_dat(td32, td32)
+    assert struct.unpack_from("<I", merged32, 0)[0] == 32
+    assert dc.FOOL_COSTUME_DESC.encode("ascii") in merged32
+
+    # 5. Installed base serial detection (US / PAL / DC)
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "layer0"))
+        cnf = os.path.join(td, "layer0", "SYSTEM.CNF")
+        for ser in ("SLUS_210.41", "SLES_820.30", "SLPS_732.14"):
+            with open(cnf, "wb") as f:
+                f.write(f"BOOT2 = cdrom0:\\{ser};1\r\nVER = 1.00\r\n".encode("ascii"))
+            assert dc.detect_installed_covenant_serial(td) == ser
+
 
 if __name__ == "__main__":
     test_pkf_key_roundtrip()
@@ -266,4 +358,5 @@ if __name__ == "__main__":
     test_lsdh_pcms_swap_and_sbtd_graft()
     test_iso_meta_patch()
     test_msc_hooks_and_us_font_sanitizer()
-    print("sh2_dc_test: ALL 7 TESTS PASSED")
+    test_field_bin_tailor_shifted_and_idempotent()
+    print("sh2_dc_test: ALL 8 TESTS PASSED")

@@ -1,3 +1,4 @@
+#include "cheat_engine.hpp"
 #include "mod_engine.hpp"
 
 #include <cstdio>
@@ -388,6 +389,116 @@ void test_all_bundled_mods_load_in_lua54() {
     check(checked == 2 || checked == 0, "All bundled catalog Lua mods smoke-tested when run from repo root");
 }
 
+void test_cheat_engine_ps2_and_ps1() {
+    std::error_code ec;
+    const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "nocturne_cheat_engine_test";
+    std::filesystem::remove_all(tmp, ec);
+    std::filesystem::create_directories(tmp / "cheats", ec);
+
+    // 1. PS2 .pnach with named [Sections], extended 00/10/20/30/40/60/D0/E0 opcodes & code-patch detection
+    {
+        std::ofstream pf(tmp / "cheats" / "covenant.pnach");
+        pf << "[Max Cash & Stats]\n"
+           << "author=TestAuthor\n"
+           << "description=Sets Cash, Slide, Pointer & Conditional\n"
+           << "patch=1,EE,20500000,extended,000F423F\n"
+           << "patch=1,EE,10500004,extended,000003E7\n"
+           << "patch=1,EE,00500006,extended,00000063\n"
+           << "patch=1,EE,40500010,extended,00030001\n"
+           << "patch=1,EE,0000000A,extended,00000005\n"
+           << "patch=1,EE,60500020,extended,00001234\n"
+           << "patch=1,EE,00020001,extended,00000008\n"
+           << "patch=1,EE,D0500030,extended,00000001\n"
+           << "patch=1,EE,20500034,extended,CAFEBABE\n"
+           << "\n"
+           << "[Static Code Patch Example]\n"
+           << "patch=1,EE,20123456,extended,00000000\n";
+    }
+
+    auto list_ps2 = cheat_engine::discover_cheats(tmp, false, "covenant.pnach::Max Cash & Stats");
+    check(list_ps2.size() == 2 && list_ps2[0].enabled && !list_ps2[1].enabled,
+          "PS2 .pnach discovers [Sections] and applies active_cheats filter");
+    check(!list_ps2[0].has_code_patch && list_ps2[1].has_code_patch,
+          "PS2 .pnach flags static .text code patches cleanly");
+
+    std::vector<std::uint8_t> ps2_ram(0x02000000u, 0);
+    // Set pointer @ 0x500020 -> 0x500100, and trigger @ 0x500030 = 1
+    std::uint32_t ptr = 0x00500100u;
+    std::memcpy(ps2_ram.data() + 0x00500020u, &ptr, 4);
+    std::uint16_t trig = 1u;
+    std::memcpy(ps2_ram.data() + 0x00500030u, &trig, 2);
+
+    cheat_engine::Engine eng;
+    eng.load(tmp, false, "covenant.pnach::Max Cash & Stats", true);
+    check(eng.active_cheat_count() == 1 && eng.achievements_paused(),
+          "Active PS2 cheat pauses achievements");
+    eng.apply(ps2_ram.data(), ps2_ram.size(), true);
+
+    std::uint32_t cash = 0, s0 = 0, s1 = 0, s2 = 0, pv = 0, cv = 0;
+    std::uint16_t hp = 0;
+    std::memcpy(&cash, ps2_ram.data() + 0x00500000u, 4);
+    std::memcpy(&hp, ps2_ram.data() + 0x00500004u, 2);
+    std::memcpy(&s0, ps2_ram.data() + 0x00500010u, 4);
+    std::memcpy(&s1, ps2_ram.data() + 0x00500014u, 4);
+    std::memcpy(&s2, ps2_ram.data() + 0x00500018u, 4);
+    std::memcpy(&pv, ps2_ram.data() + 0x00500108u, 4);
+    std::memcpy(&cv, ps2_ram.data() + 0x00500034u, 4);
+    check(cash == 999999u && hp == 999u && ps2_ram[0x00500006u] == 99u,
+          "PS2 .pnach 20/10/00 constant writes work");
+    check(s0 == 10u && s1 == 15u && s2 == 20u, "PS2 .pnach 40 slide/fill works");
+    check(pv == 0x1234u, "PS2 .pnach 60 pointer write works");
+    check(cv == 0xCAFEBABEu, "PS2 .pnach D0 conditional executes when true");
+
+    // Verify D0 conditional skips when false & Co-op pauses cheats
+    trig = 0u;
+    std::memcpy(ps2_ram.data() + 0x00500030u, &trig, 2);
+    std::uint32_t zero = 0u;
+    std::memcpy(ps2_ram.data() + 0x00500034u, &zero, 4);
+    eng.apply(ps2_ram.data(), ps2_ram.size(), false);
+    std::memcpy(&cv, ps2_ram.data() + 0x00500034u, 4);
+    check(cv == 0u, "PS2 .pnach D0 conditional skips next op when false");
+
+    eng.set_coop_paused(true);
+    check(eng.active_cheat_count() == 0 && !eng.achievements_paused(),
+          "Co-op pause disables cheats cleanly");
+
+    // 2. PS1 GameShark .txt (Koudelka: 80/30/50/D0/E0 opcodes)
+    std::filesystem::remove_all(tmp / "cheats", ec);
+    std::filesystem::create_directories(tmp / "cheats", ec);
+    {
+        std::ofstream gf(tmp / "cheats" / "koudelka.txt");
+        gf << "[Infinite HP & Slide]\n"
+           << "801D1000 03E7\n"
+           << "301D1002 0063\n"
+           << "50000302 0001\n"
+           << "801D1010 0010\n"
+           << "D01D1020 0005\n"
+           << "801D1022 0777\n";
+    }
+    std::vector<std::uint8_t> ps1_ram(0x00200000u, 0);
+    std::uint16_t ps1_trig = 5u;
+    std::memcpy(ps1_ram.data() + 0x001D1020u, &ps1_trig, 2);
+
+    cheat_engine::Engine keng;
+    keng.load(tmp, true, "koudelka.txt::Infinite HP & Slide", true);
+    keng.apply(ps1_ram.data(), ps1_ram.size(), true);
+    std::uint16_t khp = 0, ks0 = 0, ks1 = 0, ks2 = 0, kcond = 0;
+    std::memcpy(&khp, ps1_ram.data() + 0x001D1000u, 2);
+    std::memcpy(&ks0, ps1_ram.data() + 0x001D1010u, 2);
+    std::memcpy(&ks1, ps1_ram.data() + 0x001D1012u, 2);
+    std::memcpy(&ks2, ps1_ram.data() + 0x001D1014u, 2);
+    std::memcpy(&kcond, ps1_ram.data() + 0x001D1022u, 2);
+    check(khp == 999u && ps1_ram[0x001D1002u] == 99u && ks0 == 0x10u && ks1 == 0x11u && ks2 == 0x12u && kcond == 0x0777u,
+          "PS1 GameShark 80/30/50/D0 opcodes execute cleanly on Koudelka 2MB RAM");
+
+    // Verify safe-mode enforcement (allow_cheats=false loads nothing)
+    cheat_engine::Engine safe_eng;
+    safe_eng.load(tmp, true, "koudelka.txt::Infinite HP & Slide", false);
+    check(safe_eng.active_cheat_count() == 0, "Safe-mode disables cheats when experimental_beta is OFF");
+
+    std::filesystem::remove_all(tmp, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -399,6 +510,7 @@ int main() {
     test_pnach_priority_and_shared_coop_safety();
     test_4game_semantic_apis();
     test_all_bundled_mods_load_in_lua54();
+    test_cheat_engine_ps2_and_ps1();
     if (g_fails == 0) {
         std::printf("ALL MOD ENGINE TESTS PASSED!\n");
     } else {

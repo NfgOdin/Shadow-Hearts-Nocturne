@@ -24,6 +24,7 @@ struct HwVertex {
     std::uint32_t tex_depth = 0;
     std::uint32_t tex_window = 0;
     std::uint32_t flags = 0;  // bit0=textured, bit1=raw_tex, bit2=semi_trans, bit3=pass_only_semi, bit4=pass_only_opaq, bit5=3d_poly, bit6=force_additive_glow
+    std::uint32_t uv_bounds = 0xFFFF0000u;  // packed [min_u | (min_v<<8) | (max_u<<16) | (max_v<<24)] for zero-bleed UV clamping
 };
 
 class GpuHwBackend {
@@ -43,6 +44,16 @@ public:
 
     // Blit a rectangle from 1x CPU VRAM to the scaled GPU render target (for FillRect / LoadImage / CopyVram / state load)
     void blit_vram_rect_to_rt(const std::uint16_t *vram_1x, int x, int y, int w, int h);
+
+    // Sync a hardware-rendered framebuffer rect on GP0(0x80) CopyVram:
+    // If (sx,sy,w,h) was rendered by D3D11 HW, copies high-res rt_tex -> rt_tex AND reads back 1x RGB555 into vram_1x
+    // so subsequent 15-bit textured draws (e.g. Koudelka battle-transition shatter/zoom) sample the live 3D scene.
+    // Returns false if (sx,sy,w,h) contains pure CPU-uploaded texture/CLUT data (caller uses exact 1x CPU copy).
+    bool copy_vram_rect(std::uint16_t *vram_1x, int sx, int sy, int dx, int dy, int w, int h,
+                        bool check_mask, std::uint16_t mask_or);
+
+    // Sync a hardware-rendered framebuffer rect back to 1x CPU VRAM before GP0(0xC0) VramToCpu readback.
+    void sync_rt_rect_to_vram(std::uint16_t *vram_1x, int sx, int sy, int w, int h);
 
     // Full sync of 1x VRAM to GPU render target
     void sync_full_vram(const std::uint16_t *vram_1x);
@@ -73,6 +84,11 @@ public:
         bool cas_sharpening = false;
         bool fsr_upscale = false;
         bool vsync = false;
+        int hdr_mode = 0;           // 0=Off, 1=Auto, 2=On
+        float hdr_peak_nits = 800.0f;
+        float hdr_paper_white = 200.0f;
+        int fmv_upscale = 0;        // 0=Off, 1=Standard, 2=Strong (applied only when is_fmv_24bit == true)
+        bool is_fmv_24bit = false;  // true while PS1 24-bit MDEC FMV is active
         float bloom = 0.0f;         // 0.0 .. 1.0 (Gothic Candlelight HDR Bloom)
         bool fxaa = false;          // Fast edge anti-aliasing
         float vignette = 0.0f;      // 0.0 .. 1.0 (Filmic Gothic Vignette)
@@ -81,6 +97,8 @@ public:
 
     bool init_swapchain(void *hwnd, int win_w, int win_h);
     bool swapchain_active() const noexcept;
+    bool hdr_active() const noexcept;
+    bool hdr_display_supported() const noexcept;
     bool present_direct(const std::uint16_t *vram_1x, const PresentParams &p,
                         const std::uint32_t *ui_rgba, int ui_w, int ui_h, int ui_dst_h, bool ui_dirty);
     bool present_sw_direct(const std::uint32_t *rgba, int w, int h, const PresentParams &p,

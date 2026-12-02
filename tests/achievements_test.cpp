@@ -483,16 +483,16 @@ void test_gothic_quickmenu_pages_and_hitboxes(const std::string &dump_dir) {
     check(pic.width >= 800 && pic.height >= 520, "Gothic Settings page renders high-res canvas");
     dump_pic("f1_settings_gfx.png", pic);
 
-    // Click Audio tab via mouse hitbox (center of middle tab)
-    const bool hit_audio = menu.click_at(pic.x + pic.width / 2, pic.y + 72, cmd);
+    // Click Audio tab via mouse hitbox (3rd of 4 visible tabs in safe-mode: Graphics, Post-FX, Audio, Controls)
+    const bool hit_audio = menu.click_at(pic.x + (pic.width * 5) / 8, pic.y + 72, cmd);
     check(hit_audio && menu.settings_tab() == quickmenu::SettingsTab::audio, "Clicking Audio pill tab switches to Audio");
     menu.draw(1280, 720, v, pic);
     dump_pic("f1_settings_audio.png", pic);
 
-    // Switch to Controls -> Change Keys
+    // Switch to Controls -> Change Keys (safe-mode hides turbo_speed & turbo_ring_pause)
     menu.set_tab(quickmenu::SettingsTab::controls);
     menu.draw(1280, 720, v, pic);
-    for (int i = 0; i < 6; ++i) menu.move(1);  // change_keys (after fast_disc, switch_disc, slot_picker, autosave, turbo_speed, keys)
+    for (int i = 0; i < 4; ++i) menu.move(1);  // change_keys (after fast_disc, switch_disc, autosave, keys)
     menu.choose();
     check(menu.on_keys_page(), "Opened Change Keys gothic page");
     menu.draw(1280, 720, v, pic);

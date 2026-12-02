@@ -36,12 +36,48 @@ void Memory::write32(System &sys, std::uint32_t vaddr, std::uint32_t val) {
     g_psx_game_host->mem_write32(this, sys, vaddr, val);
 }
 
+std::uint32_t Memory::read32_reg(System &sys, std::uint32_t vaddr, std::uint32_t cpu_rt) const {
+    return g_psx_game_host->mem_read32_reg(this, sys, vaddr, cpu_rt);
+}
+
+void Memory::write32_reg(System &sys, std::uint32_t vaddr, std::uint32_t cpu_rt, std::uint32_t val) {
+    g_psx_game_host->mem_write32_reg(this, sys, vaddr, cpu_rt, val);
+}
+
+std::uint32_t Memory::read32_gte(System &sys, std::uint32_t vaddr, std::uint32_t gte_rt) const {
+    return g_psx_game_host->mem_read32_gte(this, sys, vaddr, gte_rt);
+}
+
+void Memory::write32_gte(System &sys, std::uint32_t vaddr, std::uint32_t gte_rt, std::uint32_t val) {
+    g_psx_game_host->mem_write32_gte(this, sys, vaddr, gte_rt, val);
+}
+
+void Memory::pgxp_move_reg(std::uint32_t dst, std::uint32_t src) const noexcept {
+    g_psx_game_host->mem_pgxp_move_reg(this, dst, src);
+}
+
 std::uint32_t Gte::mfc2(std::uint32_t reg) const {
     return g_psx_game_host->gte_mfc2(this, reg);
 }
 
 void Gte::mtc2(std::uint32_t reg, std::uint32_t val) {
     g_psx_game_host->gte_mtc2(this, reg, val);
+}
+
+std::uint32_t Gte::mfc2_raw(std::uint32_t reg) const {
+    return g_psx_game_host->gte_mfc2_raw(this, reg);
+}
+
+void Gte::mtc2_raw(std::uint32_t reg, std::uint32_t val) {
+    g_psx_game_host->gte_mtc2_raw(this, reg, val);
+}
+
+std::uint32_t Gte::mfc2_reg(std::uint32_t cpu_rt, std::uint32_t reg) const {
+    return g_psx_game_host->gte_mfc2_reg(this, cpu_rt, reg);
+}
+
+void Gte::mtc2_reg(std::uint32_t cpu_rt, std::uint32_t reg, std::uint32_t val) {
+    g_psx_game_host->gte_mtc2_reg(this, cpu_rt, reg, val);
 }
 
 std::uint32_t Gte::cfc2(std::uint32_t reg) const {

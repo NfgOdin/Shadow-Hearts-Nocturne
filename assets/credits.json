@@ -1,0 +1,136 @@
+{
+  "version": 1,
+  "updated": "2026-12-02",
+  "active_poll": {
+    "title": "",
+    "subtitle": "",
+    "url": ""
+  },
+  "note": "Creators (The NfgBro's — NfgOdin & NfgAnarchy) are pinned in C++ at the top of the Credits page. Supporters (voluntary opt-in thank-you) and Reddit & Community Helpers are curated manually. Testers, Bug Hunters (5+ verified), Mod Makers, Translators & Artists are auto-updated via scripts/sync_credits.py while preserving all manual entries. Contributors may appear in multiple sections.",
+  "supporters": [],
+  "testers": [
+    {
+      "name": "vdlex0",
+      "role": "Playtester",
+      "note": "Contributed 3 verified playtest / bug reports on GitHub Issues.",
+      "url": "https://github.com/vdlex0",
+      "added": "2026-11-30",
+      "count": 3,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false
+    },
+    {
+      "name": "Wontell",
+      "role": "Visual Scout",
+      "note": "Contributed 3 verified playtest / bug reports (with screenshot proof) on GitHub Issues.",
+      "url": "https://github.com/Wontell",
+      "added": "2026-11-30",
+      "count": 3,
+      "tier": 2,
+      "stargazer": false,
+      "manual": false
+    },
+    {
+      "name": "egnyrs",
+      "role": "Playtester",
+      "note": "Contributed 2 verified playtest / bug reports on GitHub Issues.",
+      "url": "https://github.com/egnyrs",
+      "added": "2026-11-27",
+      "count": 2,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false
+    },
+    {
+      "name": "gadesx",
+      "role": "Playtester",
+      "note": "Contributed 1 verified playtest / bug report on GitHub Issues.",
+      "url": "https://github.com/gadesx",
+      "added": "2026-11-28",
+      "count": 1,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false
+    },
+    {
+      "name": "granfalloon",
+      "role": "Playtester",
+      "note": "Contributed 1 verified playtest / bug report on GitHub Issues.",
+      "url": "https://github.com/granfalloon",
+      "added": "2026-11-26",
+      "count": 1,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false
+    },
+    {
+      "name": "israelssilva1989",
+      "role": "Playtester",
+      "note": "Contributed 1 verified playtest / bug report on GitHub Issues.",
+      "url": "https://github.com/israelssilva1989",
+      "added": "2026-11-29",
+      "count": 1,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false
+    },
+    {
+      "name": "MaxwellKonc",
+      "role": "Playtester",
+      "note": "Contributed 1 verified playtest / bug report on GitHub Issues.",
+      "url": "https://github.com/MaxwellKonc",
+      "added": "2026-11-29",
+      "count": 1,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false
+    },
+    {
+      "name": "shadow1mccloud-lab",
+      "role": "Playtester",
+      "note": "Contributed 1 verified playtest / bug report on GitHub Issues.",
+      "url": "https://github.com/shadow1mccloud-lab",
+      "added": "2026-11-29",
+      "count": 1,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false
+    },
+    {
+      "name": "Zarukyun",
+      "role": "Visual Scout",
+      "note": "Contributed 1 verified playtest / bug report (with screenshot proof) on GitHub Issues.",
+      "url": "https://github.com/Zarukyun",
+      "added": "2026-11-28",
+      "count": 1,
+      "tier": 2,
+      "stargazer": false,
+      "manual": false
+    }
+  ],
+  "modders": [],
+  "translators": [],
+  "community_helpers": [],
+  "special_thanks": [
+    {
+      "name": "GitHub Stargazers",
+      "role": "Community Stars",
+      "note": "Thank you to everyone who starred Shadow Hearts: Nocturne on GitHub and helped more fans discover the Émigré Collection!",
+      "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/stargazers",
+      "added": "2026-12-02",
+      "tier": 3,
+      "stargazer": true,
+      "manual": true,
+      "count": 41
+    },
+    {
+      "name": "Shadow Hearts & Koudelka Community",
+      "role": "Community",
+      "note": "Dedicated fans keeping Sacnoth & Nautilus's gothic JRPG legacy alive across r/ShadowHeartsNocturne and beyond.",
+      "url": "https://www.reddit.com/r/ShadowHeartsNocturne/",
+      "added": "2026-12-01",
+      "manual": true
+    }
+  ]
+}

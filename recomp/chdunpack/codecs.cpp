@@ -415,13 +415,10 @@ void HuffTree::assign() {
     look_ = std::min(maxbits_, 10);
     table_.assign((size_t)1 << look_, 0);
     std::vector<uint32_t> per_len_count(33, 0);
-    std::vector<std::pair<uint32_t, uint16_t>> slow;  // (code, symbol) of the long codes
-    std::vector<uint64_t> codes(lengths.size());
     for (size_t sym = 0; sym < lengths.size(); ++sym) {
         const int l = lengths[sym];
         if (!l) continue;
         const uint64_t code = hist[l]++;
-        codes[sym] = code;
         if (l <= look_) {
             const int shift = look_ - l;
             const uint64_t lo = code << shift;

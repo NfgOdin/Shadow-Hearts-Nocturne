@@ -96,8 +96,13 @@ def hook_ca02_nahash(us_msc_bytes: bytes) -> bytes:
         + b"\x06\x0c\x90\x01\x1b\x45\x06\x03"
         + b"\x90\xb4\x2f"
     )
+    if b"KS_00_U\x00" in msc.data and b"\x0a\x2a\xa6\x01\x91" in msc.code:
+        return us_msc_bytes  # Already hooked with Director's Cut Nahash crossing
+
     hook_ip = msc.code.find(expected_us)
     if hook_ip < 0:
+        if b"KS_00_U\x00" in msc.data:
+            return us_msc_bytes  # Already hooked with Director's Cut Nahash crossing
         raise ValueError("CA_02_U.MSC: expected US Sainte-Marguerite boat sequence not found")
     resume_ip = struct.unpack_from("<H", msc.code, hook_ip + len(expected_us) - 2)[0]
 
@@ -140,6 +145,8 @@ def hook_nd04a_deeper_neam(us_msc_bytes: bytes) -> bytes:
     msc = MscFile(us_msc_bytes)
     off = msc.data.find(b"ND_20_U\x00")
     if off < 0:
+        if b"ND_11_U\x00" in msc.data:
+            return us_msc_bytes  # Already hooked to Deeper Neam Ruins
         raise ValueError("ND_04_A.MSC: could not find ND_20_U string")
     ref = b"\x15" + struct.pack("<H", off)
     if msc.code.find(ref) < 0:
@@ -153,6 +160,8 @@ def hook_nd20u_deeper_neam_exit(us_msc_bytes: bytes) -> bytes:
     msc = MscFile(us_msc_bytes)
     off = msc.data.find(b"ND_04_A\x00")
     if off < 0:
+        if b"ND_10_U\x00" in msc.data:
+            return us_msc_bytes  # Already hooked to ND_10_U exit
         raise ValueError("ND_20_U.MSC: could not find ND_04_A string")
     pat = b"\x15" + struct.pack("<H", off) + b"\x08\x19\x0c\x07\x07\x0c\xdc\x05"
     idx = msc.code.find(pat)

@@ -264,11 +264,20 @@ LauncherApp::~LauncherApp() {
     if (update_thread_.joinable()) {
         update_thread_.join();
     }
+    if (quick_upd_thread_.joinable()) {
+        quick_upd_thread_.join();
+    }
+    if (bug_thread_.joinable()) {
+        bug_thread_.join();
+    }
     if (catalog_thread_.joinable()) {
         catalog_thread_.join();
     }
     if (setup_thread_.joinable()) {
         setup_thread_.join();
+    }
+    if (credits_fetch_thread_.joinable()) {
+        credits_fetch_thread_.join();
     }
     release_device_resources();
     const DWRITE_TRIMMING no_trim{DWRITE_TRIMMING_GRANULARITY_NONE, 0, 0};
@@ -845,6 +854,97 @@ void LauncherApp::draw_segmented_row(ID2D1RenderTarget *rt, const std::string &i
     }
 }
 
+void LauncherApp::draw_spinner(ID2D1RenderTarget *rt, float cx, float cy, float radius, const Palette &pal, float thickness) {
+    // Subtle gothic Judgement Ring track
+    if (ID2D1SolidColorBrush *trk = solid_brush(rt, with_a(pal.border, 0.30f))) {
+        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), radius, radius), trk, std::max(1.0f, thickness * 0.55f));
+    }
+    // Smooth 12-segment tapered glowing comet arc rotating clockwise
+    constexpr int kSegs = 12;
+    constexpr float kTwoPi = 6.2831853f;
+    const float head = std::fmod(time_sec_ * 4.4f, kTwoPi);
+    const float arc_span = 4.2f;  // ~240 deg
+    for (int i = 0; i < kSegs; ++i) {
+        const float t0 = static_cast<float>(i) / static_cast<float>(kSegs);
+        const float t1 = static_cast<float>(i + 1) / static_cast<float>(kSegs);
+        const float a0 = head - (1.0f - t0) * arc_span;
+        const float a1 = head - (1.0f - t1) * arc_span;
+        const D2D1_COLOR_F seg_col = with_a(lerp_col(pal.accent_crimson, pal.accent, t1), 0.14f + 0.86f * t1 * t1);
+        if (ID2D1SolidColorBrush *sb = solid_brush(rt, seg_col)) {
+            rt->DrawLine(D2D1::Point2F(cx + std::cos(a0) * radius, cy + std::sin(a0) * radius),
+                         D2D1::Point2F(cx + std::cos(a1) * radius, cy + std::sin(a1) * radius),
+                         sb, thickness * (0.65f + 0.45f * t1));
+        }
+    }
+    // Bright orbiting tip jewel
+    if (ID2D1SolidColorBrush *tip = solid_brush(rt, col_rgba(255, 246, 210, 0.95f))) {
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + std::cos(head) * radius, cy + std::sin(head) * radius),
+                                      thickness * 0.68f, thickness * 0.68f), tip);
+    }
+}
+
+void LauncherApp::draw_activity_bar(ID2D1RenderTarget *rt, D2D1_RECT_F rect, float progress, bool active, bool ok, const Palette &pal) {
+    const float w = std::max(1.0f, rect.right - rect.left);
+    const float h = std::max(4.0f, rect.bottom - rect.top);
+    const float rad = h * 0.5f;
+
+    // Dark recessed track + subtle border
+    if (ID2D1SolidColorBrush *bg = solid_brush(rt, col_rgba(20, 18, 34, 0.96f))) {
+        rt->FillRoundedRectangle(D2D1::RoundedRect(rect, rad, rad), bg);
+    }
+    if (ID2D1SolidColorBrush *bd = solid_brush(rt, with_a(pal.border, 0.45f))) {
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(rect, rad, rad), bd, 1.0f);
+    }
+
+    rt->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    if (progress < 0.0f) {
+        // Indeterminate sweeping comet pill (for network checks, folder scans, catalog fetches)
+        const float pill_w = std::max(44.0f, w * 0.28f);
+        const float phase = std::fmod(time_sec_ * 0.72f, 1.0f);
+        const float px = rect.left - pill_w + phase * (w + pill_w);
+        const D2D1_RECT_F pill{px, rect.top, px + pill_w, rect.bottom};
+        fill_hgrad_rounded(rt, D2D1::RoundedRect(pill, rad, rad),
+                           with_a(pal.accent_crimson, 0.85f), pal.accent);
+        // Leading bright glint
+        if (ID2D1SolidColorBrush *glint = solid_brush(rt, col_rgba(255, 248, 220, 0.42f))) {
+            const D2D1_RECT_F tip{pill.right - pill_w * 0.28f, rect.top + 1.0f, pill.right - 2.0f, rect.bottom - 1.0f};
+            rt->FillRoundedRectangle(D2D1::RoundedRect(tip, rad, rad), glint);
+        }
+    } else {
+        const float clamped = std::clamp(progress, 0.0f, 1.0f);
+        const float fw = std::max(h, w * clamped);
+        const D2D1_RECT_F fill_r{rect.left, rect.top, rect.left + fw, rect.bottom};
+        fill_hgrad_rounded(rt, D2D1::RoundedRect(fill_r, rad, rad),
+                           ok ? pal.good : pal.accent_crimson, pal.accent);
+        if (active) {
+            // Sweeping shimmer highlight gliding across the filled bar so it visibly pulses while working
+            const float shim_w = std::max(36.0f, fw * 0.32f);
+            const float phase = std::fmod(time_sec_ * 0.95f, 1.0f);
+            const float sx = rect.left - shim_w + phase * (fw + shim_w);
+            const D2D1_RECT_F shim{std::max(rect.left, sx), rect.top, std::min(fill_r.right, sx + shim_w), rect.bottom};
+            if (shim.right > shim.left + 2.0f) {
+                if (ID2D1SolidColorBrush *sb = solid_brush(rt, col_rgba(255, 248, 215, 0.34f))) {
+                    rt->FillRoundedRectangle(D2D1::RoundedRect(shim, rad, rad), sb);
+                }
+            }
+            // Also sweep a subtle ghost pulse along the remaining track so long steps feel alive
+            const float track_w = std::max(0.0f, rect.right - fill_r.right);
+            if (track_w > 24.0f) {
+                const float g_w = std::min(72.0f, track_w * 0.4f);
+                const float g_phase = std::fmod(time_sec_ * 0.55f, 1.0f);
+                const float gx = fill_r.right - g_w + g_phase * (track_w + g_w);
+                const D2D1_RECT_F ghost{std::max(fill_r.right, gx), rect.top + 2.0f, std::min(rect.right, gx + g_w), rect.bottom - 2.0f};
+                if (ghost.right > ghost.left + 2.0f) {
+                    if (ID2D1SolidColorBrush *gb = solid_brush(rt, with_a(pal.accent, 0.22f))) {
+                        rt->FillRoundedRectangle(D2D1::RoundedRect(ghost, rad, rad), gb);
+                    }
+                }
+            }
+        }
+    }
+    rt->PopAxisAlignedClip();
+}
+
 void LauncherApp::draw_medallion_d2d(ID2D1RenderTarget *rt, float cx, float cy, float r, int tier_index,
                                      D2D1_COLOR_F gl, D2D1_COLOR_F gr, D2D1_COLOR_F bdr, D2D1_COLOR_F acc,
                                      bool unlocked, bool masked) {
@@ -1056,7 +1156,7 @@ void LauncherApp::render_titlebar(ID2D1RenderTarget *rt, float w, const Palette 
     draw_text(rt, "SHADOW HEARTS: NOCTURNE", fmt_card_title_, D2D1::RectF(44.0f, 0.0f, 302.0f, kTitlebarH),
               pal.accent, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     const std::string tb_sub = (page_ == Page::Trilogy)
-        ? std::string("•  Quadrilogy Collection  •  Native PC Ports")
+        ? nocturne::i18n::tr("launcher.titlebar_collection_sub", "•  Émigré Collection  •  Native PC Ports")
         : (std::string("•  ") + game_profile(active_game_).full_title + "  •  " + game_profile(active_game_).serials);
     draw_text(rt, tb_sub, fmt_small_, D2D1::RectF(308.0f, 1.0f, 700.0f, kTitlebarH),
               pal.text_dim, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -1175,6 +1275,51 @@ void LauncherApp::render_titlebar(ID2D1RenderTarget *rt, float w, const Palette 
         register_tooltip(gr, is_nightly
             ? nocturne::i18n::tr("launcher.tooltip.github_nightly", "Open Shadow Hearts: Nocturne on GitHub (Nightly branch).")
             : nocturne::i18n::tr("launcher.tooltip.github_main", "Open Shadow Hearts: Nocturne on GitHub (Main page)."));
+        rx -= 8.0f;
+    }
+    // Official Reddit Community Icon Button (r/ShadowHeartsNocturne)
+    {
+        const float rw = 36.0f;
+        rx -= rw;
+        const D2D1_RECT_F rr{rx, 8.0f, rx + rw, kTitlebarH - 8.0f};
+        const bool hov = (hovered_id_ == "tb_reddit");
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, hov ? col_rgba(58, 28, 24, 0.92f) : col_rgba(20, 20, 32, 0.72f))) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(rr, 6.0f, 6.0f), b);
+        }
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, hov ? col_rgba(255, 110, 56) : with_a(pal.border, 0.55f))) {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(rr, 6.0f, 6.0f), b, 1.0f);
+        }
+        draw_reddit_icon(rt, D2D1::RectF(rr.left + 6.0f, rr.top + 3.0f, rr.right - 6.0f, rr.bottom - 3.0f),
+                         hov ? col_rgba(255, 128, 72) : col_rgba(235, 118, 74),
+                         col_rgba(20, 20, 32));
+        hits_.push_back({"tb_reddit", rr, [this]() {
+            audio_.play(SoundCue::Click);
+            ShellExecuteW(nullptr, L"open", kNocturneRedditUrlW, nullptr, nullptr, SW_SHOWNORMAL);
+        }, nullptr, false});
+        register_tooltip(rr, nocturne::i18n::tr("launcher.tooltip.reddit",
+            "Join r/ShadowHeartsNocturne on Reddit — talk mods, HD packs, feature suggestions & Nocturne news."));
+        rx -= 8.0f;
+    }
+    // 1-Click Bug Report & Diagnostic Stat Sheet Button
+    {
+        const float bw = 36.0f;
+        rx -= bw;
+        const D2D1_RECT_F br{rx, 8.0f, rx + bw, kTitlebarH - 8.0f};
+        const bool hov = (hovered_id_ == "tb_bug_report");
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, hov ? with_a(pal.accent_crimson, 0.78f) : col_rgba(20, 20, 32, 0.72f))) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(br, 6.0f, 6.0f), b);
+        }
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, hov ? pal.border_hi : with_a(pal.border, 0.55f))) {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(br, 6.0f, 6.0f), b, 1.0f);
+        }
+        draw_bug_icon(rt, D2D1::RectF(br.left + 6.0f, br.top + 3.0f, br.right - 6.0f, br.bottom - 3.0f),
+                      hov ? col_rgba(255, 250, 236) : pal.accent);
+        hits_.push_back({"tb_bug_report", br, [this]() {
+            audio_.play(SoundCue::Click);
+            open_bug_report_modal();
+        }, nullptr, false});
+        register_tooltip(br, nocturne::i18n::tr("launcher.tooltip.bug_report",
+            "Report a Bug or Feature Request — auto-collects hardware, disc serials, settings & privacy-scrubbed logs."));
         rx -= 8.0f;
     }
 }
@@ -1809,8 +1954,10 @@ void LauncherApp::render_frame(ID2D1RenderTarget *rt, float w, float h) {
             case Page::Trophies:
             case Page::RingDojo:
             case Page::Library:
-            case Page::CardAlbum:
                 render_archives(rt, content, pal);
+                break;
+            case Page::CardAlbum:
+                render_card_album(rt, content, pal);
                 break;
             case Page::SavesMedia: render_saves_media(rt, content, pal); break;
             case Page::Tools: render_tools(rt, content, pal); break;
@@ -1824,6 +1971,9 @@ void LauncherApp::render_frame(ID2D1RenderTarget *rt, float w, float h) {
     render_focus_ring(rt, pal);
     render_status_toast(rt, w, h, pal);
     render_launcher_settings_modal(rt, w, h, pal);
+    render_quick_update_modal(rt, w, h, pal);
+    render_bug_report_modal(rt, w, h, pal);
+    render_credits_rules_modal(rt, w, h, pal);
     render_lang_popup(rt, w, h, pal);
     render_hover_tooltip(rt, w, h, pal);
     render_lightbox(rt, w, h, pal);
@@ -1844,6 +1994,7 @@ void LauncherApp::render_frame(ID2D1RenderTarget *rt, float w, float h) {
 }
 
 void LauncherApp::persist_settings(const std::string &toast_msg) {
+    state_.settings.experimental_beta = global_cfg_.experimental_beta;
     save_settings(state_.paths.keys_ini, state_.settings);
     if (!toast_msg.empty()) show_toast(toast_msg);
 }
@@ -1905,7 +2056,8 @@ void LauncherApp::launch_game_with_args(int load_slot, const std::string &extra_
     SetEnvironmentVariableW(L"NOCTURNE_LANG", utf8_to_wide(global_cfg_.ui_language.empty() ? "en" : global_cfg_.ui_language).c_str());
     SetEnvironmentVariableW(L"PS2_SCREENSHOTS_DIR", state_.paths.screenshots_dir.wstring().c_str());
     SetEnvironmentVariableW(L"PS2_SCREENSHOT_PREFIX", utf8_to_wide(prof.screenshot_prefix).c_str());
-    SetEnvironmentVariableW(L"PS2_ACTIVE_MODS", utf8_to_wide(state_.settings.active_mods).c_str());
+    SetEnvironmentVariableW(L"PS2_ACTIVE_MODS",
+        global_cfg_.experimental_beta ? utf8_to_wide(state_.settings.active_mods).c_str() : L"");
     SetEnvironmentVariableW(L"PS2_GPU_HW", state_.settings.hw_rasterizer ? L"1" : L"0");
     SetEnvironmentVariableW(L"PS2_GPU_HW_DUAL", state_.settings.dual_source_blend ? L"1" : L"0");
     SetEnvironmentVariableW(L"PS2_VRAM_GUARD", state_.settings.vram_guard ? L"1" : L"0");
@@ -2158,6 +2310,16 @@ bool LauncherApp::gamepad_activate() {
 
 void LauncherApp::gamepad_back() {
     gamepad_nav_active_ = true;
+    {
+        std::lock_guard<std::mutex> lk(bug_mu_);
+        if (bug_modal_open_) {
+            if (!bug_running_) {
+                bug_modal_open_ = false;
+                audio_.play(SoundCue::Click);
+            }
+            return;
+        }
+    }
     if (!lightbox_image_.empty()) {
         lightbox_image_.clear();
         audio_.play(SoundCue::Click);
@@ -2774,7 +2936,9 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             const bool foreground = (GetForegroundWindow() == hwnd);
             poll_gamepad();
             poll_coop_lobby();
-            if (!foreground && page_ != Page::RingDojo && page_ != Page::Coop) {
+            const bool busy_anim = (page_ == Page::SetupWizard && (setup_building_ || setup_scanning_)) ||
+                                   updates_page_active_ || page_ == Page::RingDojo || page_ == Page::Coop;
+            if (!foreground && !busy_anim) {
                 return 0;  // Pause 60 Hz background repaints when unfocused to save GPU/CPU
             }
             time_sec_ += 0.016f;
@@ -3054,6 +3218,8 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             tools_mods_scroll_ = std::clamp(tools_mods_scroll_ - (delta > 0 ? 60.0f : -60.0f), 0.0f, tools_mods_max_scroll_);
         } else if (page_ == Page::Library) {
             library_scroll_ = std::clamp(library_scroll_ - (delta > 0 ? 64.0f : -64.0f), 0.0f, library_max_scroll_);
+        } else if (page_ == Page::Links && links_subtab_ == 1) {
+            credits_scroll_ = std::clamp(credits_scroll_ - (delta > 0 ? 60.0f : -60.0f), 0.0f, credits_max_scroll_);
         } else if (page_ == Page::CardAlbum && card_inspect_id_.empty()) {
             if (card_view_mode_ == 0) {
                 card_binder_spread_ = std::clamp(card_binder_spread_ + (delta > 0 ? -1 : 1), 0, card_binder_max_spread_);
