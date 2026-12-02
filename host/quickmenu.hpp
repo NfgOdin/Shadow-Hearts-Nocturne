@@ -25,8 +25,9 @@ enum class Command {
     // Save States Page
     slot_save, slot_load, slot_delete,
     // Graphics Tab
+    experimental_beta,
     gfx_preset, scale_pow2, scale_custom_begin, adaptive_scale, present_mode,
-    look, sharp_2d, sharp_3d, anisotropy, fsr_upscale, cas_sharpen, aa_mode, lod_bias, aspect, true_widescreen, hud_anchor, brightness, contrast, saturation, color_temp, gamma,
+    look, sharp_2d, sharp_3d, anisotropy, force_bilinear_3d, ssaa_downsample, fsr_upscale, cas_sharpen, aa_mode, lod_bias, aspect, true_widescreen, fmv_keep_43, hud_anchor, brightness, contrast, saturation, color_temp, gamma,
     scanlines, crt_mask, film_grain, deinterlace, ssao, bloom, ssgi, filmic, vignette,
     toast_theme, gpu_adapter, gpu_api, gpu_submit, gpu_binning,
     hd_textures, hd_fmv, tex_dump, fmv_dump, reload_packs,
@@ -42,6 +43,8 @@ enum class Command {
 
 struct Values {
     // Graphics
+    bool experimental_beta = false;
+    std::string dc_badge;
     std::string look;
     int scale_now = 1;
     int scale_next = 1;
@@ -57,8 +60,11 @@ struct Values {
     std::string present_mode;      // e.g., "Mailbox", "Fifo", "Immediate"
     int aspect_mode = 0;           // 0 = 4:3, 1 = 16:9, 2 = Stretch, 3 = Auto, 4 = 16:10, 5 = 21:9, 6 = 32:9
     bool true_widescreen = true;   // Hor+ 3D camera projection & frustum expansion for widescreen/ultrawide
+    bool fmv_keep_43 = false;      // [BETA] Keep FMVs 4:3 while gameplay is widescreen
     int hud_anchor_mode = 2;       // 0 = Off (Stretched), 1 = Ultrawide Only (21:9/32:9), 2 = All Widescreen (16:10+)
     int anisotropy = 16;           // 1 = Off, 4 = 4x, 8 = 8x, 16 = 16x
+    bool force_bilinear_3d = false; // [BETA] Forced bilinear filtering on 3D triangles
+    bool ssaa_downsample = false;   // [BETA] Lanczos-2 SSAA super-res downsample
     int fsr_upscale = 0;           // 0 = Off, 1 = Quality, 2 = Ultra
     int cas_sharpen = 0;           // 0..100
     int aa_mode = 0;               // 0 = Off, 1 = FXAA-Fast, 2 = FXAA-Quality
@@ -95,7 +101,7 @@ struct Values {
     std::size_t tex_dumped_count = 0;
     bool fmv_dump_on = false;
     bool fullscreen = false;
-    bool perf_hud = false;
+    int perf_hud = 0;  // 0 = Off, 1 = Compact Pill, 2 = Full Debug Overlay
     bool ring_hud = false;
     bool strict_ring = false;
     bool title_perf = false;
@@ -286,6 +292,7 @@ private:
     SavePickerMode save_mode_ = SavePickerMode::browse;
     bool direct_picker_ = false;  // opened straight into save_states via F5/F8 (Esc closes menu)
     SettingsTab tab_ = SettingsTab::graphics;
+    bool beta_on_ = false;
     int selected_ = 0;
     int top_ = 0;
     int main_selected_ = 0;

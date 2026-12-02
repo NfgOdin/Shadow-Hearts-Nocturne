@@ -27,6 +27,7 @@ struct VideoParams {
     int aspect_mode = 0;
     float window_aspect = 16.0f / 9.0f;  // Live host window aspect ratio (used for Auto / Stretch)
     bool true_widescreen = true;  // true = Hor+ 3D camera projection & frustum expansion for widescreen/ultrawide
+    bool fmv_keep_43 = false;     // [BETA] true = pillarbox PS2 FMV cutscenes to 4:3 while keeping gameplay widescreen
     int hud_anchor_mode = 2;      // 0 = Off (Stretched HUD), 1 = Ultrawide Only (21:9/32:9), 2 = All Widescreen (16:10+) [default]
     bool deinterlace = true;      // true = weave deinterlace on, false = off
     // Phase 2: Depth-aware lighting & post-processing (all off by default for authentic PS2 visuals)
@@ -37,6 +38,8 @@ struct VideoParams {
     float vignette = 0.0f;    //  0.00 ..  1.00 (Gothic edge vignette)
     // Wave D: Performance, Anisotropy, Present Mode, Selective Turbo Skip & Photo Mode
     int anisotropic_filtering = 16;  // 1 = Off, 4 = 4x, 8 = 8x, 16 = 16x
+    bool force_bilinear_3d = false;  // [BETA] Force bilinear filtering on point-sampled 3D character/world triangles
+    bool ssaa_downsample = false;    // [BETA] 4x4 Lanczos-2 anti-ringing super-res downsample filter in blit.wgsl
     int present_mode_pref = 0;       // 0 = Low-Latency Auto (Mailbox/Immediate), 1 = Tear-Free VSync (Fifo), 2 = Unlocked Immediate
     bool skip_present = false;       // Selective Turbo frame-skip: run GS draws into VRAM, skip swapchain blit/present
     bool photo_mode = false;         // F1 / F4 Photo Mode active
@@ -55,6 +58,7 @@ struct VideoParams {
     float lod_bias = -0.5f;          // -2.00 .. +2.00 GS Mipmap LOD bias
 };
 float effective_target_aspect(const VideoParams &params, float fallback_window_aspect = 16.0f / 9.0f);
+float effective_present_aspect(const VideoParams &params, float fallback_window_aspect = 16.0f / 9.0f);
 float effective_hud_pillar_scale(const VideoParams &params, float fallback_window_aspect = 16.0f / 9.0f);
 void set_video_params(const VideoParams &params);
 VideoParams video_params();
@@ -63,6 +67,8 @@ std::uint32_t true_widescreen_scale_bits();
 std::uint32_t true_widescreen_clip_bits();
 bool photo_hide_hud_active();
 float hud_pillar_scale();
+bool sh1_2d_field_active();
+bool deinterlace_active();
 std::int32_t lod_bias_fixed();
 
 // True while IPU/FMV video decoding is active (auto-holds 60 Hz so movies never desync).

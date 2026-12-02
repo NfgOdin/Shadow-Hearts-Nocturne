@@ -72,9 +72,79 @@ static std::string to_lower_ascii(std::string s) {
 }
 
 static std::string probe_disc_serial_native(const std::filesystem::path &p) {
-    // Scan first 512 KiB of .iso/.bin for PS1/PS2 SYSTEM.CNF / boot ELF serials (zero external deps)
+    // 1. Parse ISO9660 PVD (sector 16) -> Root Directory -> SYSTEM.CNF -> BOOT2 serial
+    //    (handles rebuilt/patched PS2 ISOs where SYSTEM.CNF lives past 512 KiB).
     std::ifstream f(p, std::ios::binary);
     if (!f) return {};
+
+    auto read_sector = [&](std::uint64_t lba, std::uint64_t ss, std::uint64_t uo, char *out2048) -> bool {
+        f.clear();
+        f.seekg(static_cast<std::streamoff>(lba * ss + uo), std::ios::beg);
+        if (!f) return false;
+        f.read(out2048, 2048);
+        return f.gcount() == 2048;
+    };
+    auto read_u32_le = [](const char *b) -> std::uint32_t {
+        return static_cast<std::uint32_t>(static_cast<unsigned char>(b[0])) |
+               (static_cast<std::uint32_t>(static_cast<unsigned char>(b[1])) << 8) |
+               (static_cast<std::uint32_t>(static_cast<unsigned char>(b[2])) << 16) |
+               (static_cast<std::uint32_t>(static_cast<unsigned char>(b[3])) << 24);
+    };
+
+    char pvd[2048];
+    const std::pair<std::uint64_t, std::uint64_t> layouts[] = {{2048, 0}, {2352, 24}, {2352, 16}};
+    for (const auto &[ss, uo] : layouts) {
+        if (!read_sector(16, ss, uo, pvd)) continue;
+        if (std::memcmp(pvd, "\x01" "CD001", 6) != 0) continue;
+        const std::uint32_t root_lba = read_u32_le(pvd + 158);
+        const std::uint32_t root_sz  = read_u32_le(pvd + 166);
+        if (root_sz == 0 || root_sz > 1024u * 1024u) break;
+        const std::uint32_t secs = std::min<std::uint32_t>((root_sz + 2047u) / 2048u, 32u);
+        std::vector<char> rbuf(secs * 2048u, 0);
+        for (std::uint32_t s = 0; s < secs; ++s) {
+            if (!read_sector(root_lba + s, ss, uo, rbuf.data() + s * 2048u)) break;
+        }
+        std::size_t pos = 0;
+        while (pos + 34 <= rbuf.size() && pos < root_sz) {
+            const unsigned char rlen = static_cast<unsigned char>(rbuf[pos]);
+            if (rlen == 0) { pos = ((pos / 2048u) + 1u) * 2048u; continue; }
+            const std::uint32_t elba  = read_u32_le(rbuf.data() + pos + 2);
+            const std::uint32_t esize = read_u32_le(rbuf.data() + pos + 10);
+            const unsigned char nlen  = static_cast<unsigned char>(rbuf[pos + 32]);
+            std::string name;
+            if (pos + 33u + nlen <= rbuf.size()) {
+                name.assign(rbuf.data() + pos + 33u, nlen);
+                const std::size_t semi = name.find(';');
+                if (semi != std::string::npos) name.resize(semi);
+                for (char &c : name) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            }
+            pos += rlen;
+            if (name == "SYSTEM.CNF" && esize > 0 && esize <= 65536u) {
+                char cnf_sec[2048];
+                if (read_sector(elba, ss, uo, cnf_sec)) {
+                    std::string cnf(cnf_sec, std::min<std::size_t>(esize, 2048u));
+                    std::string up = cnf;
+                    for (char &c : up) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                    const std::size_t cd_pos = up.find("CDROM");
+                    if (cd_pos != std::string::npos) {
+                        std::size_t b = up.find_first_of("\\/:", cd_pos + 5);
+                        if (b != std::string::npos) {
+                            while (b < up.size() && (up[b] == '\\' || up[b] == '/' || up[b] == ':' || up[b] == ' ')) ++b;
+                            std::size_t e = b;
+                            while (e < up.size() && (std::isalnum(static_cast<unsigned char>(up[e])) || up[e] == '_' || up[e] == '.' || up[e] == '-')) ++e;
+                            if (e > b) return up.substr(b, e - b);
+                        }
+                    }
+                }
+                break;
+            }
+        }
+        break;
+    }
+
+    // 2. Fallback: scan first 512 KiB of .iso/.bin for known PS1/PS2 serial strings
+    f.clear();
+    f.seekg(0, std::ios::beg);
     std::string buf(512 * 1024, '\0');
     f.read(buf.data(), static_cast<std::streamsize>(buf.size()));
     const std::streamsize got = f.gcount();
@@ -84,10 +154,10 @@ static std::string probe_disc_serial_native(const std::filesystem::path &p) {
     static constexpr const char *kKnownSerials[] = {
         "SLUS_010.51", "SLUS_011.00", "SLUS_011.01", "SLUS_011.02",
         "SLES_028.97", "SLES_128.97", "SLES_228.97", "SLES_328.97",
-        "SLUS_203.47", "SLES_508.22",
-        "SLUS_210.41", "SLUS_210.44", "SLES_530.26", "SLES_530.27",
+        "SLUS_203.47", "SLES_506.77", "SLES_508.22",
+        "SLUS_210.41", "SLUS_210.44", "SLES_820.30", "SLES_820.31",
         "SLPS_732.14",
-        "SLUS_213.26", "SLES_543.54",
+        "SLUS_213.26", "SLES_547.11",
     };
     for (const char *ser : kKnownSerials) {
         if (buf.find(ser) != std::string::npos) return ser;
@@ -131,12 +201,17 @@ static NativeScanResult native_scan_folder_for_discs(const std::filesystem::path
                         if (out.koudelka_dir.empty()) out.koudelka_dir = p.parent_path().string();
                         continue;
                     }
-                    if (ser == "SLUS_203.47" || ser == "SLES_508.22") { if (out.sh1.empty()) out.sh1 = full; continue; }
-                    if (ser == "SLUS_210.41" || ser == "SLES_530.26") { if (out.sh2_d1.empty()) out.sh2_d1 = full; continue; }
-                    if (ser == "SLUS_210.44" || ser == "SLES_530.27") { if (out.sh2_d2.empty()) out.sh2_d2 = full; continue; }
-                    if (ser == "SLUS_213.26" || ser == "SLES_543.54") { if (out.sh3.empty()) out.sh3 = full; continue; }
+                    if (ser == "SLUS_203.47" || ser == "SLES_506.77" || ser == "SLES_508.22") { if (out.sh1.empty()) out.sh1 = full; continue; }
+                    if (ser == "SLUS_210.41" || ser == "SLES_820.30") { if (out.sh2_d1.empty()) out.sh2_d1 = full; continue; }
+                    if (ser == "SLUS_210.44" || ser == "SLES_820.31") { if (out.sh2_d2.empty()) out.sh2_d2 = full; continue; }
+                    if (ser == "SLUS_213.26" || ser == "SLES_547.11") { if (out.sh3.empty()) out.sh3 = full; continue; }
                     if (ser == "SLPS_732.14") {
-                        if (low_name.find("disc 2") != std::string::npos || low_name.find("disc2") != std::string::npos || low_name.find("d2") != std::string::npos) {
+                        const bool is_d2 = (low_name.find("disc 2") != std::string::npos || low_name.find("disc2") != std::string::npos || low_name.find("d2") != std::string::npos || low_name.find("(2)") != std::string::npos);
+                        const bool is_en_hack = (low_name.find("covenant") != std::string::npos || low_name.find("undub") != std::string::npos || low_name.find("english") != std::string::npos || low_name.find("hack") != std::string::npos);
+                        if (is_en_hack) {
+                            if (is_d2) { if (out.sh2_d2.empty()) out.sh2_d2 = full; }
+                            else { if (out.sh2_d1.empty()) out.sh2_d1 = full; }
+                        } else if (is_d2) {
                             if (out.sh2_dc_d2.empty()) out.sh2_dc_d2 = full;
                         } else {
                             if (out.sh2_dc_d1.empty()) out.sh2_dc_d1 = full;
@@ -411,9 +486,11 @@ void LauncherApp::start_setup_build() {
         setup_building_ = true;
         setup_build_done_ = false;
         setup_build_ok_ = false;
-        setup_progress_ = 0.05f;
+        setup_progress_ = 0.03f;
+        setup_build_start_ms_ = GetTickCount64();
         setup_log_lines_.clear();
         setup_status_line_ = nocturne::i18n::tr("launcher.setup.preparing", "Preparing portable build environment...");
+        setup_active_detail_ = setup_status_line_;
         setup_step_ = 2;
     }
     if (setup_thread_.joinable()) setup_thread_.join();
@@ -430,56 +507,115 @@ void LauncherApp::start_setup_build() {
 
     setup_thread_ = std::thread([this, queue, install_dir, sr, keep_sources, apply_dc,
                                  disc1_copy, disc2_copy, dc1_copy, dc2_copy, target_hwnd]() {
+        std::error_code log_ec;
+        const std::filesystem::path setup_log_dir = install_dir / "logs";
+        std::filesystem::create_directories(setup_log_dir, log_ec);
+        std::ofstream setup_log_file(setup_log_dir / "last_setup.log", std::ios::binary | std::ios::trunc);
         auto push_log = [&](const std::string &line) {
+            if (setup_log_file.is_open()) {
+                setup_log_file << line << "\n";
+                setup_log_file.flush();
+            }
             std::lock_guard<std::mutex> lk(setup_mu_);
             setup_log_lines_.push_back(line);
             if (setup_log_lines_.size() > 240) {
                 setup_log_lines_.erase(setup_log_lines_.begin(), setup_log_lines_.begin() + 40);
             }
+            if (!line.empty()) setup_active_detail_ = line;
             if (target_hwnd && IsWindow(target_hwnd)) InvalidateRect(target_hwnd, nullptr, FALSE);
         };
         auto set_status = [&](const std::string &st, float prog) {
             std::lock_guard<std::mutex> lk(setup_mu_);
             setup_status_line_ = st;
-            setup_progress_ = prog;
+            setup_active_detail_ = st;
+            setup_progress_ = std::max(setup_progress_, prog);
+            if (target_hwnd && IsWindow(target_hwnd)) InvalidateRect(target_hwnd, nullptr, FALSE);
+        };
+        auto set_live_progress = [&](float prog, const std::string &detail) {
+            std::lock_guard<std::mutex> lk(setup_mu_);
+            if (prog > setup_progress_) setup_progress_ = std::clamp(prog, 0.0f, 0.99f);
+            if (!detail.empty()) setup_active_detail_ = detail;
             if (target_hwnd && IsWindow(target_hwnd)) InvalidateRect(target_hwnd, nullptr, FALSE);
         };
 
         std::error_code ec;
         bool all_ok = true;
 
-        // Phase 0: Self-heal missing open-source build kit (scripts/portable.ps1, CMakeLists.txt, builders)
+        // Phase 0: Self-heal missing open-source build kit (scripts/portable.ps1, CMakeLists.txt, cmake/, third_party/, builders)
         // so even a bare portable zip or standalone Shadow Hearts Nocturne.exe can build ISOs automatically.
         const bool need_build_kit =
             !std::filesystem::is_regular_file(sr / "scripts" / "portable.ps1", ec) ||
             !std::filesystem::is_regular_file(sr / "CMakeLists.txt", ec) ||
-            !std::filesystem::is_regular_file(sr / "scripts" / "sh2_build.py", ec);
+            !std::filesystem::is_regular_file(sr / "scripts" / "sh2_build.py", ec) ||
+            !std::filesystem::is_regular_file(sr / "cmake" / "lowopt.cmake", ec) ||
+            !std::filesystem::is_directory(sr / "third_party" / "cgltf", ec);
         if (need_build_kit) {
             const std::string branch_utf8 = (global_cfg_.update_channel == "nightly") ? "nightly" : "main";
             const std::wstring branch = (global_cfg_.update_channel == "nightly") ? L"nightly" : L"main";
             set_status(nocturne::i18n::tr("launcher.setup.fetching_kit",
-                "Downloading Nocturne open-source build kit from GitHub (first-time only)..."), 0.08f);
+                "Downloading Nocturne open-source build kit from GitHub (first-time only)..."), 0.04f);
             push_log("=== Downloading open-source build kit (" + branch_utf8 + ") ===");
             const std::wstring sr_escaped = escape_ps_single_quoted(safe_win_arg_path(sr));
             std::wstring ps_cmd =
                 L"powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command \""
                 L"$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; "
+                L"Add-Type -AssemblyName System.IO.Compression.FileSystem; "
                 L"$dst='" + sr_escaped + L"'; "
                 L"$tmp=Join-Path $env:TEMP ('nocturne_kit_' + [guid]::NewGuid().ToString('N')); "
                 L"$zip=$tmp + '.zip'; "
                 L"$url='https://github.com/NfgOdin/Shadow-Hearts-Nocturne/archive/refs/heads/" + branch + L".zip'; "
                 L"Write-Output ('Fetching ' + $url); "
-                L"Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip; "
+                L"$req=[Net.HttpWebRequest]::Create($url); $req.UserAgent='NocturneLauncher/1.0'; $req.AllowAutoRedirect=$true; "
+                L"$resp=$req.GetResponse(); $total=$resp.ContentLength; $in=$resp.GetResponseStream(); "
+                L"$out=[IO.File]::Create($zip); $buf=New-Object byte[] 65536; $got=[int64]0; $sw=[Diagnostics.Stopwatch]::StartNew(); $lastMs=-500; "
+                L"try { while (($n=$in.Read($buf,0,$buf.Length)) -gt 0) { "
+                L"  $out.Write($buf,0,$n); $got+=$n; "
+                L"  if (($sw.ElapsedMilliseconds - $lastMs) -ge 350) { "
+                L"    $lastMs=$sw.ElapsedMilliseconds; $mb=[math]::Round($got/1048576.0, 1); "
+                L"    if ($total -gt 0) { $pct=[int][math]::Min(100, ($got*100/$total)); $tmb=[math]::Round($total/1048576.0, 1); Write-Output ('@@PROG:DL:' + $pct + '|Downloading build kit: ' + $mb + ' / ' + $tmb + ' MB (' + $pct + '%)'); } "
+                L"    else { $est=[int][math]::Min(95, ($mb / 35.0) * 95); Write-Output ('@@PROG:DL:' + $est + '|Downloading build kit: ' + $mb + ' MB received...'); } "
+                L"  } "
+                L"} } finally { $out.Close(); $in.Close(); $resp.Close(); } "
+                L"$finalMb=[math]::Round($got/1048576.0, 1); Write-Output ('[OK] Downloaded build kit (' + $finalMb + ' MB).'); "
                 L"Write-Output 'Extracting build kit...'; "
-                L"Expand-Archive -Path $zip -DestinationPath $tmp -Force; "
+                L"[IO.Directory]::CreateDirectory($tmp) | Out-Null; "
+                L"$za=[IO.Compression.ZipFile]::OpenRead($zip); $cnt=$za.Entries.Count; $idx=0; $lastMs=-500; "
+                L"try { foreach ($e in $za.Entries) { "
+                L"  $idx++; $ep=Join-Path $tmp ($e.FullName -replace '/','\\'); "
+                L"  if ($e.FullName.EndsWith('/')) { [IO.Directory]::CreateDirectory($ep) | Out-Null } "
+                L"  else { [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($ep)) | Out-Null; [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $ep, $true) } "
+                L"  if (($sw.ElapsedMilliseconds - $lastMs) -ge 250) { $lastMs=$sw.ElapsedMilliseconds; $pct=[int]($idx*100/[math]::Max(1,$cnt)); Write-Output ('@@PROG:EX:' + $pct + '|Extracting build kit: ' + $pct + '% (' + $idx + '/' + $cnt + ' files)'); } "
+                L"} } finally { $za.Dispose(); } "
                 L"$inner=(Get-ChildItem -Directory $tmp | Select-Object -First 1).FullName; "
-                L"foreach ($item in @('CMakeLists.txt','LICENSE','scripts','runtime','psxruntime','recomp','host','launcher','assets','docs','tools')) { "
-                L"  $s=Join-Path $inner $item; if (Test-Path $s) { Copy-Item -Path $s -Destination $dst -Recurse -Force } "
+                L"$items=@('CMakeLists.txt','LICENSE','cmake','scripts','runtime','psxruntime','recomp','host','launcher','assets','docs','tools','third_party','tests'); "
+                L"$ci=0; foreach ($item in $items) { "
+                L"  $ci++; $s=Join-Path $inner $item; "
+                L"  Write-Output ('@@PROG:CP:' + [int]($ci*100/$items.Count) + '|Staging build kit: ' + $item + '...'); "
+                L"  if (Test-Path $s) { Copy-Item -Path $s -Destination $dst -Recurse -Force } "
                 L"} "
                 L"Remove-Item $zip -Force -ErrorAction SilentlyContinue; "
                 L"Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue; "
                 L"Write-Output '[OK] Build kit staged.'\"";
-            const int krc = run_process_streaming(sr, ps_cmd, push_log);
+            const int krc = run_process_streaming(sr, ps_cmd, [&](const std::string &line) {
+                if (line.rfind("@@PROG:", 0) == 0) {
+                    const std::size_t bar = line.find('|');
+                    const std::string detail = (bar != std::string::npos) ? line.substr(bar + 1) : std::string{};
+                    const std::string tag = line.substr(7, bar != std::string::npos ? bar - 7 : std::string::npos);
+                    const std::size_t col = tag.find(':');
+                    const std::string kind = (col != std::string::npos) ? tag.substr(0, col) : std::string{};
+                    int pct = 0;
+                    if (col != std::string::npos) {
+                        try { pct = std::clamp(std::stoi(tag.substr(col + 1)), 0, 100); } catch (...) {}
+                    }
+                    float mapped = 0.04f;
+                    if (kind == "DL") mapped = 0.04f + 0.06f * (static_cast<float>(pct) / 100.0f);
+                    else if (kind == "EX") mapped = 0.10f + 0.03f * (static_cast<float>(pct) / 100.0f);
+                    else if (kind == "CP") mapped = 0.13f + 0.02f * (static_cast<float>(pct) / 100.0f);
+                    set_live_progress(mapped, detail);
+                    return;
+                }
+                push_log(line);
+            });
             if (krc != 0 || !std::filesystem::is_regular_file(sr / "scripts" / "portable.ps1", ec)) {
                 push_log("[ERROR] Failed to download build kit from GitHub (exit code " + std::to_string(krc) + "). Check internet connection.");
                 all_ok = false;
@@ -489,7 +625,7 @@ void LauncherApp::start_setup_build() {
         // Phase 1: Auto-bootstrap portable toolchain if not present yet
         if (all_ok && !portable_toolchain_ready(sr)) {
             set_status(nocturne::i18n::tr("launcher.setup.bootstrapping",
-                "Downloading portable toolchain (Clang, Ninja, Python) into tools/portable/ (first-time only)..."), 0.14f);
+                "Downloading portable toolchain (Clang, Ninja, Python) into tools/portable/ (first-time only)..."), 0.15f);
             const std::filesystem::path ps1 = sr / "scripts" / "portable.ps1";
             if (!std::filesystem::is_regular_file(ps1, ec)) {
                 push_log("[ERROR] scripts/portable.ps1 not found — cannot bootstrap portable toolchain.");
@@ -497,7 +633,18 @@ void LauncherApp::start_setup_build() {
             } else {
                 const std::wstring cmd = L"powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File \"" +
                                          ps1.wstring() + L"\" -SkipBusyBox";
-                const int rc = run_process_streaming(sr, cmd, push_log);
+                float tc_prog = 0.15f;
+                const int rc = run_process_streaming(sr, cmd, [&](const std::string &line) {
+                    push_log(line);
+                    const std::string low = to_lower_ascii(line);
+                    if (low.find("download") != std::string::npos || low.find("extract") != std::string::npos ||
+                        low.find("ready") != std::string::npos || low.find("installed") != std::string::npos ||
+                        low.find("llvm") != std::string::npos || low.find("cmake") != std::string::npos ||
+                        low.find("ninja") != std::string::npos || low.find("python") != std::string::npos) {
+                        tc_prog = std::min(0.28f, tc_prog + 0.012f);
+                        set_live_progress(tc_prog, line);
+                    }
+                });
                 if (rc != 0) {
                     push_log("[ERROR] Portable toolchain bootstrap failed with exit code " + std::to_string(rc));
                     all_ok = false;
@@ -517,10 +664,10 @@ void LauncherApp::start_setup_build() {
         };
 
         if (all_ok) {
-            const float step_span = 0.80f / static_cast<float>(std::max<std::size_t>(1, queue.size()));
+            const float step_span = 0.70f / static_cast<float>(std::max<std::size_t>(1, queue.size()));
             for (std::size_t qi = 0; qi < queue.size(); ++qi) {
                 const int gidx = queue[qi];
-                const float base_p = 0.18f + static_cast<float>(qi) * step_span;
+                const float base_p = 0.28f + static_cast<float>(qi) * step_span;
                 set_status(nocturne::i18n::tr_fmt("launcher.setup.building_game",
                     "Building {0} ({1}/{2})...",
                     {kGameNames[gidx], std::to_string(qi + 1), std::to_string(queue.size())}), base_p);
@@ -558,7 +705,39 @@ void LauncherApp::start_setup_build() {
                 cmd += keep_sources ? L" --keep-sources" : L" --delete-sources";
 
                 push_log(std::string("=== Building ") + kGameNames[gidx] + " ===");
-                const int rc = run_process_streaming(sr, cmd, push_log);
+                float game_sub = 0.02f;
+                const int rc = run_process_streaming(sr, cmd, [&](const std::string &line) {
+                    push_log(line);
+                    // Parse Ninja "[cur/tot]" progress lines for smooth real-time progress bar movement
+                    if (line.size() > 4 && line[0] == '[') {
+                        const std::size_t sl = line.find('/');
+                        const std::size_t rb = line.find(']');
+                        if (sl != std::string::npos && rb != std::string::npos && sl < rb) {
+                            try {
+                                const int cur = std::stoi(line.substr(1, sl - 1));
+                                const int tot = std::stoi(line.substr(sl + 1, rb - sl - 1));
+                                if (tot > 0 && cur >= 0 && cur <= tot) {
+                                    const float frac = static_cast<float>(cur) / static_cast<float>(tot);
+                                    game_sub = std::max(game_sub, 0.25f + 0.70f * frac);
+                                    set_live_progress(base_p + step_span * game_sub, line);
+                                    return;
+                                }
+                            } catch (...) {}
+                        }
+                    }
+                    const std::string low = to_lower_ascii(line);
+                    if (low.find("extract") != std::string::npos || low.find("unpack") != std::string::npos) {
+                        game_sub = std::max(game_sub, std::min(0.18f, game_sub + 0.02f));
+                        set_live_progress(base_p + step_span * game_sub, line);
+                    } else if (low.find("recompil") != std::string::npos || low.find("psxrecomp") != std::string::npos ||
+                               low.find("eerecomp") != std::string::npos) {
+                        game_sub = std::max(game_sub, std::min(0.24f, game_sub + 0.02f));
+                        set_live_progress(base_p + step_span * game_sub, line);
+                    } else if (low.find("staging") != std::string::npos || low.find("ready to play") != std::string::npos) {
+                        game_sub = std::max(game_sub, 0.96f);
+                        set_live_progress(base_p + step_span * game_sub, line);
+                    }
+                });
                 if (rc != 0) {
                     push_log(std::string("[ERROR] ") + kGameNames[gidx] + " build failed (exit code " + std::to_string(rc) + ").");
                     all_ok = false;
@@ -678,11 +857,20 @@ void LauncherApp::render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
         draw_text(rt, nocturne::i18n::tr("launcher.setup.byod_hdr", "Bring Your Own Discs (BYOD) — 100% Local & Portable"),
                   fmt_card_title_, D2D1::RectF(scan_card.left + 16, scan_card.top + 10, scan_card.right - 260, scan_card.top + 32),
                   col_rgba(255, 250, 236));
+        float scan_sub_x = scan_card.left + 16.0f;
+        if (scanning) {
+            draw_spinner(rt, scan_card.left + 23.0f, scan_card.top + 47.0f, 6.5f, pal, 1.8f);
+            scan_sub_x = scan_card.left + 36.0f;
+        }
         draw_text(rt, scan_msg.empty()
                       ? nocturne::i18n::tr("launcher.setup.byod_sub", "Point to your ROM folder to auto-detect all 4 games (.iso, .chd, .cso, .bin/.cue), or pick individual discs below.")
                       : scan_msg,
-                  fmt_small_, D2D1::RectF(scan_card.left + 16, scan_card.top + 36, scan_card.right - 260, scan_card.bottom - 8),
+                  fmt_small_, D2D1::RectF(scan_sub_x, scan_card.top + 36, scan_card.right - 260, scan_card.bottom - 10),
                   scan_msg.empty() ? pal.text_dim : pal.accent);
+        if (scanning) {
+            draw_activity_bar(rt, D2D1::RectF(scan_card.left + 14.0f, scan_card.bottom - 8.0f, scan_card.right - 14.0f, scan_card.bottom - 3.0f),
+                              -1.0f, true, false, pal);
+        }
 
         const D2D1_RECT_F r_scan{scan_card.right - 242.0f, scan_card.top + 16.0f, scan_card.right - 16.0f, scan_card.bottom - 16.0f};
         draw_button(rt, "setup_scan_folder", r_scan,
@@ -922,31 +1110,52 @@ void LauncherApp::render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
     // STEP 2: LIVE BUILD PROGRESS & LOG
     // =========================================================================
     std::string st_line;
+    std::string active_detail;
     float prog = 0.0f;
+    bool building = false;
     bool done = false;
     bool ok = false;
+    std::uint64_t start_ms = 0;
     std::vector<std::string> log_copy;
     {
         std::lock_guard<std::mutex> lk(setup_mu_);
         st_line = setup_status_line_;
+        active_detail = setup_active_detail_;
         prog = setup_progress_;
+        building = setup_building_;
         done = setup_build_done_;
         ok = setup_build_ok_;
+        start_ms = setup_build_start_ms_;
         log_copy = setup_log_lines_;
     }
 
-    draw_text(rt, st_line, fmt_card_title_, D2D1::RectF(x0, y, x1, y + 28.0f),
+    // Status row: rotating gothic ring spinner (while working) + headline + live % & elapsed timer
+    float st_x0 = x0;
+    if (building) {
+        draw_spinner(rt, x0 + 11.0f, y + 13.0f, 9.5f, pal, 2.3f);
+        st_x0 = x0 + 28.0f;
+    }
+    const int pct_int = std::clamp(static_cast<int>(std::round(prog * 100.0f)), 0, 100);
+    std::string right_meta = std::to_string(pct_int) + "%";
+    if (start_ms > 0) {
+        const std::uint64_t now_ms = GetTickCount64();
+        const std::uint64_t elapsed_s = (now_ms >= start_ms) ? ((now_ms - start_ms) / 1000ULL) : 0ULL;
+        char tbuf[32];
+        std::snprintf(tbuf, sizeof(tbuf), "  •  %02llu:%02llu",
+                      static_cast<unsigned long long>(elapsed_s / 60ULL),
+                      static_cast<unsigned long long>(elapsed_s % 60ULL));
+        right_meta += tbuf;
+    }
+    draw_text(rt, st_line, fmt_card_title_, D2D1::RectF(st_x0, y, x1 - 150.0f, y + 28.0f),
               done ? (ok ? pal.good : pal.warn) : col_rgba(255, 250, 236));
+    draw_text(rt, right_meta, fmt_small_, D2D1::RectF(x1 - 146.0f, y + 2.0f, x1, y + 26.0f),
+              done ? (ok ? pal.good : pal.warn) : pal.accent,
+              DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     y += 34.0f;
 
-    // Progress Bar
+    // Animated Progress Bar (with live sweeping shimmer & track pulse while working)
     const D2D1_RECT_F pbar{x0, y, x1, y + 14.0f};
-    if (ID2D1SolidColorBrush *bg = solid_brush(rt, col_rgba(22, 20, 36))) {
-        rt->FillRoundedRectangle(D2D1::RoundedRect(pbar, 7.0f, 7.0f), bg);
-    }
-    const float fw = std::max(14.0f, (pbar.right - pbar.left) * std::clamp(prog, 0.0f, 1.0f));
-    fill_hgrad_rounded(rt, D2D1::RoundedRect(D2D1::RectF(pbar.left, pbar.top, pbar.left + fw, pbar.bottom), 7.0f, 7.0f),
-                       ok ? pal.good : pal.accent_crimson, ok ? pal.accent : pal.accent);
+    draw_activity_bar(rt, pbar, prog, building, done && ok, pal);
     y += 28.0f;
 
     // Live Output Log Box
@@ -958,8 +1167,9 @@ void LauncherApp::render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
     if (ID2D1SolidColorBrush *lbd = solid_brush(rt, with_a(pal.border, 0.55f))) {
         rt->DrawRoundedRectangle(D2D1::RoundedRect(log_r, 9.0f, 9.0f), lbd, 1.0f);
     }
+    const float footer_h = building ? 30.0f : 0.0f;
     const float line_h = 18.0f;
-    const int max_lines = std::max(1, static_cast<int>((log_r.bottom - log_r.top - 20.0f) / line_h));
+    const int max_lines = std::max(1, static_cast<int>((log_r.bottom - log_r.top - 20.0f - footer_h) / line_h));
     const int start_idx = std::max(0, static_cast<int>(log_copy.size()) - max_lines);
     float ly = log_r.top + 10.0f;
     for (int i = start_idx; i < static_cast<int>(log_copy.size()); ++i) {
@@ -969,6 +1179,26 @@ void LauncherApp::render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
         else if (ln.find("===") != std::string::npos || ln.find("[OK]") != std::string::npos) col = pal.accent;
         draw_text(rt, ln, fmt_small_, D2D1::RectF(log_r.left + 12.0f, ly, log_r.right - 12.0f, ly + line_h), col);
         ly += line_h;
+    }
+
+    // Live animated activity footer inside the log box while working (never a static black screen)
+    if (building) {
+        const D2D1_RECT_F foot_r{log_r.left + 1.0f, log_r.bottom - footer_h, log_r.right - 1.0f, log_r.bottom - 1.0f};
+        if (ID2D1SolidColorBrush *fbg = solid_brush(rt, col_rgba(22, 18, 34, 0.96f))) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(foot_r, 8.0f, 8.0f), fbg);
+        }
+        if (ID2D1SolidColorBrush *sep = solid_brush(rt, with_a(pal.accent, 0.28f))) {
+            rt->DrawLine(D2D1::Point2F(foot_r.left + 10.0f, foot_r.top),
+                         D2D1::Point2F(foot_r.right - 10.0f, foot_r.top), sep, 1.0f);
+        }
+        draw_spinner(rt, foot_r.left + 20.0f, (foot_r.top + foot_r.bottom) * 0.5f, 6.5f, pal, 1.8f);
+        const int dot_phase = static_cast<int>(std::fmod(time_sec_ * 2.5f, 4.0f));
+        const char *dots = (dot_phase == 0) ? "" : (dot_phase == 1) ? "." : (dot_phase == 2) ? ".." : "...";
+        const std::string live_msg = (active_detail.empty() ? st_line : active_detail) + " " + dots;
+        const float pulse = 0.72f + 0.28f * std::sin(time_sec_ * 3.8f);
+        draw_text(rt, live_msg, fmt_small_,
+                  D2D1::RectF(foot_r.left + 34.0f, foot_r.top + 4.0f, foot_r.right - 12.0f, foot_r.bottom - 4.0f),
+                  with_a(pal.accent, pulse), DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
 
     if (done) {

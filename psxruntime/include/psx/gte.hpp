@@ -45,6 +45,10 @@ struct Gte {
 
     std::uint32_t mfc2(std::uint32_t reg) const;
     void mtc2(std::uint32_t reg, std::uint32_t val);
+    std::uint32_t mfc2_raw(std::uint32_t reg) const;
+    void mtc2_raw(std::uint32_t reg, std::uint32_t val);
+    std::uint32_t mfc2_reg(std::uint32_t cpu_rt, std::uint32_t reg) const;
+    void mtc2_reg(std::uint32_t cpu_rt, std::uint32_t reg, std::uint32_t val);
     std::uint32_t cfc2(std::uint32_t reg) const;
     void ctc2(std::uint32_t reg, std::uint32_t val);
 

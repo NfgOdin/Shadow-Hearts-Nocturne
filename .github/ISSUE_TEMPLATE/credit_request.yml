@@ -1,0 +1,50 @@
+name: "🏆 Credit / Notable Mention Request"
+description: "Petition a missing credit, upgrade, Reddit Helper badge, Supporter opt-in, or handle rename/removal."
+title: "[Credits] "
+labels: ["credits"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form to request a missing **Credits & Notable Mentions** entry, link your **Reddit (`u/...`)** or **GitHub** handle, opt in as a voluntary **Supporter**, or request a **rename / removal** from `assets/credits.json`.
+  - type: dropdown
+    id: request_type
+    attributes:
+      label: "Request Type"
+      options:
+        - "Add Missing Credit / Tier Upgrade"
+        - "Reddit & Community Helper Nomination (r/ShadowHeartsNocturne)"
+        - "Voluntary Supporter Opt-In (Handle Display)"
+        - "Rename Handle / Update Profile Link"
+        - "Remove Me from Credits"
+    validations:
+      required: true
+  - type: input
+    id: handle
+    attributes:
+      label: "Display Handle / Name"
+      placeholder: "e.g., YourGitHubHandle or u/YourRedditHandle"
+    validations:
+      required: true
+  - type: dropdown
+    id: section
+    attributes:
+      label: "Credits Section"
+      options:
+        - "Playtesters & Bug Hunters"
+        - "Mod & HD Pack Makers"
+        - "Translators & Artists"
+        - "Reddit & Community Helpers"
+        - "Supporters & Donators (Voluntary Opt-In)"
+        - "Special Thanks / Code Contributors"
+        - "Multiple Sections"
+    validations:
+      required: true
+  - type: textarea
+    id: proof
+    attributes:
+      label: "Links / Proof of Contribution (or Details)"
+      description: "Link relevant GitHub Issues, merged PRs, mod/HD pack releases, or helpful r/ShadowHeartsNocturne posts/guides. (Not needed for removal requests.)"
+      placeholder: "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/... or https://www.reddit.com/r/ShadowHeartsNocturne/..."
+    validations:
+      required: false

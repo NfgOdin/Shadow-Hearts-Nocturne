@@ -1,0 +1,58 @@
+name: Sync Community Credits (Review PR)
+
+on:
+  schedule:
+    # Weekly on Mondays at 14:00 UTC
+    - cron: '0 14 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: read
+
+jobs:
+  sync-credits:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout nightly
+        uses: actions/checkout@v4
+        with:
+          ref: nightly
+
+      - name: Run spam-safe credits sync
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python3 scripts/sync_credits.py --credits-file assets/credits.json
+
+      - name: Check for changes
+        id: diff
+        run: |
+          if git diff --quiet assets/credits.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open Review PR
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BRANCH="auto/credits-sync"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add assets/credits.json
+          git commit -m "chore(credits): sync verified community testers, bug hunters & contributors"
+          git push --force origin "$BRANCH"
+          if gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number' | grep -q '[0-9]'; then
+            echo "Updated existing credits sync PR."
+          else
+            gh pr create \
+              --base nightly \
+              --head "$BRANCH" \
+              --title "chore(credits): update Community Credits & Notable Mentions" \
+              --body "Automated spam-safe credits sync based on verified GitHub issues (5+ = Bug Hunter) and merged PRs. All manual entries and Supporters were preserved untouched — review and merge whenever ready!"
+          fi

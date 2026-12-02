@@ -1,5 +1,6 @@
 #include "tex_pack.hpp"
 
+#include "ps2/dds_codec.hpp"
 #include "ps2/os.hpp"
 #include "ps2/png_codec.hpp"
 
@@ -89,9 +90,10 @@ std::uint64_t hash_clut_rgba(const std::uint32_t *rgba, std::size_t count) {
 }
 
 bool parse_tex_filename(const std::string &filename, TexPackKey &out_key, bool &has_clut) {
-    // Strip directory and verify .png extension
+    // Strip directory and verify supported texture extension (.png or .dds)
     std::filesystem::path p(filename);
-    if (to_lower_ascii(p.extension().string()) != ".png") return false;
+    const std::string ext = to_lower_ascii(p.extension().string());
+    if (ext != ".png" && ext != ".dds") return false;
     const std::string stem = p.stem().string();
     std::size_t off = 0;
     // Accept both standard "<16hex>[_<16hex>][_<w>x<h>].png" and
@@ -276,6 +278,8 @@ struct TexPackManager::Impl {
         std::filesystem::path png_path;
         std::uint32_t legacy_orig_w = 0;  // non-zero only for legacy textures_index.tsv entries
         std::uint32_t legacy_orig_h = 0;
+        std::uint32_t expected_orig_w = 0;
+        std::uint32_t expected_orig_h = 0;
         std::uint64_t legacy_mtime_ns = 0;
         std::uint64_t legacy_size = 0;
         bool is_legacy = false;
@@ -401,7 +405,11 @@ struct TexPackManager::Impl {
             res.generation = job.generation;
 
             std::uint32_t pw = 0, ph = 0;
-            if (ps2::png::decode_rgba(job.path, pw, ph, words, /*ps2_alpha=*/true)) {
+            const bool is_dds = (to_lower_ascii(job.path.extension().string()) == ".dds");
+            const bool decoded = is_dds
+                ? ps2::dds::decode_rgba(job.path, pw, ph, words, /*ps2_alpha=*/true)
+                : ps2::png::decode_rgba(job.path, pw, ph, words, /*ps2_alpha=*/true);
+            if (decoded) {
                 std::uint32_t shift = 0;
                 bool dim_ok = false;
                 if (pw == job.orig_w && ph == job.orig_h) {
@@ -488,19 +496,36 @@ struct TexPackManager::Impl {
         std::vector<std::filesystem::path> pngs;
         for (const auto &it : std::filesystem::recursive_directory_iterator(pack_root, std::filesystem::directory_options::skip_permission_denied, ec)) {
             if (!it.is_regular_file(ec)) continue;
-            if (to_lower_ascii(it.path().extension().string()) == ".png") pngs.push_back(it.path());
+            const std::string ext = to_lower_ascii(it.path().extension().string());
+            if (ext == ".png" || ext == ".dds") pngs.push_back(it.path());
         }
         std::sort(pngs.begin(), pngs.end());
         for (const auto &p : pngs) {
             TexPackKey key{};
             bool has_clut = false;
-            if (!parse_tex_filename(p.filename().string(), key, has_clut)) continue;
+            const std::string fname = p.filename().string();
+            if (!parse_tex_filename(fname, key, has_clut)) continue;
             // Higher-priority packs are scanned first: only insert if not already provided.
             if (index.find(key) != index.end()) continue;
             Entry e;
             e.png_path = p;
             e.is_legacy = false;
             e.legacy_modified = true;
+            // Parse optional trailing "_<W>x<H>" original GS dimensions so a 256x64 texture can never
+            // falsely match a 128x32 draw as a 2x upscale when sharing a hash.
+            {
+                const std::string stem = p.stem().string();
+                const std::size_t sep = stem.find_last_of("_-");
+                if (sep != std::string::npos && sep + 3 < stem.size()) {
+                    unsigned int dw = 0, dh = 0;
+                    char extra = 0;
+                    if (std::sscanf(stem.c_str() + sep + 1, "%ux%u%c", &dw, &dh, &extra) == 2 &&
+                        dw >= 8 && dh >= 8 && dw <= 1024 && dh <= 1024 && is_pow2(dw) && is_pow2(dh)) {
+                        e.expected_orig_w = dw;
+                        e.expected_orig_h = dh;
+                    }
+                }
+            }
             std::uint64_t mns = 0;
             stat_file(p, e.disk_size, e.disk_mtime_sec, mns);
             index.emplace(key, std::move(e));
@@ -725,6 +750,10 @@ std::uint32_t TexPackManager::resolve_or_enqueue(TexPackKey key, std::uint32_t o
 
         Impl::Entry &e = it->second;
         if (e.is_legacy && (!e.legacy_modified || orig_w != e.legacy_orig_w || orig_h != e.legacy_orig_h)) return 0xFFFFFFFFu;
+        if (!e.is_legacy && e.expected_orig_w > 0 && e.expected_orig_h > 0 &&
+            (orig_w != e.expected_orig_w || orig_h != e.expected_orig_h)) {
+            return 0xFFFFFFFFu;
+        }
         if (e.state == Impl::State::Resident && e.cached_dec != 0xFFFFFFFFu) {
             impl_->pool.touch(matched_key, current_submit);
             return e.cached_dec;

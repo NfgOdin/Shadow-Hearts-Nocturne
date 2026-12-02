@@ -125,6 +125,21 @@ std::atomic<std::uint32_t> g_video_options{0};
 std::mutex g_video_params_mutex;
 VideoParams g_video_params;
 std::atomic<bool> g_fmv_active{false};
+std::atomic<bool> g_sh1_2d_field_active{false};
+
+void refresh_sh1_2d_field_state() {
+    if (load<std::uint32_t>(g_ram + 0x00202E28u) == 0x46007E86u &&
+        load<std::uint32_t>(g_ram + 0x00202E34u) == 0x4613AD43u) {
+        // Shadow Hearts (SLUS-20347) 2D pre-rendered field room detection (matches recomp/codegen.cpp):
+        // pUnique__6CField (0x004D6CC8) != 0, btl__7CBattle (0x004D6BBC) == 0, sys__8C3DEvent (0x004D6C50) == 0.
+        const bool in_2d_field = (load<std::uint32_t>(g_ram + 0x004D6CC8u) != 0u) &&
+                                 (load<std::uint32_t>(g_ram + 0x004D6BBCu) == 0u) &&
+                                 (load<std::uint32_t>(g_ram + 0x004D6C50u) == 0u);
+        g_sh1_2d_field_active.store(in_2d_field, std::memory_order_relaxed);
+    } else {
+        g_sh1_2d_field_active.store(false, std::memory_order_relaxed);
+    }
+}
 std::uint64_t g_last_ipu_cmds = 0;
 int g_fmv_hold_frames = 0;
 
@@ -414,6 +429,7 @@ void vblank() {
         }
         g_fmv_active.store(g_fmv_hold_frames > 0, std::memory_order_relaxed);
     }
+    refresh_sh1_2d_field_state();
     apply_presses();
     latch_pads();
     quick::frame_check();
@@ -537,6 +553,8 @@ std::atomic<std::uint32_t> g_true_widescreen_scale_bits{0x3F800000u};  // S = (4
 std::atomic<std::uint32_t> g_true_widescreen_clip_bits{0x40000000u};   // 2.0f * S (2.0f at 4:3, 1.5f at 16:9, ~1.143f at 21:9, 0.75f at 32:9)
 std::atomic<bool> g_photo_hide_hud{false};
 std::atomic<std::uint32_t> g_hud_pillar_scale_bits{0x3F800000u};
+std::atomic<bool> g_fmv_keep_43_active{false};
+std::atomic<bool> g_deinterlace_active{true};
 std::atomic<std::int32_t> g_lod_bias_fixed{-8};
 
 float effective_target_aspect(const VideoParams &params, float fallback_window_aspect) {
@@ -563,10 +581,28 @@ float effective_hud_pillar_scale(const VideoParams &params, float fallback_windo
     return std::clamp((4.0f / 3.0f) / target_a, 0.30f, 1.0f);
 }
 
+float effective_present_aspect(const VideoParams &params, float fallback_window_aspect) {
+    if (params.aspect_mode == 2) {
+        return effective_target_aspect(params, fallback_window_aspect);
+    }
+    if (params.fmv_keep_43 && fmv_active()) {
+        return 4.0f / 3.0f;
+    }
+    // In Shadow Hearts 1 2D pre-rendered field rooms, when 2D HUD/Background Pillar-Anchoring is active,
+    // present the full native 640x448 frame cleanly at 4:3 with hardware black pillarboxes so 3D field
+    // characters stay 1:1 aligned with 2D backgrounds & occlusion masks with zero stretching or side artifacts.
+    if (sh1_2d_field_active() && effective_hud_pillar_scale(params, fallback_window_aspect) < 0.999f) {
+        return 4.0f / 3.0f;
+    }
+    return effective_target_aspect(params, fallback_window_aspect);
+}
+
 void set_video_params(const VideoParams &params) {
     std::lock_guard<std::mutex> lock(g_video_params_mutex);
     g_video_params = params;
     g_photo_hide_hud.store(params.photo_mode && params.photo_hide_hud, std::memory_order_relaxed);
+    g_fmv_keep_43_active.store(params.fmv_keep_43 && params.aspect_mode != 2, std::memory_order_relaxed);
+    g_deinterlace_active.store(params.deinterlace, std::memory_order_relaxed);
     const float hud_scale = effective_hud_pillar_scale(params, params.window_aspect);
     g_hud_pillar_scale_bits.store(std::bit_cast<std::uint32_t>(hud_scale), std::memory_order_relaxed);
     const float clamped_lod = std::clamp(params.lod_bias, -2.0f, 2.0f);
@@ -590,7 +626,18 @@ bool photo_hide_hud_active() {
     return g_photo_hide_hud.load(std::memory_order_relaxed);
 }
 
+bool sh1_2d_field_active() {
+    return g_sh1_2d_field_active.load(std::memory_order_relaxed);
+}
+
+bool deinterlace_active() {
+    return g_deinterlace_active.load(std::memory_order_relaxed);
+}
+
 float hud_pillar_scale() {
+    // When presenting native 4:3 (SH1 2D field rooms or 4:3 FMVs), keep the framebuffer un-squeezed at full width.
+    if (g_sh1_2d_field_active.load(std::memory_order_relaxed)) return 1.0f;
+    if (g_fmv_keep_43_active.load(std::memory_order_relaxed) && g_fmv_active.load(std::memory_order_relaxed)) return 1.0f;
     return std::bit_cast<float>(g_hud_pillar_scale_bits.load(std::memory_order_relaxed));
 }
 
@@ -671,6 +718,7 @@ void machine_state(state::Stream &s) {
         g_last_ipu_cmds = 0;
         g_fmv_hold_frames = 0;
         g_fmv_active.store(false, std::memory_order_relaxed);
+        refresh_sh1_2d_field_state();
     }
     const bool forced_rate = g_options.rate_forced, forced_pal = g_options.pal;
     s.pod(g_options.pal);
@@ -911,6 +959,7 @@ void boot(std::uint32_t entry, const std::vector<std::string> &args) {
     g_last_ipu_cmds = 0;
     g_fmv_hold_frames = 0;
     g_fmv_active.store(false, std::memory_order_relaxed);
+    g_sh1_2d_field_active.store(false, std::memory_order_relaxed);
     hw::reset();
     kernel::reset();
     if (!g_options.disc_path.empty() && (!g_options.disc_program || !disc::is_open()) && !disc::open(g_options.disc_path))

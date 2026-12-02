@@ -59,6 +59,28 @@ inline std::uint32_t fast_read32(System &sys, std::uint32_t vaddr) {
     return sys.mem.read32(sys, vaddr);
 }
 
+inline std::uint32_t fast_read32_reg(System &sys, std::uint32_t vaddr, std::uint32_t cpu_rt) {
+    const std::uint32_t phys = virt_to_phys(vaddr) & ~3u;
+    if (__builtin_expect(phys < 0x00800000u && !sys.cpu.cache_isolated(), 1)) {
+        std::uint32_t v = 0;
+        std::memcpy(&v, sys.mem.ram + (phys & kRamMask), sizeof(v));
+        pgxp::on_lw_reg(cpu_rt, phys, v);
+        return v;
+    }
+    return sys.mem.read32_reg(sys, vaddr, cpu_rt);
+}
+
+inline std::uint32_t fast_read32_gte(System &sys, std::uint32_t vaddr, std::uint32_t gte_rt) {
+    const std::uint32_t phys = virt_to_phys(vaddr) & ~3u;
+    if (__builtin_expect(phys < 0x00800000u && !sys.cpu.cache_isolated(), 1)) {
+        std::uint32_t v = 0;
+        std::memcpy(&v, sys.mem.ram + (phys & kRamMask), sizeof(v));
+        pgxp::on_lwc2_mem(gte_rt, phys, v);
+        return v;
+    }
+    return sys.mem.read32_gte(sys, vaddr, gte_rt);
+}
+
 inline void fast_write8(System &sys, std::uint32_t vaddr, std::uint8_t val) {
     const std::uint32_t phys = virt_to_phys(vaddr);
     if (__builtin_expect(phys < 0x00800000u && !sys.cpu.cache_isolated(), 1)) {
@@ -96,6 +118,32 @@ inline void fast_write32(System &sys, std::uint32_t vaddr, std::uint32_t val) {
         return;
     }
     sys.mem.write32(sys, vaddr, val);
+}
+
+inline void fast_write32_reg(System &sys, std::uint32_t vaddr, std::uint32_t cpu_rt, std::uint32_t val) {
+    const std::uint32_t phys = virt_to_phys(vaddr) & ~3u;
+    if (__builtin_expect(phys < 0x00800000u && !sys.cpu.cache_isolated() && vaddr != 0xFFFE0130u, 1)) {
+        const std::uint32_t off = phys & kRamMask;
+        std::memcpy(sys.mem.ram + off, &val, sizeof(val));
+        pgxp::on_sw_reg(cpu_rt, phys, val);
+        ++sys.mem.page_gen[off >> kCodePageShift];
+        ++sys.mem.global_code_gen;
+        return;
+    }
+    sys.mem.write32_reg(sys, vaddr, cpu_rt, val);
+}
+
+inline void fast_write32_gte(System &sys, std::uint32_t vaddr, std::uint32_t gte_rt, std::uint32_t val) {
+    const std::uint32_t phys = virt_to_phys(vaddr) & ~3u;
+    if (__builtin_expect(phys < 0x00800000u && !sys.cpu.cache_isolated() && vaddr != 0xFFFE0130u, 1)) {
+        const std::uint32_t off = phys & kRamMask;
+        std::memcpy(sys.mem.ram + off, &val, sizeof(val));
+        pgxp::on_swc2_mem(gte_rt, phys, val);
+        ++sys.mem.page_gen[off >> kCodePageShift];
+        ++sys.mem.global_code_gen;
+        return;
+    }
+    sys.mem.write32_gte(sys, vaddr, gte_rt, val);
 }
 
 inline void step_instruction_inline(System &sys) {
@@ -195,11 +243,21 @@ inline void step_instruction_inline(System &sys) {
         case 0x1Au: r3000a_div(c, r_rs, r_rt); break;    // DIV
         case 0x1Bu: r3000a_divu(c, r_rs, r_rt); break;   // DIVU
         case 0x20u:  // ADD
-        case 0x21u: write_reg(rd, r_rs + r_rt); break;  // ADDU
+        case 0x21u:  // ADDU
+            write_reg(rd, r_rs + r_rt);
+            if (rt == 0u) pgxp::on_reg_move(rd, rs);
+            else if (rs == 0u) pgxp::on_reg_move(rd, rt);
+            else pgxp::invalidate_reg(rd);
+            break;
         case 0x22u:  // SUB
-        case 0x23u: write_reg(rd, r_rs - r_rt); break;  // SUBU
-        case 0x24u: write_reg(rd, r_rs & r_rt); break;  // AND
-        case 0x25u: write_reg(rd, r_rs | r_rt); break;  // OR
+        case 0x23u: write_reg(rd, r_rs - r_rt); pgxp::invalidate_reg(rd); break;  // SUBU
+        case 0x24u: write_reg(rd, r_rs & r_rt); pgxp::invalidate_reg(rd); break;  // AND
+        case 0x25u:  // OR
+            write_reg(rd, r_rs | r_rt);
+            if (rt == 0u) pgxp::on_reg_move(rd, rs);
+            else if (rs == 0u) pgxp::on_reg_move(rd, rt);
+            else pgxp::invalidate_reg(rd);
+            break;
         case 0x26u: write_reg(rd, r_rs ^ r_rt); break;  // XOR
         case 0x27u: write_reg(rd, ~(r_rs | r_rt)); break;  // NOR
         case 0x2Au: write_reg(rd, static_cast<std::int32_t>(r_rs) < static_cast<std::int32_t>(r_rt) ? 1u : 0u); break;  // SLT
@@ -234,13 +292,25 @@ inline void step_instruction_inline(System &sys) {
     case 0x07u: branch(static_cast<std::int32_t>(r_rs) > 0); break;           // BGTZ
 
     case 0x08u:  // ADDI
-    case 0x09u: write_reg(rt, r_rs + static_cast<std::uint32_t>(simm16(w))); break;  // ADDIU
-    case 0x0Au: write_reg(rt, static_cast<std::int32_t>(r_rs) < simm16(w) ? 1u : 0u); break;  // SLTI
-    case 0x0Bu: write_reg(rt, r_rs < static_cast<std::uint32_t>(simm16(w)) ? 1u : 0u); break;  // SLTIU
-    case 0x0Cu: write_reg(rt, r_rs & uimm16(w)); break;  // ANDI
-    case 0x0Du: write_reg(rt, r_rs | uimm16(w)); break;  // ORI
-    case 0x0Eu: write_reg(rt, r_rs ^ uimm16(w)); break;  // XORI
-    case 0x0Fu: write_reg(rt, uimm16(w) << 16); break;   // LUI
+    case 0x09u: {  // ADDIU
+        const std::uint32_t imm = static_cast<std::uint32_t>(simm16(w));
+        write_reg(rt, r_rs + imm);
+        if (imm == 0u) pgxp::on_reg_move(rt, rs);
+        else pgxp::invalidate_reg(rt);
+        break;
+    }
+    case 0x0Au: write_reg(rt, static_cast<std::int32_t>(r_rs) < simm16(w) ? 1u : 0u); pgxp::invalidate_reg(rt); break;  // SLTI
+    case 0x0Bu: write_reg(rt, r_rs < static_cast<std::uint32_t>(simm16(w)) ? 1u : 0u); pgxp::invalidate_reg(rt); break;  // SLTIU
+    case 0x0Cu: write_reg(rt, r_rs & uimm16(w)); pgxp::invalidate_reg(rt); break;  // ANDI
+    case 0x0Du: {  // ORI
+        const std::uint32_t imm = uimm16(w);
+        write_reg(rt, r_rs | imm);
+        if (imm == 0u) pgxp::on_reg_move(rt, rs);
+        else pgxp::invalidate_reg(rt);
+        break;
+    }
+    case 0x0Eu: write_reg(rt, r_rs ^ uimm16(w)); pgxp::invalidate_reg(rt); break;  // XORI
+    case 0x0Fu: write_reg(rt, uimm16(w) << 16); pgxp::invalidate_reg(rt); break;   // LUI
 
     case 0x10u:  // COP0
         if (rs == 0x00u) {  // MFC0
@@ -267,10 +337,10 @@ inline void step_instruction_inline(System &sys) {
             sys.gte.execute(w & 0x01FFFFFFu);
         } else {
             switch (rs) {
-            case 0x00u: load_reg_delayed(rt, sys.gte.mfc2(rd)); break;  // MFC2
-            case 0x02u: load_reg_delayed(rt, sys.gte.cfc2(rd)); break;  // CFC2
-            case 0x04u: sys.gte.mtc2(rd, r_rt); break;                  // MTC2
-            case 0x06u: sys.gte.ctc2(rd, r_rt); break;                  // CTC2
+            case 0x00u: load_reg_delayed(rt, sys.gte.mfc2_reg(rt, rd)); break;  // MFC2
+            case 0x02u: load_reg_delayed(rt, sys.gte.cfc2(rd)); pgxp::invalidate_reg(rt); break;  // CFC2
+            case 0x04u: sys.gte.mtc2_reg(rt, rd, r_rt); break;                  // MTC2
+            case 0x06u: sys.gte.ctc2(rd, r_rt); break;                          // CTC2
             default: break;
             }
         }
@@ -302,7 +372,7 @@ inline void step_instruction_inline(System &sys) {
     }
     case 0x23u: {  // LW
         const std::uint32_t addr = r_rs + static_cast<std::uint32_t>(simm16(w));
-        load_reg_delayed(rt, fast_read32(sys, addr));
+        load_reg_delayed(rt, fast_read32_reg(sys, addr, rt));
         break;
     }
     case 0x24u: {  // LBU
@@ -349,7 +419,7 @@ inline void step_instruction_inline(System &sys) {
         break;
     }
     case 0x2Bu:  // SW
-        fast_write32(sys, r_rs + static_cast<std::uint32_t>(simm16(w)), r_rt);
+        fast_write32_reg(sys, r_rs + static_cast<std::uint32_t>(simm16(w)), rt, r_rt);
         break;
     case 0x2Eu: {  // SWR
         const std::uint32_t addr = r_rs + static_cast<std::uint32_t>(simm16(w));
@@ -366,12 +436,12 @@ inline void step_instruction_inline(System &sys) {
     }
     case 0x32u: {  // LWC2 (load word directly to GTE data reg rt)
         const std::uint32_t addr = r_rs + static_cast<std::uint32_t>(simm16(w));
-        sys.gte.mtc2(rt, fast_read32(sys, addr));
+        sys.gte.mtc2_raw(rt, fast_read32_gte(sys, addr, rt));
         break;
     }
     case 0x3Au: {  // SWC2 (store GTE data reg rt to memory)
         const std::uint32_t addr = r_rs + static_cast<std::uint32_t>(simm16(w));
-        fast_write32(sys, addr, sys.gte.mfc2(rt));
+        fast_write32_gte(sys, addr, rt, sys.gte.mfc2_raw(rt));
         break;
     }
     default:

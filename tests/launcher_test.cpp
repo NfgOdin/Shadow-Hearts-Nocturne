@@ -1,4 +1,5 @@
 #include "launcher_app.hpp"
+#include "launcher_bugreport.hpp"
 #include "launcher_data.hpp"
 #include "mod_engine.hpp"
 #include "psx_achievements.hpp"
@@ -1751,34 +1752,278 @@ void test_turbo_ring_pause() {
     check(!launcher::load_settings(ini).turbo_ring_pause, "load_settings round-trips turbo_ring_pause = off");
     std::filesystem::remove_all(tmp, ec);
 
-    // 4. Per-game EE RAM probe verification (SH1 / SH2: Covenant / SH3: FTNW)
-    std::vector<std::uint8_t> ram(0x00600000u, 0u);
+    // 4. Per-game EE RAM probe verification (SH1 / SH2: Covenant / SH3: FTNW — Issue #19 regression coverage)
+    std::vector<std::uint8_t> ram(0x00C00000u, 0u);
     auto wr32 = [&](std::uint32_t addr, std::uint32_t v) { std::memcpy(ram.data() + addr, &v, 4u); };
     auto wrf = [&](std::uint32_t addr, float v) { std::memcpy(ram.data() + addr, &v, 4u); };
 
-    // SH1: "Changchun" @ 0x004CAE40 + f32 spin timer @ 0x004D6BC8
+    // SH1: "Changchun" @ 0x004CAE40 + live CRing object (vtable 0x004D4A60 @ 0x00AEBD60)
     ram[0x004CAE40u] = 'C'; ram[0x004CAE41u] = 'h';
-    check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh1, ram.data(), ram.size()), "SH1 ring OFF at 0.0f");
-    wrf(0x004D6BC8u, 1.835f);
-    check(nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh1, ram.data(), ram.size()), "SH1 ring ON when spin timer > 0");
-    wrf(0x004D6BC8u, 0.0f);
-    check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh1, ram.data(), ram.size()), "SH1 ring returns OFF at 0.0f");
+    wrf(0x004D6BC8u, 1.835f);  // Non-zero BSS float outside battle MUST NOT trigger ring pause (Issue #19)
+    check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh1, ram.data(), ram.size()),
+          "SH1 ring OFF outside battle even when 0x004D6BC8 > 0");
+    {
+        constexpr std::uint32_t kObj = 0x00AEBD60u;
+        wr32(kObj, 0x004D4A60u);          // CRing vtable
+        wrf(kObj + 0x070u, 1.6f);         // rev_cur
+        wrf(kObj + 0x074u, 45.0f);        // needle angle
+        wrf(kObj + 0x42F0u + 0x04u, 90.0f);  // sector 0 start
+        wrf(kObj + 0x42F0u + 0x08u, 135.0f); // sector 0 end
+        nocturne::ring::Sh1Tracker sh1_tr;
+        check(nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh1, ram.data(), ram.size(), &sh1_tr),
+              "SH1 ring ON when live CRing spinning with active sector");
+        // Frozen needle for 10+ consecutive frames MUST release (ended/idle CRing)
+        bool still_on = true;
+        for (int f = 0; f < 12; ++f) {
+            still_on = nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh1, ram.data(), ram.size(), &sh1_tr);
+        }
+        check(!still_on, "SH1 ring returns OFF when needle is frozen >= 10 frames");
+        wrf(kObj + 0x074u, 0.0f);
+        check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh1, ram.data(), ram.size(), &sh1_tr),
+              "SH1 ring OFF when needle == 0.0f");
+    }
 
-    // SH2: "BTL0" @ 0x00100120 + CRing* pair @ 0x0043FD38 / 0x0043FD3C
+    // SH2: "BTL0" @ 0x00100120 + CRing* pair @ 0x0043FD38 / 0x0043FD3C + state (+0x046) + count (+0x0FC)
     wr32(0x00100120u, 0x304C5442u);
     check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh2, ram.data(), ram.size()), "SH2 ring OFF when NULL");
-    wr32(0x0043FD38u, 0x01124350u); wr32(0x0043FD3Cu, 0x01124350u);
-    check(nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh2, ram.data(), ram.size()), "SH2 ring ON when CRing* pair valid");
-    wr32(0x0043FD38u, 0u); wr32(0x0043FD3Cu, 0u);
-    check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh2, ram.data(), ram.size()), "SH2 ring returns OFF when NULL");
+    {
+        constexpr std::uint32_t kSh2Obj = 0x00600000u;
+        wr32(0x0043FD38u, kSh2Obj); wr32(0x0043FD3Cu, kSh2Obj);
+        ram[kSh2Obj + 0x046u] = 0u;  // Options/tutorial idle state
+        wr32(kSh2Obj + 0x0FCu, 2u);
+        check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh2, ram.data(), ram.size()),
+              "SH2 ring OFF during menu/tutorial idle state (state=0)");
+        ram[kSh2Obj + 0x046u] = 6u;  // Ended state
+        check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh2, ram.data(), ram.size()),
+              "SH2 ring OFF when ended (state=6)");
+        ram[kSh2Obj + 0x046u] = 4u;  // Spinning
+        wr32(kSh2Obj + 0x0FCu, 0u);  // No active sectors
+        check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh2, ram.data(), ram.size()),
+              "SH2 ring OFF when sector count == 0");
+        wr32(kSh2Obj + 0x0FCu, 3u);
+        check(nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh2, ram.data(), ram.size()),
+              "SH2 ring ON when state=4 (spinning) and count=3");
+        ram[kSh2Obj + 0x046u] = 3u;  // Intro
+        check(nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh2, ram.data(), ram.size()),
+              "SH2 ring ON when state=3 (intro) and count=3");
+        wr32(0x0043FD38u, 0u); wr32(0x0043FD3Cu, 0u);
+        check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh2, ram.data(), ram.size()), "SH2 ring returns OFF when NULL");
+    }
 
-    // SH3: "BTL " @ 0x00100D40 + CRing* pair @ 0x003C868C / 0x003C8690
+    // SH3: "BTL " @ 0x00100D40 + CRing* pair @ 0x003C868C / 0x003C8690 + state (+0x045) + count (+0x158)
     wr32(0x00100D40u, 0x204C5442u);
     check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh3, ram.data(), ram.size()), "SH3 ring OFF when NULL");
-    wr32(0x003C868Cu, 0x00A442D0u); wr32(0x003C8690u, 0x00A442D0u);
-    check(nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh3, ram.data(), ram.size()), "SH3 ring ON when CRing* pair valid");
-    wr32(0x003C868Cu, 0u); wr32(0x003C8690u, 0u);
-    check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh3, ram.data(), ram.size()), "SH3 ring returns OFF when NULL");
+    {
+        constexpr std::uint32_t kSh3Obj = 0x00610000u;
+        wr32(0x003C868Cu, kSh3Obj); wr32(0x003C8690u, kSh3Obj);
+        ram[kSh3Obj + 0x045u] = 0u;
+        wr32(kSh3Obj + 0x158u, 2u);
+        check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh3, ram.data(), ram.size()),
+              "SH3 ring OFF during menu/idle state (state=0)");
+        ram[kSh3Obj + 0x045u] = 4u;
+        check(nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh3, ram.data(), ram.size()),
+              "SH3 ring ON when state=4 (spinning) and count=2");
+        wr32(0x003C868Cu, 0u); wr32(0x003C8690u, 0u);
+        check(!nocturne::ring::probe_ram(nocturne::Ps2GameProfile::Sh3, ram.data(), ram.size()), "SH3 ring returns OFF when NULL");
+    }
+}
+
+void test_bug_reporter_collector_and_redaction() {
+    // 1. Privacy path redaction (backslash, forward slash, case-insensitive, multiple occurrences)
+    const std::string raw =
+        "Loaded from C:\\Users\\AliceSmith\\Desktop\\Nocturne\\rom.iso and d:/USERS/Bob99/Downloads/test.log (ok)";
+    const std::string red = launcher::redact_user_paths(raw);
+    check(red.find("AliceSmith") == std::string::npos && red.find("Bob99") == std::string::npos,
+          "redact_user_paths scrubs all Windows usernames");
+    check(red.find("C:\\Users\\<USER>\\Desktop\\Nocturne\\rom.iso") != std::string::npos &&
+              red.find("d:/Users/<USER>/Downloads/test.log") != std::string::npos,
+          "redact_user_paths preserves rest of path and separators");
+
+    // 2. URL encoding & GitHub issue pre-fill URL length cap
+    const std::string enc = launcher::url_encode_component("A B+C/D\nE");
+    check(enc == "A%20B%2BC%2FD%0AE", "url_encode_component RFC 3986 encoding");
+    const std::string huge_logs(20000, 'X');
+    const std::string gh_url = launcher::build_github_bug_issue_url(
+        launcher::BugReportScope::Covenant,
+        "NR-20261201-ABCD",
+        "Windows 11 • GPU • main (abc1234)",
+        "**Report ID:** `NR-20261201-ABCD`",
+        huge_logs);
+    check(gh_url.find("template=bug_report.yml") != std::string::npos &&
+              gh_url.find("NR-20261201-ABCD") != std::string::npos &&
+              gh_url.size() <= 5400u,
+          "build_github_bug_issue_url builds bounded GitHub Issue URL");
+
+    // 3. End-to-end portable .md collection in a temp workspace
+    std::error_code ec;
+    const std::filesystem::path tmp_root = std::filesystem::temp_directory_path() / "sh2_bugreport_test";
+    std::filesystem::remove_all(tmp_root, ec);
+    std::filesystem::create_directories(tmp_root / "logs", ec);
+    std::filesystem::create_directories(tmp_root / "games" / "sh2-covenant" / "disc1_files" / "layer0", ec);
+
+    std::ofstream(tmp_root / "launcher.ini") << "update_channel = nightly\nsource_repo = C:\\Users\\SecretPlayer\\Nocturne\n";
+    std::ofstream(tmp_root / "nocturne_version.json") << R"({"commit":"9d9f934abc","date":"2026-12-01"})";
+    std::ofstream(tmp_root / "logs" / "last_setup.log")
+        << "[setup] Scanning C:\\Users\\SecretPlayer\\Desktop\\Nocturne Roms\\sh2.iso\n[setup] OK\n";
+    std::ofstream(tmp_root / "games" / "sh2-covenant" / "game.dll") << "DLL";
+    std::ofstream(tmp_root / "games" / "sh2-covenant" / "keys.ini") << "scale = 4\naspect = 16:9\nexperimental_beta = 0\n";
+    std::ofstream(tmp_root / "games" / "sh2-covenant" / "disc1_files" / "layer0" / "SYSTEM.CNF")
+        << "BOOT2 = cdrom0:\\SLUS_210.41;1\nVER = 1.00\n";
+
+    int progress_ticks = 0;
+    float last_p = -1.0f;
+    bool mono = true;
+    const launcher::BugReportResult res = launcher::collect_bug_report_sync(
+        tmp_root, tmp_root, launcher::BugReportScope::Covenant, "nightly",
+        [&](float p, const std::string &, const std::string &) {
+            ++progress_ticks;
+            if (p < last_p) mono = false;
+            last_p = p;
+        });
+
+    check(res.ok && res.report_id.rfind("NR-", 0) == 0, "collect_bug_report_sync succeeds with NR- report ID");
+    check(std::filesystem::is_regular_file(res.md_path, ec) &&
+              res.md_path.parent_path().filename() == "bug_reports",
+          "collect_bug_report_sync writes portable .md file inside bug_reports/");
+    check(res.full_markdown.find("SLUS_210.41") != std::string::npos &&
+              res.full_markdown.find("9d9f934") != std::string::npos &&
+              res.full_markdown.find("scale=4") != std::string::npos,
+          "collect_bug_report_sync captures disc serial, commit SHA, and keys.ini");
+    check(res.full_markdown.find("SecretPlayer") == std::string::npos &&
+              res.full_markdown.find("C:\\Users\\<USER>\\") != std::string::npos,
+          "collect_bug_report_sync redacts Windows username across config & logs");
+    check(res.logs_collected >= 1 && progress_ticks >= 4 && mono && last_p >= 0.99f,
+          "collect_bug_report_sync collects logs and reports monotonic 4-step progress to 100%");
+
+    std::filesystem::remove_all(tmp_root, ec);
+}
+
+void test_emulator_memcard_importer() {
+    std::error_code ec;
+    const std::filesystem::path tmp_root = std::filesystem::temp_directory_path(ec) / "nocturne_mc_import_test";
+    std::filesystem::remove_all(tmp_root, ec);
+    std::filesystem::create_directories(tmp_root / "ext", ec);
+
+    // 1. PS1 Koudelka .mcr validation + import + auto-backup
+    const auto kdl_paths = launcher::resolve_paths(tmp_root, launcher::GameId::Koudelka);
+    std::filesystem::create_directories(kdl_paths.game_dir, ec);
+    {
+        std::vector<char> orig_mcr(131072, 0);
+        orig_mcr[0] = 'M'; orig_mcr[1] = 'C'; orig_mcr[2] = '1';
+        std::ofstream(kdl_paths.memcard_path, std::ios::binary).write(orig_mcr.data(), static_cast<std::streamsize>(orig_mcr.size()));
+    }
+    const auto bad_mcr = tmp_root / "ext" / "bad.mcr";
+    std::ofstream(bad_mcr, std::ios::binary) << "NOT_A_CARD";
+    std::string msg;
+    check(!launcher::import_emulator_memcard(kdl_paths, launcher::GameId::Koudelka, bad_mcr, nullptr, &msg),
+          "import_emulator_memcard rejects wrong-size PS1 .mcr");
+
+    const auto good_mcr = tmp_root / "ext" / "duckstation.mcr";
+    {
+        std::vector<char> imp_mcr(131072, 0);
+        imp_mcr[0] = 'M'; imp_mcr[1] = 'C'; imp_mcr[2] = '9';
+        std::ofstream(good_mcr, std::ios::binary).write(imp_mcr.data(), static_cast<std::streamsize>(imp_mcr.size()));
+    }
+    std::filesystem::path kdl_bak;
+    check(launcher::import_emulator_memcard(kdl_paths, launcher::GameId::Koudelka, good_mcr, &kdl_bak, &msg),
+          "import_emulator_memcard imports valid 128 KB PS1 .mcr");
+    check(!kdl_bak.empty() && std::filesystem::is_regular_file(kdl_bak, ec),
+          "import_emulator_memcard automatically backs up previous memcard.mcr before replacing");
+
+    // 2. PS2 Covenant .ps2 validation + import + auto-backup
+    const auto sh2_paths = launcher::resolve_paths(tmp_root, launcher::GameId::Covenant);
+    std::filesystem::create_directories(sh2_paths.game_dir, ec);
+    static constexpr char kPs2Magic[] = "Sony PS2 Memory Card Format ";
+    {
+        std::vector<char> orig_ps2(8650752, 0);
+        std::memcpy(orig_ps2.data(), kPs2Magic, 28);
+        orig_ps2[64] = 'A';
+        std::ofstream(sh2_paths.memcard_path, std::ios::binary).write(orig_ps2.data(), static_cast<std::streamsize>(orig_ps2.size()));
+    }
+    const auto bad_ps2 = tmp_root / "ext" / "bad_hdr.ps2";
+    {
+        std::vector<char> bad(8650752, 0);
+        std::ofstream(bad_ps2, std::ios::binary).write(bad.data(), static_cast<std::streamsize>(bad.size()));
+    }
+    check(!launcher::import_emulator_memcard(sh2_paths, launcher::GameId::Covenant, bad_ps2, nullptr, &msg),
+          "import_emulator_memcard rejects 8 MB PS2 file missing Sony PS2 Memory Card magic");
+
+    const auto good_ps2 = tmp_root / "ext" / "pcsx2_disc2.ps2";
+    {
+        std::vector<char> imp_ps2(8650752, 0);
+        std::memcpy(imp_ps2.data(), kPs2Magic, 28);
+        imp_ps2[64] = 'Z';
+        std::ofstream(good_ps2, std::ios::binary).write(imp_ps2.data(), static_cast<std::streamsize>(imp_ps2.size()));
+    }
+    std::filesystem::path sh2_bak;
+    check(launcher::import_emulator_memcard(sh2_paths, launcher::GameId::Covenant, good_ps2, &sh2_bak, &msg),
+          "import_emulator_memcard imports valid 8 MB PCSX2 .ps2 card");
+    check(!sh2_bak.empty() && std::filesystem::is_regular_file(sh2_bak, ec),
+          "import_emulator_memcard automatically backs up previous memcard.ps2 before replacing");
+
+    std::filesystem::remove_all(tmp_root, ec);
+}
+
+void test_credits_roster_parse_and_sort() {
+    const std::string sample = R"({
+      "version": 1,
+      "updated": "2026-12-02",
+      "active_poll": {
+        "title": "Next Focus Priority",
+        "subtitle": "Vote on r/ShadowHeartsNocturne",
+        "url": "https://www.reddit.com/r/ShadowHeartsNocturne/"
+      },
+      "supporters": [
+        {"name": "ZedPatron", "role": "Supporter", "note": "Keep it going!", "added": "2026-12-01", "manual": true},
+        {"name": "AmyPatron", "role": "Supporter", "note": "Love SH2!", "added": "2026-12-02", "manual": true}
+      ],
+      "testers": [
+        {"name": "AliceQA", "role": "Bug Hunter", "note": "5 confirmed reports", "url": "https://github.com/AliceQA", "added": "2026-12-02", "count": 5, "tier": 3, "stargazer": true, "manual": false}
+      ],
+      "modders": [
+        {"name": "AliceQA", "role": "Mod Maker", "note": "Custom HUD mod", "added": "2026-12-02", "manual": false}
+      ],
+      "translators": [],
+      "community_helpers": [
+        {"name": "u/RedditHelper", "role": "Reddit Helper", "note": "Answers setup questions on r/ShadowHeartsNocturne", "url": "https://www.reddit.com/u/RedditHelper", "added": "2026-12-02", "manual": true}
+      ],
+      "special_thanks": [
+        {"name": "SDL2", "role": "Open Source", "note": "Window & input", "url": "https://www.libsdl.org/", "added": "2026-12-01", "manual": true}
+      ]
+    })";
+    launcher::CreditsRoster r;
+    check(launcher::parse_credits_json(sample, r), "parse_credits_json parses valid credits.json");
+    check(r.supporters.size() == 2 && r.testers.size() == 1 && r.testers[0].count == 5 &&
+              r.testers[0].tier == 3 && r.testers[0].stargazer &&
+              r.modders.size() == 1 && r.community_helpers.size() == 1 && r.special_thanks.size() == 1,
+          "parse_credits_json populates all 6 sections, counts, tiers, stargazer flair, and URLs accurately");
+    check(r.active_poll.active() && r.active_poll.title == "Next Focus Priority",
+          "parse_credits_json parses active_poll banner cleanly");
+    check(r.section_count_for("AliceQA") == 2 && r.section_count_for("u/RedditHelper") == 1,
+          "CreditsRoster::section_count_for detects multi-section contributors accurately");
+
+    const auto az = launcher::sort_credit_entries(r.supporters, launcher::CreditSort::AlphaAZ);
+    check(az.size() == 2 && az[0].name == "AmyPatron" && az[1].name == "ZedPatron",
+          "sort_credit_entries AlphaAZ sorts case-insensitively A-Z");
+    const auto newest = launcher::sort_credit_entries(r.supporters, launcher::CreditSort::Newest);
+    check(newest.size() == 2 && newest[0].name == "AmyPatron" && newest[1].name == "ZedPatron",
+          "sort_credit_entries Newest puts most recent YYYY-MM-DD first");
+
+    launcher::CreditsRoster bad;
+    check(!launcher::parse_credits_json("not valid json{{{", bad),
+          "parse_credits_json safely rejects malformed JSON");
+
+    // Verify merged per-person grid deduplication, multi-badge stacking, Featured (Supporters first) & AlphaAZ sort
+    const auto featured = launcher::build_merged_credit_people(r, launcher::CreditCategory::All, launcher::CreditSort::Featured);
+    check(featured.size() == 5, "build_merged_credit_people merges AliceQA (Tester + Modder) into 1 tile");
+    check(featured[0].is_supporter && featured[1].is_supporter,
+          "Featured sort pins Supporters first right below Creators");
+    const auto az_people = launcher::build_merged_credit_people(r, launcher::CreditCategory::All, launcher::CreditSort::AlphaAZ);
+    check(az_people.size() == 5 && az_people[0].name == "AliceQA" && az_people[0].badges.size() == 2 && az_people[0].stargazer,
+          "AlphaAZ sort puts AliceQA first with both Tester & Modder badges + Stargazer flair combined on 1 tile");
+    const auto mod_only = launcher::build_merged_credit_people(r, launcher::CreditCategory::Modders, launcher::CreditSort::Featured);
+    check(mod_only.size() == 1 && mod_only[0].name == "AliceQA",
+          "Category filter returns only people holding a badge in that category");
 }
 
 }  // namespace
@@ -1798,6 +2043,9 @@ int main(int argc, char **argv) {
     test_koudelka_trophies_and_ram_tracker();
     test_card_binder_and_judgment_ring_duel();
     test_turbo_ring_pause();
+    test_bug_reporter_collector_and_redaction();
+    test_emulator_memcard_importer();
+    test_credits_roster_parse_and_sort();
     test_headless_d2d_renders(dump_dir);
 
     if (SUCCEEDED(hr)) CoUninitialize();

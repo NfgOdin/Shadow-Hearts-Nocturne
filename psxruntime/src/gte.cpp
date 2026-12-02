@@ -213,6 +213,121 @@ void Gte::push_rgb(std::int32_t r, std::int32_t g, std::int32_t b) {
     rgb[2][3] = rgbc[3];
 }
 
+std::uint32_t Gte::mfc2_raw(std::uint32_t reg) const {
+    switch (reg & 31u) {
+    case 0: return pack_xy(vx[0], vy[0]);
+    case 1: return static_cast<std::uint32_t>(static_cast<std::int32_t>(vz[0]));
+    case 2: return pack_xy(vx[1], vy[1]);
+    case 3: return static_cast<std::uint32_t>(static_cast<std::int32_t>(vz[1]));
+    case 4: return pack_xy(vx[2], vy[2]);
+    case 5: return static_cast<std::uint32_t>(static_cast<std::int32_t>(vz[2]));
+    case 6: return pack_rgba(rgbc);
+    case 7: return static_cast<std::uint32_t>(otz);
+    case 8: return static_cast<std::uint32_t>(static_cast<std::int32_t>(ir[0]));
+    case 9: return static_cast<std::uint32_t>(static_cast<std::int32_t>(ir[1]));
+    case 10: return static_cast<std::uint32_t>(static_cast<std::int32_t>(ir[2]));
+    case 11: return static_cast<std::uint32_t>(static_cast<std::int32_t>(ir[3]));
+    case 12: return pack_xy(sx[0], sy[0]);
+    case 13: return pack_xy(sx[1], sy[1]);
+    case 14: case 15: return pack_xy(sx[2], sy[2]);
+    case 16: return static_cast<std::uint32_t>(sz[0]);
+    case 17: return static_cast<std::uint32_t>(sz[1]);
+    case 18: return static_cast<std::uint32_t>(sz[2]);
+    case 19: return static_cast<std::uint32_t>(sz[3]);
+    case 20: return pack_rgba(rgb[0]);
+    case 21: return pack_rgba(rgb[1]);
+    case 22: return pack_rgba(rgb[2]);
+    case 23: return res1;
+    case 24: return static_cast<std::uint32_t>(mac[0]);
+    case 25: return static_cast<std::uint32_t>(mac[1]);
+    case 26: return static_cast<std::uint32_t>(mac[2]);
+    case 27: return static_cast<std::uint32_t>(mac[3]);
+    case 28: case 29: {
+        const std::uint32_t r = static_cast<std::uint32_t>(std::clamp<int>(ir[1] >> 7, 0, 31));
+        const std::uint32_t g = static_cast<std::uint32_t>(std::clamp<int>(ir[2] >> 7, 0, 31));
+        const std::uint32_t b = static_cast<std::uint32_t>(std::clamp<int>(ir[3] >> 7, 0, 31));
+        return r | (g << 5) | (b << 10);
+    }
+    case 30: return static_cast<std::uint32_t>(lzcs);
+    case 31: return static_cast<std::uint32_t>(lzcr);
+    default: return 0;
+    }
+}
+
+std::uint32_t Gte::mfc2_reg(std::uint32_t cpu_rt, std::uint32_t reg) const {
+    const std::uint32_t val = mfc2_raw(reg);
+    pgxp::on_mfc2_reg(cpu_rt, reg, val);
+    return val;
+}
+
+void Gte::mtc2_raw(std::uint32_t reg, std::uint32_t val) {
+    switch (reg & 31u) {
+    case 0: vx[0] = static_cast<std::int16_t>(val & 0xFFFFu); vy[0] = static_cast<std::int16_t>(val >> 16); break;
+    case 1: vz[0] = static_cast<std::int16_t>(val & 0xFFFFu); break;
+    case 2: vx[1] = static_cast<std::int16_t>(val & 0xFFFFu); vy[1] = static_cast<std::int16_t>(val >> 16); break;
+    case 3: vz[1] = static_cast<std::int16_t>(val & 0xFFFFu); break;
+    case 4: vx[2] = static_cast<std::int16_t>(val & 0xFFFFu); vy[2] = static_cast<std::int16_t>(val >> 16); break;
+    case 5: vz[2] = static_cast<std::int16_t>(val & 0xFFFFu); break;
+    case 6: unpack_rgba(val, rgbc); break;
+    case 7: otz = static_cast<std::uint16_t>(val & 0xFFFFu); break;
+    case 8: ir[0] = static_cast<std::int16_t>(val & 0xFFFFu); break;
+    case 9: ir[1] = static_cast<std::int16_t>(val & 0xFFFFu); break;
+    case 10: ir[2] = static_cast<std::int16_t>(val & 0xFFFFu); break;
+    case 11: ir[3] = static_cast<std::int16_t>(val & 0xFFFFu); break;
+    case 12:
+        sx[0] = static_cast<std::int16_t>(val & 0xFFFFu);
+        sy[0] = static_cast<std::int16_t>(val >> 16);
+        break;
+    case 13:
+        sx[1] = static_cast<std::int16_t>(val & 0xFFFFu);
+        sy[1] = static_cast<std::int16_t>(val >> 16);
+        break;
+    case 14:
+        sx[2] = static_cast<std::int16_t>(val & 0xFFFFu);
+        sy[2] = static_cast<std::int16_t>(val >> 16);
+        sx[3] = sx[2];
+        sy[3] = sy[2];
+        break;
+    case 15:
+        sx[0] = sx[1]; sy[0] = sy[1];
+        sx[1] = sx[2]; sy[1] = sy[2];
+        sx[2] = static_cast<std::int16_t>(val & 0xFFFFu);
+        sy[2] = static_cast<std::int16_t>(val >> 16);
+        sx[3] = sx[2]; sy[3] = sy[2];
+        break;
+    case 16: sz[0] = static_cast<std::uint16_t>(val & 0xFFFFu); break;
+    case 17: sz[1] = static_cast<std::uint16_t>(val & 0xFFFFu); break;
+    case 18: sz[2] = static_cast<std::uint16_t>(val & 0xFFFFu); break;
+    case 19: sz[3] = static_cast<std::uint16_t>(val & 0xFFFFu); break;
+    case 20: unpack_rgba(val, rgb[0]); break;
+    case 21: unpack_rgba(val, rgb[1]); break;
+    case 22: unpack_rgba(val, rgb[2]); break;
+    case 23: res1 = val; break;
+    case 24: mac[0] = static_cast<std::int32_t>(val); break;
+    case 25: mac[1] = static_cast<std::int32_t>(val); break;
+    case 26: mac[2] = static_cast<std::int32_t>(val); break;
+    case 27: mac[3] = static_cast<std::int32_t>(val); break;
+    case 28:
+        irgb = static_cast<std::uint16_t>(val & 0x7FFFu);
+        ir[1] = static_cast<std::int16_t>((val & 31u) << 7);
+        ir[2] = static_cast<std::int16_t>(((val >> 5) & 31u) << 7);
+        ir[3] = static_cast<std::int16_t>(((val >> 10) & 31u) << 7);
+        break;
+    case 29: break;
+    case 30:
+        lzcs = static_cast<std::int32_t>(val);
+        lzcr = count_leading_same_bits(lzcs);
+        break;
+    case 31: break;
+    default: break;
+    }
+}
+
+void Gte::mtc2_reg(std::uint32_t cpu_rt, std::uint32_t reg, std::uint32_t val) {
+    mtc2_raw(reg, val);
+    pgxp::on_mtc2_reg(cpu_rt, reg, val);
+}
+
 std::uint32_t Gte::mfc2(std::uint32_t reg) const {
     switch (reg & 31u) {
     case 0: return pack_xy(vx[0], vy[0]);
@@ -473,8 +588,8 @@ std::int64_t Gte::rtps_core(int vidx, int sf, bool lm, bool last) {
             const double p_fx = (vx_d * static_cast<double>(h) / vz_d) + (static_cast<double>(ofx) / 65536.0);
             const double p_fy = (vy_d * static_cast<double>(h) / vz_d) + (static_cast<double>(ofy) / 65536.0);
             if (std::isfinite(p_fx) && std::isfinite(p_fy) &&
-                std::fabs(p_fx - static_cast<double>(sx[2])) <= 1.15 &&
-                std::fabs(p_fy - static_cast<double>(sy[2])) <= 1.15) {
+                std::fabs(p_fx - static_cast<double>(sx[2])) <= 2.5 &&
+                std::fabs(p_fy - static_cast<double>(sy[2])) <= 2.5) {
                 fx = static_cast<float>(p_fx);
                 fy = static_cast<float>(p_fy);
                 fz = static_cast<float>(vz_d);

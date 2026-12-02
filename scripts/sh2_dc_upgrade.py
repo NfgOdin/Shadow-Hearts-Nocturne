@@ -444,18 +444,68 @@ def _mask_mips_for_alignment(w: int) -> Tuple[int, int]:
     return (op, w & 0x03FFFFFF)
 
 
-def patch_field_bin_tailor(us_fb: bytes, dc_fb: bytes) -> Tuple[bytes, Dict[str, int]]:
-    """Clean-room MIPS alignment patcher porting the 11-costume Tailor support from DC FIELD.BIN."""
-    magic_u, _, ub = struct.unpack_from("<3I", us_fb, 0)
-    magic_d, _, db = struct.unpack_from("<3I", dc_fb, 0)
-    if magic_u != 0x336F574D or magic_d != 0x336F574D:
-        raise ValueError("Expected MWo3 header on US & DC FIELD.BIN")
+_TAILOR_OFFSET_OPS = (0x09, 0x20, 0x21, 0x23, 0x24, 0x25, 0x28, 0x29, 0x2B)
 
-    ua0, ua1 = 0x533630, 0x53B400
-    da0, da1 = 0x5354E0, 0x53D400
-    if ua1 - ub > len(us_fb) or da1 - db > len(dc_fb):
-        raise ValueError("FIELD.BIN size smaller than expected Tailor code window")
 
+def _find_tailor_window(fb: bytes, win_bytes: int = 0x8000) -> Optional[Tuple[int, int]]:
+    """Dynamically locate the ~32 KiB Tailor costume code window inside any MWo3 FIELD.BIN."""
+    if len(fb) < 0x100:
+        return None
+    magic, _, base = struct.unpack_from("<3I", fb, 0)
+    if magic != 0x336F574D:
+        return None
+    nwords = len(fb) // 4
+    win_words = min(nwords, win_bytes // 4)
+    if win_words < 64:
+        return None
+
+    # Prefix sums for the three unique Tailor code markers (O(N), ~5 ms for 600 KB FIELD.BIN)
+    idx_p = [0] * (nwords + 1)
+    loop_p = [0] * (nwords + 1)
+    off_p = [0] * (nwords + 1)
+    words = struct.unpack_from(f"<{nwords}I", fb, 0)
+    ic = lc = oc = 0
+    for i, w in enumerate(words):
+        op = w >> 26
+        imm = w & 0xFFFF
+        if (w >> 16) == 0x2405 and 25 <= imm <= 31:
+            ic += 1
+        elif op in (0x0A, 0x0B) and imm in (10, 11):
+            lc += 1
+        elif op in _TAILOR_OFFSET_OPS and 0x14C <= imm <= 0x1B4 and ((w >> 21) & 31) != 29:
+            oc += 1
+        idx_p[i + 1] = ic
+        loop_p[i + 1] = lc
+        off_p[i + 1] = oc
+
+    step = 256  # 1 KiB stride
+    best_score = -1
+    best_start = -1
+    for s in range(0, nwords - win_words + 1, step):
+        e = s + win_words
+        di = idx_p[e] - idx_p[s]
+        dl = loop_p[e] - loop_p[s]
+        do = off_p[e] - off_p[s]
+        if di >= 5 and dl >= 2 and do >= 100:
+            score = di * 25 + dl * 40 + do
+            if score > best_score:
+                best_score = score
+                best_start = s
+    if best_start < 0:
+        return None
+    return (base + best_start * 4, base + (best_start + win_words) * 4)
+
+
+def _align_tailor_windows(
+    us_fb: bytes,
+    dc_fb: bytes,
+    ub: int,
+    db: int,
+    ua0: int,
+    ua1: int,
+    da0: int,
+    da1: int,
+) -> Tuple[bytes, Dict[str, int], Dict[str, int]]:
     uwords = [struct.unpack_from("<I", us_fb, a - ub)[0] for a in range(ua0, ua1, 4)]
     dwords = [struct.unpack_from("<I", dc_fb, a - db)[0] for a in range(da0, da1, 4)]
     sm = difflib.SequenceMatcher(
@@ -467,19 +517,28 @@ def patch_field_bin_tailor(us_fb: bytes, dc_fb: bytes) -> Tuple[bytes, Dict[str,
 
     out = bytearray(us_fb)
     stats = {"field_offset_plus4": 0, "tailor_index_plus1": 0, "dress_loop_10_to_11": 0}
+    already = {"field_offset_dc": 0, "tailor_index_dc": 0, "dress_loop_11": 0}
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
         if tag != "equal":
             continue
         for k in range(i2 - i1):
             uw = uwords[i1 + k]
             dw = dwords[j1 + k]
-            if uw == dw or (uw & 0xFFFF0000) != (dw & 0xFFFF0000):
+            op = uw >> 26
+            uimm = uw & 0xFFFF
+            rs = (uw >> 21) & 31
+            if uw == dw:
+                if op in _TAILOR_OFFSET_OPS and 0x150 <= uimm <= 0x1B4 and rs != 29:
+                    already["field_offset_dc"] += 1
+                elif (uw >> 16) == 0x2405 and 26 <= uimm <= 31:
+                    already["tailor_index_dc"] += 1
+                elif op in (0x0A, 0x0B) and uimm == 11:
+                    already["dress_loop_11"] += 1
+                continue
+            if (uw & 0xFFFF0000) != (dw & 0xFFFF0000):
                 continue
             addr = ua0 + (i1 + k) * 4
-            uimm = uw & 0xFFFF
             dimm = dw & 0xFFFF
-            rs = (uw >> 21) & 31
-            op = uw >> 26
             if dimm == uimm + 4 and 0x14C <= uimm <= 0x1B0 and rs != 29:
                 struct.pack_into("<I", out, addr - ub, dw)
                 stats["field_offset_plus4"] += 1
@@ -489,10 +548,63 @@ def patch_field_bin_tailor(us_fb: bytes, dc_fb: bytes) -> Tuple[bytes, Dict[str,
             elif op in (0x0A, 0x0B) and uimm == 10 and dimm == 11:
                 struct.pack_into("<I", out, addr - ub, dw)
                 stats["dress_loop_10_to_11"] += 1
+    return bytes(out), stats, already
 
-    if stats["field_offset_plus4"] < 120 or stats["tailor_index_plus1"] < 5 or stats["dress_loop_10_to_11"] != 2:
-        raise RuntimeError(f"Unexpected Tailor alignment stats on FIELD.BIN: {stats}")
-    return bytes(out), stats
+
+def patch_field_bin_tailor(us_fb: bytes, dc_fb: bytes, base_serial: str = "") -> Tuple[bytes, Dict[str, int]]:
+    """Clean-room MIPS alignment patcher porting the 11-costume Tailor support from DC FIELD.BIN."""
+    magic_u, _, ub = struct.unpack_from("<3I", us_fb, 0)
+    magic_d, _, db = struct.unpack_from("<3I", dc_fb, 0)
+    if magic_u != 0x336F574D or magic_d != 0x336F574D:
+        raise ValueError("Expected MWo3 header on US & DC FIELD.BIN")
+
+    def _stats_ok(st: Dict[str, int]) -> bool:
+        return st["field_offset_plus4"] >= 120 and st["tailor_index_plus1"] >= 5 and st["dress_loop_10_to_11"] == 2
+
+    def _already_ok(al: Dict[str, int]) -> bool:
+        return al["field_offset_dc"] >= 120 and al["tailor_index_dc"] >= 5 and al["dress_loop_11"] >= 2
+
+    # 1. Fast path: exact known NTSC-U (SLUS_210.41) & JP DC (SLPS_732.14) Tailor windows
+    candidates: List[Tuple[Tuple[int, int], Tuple[int, int]]] = []
+    ua0, ua1 = 0x533630, 0x53B400
+    da0, da1 = 0x5354E0, 0x53D400
+    if ua0 >= ub and ua1 - ub <= len(us_fb) and da0 >= db and da1 - db <= len(dc_fb):
+        candidates.append(((ua0, ua1), (da0, da1)))
+
+    # 2. Fallback: dynamic Tailor code-window locator (handles English/UnDub DC ISOs built on US FIELD.BIN
+    #    where Tailor sits at 0x533630 instead of 0x5354E0, or alternate revisions with shifted offsets)
+    dyn_u = _find_tailor_window(us_fb)
+    dyn_d = _find_tailor_window(dc_fb)
+    if dyn_u and dyn_d:
+        pair = (dyn_u, dyn_d)
+        if pair not in candidates:
+            candidates.append(pair)
+
+    if not candidates:
+        raise ValueError("FIELD.BIN size smaller than expected Tailor code window")
+
+    best_stats: Dict[str, int] = {"field_offset_plus4": 0, "tailor_index_plus1": 0, "dress_loop_10_to_11": 0}
+    best_already: Dict[str, int] = {"field_offset_dc": 0, "tailor_index_dc": 0, "dress_loop_11": 0}
+    for (cu0, cu1), (cd0, cd1) in candidates:
+        patched, stats, already = _align_tailor_windows(us_fb, dc_fb, ub, db, cu0, cu1, cd0, cd1)
+        if _stats_ok(stats):
+            return patched, stats
+        if _already_ok(already):
+            stats["already_patched"] = 1
+            return bytes(us_fb), stats
+        if stats["field_offset_plus4"] >= best_stats["field_offset_plus4"]:
+            best_stats = stats
+            best_already = already
+
+    serial_note = f" (installed base: {base_serial})" if base_serial else ""
+    hint = (
+        " Verify your Covenant base install is US NTSC-U (SLUS_210.41) and your Director's Cut ISO is "
+        "unmodified Japanese Director's Cut (SLPS_732.14)."
+    )
+    raise RuntimeError(
+        f"Unexpected Tailor alignment stats on FIELD.BIN{serial_note}: {best_stats} "
+        f"(already_dc={best_already}, us_base=0x{ub:X} len={len(us_fb)}, dc_base=0x{db:X} len={len(dc_fb)}).{hint}"
+    )
 
 
 def patch_tailor_dat(us_td: bytes, dc_td: bytes) -> bytes:
@@ -505,10 +617,13 @@ def patch_tailor_dat(us_td: bytes, dc_td: bytes) -> bytes:
 
     ue = unpack_entries(us_td)
     de = unpack_entries(dc_td)
-    if len(ue) != 31 or len(de) != 32 or de[25][0] != b"mdl\x00":
+    if len(ue) == 32 and ue[25][0] == b"mdl\x00":
+        # Base install already has the 32-entry Director's Cut TAILOR.DAT (e.g., pre-patched DC ISO)
+        merged = list(ue)
+    elif len(ue) == 31 and len(de) == 32 and de[25][0] == b"mdl\x00":
+        merged = ue[:25] + [de[25]] + ue[25:]
+    else:
         raise ValueError(f"Unexpected TAILOR.DAT layout (US={len(ue)}, DC={len(de)})")
-
-    merged = ue[:25] + [de[25]] + ue[25:]
     # Append English description for dress 10 (slot 21 in the 22-entry Change Dress msg block)
     last_tag, last_msg = merged[-1]
     if last_tag == b"msg\x00":
@@ -769,6 +884,21 @@ def _hardlink_or_copy(src: str, dst: str) -> None:
         os.replace(tmp, dst)
 
 
+def detect_installed_covenant_serial(disc_dir: str) -> str:
+    """Read BOOT2 serial (e.g. SLUS_210.41, SLES_820.30, SLPS_732.14) from unpacked disc1_files/layer0/SYSTEM.CNF."""
+    for rel in (os.path.join("layer0", "SYSTEM.CNF"), "SYSTEM.CNF"):
+        cnf = os.path.join(disc_dir, rel)
+        if os.path.isfile(cnf):
+            try:
+                text = open(cnf, "rb").read(4096).decode("latin1", errors="ignore").upper()
+                m = re.search(r"([A-Z]{4}_\d{3}\.\d{2})", text)
+                if m:
+                    return m.group(1)
+            except OSError:
+                pass
+    return ""
+
+
 def apply_dc_upgrade_to_virtual_discs(
     game_dir: str,
     dc1_iso: str,
@@ -785,6 +915,26 @@ def apply_dc_upgrade_to_virtual_discs(
     if not os.path.isfile(os.path.join(d1_dir, "disc_manifest.tsv")):
         raise RuntimeError(f"Unpacked US Disc 1 not found in {d1_dir}. Build Covenant first!")
 
+    base_serial = detect_installed_covenant_serial(d1_dir)
+    if base_serial.startswith("SLES_"):
+        raise RuntimeError(
+            f"Installed Covenant base is PAL ({base_serial}). The Director's Cut upgrader currently requires a "
+            "US NTSC-U (SLUS_210.41 / SLUS_210.44) Covenant base install. Rebuild Covenant using your US Disc 1 & 2 "
+            "ISOs first (your memcard.ps2 saves will be preserved), then re-run this upgrader."
+        )
+    if base_serial == "SLPS_732.14":
+        print(f"  [Note] Base Covenant install is already Director's Cut ({base_serial}) — checking assets & audio...")
+
+    # Auto-backup existing memcard.ps2 before touching any files so mid-playthrough saves are always safe
+    mc_path = os.path.join(game_dir, "memcard.ps2")
+    if os.path.isfile(mc_path):
+        backups_dir = os.path.join(game_dir, "backups")
+        os.makedirs(backups_dir, exist_ok=True)
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        mc_bak = os.path.join(backups_dir, f"memcard_pre_dc_{stamp}.ps2")
+        shutil.copy2(mc_path, mc_bak)
+        print(f"  [Safe] Backed up existing memcard.ps2 -> backups/{os.path.basename(mc_bak)}")
+
     ensure_us_baseline_backups(d1_dir)
     if has_d2:
         ensure_us_baseline_backups(d2_dir)
@@ -800,13 +950,16 @@ def apply_dc_upgrade_to_virtual_discs(
         print("  [2/5] Patching FIELD.BIN (Tailor 11th costume) & SHOP/TAILOR.DAT...")
         us_fb = us1.read_root("FIELD.BIN", prefer_us_orig=True)
         dc_fb = dc1.read_root("FIELD.BIN")
-        patched_fb, tailor_stats = patch_field_bin_tailor(us_fb, dc_fb)
+        patched_fb, tailor_stats = patch_field_bin_tailor(us_fb, dc_fb, base_serial=base_serial)
         patched_tailor = patch_tailor_dat(us1.read("SHOP/TAILOR.DAT"), dc1.read("SHOP/TAILOR.DAT"))
-        print(
-            f"        FIELD.BIN Tailor patches: +{tailor_stats['field_offset_plus4']} struct offsets, "
-            f"+{tailor_stats['tailor_index_plus1']} TAILOR.DAT indices, "
-            f"+{tailor_stats['dress_loop_10_to_11']} loop bounds (10 -> 11)"
-        )
+        if tailor_stats.get("already_patched"):
+            print("        FIELD.BIN already contains 11-costume Director's Cut Tailor support (preserved).")
+        else:
+            print(
+                f"        FIELD.BIN Tailor patches: +{tailor_stats['field_offset_plus4']} struct offsets, "
+                f"+{tailor_stats['tailor_index_plus1']} TAILOR.DAT indices, "
+                f"+{tailor_stats['dress_loop_10_to_11']} loop bounds (10 -> 11)"
+            )
 
         # 2. Collect SHARED assets (identical on Disc 1 and Disc 2 -> written once & hardlinked!)
         print("  [3/5] Building shared Director's Cut virtual archive (dc_shared.bin) + English .MSC localization...")
@@ -1205,7 +1358,50 @@ def main(argv: Optional[List[str]] = None) -> int:
     install_dir = ui.resolve_install_dir(args.install_dir)
     game_dir = os.path.join(install_dir, "games", "sh2-covenant")
 
+    # Mirror output to portable <install_dir>/logs/last_dc_upgrade.log for the Launcher Bug Reporter
+    orig_stdout, orig_stderr = sys.stdout, sys.stderr
+    log_fp = None
+    _ansi_re = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+    class _LogTee:
+        def __init__(self, primary, mirror):
+            self._p = primary
+            self._m = mirror
+        def write(self, data):
+            self._p.write(data)
+            if self._m is not None:
+                try:
+                    self._m.write(_ansi_re.sub("", data))
+                except Exception:
+                    pass
+            return len(data)
+        def flush(self):
+            self._p.flush()
+            if self._m is not None:
+                try:
+                    self._m.flush()
+                except Exception:
+                    pass
+        def isatty(self):
+            return getattr(self._p, "isatty", lambda: False)()
+
+    try:
+        logs_dir = os.path.join(install_dir, "logs")
+        os.makedirs(logs_dir, exist_ok=True)
+        log_fp = open(os.path.join(logs_dir, "last_dc_upgrade.log"), "w", encoding="utf-8", errors="replace")
+        sys.stdout = _LogTee(orig_stdout, log_fp)
+        sys.stderr = _LogTee(orig_stderr, log_fp)
+    except OSError:
+        log_fp = None
+
     def _finish(code: int, pause_on_err: bool = True) -> int:
+        if log_fp is not None:
+            try:
+                log_fp.flush()
+                log_fp.close()
+            except OSError:
+                pass
+            sys.stdout, sys.stderr = orig_stdout, orig_stderr
         if code != 0 and code != ui.EXIT_USER_CANCELLED and (args.pause or args.relaunch) and pause_on_err:
             ui.wait_for_keypress("Press any key to close...")
         elif code == 0 and args.pause and not args.relaunch:
@@ -1284,6 +1480,19 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if not dc1:
         print(ui.paint("  [ERROR] Could not find Japanese Director's Cut Disc 1 ISO (SLPS_732.14).", ui.Style.CRIMSON))
+        return _finish(1)
+
+    # Validate explicit --dc1/--dc2 paths & auto-swap if Disc 1 and Disc 2 were passed reversed
+    dn1 = probe_dc_iso(dc1)
+    dn2 = probe_dc_iso(dc2) if dc2 else None
+    if dn1 == 2 and dn2 == 1:
+        dc1, dc2 = dc2, dc1
+        dn1, dn2 = 1, 2
+        print(ui.paint("  [Note] Auto-swapped Director's Cut Disc 1 & Disc 2 paths based on ISO header.", ui.Style.CYAN))
+    elif dn1 is None:
+        import nocturne_setup as ns  # local import to report actual serial cleanly
+        actual_ser = ns.probe_ps2_iso_serial(dc1) or "unknown"
+        print(ui.paint(f"  [ERROR] Selected Disc 1 ISO is not JP Director's Cut SLPS_732.14 (detected: {actual_ser}): {dc1}", ui.Style.CRIMSON))
         return _finish(1)
 
     print(f"  {ui.paint('[OK]', ui.Style.GREEN)} JP Director's Cut Disc 1 : {dc1}")

@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -475,8 +476,53 @@ std::filesystem::path save_game(const std::uint32_t *rgba, std::uint32_t width, 
     return path;
 }
 
+static void resample_to_aspect_if_needed(std::vector<std::uint32_t> &rgba, std::uint32_t &w, std::uint32_t &h, float target_aspect) {
+    if (rgba.empty() || w == 0 || h == 0 || target_aspect <= 0.1f) return;
+    const float src_aspect = static_cast<float>(w) / static_cast<float>(h);
+    if (std::abs(src_aspect - target_aspect) <= 0.02f) return;
+
+    std::uint32_t dw = w;
+    std::uint32_t dh = h;
+    if (target_aspect > src_aspect) {
+        dh = std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(static_cast<double>(w) / target_aspect + 0.5));
+    } else {
+        dw = std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(static_cast<double>(h) * target_aspect + 0.5));
+    }
+    if (dw == w && dh == h) return;
+
+    std::vector<std::uint32_t> out(static_cast<std::size_t>(dw) * dh);
+    for (std::uint32_t y = 0; y < dh; ++y) {
+        const double sy = (static_cast<double>(y) + 0.5) * static_cast<double>(h) / static_cast<double>(dh) - 0.5;
+        const int y0 = std::clamp(static_cast<int>(std::floor(sy)), 0, static_cast<int>(h) - 1);
+        const int y1 = std::min(y0 + 1, static_cast<int>(h) - 1);
+        const double fy = std::clamp(sy - y0, 0.0, 1.0);
+        const std::uint32_t *r0 = rgba.data() + static_cast<std::size_t>(y0) * w;
+        const std::uint32_t *r1 = rgba.data() + static_cast<std::size_t>(y1) * w;
+        std::uint32_t *dst = out.data() + static_cast<std::size_t>(y) * dw;
+        for (std::uint32_t x = 0; x < dw; ++x) {
+            const double sx = (static_cast<double>(x) + 0.5) * static_cast<double>(w) / static_cast<double>(dw) - 0.5;
+            const int x0 = std::clamp(static_cast<int>(std::floor(sx)), 0, static_cast<int>(w) - 1);
+            const int x1 = std::min(x0 + 1, static_cast<int>(w) - 1);
+            const double fx = std::clamp(sx - x0, 0.0, 1.0);
+            const std::uint32_t p00 = r0[x0], p10 = r0[x1], p01 = r1[x0], p11 = r1[x1];
+            auto ch = [&](int sh) -> std::uint32_t {
+                const double c00 = static_cast<double>((p00 >> sh) & 0xFFu);
+                const double c10 = static_cast<double>((p10 >> sh) & 0xFFu);
+                const double c01 = static_cast<double>((p01 >> sh) & 0xFFu);
+                const double c11 = static_cast<double>((p11 >> sh) & 0xFFu);
+                const double v = (c00 * (1.0 - fx) + c10 * fx) * (1.0 - fy) + (c01 * (1.0 - fx) + c11 * fx) * fy;
+                return static_cast<std::uint32_t>(std::clamp(static_cast<int>(v + 0.5), 0, 255));
+            };
+            dst[x] = ch(0) | (ch(8) << 8) | (ch(16) << 16) | 0xFF000000u;
+        }
+    }
+    rgba = std::move(out);
+    w = dw;
+    h = dh;
+}
+
 void save_game_async(std::vector<std::uint32_t> rgba, std::uint32_t width, std::uint32_t height,
-                     std::filesystem::path *out_path) {
+                     std::filesystem::path *out_path, float target_aspect) {
     if (rgba.empty() || width == 0 || height == 0) return;
     const std::filesystem::path dir = default_folder();
     const std::tm tm_now = local_tm();
@@ -488,7 +534,8 @@ void save_game_async(std::vector<std::uint32_t> rgba, std::uint32_t width, std::
                   tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday, tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec);
     if (out_path) *out_path = unique_path(dir, stamp, ".png");
     const std::string stamp_str(stamp);
-    worker_pool().enqueue([dir, stamp_str, rgba = std::move(rgba), width, height]() mutable {
+    worker_pool().enqueue([dir, stamp_str, rgba = std::move(rgba), width, height, target_aspect]() mutable {
+        resample_to_aspect_if_needed(rgba, width, height, target_aspect);
         const std::filesystem::path path = unique_path(dir, stamp_str, ".png");
         if (write_png(path, rgba.data(), width, height))
             std::fprintf(stderr, "[screenshot] saved %s (%ux%u)\n", ps2::os::utf8(path).c_str(), width, height);
@@ -498,10 +545,12 @@ void save_game_async(std::vector<std::uint32_t> rgba, std::uint32_t width, std::
 void save_achievement_async(const std::string &achievement_name,
                             std::vector<std::uint32_t> game_rgba, std::uint32_t game_w, std::uint32_t game_h,
                             std::vector<std::uint32_t> toast_rgba, std::uint32_t toast_w, std::uint32_t toast_h,
-                            std::uint32_t win_w, std::uint32_t win_h, std::uint32_t toast_x, std::uint32_t toast_y) {
+                            std::uint32_t win_w, std::uint32_t win_h, std::uint32_t toast_x, std::uint32_t toast_y,
+                            float target_aspect) {
     if (game_rgba.empty() || game_w == 0 || game_h == 0) return;
     worker_pool().enqueue([achievement_name, game_rgba = std::move(game_rgba), game_w, game_h,
-                           toast_rgba = std::move(toast_rgba), toast_w, toast_h, win_w, win_h, toast_x, toast_y]() mutable {
+                           toast_rgba = std::move(toast_rgba), toast_w, toast_h, win_w, win_h, toast_x, toast_y, target_aspect]() mutable {
+        resample_to_aspect_if_needed(game_rgba, game_w, game_h, target_aspect);
         // Composite the top-right achievement toast proportionally onto the captured game frame.
         if (!toast_rgba.empty() && toast_w > 0 && toast_h > 0) {
             const std::uint32_t margin_x = std::max<std::uint32_t>(8u, game_w / 48u);
