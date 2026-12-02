@@ -14,7 +14,7 @@
 
 namespace psx {
 
-inline constexpr std::uint32_t kPsxGameAbiVersion = 2u;
+inline constexpr std::uint32_t kPsxGameAbiVersion = 3u;
 
 struct PsxGameHost {
     std::uint32_t abi_version;
@@ -28,8 +28,18 @@ struct PsxGameHost {
     void (*mem_write16)(Memory *mem, System &sys, std::uint32_t vaddr, std::uint16_t val);
     void (*mem_write32)(Memory *mem, System &sys, std::uint32_t vaddr, std::uint32_t val);
 
+    std::uint32_t (*mem_read32_reg)(const Memory *mem, System &sys, std::uint32_t vaddr, std::uint32_t cpu_rt);
+    void (*mem_write32_reg)(Memory *mem, System &sys, std::uint32_t vaddr, std::uint32_t cpu_rt, std::uint32_t val);
+    std::uint32_t (*mem_read32_gte)(const Memory *mem, System &sys, std::uint32_t vaddr, std::uint32_t gte_rt);
+    void (*mem_write32_gte)(Memory *mem, System &sys, std::uint32_t vaddr, std::uint32_t gte_rt, std::uint32_t val);
+    void (*mem_pgxp_move_reg)(const Memory *mem, std::uint32_t dst, std::uint32_t src);
+
     std::uint32_t (*gte_mfc2)(const Gte *gte, std::uint32_t reg);
     void (*gte_mtc2)(Gte *gte, std::uint32_t reg, std::uint32_t val);
+    std::uint32_t (*gte_mfc2_raw)(const Gte *gte, std::uint32_t reg);
+    void (*gte_mtc2_raw)(Gte *gte, std::uint32_t reg, std::uint32_t val);
+    std::uint32_t (*gte_mfc2_reg)(const Gte *gte, std::uint32_t cpu_rt, std::uint32_t reg);
+    void (*gte_mtc2_reg)(Gte *gte, std::uint32_t cpu_rt, std::uint32_t reg, std::uint32_t val);
     std::uint32_t (*gte_cfc2)(const Gte *gte, std::uint32_t reg);
     void (*gte_ctc2)(Gte *gte, std::uint32_t reg, std::uint32_t val);
     void (*gte_execute)(Gte *gte, std::uint32_t cmd);

@@ -37,6 +37,7 @@ inline constexpr std::uint32_t kRecentTtlOps = 64u;
 struct State {
     bool enabled = true;
     VertexData gte_sxy[3]{};
+    VertexData cpu_reg[32]{};
     VertexData recent[kRecentSize]{};
     std::uint32_t recent_head = 0u;
     std::uint32_t recent_count = 0u;
@@ -88,6 +89,7 @@ inline void clear_gte() noexcept {
 inline void clear() noexcept {
     State &s = state();
     for (auto &v : s.gte_sxy) v.fz = 0.0f;
+    for (auto &v : s.cpu_reg) v.fz = 0.0f;
     clear_recent();
     s.dma_word_addr = kNoDmaAddr;
     std::memset(s.spad_shadow.data(), 0, sizeof(s.spad_shadow));
@@ -267,6 +269,171 @@ inline void on_mem_write32(std::uint32_t phys, std::uint32_t val) noexcept {
             ensure_ram_shadow(s)[(phys & 0x001FFFFCu) >> 2] = matched;
         } else {
             s.spad_shadow[(phys & 0x3FCu) >> 2] = matched;
+        }
+    } else {
+        if (is_ram) {
+            if (s.ram_shadow) s.ram_shadow[(phys & 0x001FFFFCu) >> 2].fz = 0.0f;
+        } else {
+            s.spad_shadow[(phys & 0x3FCu) >> 2].fz = 0.0f;
+        }
+    }
+}
+
+inline void invalidate_reg(std::uint32_t reg) noexcept {
+    const std::uint32_t r = reg & 31u;
+    if (r == 0u) return;
+    State &s = state();
+    if (!s.enabled) return;
+    if (s.cpu_reg[r].fz > 0.0f) s.cpu_reg[r].fz = 0.0f;
+}
+
+inline void on_reg_move(std::uint32_t dst, std::uint32_t src) noexcept {
+    dst &= 31u;
+    src &= 31u;
+    if (dst == 0u) return;
+    State &s = state();
+    if (!s.enabled) return;
+    if (src == 0u) {
+        s.cpu_reg[dst].fz = 0.0f;
+    } else {
+        s.cpu_reg[dst] = s.cpu_reg[src];
+    }
+}
+
+inline void on_mfc2_reg(std::uint32_t cpu_rt, std::uint32_t gte_rd, std::uint32_t val) noexcept {
+    cpu_rt &= 31u;
+    if (cpu_rt == 0u) return;
+    State &s = state();
+    if (!s.enabled) return;
+    const std::uint32_t r = gte_rd & 31u;
+    if (r >= 12u && r <= 15u) {
+        const std::size_t slot = (r == 15u) ? 2u : static_cast<std::size_t>(r - 12u);
+        const VertexData &v = s.gte_sxy[slot];
+        if (v.fz > 0.0f && v.raw_xy == val) {
+            s.cpu_reg[cpu_rt] = v;
+            return;
+        }
+    }
+    s.cpu_reg[cpu_rt].fz = 0.0f;
+}
+
+inline void on_mtc2_reg(std::uint32_t cpu_rt, std::uint32_t gte_rd, std::uint32_t val) noexcept {
+    const std::uint32_t r = gte_rd & 31u;
+    if (r < 12u || r > 15u) return;
+    State &s = state();
+    VertexData v{};
+    cpu_rt &= 31u;
+    if (s.enabled && cpu_rt != 0u) {
+        const VertexData &cr = s.cpu_reg[cpu_rt];
+        if (cr.fz > 0.0f && cr.raw_xy == val) {
+            v = cr;
+        }
+    }
+    if (r == 15u) {
+        s.gte_sxy[0] = s.gte_sxy[1];
+        s.gte_sxy[1] = s.gte_sxy[2];
+        s.gte_sxy[2] = v;
+    } else {
+        s.gte_sxy[r - 12u] = v;
+    }
+}
+
+inline void on_lw_reg(std::uint32_t cpu_rt, std::uint32_t phys, std::uint32_t val) noexcept {
+    cpu_rt &= 31u;
+    if (cpu_rt == 0u) return;
+    State &s = state();
+    if (!s.enabled) return;
+    if (phys < 0x00800000u) {
+        if (s.ram_shadow) {
+            const VertexData &e = s.ram_shadow[(phys & 0x001FFFFCu) >> 2];
+            if (e.fz > 0.0f && e.raw_xy == val) {
+                s.cpu_reg[cpu_rt] = e;
+                return;
+            }
+        }
+        s.cpu_reg[cpu_rt].fz = 0.0f;
+        return;
+    }
+    if (phys >= 0x1F800000u && phys < 0x1F800400u) {
+        const VertexData &e = s.spad_shadow[(phys & 0x3FCu) >> 2];
+        if (e.fz > 0.0f && e.raw_xy == val) {
+            s.cpu_reg[cpu_rt] = e;
+            return;
+        }
+    }
+    s.cpu_reg[cpu_rt].fz = 0.0f;
+}
+
+inline void on_sw_reg(std::uint32_t cpu_rt, std::uint32_t phys, std::uint32_t val) noexcept {
+    State &s = state();
+    if (!s.enabled) return;
+    const bool is_ram = (phys < 0x00800000u);
+    const bool is_spad = (!is_ram && phys >= 0x1F800000u && phys < 0x1F800400u);
+    if (!is_ram && !is_spad) return;
+
+    cpu_rt &= 31u;
+    const bool hit = (cpu_rt != 0u && s.cpu_reg[cpu_rt].fz > 0.0f && s.cpu_reg[cpu_rt].raw_xy == val);
+    if (hit) {
+        if (is_ram) {
+            ensure_ram_shadow(s)[(phys & 0x001FFFFCu) >> 2] = s.cpu_reg[cpu_rt];
+        } else {
+            s.spad_shadow[(phys & 0x3FCu) >> 2] = s.cpu_reg[cpu_rt];
+        }
+    } else {
+        if (is_ram) {
+            if (s.ram_shadow) s.ram_shadow[(phys & 0x001FFFFCu) >> 2].fz = 0.0f;
+        } else {
+            s.spad_shadow[(phys & 0x3FCu) >> 2].fz = 0.0f;
+        }
+    }
+}
+
+inline void on_lwc2_mem(std::uint32_t gte_rt, std::uint32_t phys, std::uint32_t val) noexcept {
+    const std::uint32_t r = gte_rt & 31u;
+    if (r < 12u || r > 15u) return;
+    State &s = state();
+    VertexData v{};
+    if (s.enabled) {
+        if (phys < 0x00800000u && s.ram_shadow) {
+            const VertexData &e = s.ram_shadow[(phys & 0x001FFFFCu) >> 2];
+            if (e.fz > 0.0f && e.raw_xy == val) v = e;
+        } else if (phys >= 0x1F800000u && phys < 0x1F800400u) {
+            const VertexData &e = s.spad_shadow[(phys & 0x3FCu) >> 2];
+            if (e.fz > 0.0f && e.raw_xy == val) v = e;
+        }
+    }
+    if (r == 15u) {
+        s.gte_sxy[0] = s.gte_sxy[1];
+        s.gte_sxy[1] = s.gte_sxy[2];
+        s.gte_sxy[2] = v;
+    } else {
+        s.gte_sxy[r - 12u] = v;
+    }
+}
+
+inline void on_swc2_mem(std::uint32_t gte_rt, std::uint32_t phys, std::uint32_t val) noexcept {
+    State &s = state();
+    if (!s.enabled) return;
+    const bool is_ram = (phys < 0x00800000u);
+    const bool is_spad = (!is_ram && phys >= 0x1F800000u && phys < 0x1F800400u);
+    if (!is_ram && !is_spad) return;
+
+    const std::uint32_t r = gte_rt & 31u;
+    bool hit = false;
+    VertexData v{};
+    if (r >= 12u && r <= 15u) {
+        const std::size_t slot = (r == 15u) ? 2u : static_cast<std::size_t>(r - 12u);
+        const VertexData &gv = s.gte_sxy[slot];
+        if (gv.fz > 0.0f && gv.raw_xy == val) {
+            v = gv;
+            hit = true;
+        }
+    }
+    if (hit) {
+        if (is_ram) {
+            ensure_ram_shadow(s)[(phys & 0x001FFFFCu) >> 2] = v;
+        } else {
+            s.spad_shadow[(phys & 0x3FCu) >> 2] = v;
         }
     } else {
         if (is_ram) {

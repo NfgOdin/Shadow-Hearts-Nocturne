@@ -58,7 +58,7 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang++ `
             -DPS2_WGPU_DIR="$PWD/third_party/wgpu-native" `
             -DCMAKE_PREFIX_PATH="$PWD/third_party/sdl2"
-          ninja -C build/engine sh2launcher nocturne_ps2 nocturne_psx eerecomp psxrecomp vurecomp chdunpack
+          ninja -C build/engine sh2launcher nocturne_ps2 nocturne_psx nocturne_texconv eerecomp psxrecomp vurecomp chdunpack
 
       - name: Package Portable Quiver-Compatible ZIP & Publish Release
         shell: pwsh
@@ -78,6 +78,7 @@ jobs:
           Copy-Item "build/engine/sh2launcher.exe" "$stage/Shadow Hearts Nocturne.exe"
           Copy-Item "build/engine/nocturne_ps2.exe" "$stage/engine/nocturne_ps2.exe"
           Copy-Item "build/engine/nocturne_psx.exe" "$stage/engine/nocturne_psx.exe"
+          Copy-Item "build/engine/nocturne_texconv.exe" "$stage/engine/nocturne_texconv.exe"
           Copy-Item "Shadow Hearts Nocturne Setup.cmd" "$stage/"
           Copy-Item "Install Shadow Hearts Nocturne.cmd" "$stage/"
           if (Test-Path "Launch Mod Studio.cmd") { Copy-Item "Launch Mod Studio.cmd" "$stage/" }
@@ -124,9 +125,11 @@ jobs:
           $modStudioZip = "Nocturne-Mod-Studio-Beta-$tag.zip"
           $msStage = Join-Path $env:RUNNER_TEMP "nocturne_mod_studio_stage"
           if (Test-Path $msStage) { Remove-Item $msStage -Recurse -Force }
-          New-Item -ItemType Directory -Force -Path "$msStage/scripts", "$msStage/docs" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$msStage/scripts", "$msStage/tools/mod_studio", "$msStage/docs" | Out-Null
           if (Test-Path "Launch Mod Studio.cmd") { Copy-Item "Launch Mod Studio.cmd" "$msStage/" }
           if (Test-Path "scripts/nocturne_mod_studio.py") { Copy-Item "scripts/nocturne_mod_studio.py" "$msStage/scripts/" }
+          if (Test-Path "scripts/pcsx2_pack_convert.py") { Copy-Item "scripts/pcsx2_pack_convert.py" "$msStage/scripts/" }
+          if (Test-Path "tools/mod_studio") { Copy-Item "tools/mod_studio/*" "$msStage/tools/mod_studio/" -Force }
           if (Test-Path "docs/MODDING_GUIDE.md") { Copy-Item "docs/MODDING_GUIDE.md" "$msStage/docs/" }
           if (Test-Path "LICENSE") { Copy-Item "LICENSE" "$msStage/" }
           Compress-Archive -Path "$msStage/*" -DestinationPath $modStudioZip -Force
@@ -139,11 +142,16 @@ jobs:
             "",
             "### Quick Start",
             "1. Download and unzip **``$zipName``** anywhere on your PC.",
-            "2. Run **``Shadow Hearts Nocturne.exe``** (or double-click **``Shadow Hearts Nocturne Setup.cmd``** to scan your retail discs and build your local ``game.dll`` modules).",
-            "3. Play **Koudelka (1898)**, **Shadow Hearts (1913)**, **Covenant (1915)**, and **From the New World (1929)** from the unified Soul Chronicle Hub!",
+            "2. Double-click **``Shadow Hearts Nocturne.exe``** — the built-in **3-Step Setup Walkthrough** opens automatically on first run.",
+            "3. Click **Scan ROM Folder...** (or pick your retail discs manually), click **Install & Build Games**, and play **Koudelka (1898)**, **Shadow Hearts (1913)**, **Covenant (1915)**, and **From the New World (1929)** from the Soul Chronicle Hub!",
+            "   *(First-time installs automatically download the portable toolchain inside the folder — no Git, Python, or Visual Studio required.)*",
             "",
             "### Modders — Nocturne Mod Studio (Beta)",
-            "- Download **``$modStudioZip``** (or run **``Launch Mod Studio.cmd``** inside the main portable bundle) to start creating, validating, and hot-reloading Lua/PNACH/C++ mods for all 4 games."
+            "- Download **``$modStudioZip``** (or run **``Launch Mod Studio.cmd``** inside the main portable bundle) to start creating, validating, and hot-reloading Lua/PNACH/C++ mods for all 4 games.",
+            "",
+            "### Community, Mods & Bug Reports",
+            "- **Community, Mods & Feature Ideas:** Join [**r/ShadowHeartsNocturne**](https://www.reddit.com/r/ShadowHeartsNocturne/) on Reddit!",
+            "- **Report a Bug:** Click the **Bug icon** in the top bar of **``Shadow Hearts Nocturne.exe``** to auto-collect diagnostics and open a pre-filled GitHub Issue."
           ) -join "`n"
           Set-Content -Encoding UTF8 "release_notes.md" $notes
 
@@ -157,8 +165,8 @@ jobs:
             gh release upload $tag $zipName $modStudioZip --clobber
           } else {
             if ($isPre) {
-              gh release create $tag $zipName $modStudioZip --title "Shadow Hearts: Nocturne $tag" --notes-file release_notes.md --target $tag --prerelease
+              gh release create $tag $zipName $modStudioZip --title "Shadow Hearts: Nocturne $tag" --notes-file release_notes.md --target $env:GITHUB_SHA --prerelease
             } else {
-              gh release create $tag $zipName $modStudioZip --title "Shadow Hearts: Nocturne $tag" --notes-file release_notes.md --target $tag
+              gh release create $tag $zipName $modStudioZip --title "Shadow Hearts: Nocturne $tag" --notes-file release_notes.md --target $env:GITHUB_SHA
             }
           }

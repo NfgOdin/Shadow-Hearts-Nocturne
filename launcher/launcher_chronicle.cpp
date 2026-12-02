@@ -372,14 +372,16 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
 
     // Pinned bottom utility bar on the left rail:
     //   [Update Available banner — ONLY shown above the icons when an update exists]
-    //   [Library]  [Card Binder]  [Links]  [Settings Gear]  (zero text — full tooltips on hover!)
+    //   [Library]  ([Soul Tarot [BETA]] if Beta ON)  [Links]  [Settings Gear]  (zero text — full tooltips on hover!)
     {
         const float icon_h = 46.0f;
         const float icon_y = rail_rect.bottom - icon_h - 14.0f;
         const float bar_x0 = rail_rect.left + 14.0f;
         const float bar_w = rail_rect.right - rail_rect.left - 28.0f;
         const float gap4 = 8.0f;
-        const float iw = (bar_w - gap4 * 3.0f) / 4.0f;
+        const bool show_tarot = global_cfg_.experimental_beta;
+        const int n_icons = show_tarot ? 4 : 3;
+        const float iw = (bar_w - gap4 * static_cast<float>(n_icons - 1)) / static_cast<float>(n_icons);
 
         if (has_upd) {
             const D2D1_RECT_F r_upd{bar_x0, icon_y - 44.0f, bar_x0 + bar_w, icon_y - 8.0f};
@@ -398,7 +400,8 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
 
         const D2D1_RECT_F r_lib{bar_x0, icon_y, bar_x0 + iw, icon_y + icon_h};
         const D2D1_RECT_F r_cards{r_lib.right + gap4, icon_y, r_lib.right + gap4 + iw, icon_y + icon_h};
-        const D2D1_RECT_F r_links{r_cards.right + gap4, icon_y, r_cards.right + gap4 + iw, icon_y + icon_h};
+        const float links_x = show_tarot ? (r_cards.right + gap4) : (r_lib.right + gap4);
+        const D2D1_RECT_F r_links{links_x, icon_y, links_x + iw, icon_y + icon_h};
         const D2D1_RECT_F r_gear{r_links.right + gap4, icon_y, bar_x0 + bar_w, icon_y + icon_h};
 
         auto draw_icon_tile = [&](const char *id, D2D1_RECT_F r, bool active, std::function<void()> on_click) {
@@ -426,20 +429,23 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
         register_tooltip(r_lib, nocturne::i18n::tr("launcher.hub.grimoire", "Grimoire Library") + "\n" +
             nocturne::i18n::tr("launcher.tooltip.grimoire", "Open the Grimoire Archives: manuals, lore compendiums, and strategy guides."));
 
-        // 2. 3-Ring Card Binder Icon (zero text)
-        const bool card_hi = draw_icon_tile("quad_cards", r_cards, false, [this]() {
-            audio_.play(SoundCue::TabSwitch);
-            card_collection_.reload_if_changed();
-            card_album_from_trilogy_ = true;
-            card_album_scroll_ = 0.0f;
-            card_inspect_id_.clear();
-            page_ = Page::CardAlbum;
-        });
-        draw_card_binder_icon(rt, D2D1::RectF(r_cards.left + 8.0f, r_cards.top + 6.0f, r_cards.right - 8.0f, r_cards.bottom - 6.0f),
-                              card_hi ? col_rgba(255, 250, 236) : pal.accent, with_a(pal.accent_crimson, 0.85f));
-        register_tooltip(r_cards, nocturne::i18n::tr("launcher.hub.cards", "Card Album") + " (" +
-            std::to_string(card_collection_.unique_cards_owned()) + "/" + std::to_string(cards::catalog().size()) + ")\n" +
-            nocturne::i18n::tr("launcher.tooltip.cards", "Open your Collectible Card Binder, Deck Builder, and Judgment Ring Duel."));
+        // 2. Soul Tarot [BETA] Icon (zero text — hidden when Experimental / Beta Features is OFF)
+        if (show_tarot) {
+            const bool card_hi = draw_icon_tile("quad_cards", r_cards, false, [this]() {
+                audio_.play(SoundCue::TabSwitch);
+                card_collection_.reload_if_changed();
+                card_album_from_trilogy_ = true;
+                card_album_scroll_ = 0.0f;
+                card_view_mode_ = 2;
+                card_inspect_id_.clear();
+                page_ = Page::CardAlbum;
+            });
+            draw_card_binder_icon(rt, D2D1::RectF(r_cards.left + 8.0f, r_cards.top + 6.0f, r_cards.right - 8.0f, r_cards.bottom - 6.0f),
+                                  card_hi ? col_rgba(255, 250, 236) : pal.accent, with_a(pal.accent_crimson, 0.85f));
+            register_tooltip(r_cards, nocturne::i18n::tr("launcher.hub.cards", "Soul Tarot [BETA]") + " (" +
+                std::to_string(card_collection_.unique_cards_owned()) + "/" + std::to_string(cards::catalog().size()) + ")\n" +
+                nocturne::i18n::tr("launcher.tooltip.cards", "Experimental / Beta: Play Judgment Ring Duel, build 20-card decks, and browse your 602-card Soul Tarot collection."));
+        }
 
         // 3. Project Links & Support Icon (zero text)
         const bool links_hi = draw_icon_tile("quad_links", r_links, false, [this]() {
@@ -506,10 +512,9 @@ void LauncherApp::render_sidebar(ID2D1RenderTarget *rt, float h, const Palette &
               D2D1::RectF(12.0f, kTitlebarH + 52.0f, kSidebarW - 12.0f, kTitlebarH + 68.0f),
               pal.text_dim, DWRITE_TEXT_ALIGNMENT_CENTER);
 
-    // 2. Main 5 Primary Navigation Items: Play, Saves, Mods & Packs, Co-op, Archives
+    // 2. Main Primary Navigation Items: Play, Saves, Mods & Packs [BETA], Co-op [BETA], Soul Tarot [BETA], Misc
     const bool is_archives_page = !updates_page_active_ &&
-        (page_ == Page::Trophies || page_ == Page::RingDojo || page_ == Page::Library ||
-         (page_ == Page::CardAlbum && !card_album_from_trilogy_));
+        (page_ == Page::Trophies || page_ == Page::RingDojo || page_ == Page::Library);
 
     struct NavItem {
         const char *id;
@@ -518,7 +523,7 @@ void LauncherApp::render_sidebar(ID2D1RenderTarget *rt, float h, const Palette &
         std::string label;
         std::string tip;
     };
-    const NavItem nav[5] = {
+    const NavItem nav[6] = {
         {"nav_play", Page::Home, !updates_page_active_ && page_ == Page::Home,
          nocturne::i18n::tr("launcher.nav.play", "Play"),
          nocturne::i18n::tr("launcher.tooltip.nav_play", "Game overview, quick launch, and playtime summary.")},
@@ -531,13 +536,20 @@ void LauncherApp::render_sidebar(ID2D1RenderTarget *rt, float h, const Palette &
         {"nav_coop", Page::Coop, !updates_page_active_ && page_ == Page::Coop,
          nocturne::i18n::tr("launcher.nav.coop", "Co-op"),
          nocturne::i18n::tr("launcher.tooltip.nav_coop", "2-4P Online & LAN Turn-Authority Co-op Lobby and Public Room Browser.")},
+        {"nav_cards", Page::CardAlbum, !updates_page_active_ && page_ == Page::CardAlbum && !card_album_from_trilogy_,
+         nocturne::i18n::tr("launcher.nav.cards", "Soul Tarot"),
+         nocturne::i18n::tr("launcher.tooltip.nav_cards", "Experimental / Beta: Playable Judgment Ring Card Duel, Deck Builder, and 602-card Soul Tarot Binder.")},
         {"nav_archives", Page::Trophies, is_archives_page,
          nocturne::i18n::tr("launcher.nav.misc", "Misc"),
-         nocturne::i18n::tr("launcher.tooltip.nav_archives", "Trophies, Screenshots Gallery, Judgment Ring Dojo, Grimoire Library, and Card Album.")},
+         nocturne::i18n::tr("launcher.tooltip.nav_archives", "Trophies, Screenshots Gallery, Judgment Ring Dojo, and Grimoire Library.")},
     };
 
     float y = kTitlebarH + 78.0f;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 6; ++i) {
+        if (!global_cfg_.experimental_beta &&
+            (nav[i].target == Page::Tools || nav[i].target == Page::Coop || nav[i].target == Page::CardAlbum)) {
+            continue;
+        }
         const bool active = nav[i].active;
         const bool hov = (hovered_id_ == nav[i].id || (gamepad_nav_active_ && focused_id_ == nav[i].id));
         const D2D1_RECT_F r{10.0f, y, kSidebarW - 10.0f, y + 38.0f};
@@ -570,6 +582,12 @@ void LauncherApp::render_sidebar(ID2D1RenderTarget *rt, float h, const Palette &
                 tools_subtab_ = 1;  // Always open directly into Mods & Packs
             } else if (target == Page::Coop && !coop_net_.is_open()) {
                 coop_net_.open(0, true);
+            } else if (target == Page::CardAlbum) {
+                card_collection_.reload_if_changed();
+                card_album_from_trilogy_ = false;
+                card_album_scroll_ = 0.0f;
+                card_view_mode_ = 2;
+                card_inspect_id_.clear();
             }
             page_ = target;
         }, nullptr, false});

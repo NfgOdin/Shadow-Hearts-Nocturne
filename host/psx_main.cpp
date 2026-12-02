@@ -9,10 +9,12 @@
 #include "npc_duel_prompt.hpp"
 #include "coop_overlay.hpp"
 #include "coop_session.hpp"
+#include "debug_hud.hpp"
 #include "hires_sleep.hpp"
 #include "hotkeys.hpp"
 #include "i18n.hpp"
 #include "keymap.hpp"
+#include "cheat_engine.hpp"
 #include "mod_engine.hpp"
 #include "mod_overlays.hpp"
 #include "psx_achievements.hpp"
@@ -70,8 +72,17 @@ bool load_psx_game_dll(const std::filesystem::path &dll_path, psx::System &sys, 
         h.mem_write8 = [](psx::Memory *m, psx::System &s, std::uint32_t a, std::uint8_t v) { m->write8(s, a, v); };
         h.mem_write16 = [](psx::Memory *m, psx::System &s, std::uint32_t a, std::uint16_t v) { m->write16(s, a, v); };
         h.mem_write32 = [](psx::Memory *m, psx::System &s, std::uint32_t a, std::uint32_t v) { m->write32(s, a, v); };
+        h.mem_read32_reg = [](const psx::Memory *m, psx::System &s, std::uint32_t a, std::uint32_t r) { return m->read32_reg(s, a, r); };
+        h.mem_write32_reg = [](psx::Memory *m, psx::System &s, std::uint32_t a, std::uint32_t r, std::uint32_t v) { m->write32_reg(s, a, r, v); };
+        h.mem_read32_gte = [](const psx::Memory *m, psx::System &s, std::uint32_t a, std::uint32_t r) { return m->read32_gte(s, a, r); };
+        h.mem_write32_gte = [](psx::Memory *m, psx::System &s, std::uint32_t a, std::uint32_t r, std::uint32_t v) { m->write32_gte(s, a, r, v); };
+        h.mem_pgxp_move_reg = [](const psx::Memory *m, std::uint32_t d, std::uint32_t s) { m->pgxp_move_reg(d, s); };
         h.gte_mfc2 = [](const psx::Gte *g, std::uint32_t r) { return g->mfc2(r); };
         h.gte_mtc2 = [](psx::Gte *g, std::uint32_t r, std::uint32_t v) { g->mtc2(r, v); };
+        h.gte_mfc2_raw = [](const psx::Gte *g, std::uint32_t r) { return g->mfc2_raw(r); };
+        h.gte_mtc2_raw = [](psx::Gte *g, std::uint32_t r, std::uint32_t v) { g->mtc2_raw(r, v); };
+        h.gte_mfc2_reg = [](const psx::Gte *g, std::uint32_t rt, std::uint32_t r) { return g->mfc2_reg(rt, r); };
+        h.gte_mtc2_reg = [](psx::Gte *g, std::uint32_t rt, std::uint32_t r, std::uint32_t v) { g->mtc2_reg(rt, r, v); };
         h.gte_cfc2 = [](const psx::Gte *g, std::uint32_t r) { return g->cfc2(r); };
         h.gte_ctc2 = [](psx::Gte *g, std::uint32_t r, std::uint32_t v) { g->ctc2(r, v); };
         h.gte_execute = [](psx::Gte *g, std::uint32_t c) { g->execute(c); };
@@ -465,7 +476,10 @@ struct UiRect {
 
 constexpr int kPsxTabCount = 7;
 constexpr int kPsxMaxVisibleRows = 8;
-constexpr int kPsxVideoRowCount = 19;
+constexpr int kPsxVideoRowCount = 23;
+
+constexpr const char *kPsxHdrModeKeys[3] = { "off", "auto", "on" };
+constexpr const char *kPsxFmvUpscaleKeys[3] = { "off", "standard", "strong" };
 
 constexpr const char *kPsxVisualPresetLabels[5] = {
     "Raw PS1 (Original)", "Gothic Noir", "Crisp Classic", "Vibrant HD", "1898 Candlelight"
@@ -477,7 +491,12 @@ constexpr const char *kPsxVisualPresetKeys[5] = {
 struct PsxVideoExtras {
     bool hw_renderer = true;
     bool pgxp = false;
+    bool kdl_pad_modern = false;  // [BETA] Swaps Circle/Cross (Circle=Action, Cross=Cancel)
     bool vsync = false;   // false = DXGI ALLOW_TEARING unlocked FPS (safe on 30Hz TVs)
+    int hdr_mode = 0;     // 0=Off, 1=Auto (Windows HDR), 2=On (scRGB R16G16B16A16F)
+    int hdr_peak_nits = 800;    // 400..1600 peak luminance in nits
+    int hdr_paper_white = 200;  // 80..400 paper-white / UI brightness in nits
+    int fmv_upscale = 0;        // 0=Off, 1=Standard, 2=Strong (real-time FMV deblock+upscale)
     int filter_3d = 0;    // 0=Nearest (stock), 1=Bilinear, 2=Sharp-3D
     int aspect_mode = 1;  // 0=Auto, 1=4:3 (stock), 2=16:10, 3=16:9, 4=21:9, 5=32:9, 6=Stretch
     int scale = 1;        // 1..8 (1 = Native 1x stock)
@@ -519,6 +538,10 @@ inline void parse_psx_video_extras(const std::string &text, const keymap::Config
     vex.hw_renderer = true;
     vex.pgxp = false;
     vex.vsync = false;
+    vex.hdr_mode = 0;
+    vex.hdr_peak_nits = 800;
+    vex.hdr_paper_white = 200;
+    vex.fmv_upscale = 0;
     vex.bloom = 0;
     vex.fxaa = false;
     vex.vignette = 0;
@@ -549,8 +572,22 @@ inline void parse_psx_video_extras(const std::string &text, const keymap::Config
             vex.hw_renderer = !(v == "sw" || v == "cpu" || v == "0" || v == "false" || v == "software");
         } else if (k == "pgxp") {
             vex.pgxp = !(v == "0" || v == "off" || v == "false");
+        } else if (k == "kdl_pad_modern") {
+            vex.kdl_pad_modern = !(v == "0" || v == "off" || v == "false");
         } else if (k == "vsync") {
             vex.vsync = (v == "1" || v == "on" || v == "true");
+        } else if (k == "hdr_mode") {
+            if (v == "auto" || v == "1") vex.hdr_mode = 1;
+            else if (v == "on" || v == "2" || v == "true") vex.hdr_mode = 2;
+            else vex.hdr_mode = 0;
+        } else if (k == "hdr_peak_nits") {
+            vex.hdr_peak_nits = std::clamp(std::atoi(v.c_str()), 400, 1600);
+        } else if (k == "hdr_paper_white") {
+            vex.hdr_paper_white = std::clamp(std::atoi(v.c_str()), 80, 400);
+        } else if (k == "fmv_upscale") {
+            if (v == "standard" || v == "1" || v == "on" || v == "true") vex.fmv_upscale = 1;
+            else if (v == "strong" || v == "2" || v == "high") vex.fmv_upscale = 2;
+            else vex.fmv_upscale = 0;
         } else if (k == "psx_bloom" || k == "bloom") {
             vex.bloom = std::clamp(std::atoi(v.c_str()), 0, 100);
         } else if (k == "psx_fxaa" || k == "fxaa") {
@@ -592,14 +629,32 @@ constexpr int kPsxBindCount = static_cast<int>(std::size(kPsxBindActions));
 constexpr int kPsxControlsRowCount = kPsxBindCount + 1;
 constexpr int kPsxTrophiesRowCount = 50;
 
-int psx_tab_row_count(int tab, int trophy_total = kPsxTrophiesRowCount, int mod_total = 0) noexcept {
+inline bool psx_video_row_is_beta(int orig_row) noexcept {
+    return orig_row == 2 || orig_row == 19 || orig_row == 20 || orig_row == 21 || orig_row == 22;
+}
+
+inline std::vector<int> psx_visible_video_rows(bool beta_on) {
+    std::vector<int> rows;
+    rows.reserve(kPsxVideoRowCount);
+    for (int r = 0; r < kPsxVideoRowCount; ++r) {
+        if (!beta_on && psx_video_row_is_beta(r)) continue;
+        rows.push_back(r);
+    }
+    return rows;
+}
+
+inline int psx_visible_tab_count(bool beta_on) noexcept {
+    return beta_on ? kPsxTabCount : (kPsxTabCount - 1);  // Hide MODS tab when Beta OFF
+}
+
+int psx_tab_row_count(int tab, int trophy_total = kPsxTrophiesRowCount, int mod_total = 0, bool beta_on = false) noexcept {
     switch (tab) {
-    case 0: return kPsxVideoRowCount;                   // Video / Graphics (scrollable)
+    case 0: return beta_on ? kPsxVideoRowCount : (kPsxVideoRowCount - 5);  // Hide PGXP, HDR x3, FMV Enhancer when Beta OFF
     case 1: return 5;                                   // Audio
     case 2: return 6;                                   // Save States + Photo Mode
     case 3: return kPsxControlsRowCount;                // Controls (scrollable)
     case 4: return std::max(1, trophy_total);           // Trophies (scrollable)
-    case 5: return 6;                                   // Disc & System
+    case 5: return beta_on ? 8 : 5;                     // Disc & System (+Beta toggle; Turbo + Modern Pad only when Beta ON)
     case 6: return std::max(1, mod_total);              // Gameplay Mods (scrollable)
     default: return 8;
     }
@@ -609,13 +664,13 @@ bool psx_tab_is_scrollable(int tab) noexcept {
     return tab == 0 || tab == 3 || tab == 4 || tab == 6;
 }
 
-bool psx_row_is_stepper(int tab, int row) noexcept {
+bool psx_row_is_stepper(int tab, int row, bool beta_on = false) noexcept {
     if (tab == 0) return true;        // All Video rows support < / >
     if (tab == 1) return true;        // All 5 Audio rows support < / >
     if (tab == 2) return (row == 0);  // Active Save Slot
     if (tab == 3) return false;       // Controls rows capture keys / reset defaults
     if (tab == 4) return false;       // Trophies rows display trophy progress
-    if (tab == 5) return (row <= 3);  // Active Disc, Fast Disc, Turbo toggle, Turbo speed
+    if (tab == 5) return beta_on ? (row <= 5) : (row <= 2);  // Active Disc, Fast Disc, Beta toggle [, Turbo toggle, Turbo speed, Modern Pad]
     return false;
 }
 
@@ -627,15 +682,18 @@ struct PsxMenuLayout {
     UiRect left_btn[kPsxMaxVisibleRows];
     UiRect right_btn[kPsxMaxVisibleRows];
     UiRect preview_card;
+    int tab_count = kPsxTabCount;
     int row_count = 0;      // visible row count (<= kPsxMaxVisibleRows)
     int total_rows = 0;     // total rows in this tab
     int scroll_offset = 0;  // first visible row index
 };
 
 PsxMenuLayout compute_psx_menu_layout(int sw, int sh, int tab, int scroll_offset = 0,
-                                      int trophy_total = kPsxTrophiesRowCount, int mod_total = 0) {
+                                      int trophy_total = kPsxTrophiesRowCount, int mod_total = 0,
+                                      bool beta_on = false) {
     PsxMenuLayout L{};
-    L.total_rows = psx_tab_row_count(tab, trophy_total, mod_total);
+    L.tab_count = psx_visible_tab_count(beta_on);
+    L.total_rows = psx_tab_row_count(tab, trophy_total, mod_total, beta_on);
     L.row_count = std::min(L.total_rows, kPsxMaxVisibleRows);
     const int max_scroll = std::max(0, L.total_rows - L.row_count);
     L.scroll_offset = std::clamp(scroll_offset, 0, max_scroll);
@@ -651,8 +709,8 @@ PsxMenuLayout compute_psx_menu_layout(int sw, int sh, int tab, int scroll_offset
     const int tab_h = 34;
     const int tab_gap = 6;
     const int tab_total_w = mw - 36;
-    const int tab_w = (tab_total_w - tab_gap * (kPsxTabCount - 1)) / kPsxTabCount;
-    for (int t = 0; t < kPsxTabCount; ++t) {
+    const int tab_w = (tab_total_w - tab_gap * (L.tab_count - 1)) / std::max(1, L.tab_count);
+    for (int t = 0; t < L.tab_count; ++t) {
         L.tabs[t] = {mx + 18 + t * (tab_w + tab_gap), tab_y, tab_w, tab_h};
     }
 
@@ -669,7 +727,7 @@ PsxMenuLayout compute_psx_menu_layout(int sw, int sh, int tab, int scroll_offset
         const int ry = row_y0 + i * row_h;
         L.rows[i] = {mx + 18, ry, mw - 36, row_h - 5};
         const int abs_row = L.scroll_offset + i;
-        if (psx_row_is_stepper(tab, abs_row)) {
+        if (psx_row_is_stepper(tab, abs_row, beta_on)) {
             const int rx_end = mx + mw - 24;
             L.right_btn[i] = {rx_end - btn_w, ry + 3, btn_w, row_h - 11};
             L.left_btn[i] = {rx_end - val_span, ry + 3, btn_w, row_h - 11};
@@ -696,11 +754,12 @@ void draw_quick_menu_overlay(ui_draw::Surface &surf, int tab, int cursor, int sc
     // Dark translucent Gothic backdrop
     surf.fill_rect(0, 0, sw, sh, rgba(8, 6, 12, 195));
 
+    const bool beta_on = (cfg.experimental_beta != 0);
     const bool in_mod_cfg = (tab == 6 && mod_settings_idx >= 0 && mod_settings_idx < static_cast<int>(mods.size()));
     const int mod_rows_total = in_mod_cfg
         ? (static_cast<int>(mods[static_cast<std::size_t>(mod_settings_idx)].settings.size()) + 2)
         : static_cast<int>(mods.size());
-    const PsxMenuLayout L = compute_psx_menu_layout(sw, sh, tab, scroll_offset, trophies.total_count(), mod_rows_total);
+    const PsxMenuLayout L = compute_psx_menu_layout(sw, sh, tab, scroll_offset, trophies.total_count(), mod_rows_total, beta_on);
     const int mx = L.modal.x, my = L.modal.y, mw = L.modal.w, mh = L.modal.h;
 
     surf.fill_gradient_rounded_rect(mx, my, mw, mh, 12.0f, rgba(24, 17, 28, 248), rgba(14, 10, 18, 248));
@@ -709,14 +768,21 @@ void draw_quick_menu_overlay(ui_draw::Surface &surf, int tab, int cursor, int sc
     // Gothic Header
     draw_text(surf, mx + 22, my + 12, FontStyle::Serif, 20, true,
               "KOUDELKA (1898 PREQUEL) — QUICK MENU", rgba(240, 210, 145));
-    char sub[220];
-    std::snprintf(sub, sizeof(sub), "Disc %d/4  •  %s %dx (%dx%d)  •  PGXP %s  •  Slot %d  •  Trophies %d/%d",
-                  sys.cdrom.active_disc(),
-                  gpu.is_hw_renderer_active() ? "D3D11" : "SW",
-                  gpu.scale, 320 * gpu.scale, 240 * gpu.scale,
-                  gpu.pgxp_enabled ? "ON" : "OFF",
-                  cfg.save_slot, trophies.unlocked_count(), trophies.total_count());
-    draw_text(surf, mx + 22, my + 38, FontStyle::Sans, 12, false, sub, rgba(178, 168, 188));
+    char sub[256];
+    if (beta_on) {
+        std::snprintf(sub, sizeof(sub), "Disc %d/4  •  %s %dx  •  Slot %d  •  [BETA] Experimental Mode — Use at your own risk",
+                      sys.cdrom.active_disc(),
+                      gpu.is_hw_renderer_active() ? "D3D11" : "SW",
+                      gpu.scale, cfg.save_slot);
+    } else {
+        std::snprintf(sub, sizeof(sub), "Disc %d/4  •  %s %dx (%dx%d)  •  Slot %d  •  Trophies %d/%d",
+                      sys.cdrom.active_disc(),
+                      gpu.is_hw_renderer_active() ? "D3D11" : "SW",
+                      gpu.scale, 320 * gpu.scale, 240 * gpu.scale,
+                      cfg.save_slot, trophies.unlocked_count(), trophies.total_count());
+    }
+    draw_text(surf, mx + 22, my + 38, FontStyle::Sans, 12, beta_on, sub,
+              beta_on ? rgba(245, 185, 88) : rgba(178, 168, 188));
 
     // Close / Resume clickable pill button
     surf.fill_rounded_rect(L.close_btn.x, L.close_btn.y, L.close_btn.w, L.close_btn.h, 6.0f,
@@ -729,9 +795,9 @@ void draw_quick_menu_overlay(ui_draw::Surface &surf, int tab, int cursor, int sc
 
     // Tab bar
     static constexpr const char *kTabNames[kPsxTabCount] = {
-        "GRAPHICS", "AUDIO", "SAVES", "CONTROLS", "TROPHIES", "SYSTEM", "MODS"
+        "GRAPHICS", "AUDIO", "SAVES", "CONTROLS", "TROPHIES", "SYSTEM", "[BETA] MODS"
     };
-    for (int t = 0; t < kPsxTabCount; ++t) {
+    for (int t = 0; t < L.tab_count; ++t) {
         const UiRect &tr = L.tabs[t];
         const bool active = (t == tab);
         const bool hov = (t == hover_tab);
@@ -763,7 +829,7 @@ void draw_quick_menu_overlay(ui_draw::Surface &surf, int tab, int cursor, int sc
         all_labels[7]  = "Brightness";
         all_labels[8]  = "Contrast";
         all_labels[9]  = "CRT Scanlines";
-        all_labels[10] = "Performance HUD (F10)";
+        all_labels[10] = nocturne::i18n::tr("qm.graphics.debug_hud", "Debug & Performance HUD (F10)");
         all_labels[11] = "24-Bit Smooth De-Dither";
         all_labels[12] = "Visual Preset";
         all_labels[13] = "CAS Contrast Sharpening";
@@ -772,6 +838,10 @@ void draw_quick_menu_overlay(ui_draw::Surface &surf, int tab, int cursor, int sc
         all_labels[16] = "Gothic Candlelight Bloom";
         all_labels[17] = "FXAA Anti-Aliasing";
         all_labels[18] = "Filmic Gothic Vignette";
+        all_labels[19] = nocturne::i18n::tr("qm.graphics.hdr_mode", "Native HDR Output (scRGB)");
+        all_labels[20] = nocturne::i18n::tr("qm.graphics.hdr_peak", "HDR Peak Brightness");
+        all_labels[21] = nocturne::i18n::tr("qm.graphics.hdr_paper_white", "HDR Paper White (UI)");
+        all_labels[22] = nocturne::i18n::tr("qm.graphics.fmv_upscale", "Real-Time FMV Enhancer");
 
         all_vals[0] = gpu.is_hw_renderer_active() ? "Direct3D 11 (Hardware GPU)" : "Software (CPU Rasterizer)";
         std::snprintf(buf, sizeof buf, "%dx (%dx%d)", gpu.scale, 320 * gpu.scale, 240 * gpu.scale);
@@ -785,7 +855,12 @@ void draw_quick_menu_overlay(ui_draw::Surface &surf, int tab, int cursor, int sc
         std::snprintf(buf, sizeof buf, "%d%%", cfg.contrast); all_vals[8] = buf;
         if (cfg.scanlines == 0) all_vals[9] = "Off";
         else { std::snprintf(buf, sizeof buf, "%d%%", cfg.scanlines); all_vals[9] = buf; }
-        all_vals[10] = cfg.perf_hud ? "On" : "Off";
+        {
+            const int pm = debug_hud::clamp_mode(cfg.perf_hud);
+            if (pm == 1) all_vals[10] = nocturne::i18n::tr("qm.graphics.debug_hud_compact", "Compact");
+            else if (pm == 2) all_vals[10] = nocturne::i18n::tr("qm.graphics.debug_hud_full", "Full");
+            else all_vals[10] = nocturne::i18n::tr("qm.common.off", "Off");
+        }
         all_vals[11] = gpu.disable_dithering ? "On (Smooth 24-Bit)" : "Off (PS1 4x4 Bayer)";
         all_vals[12] = kPsxVisualPresetLabels[std::clamp(gpu.visual_preset, 0, 4)];
         all_vals[13] = gpu.cas_sharpening ? "On (Crisp Edges)" : "Off";
@@ -794,12 +869,36 @@ void draw_quick_menu_overlay(ui_draw::Surface &surf, int tab, int cursor, int sc
         all_vals[16] = (vex.bloom <= 0) ? "Off" : (std::to_string(vex.bloom) + "%");
         all_vals[17] = gpu.fxaa ? "On (Smooth 3D Edges)" : "Off";
         all_vals[18] = (vex.vignette <= 0) ? "Off" : (std::to_string(vex.vignette) + "%");
+        {
+            const int hm = std::clamp(vex.hdr_mode, 0, 2);
+            if (hm == 0) {
+                all_vals[19] = nocturne::i18n::tr("qm.common.off", "Off");
+            } else if (hm == 1) {
+                all_vals[19] = gpu.is_hdr_active()
+                    ? nocturne::i18n::tr("qm.graphics.hdr_auto_on", "Auto (scRGB HDR Active)")
+                    : nocturne::i18n::tr("qm.graphics.hdr_auto_sdr", "Auto (SDR Display)");
+            } else {
+                all_vals[19] = gpu.is_hdr_active()
+                    ? nocturne::i18n::tr("qm.graphics.hdr_on_active", "On (scRGB HDR Active)")
+                    : nocturne::i18n::tr("qm.graphics.hdr_on_fallback", "On (SDR Fallback)");
+            }
+        }
+        all_vals[20] = std::to_string(std::clamp(vex.hdr_peak_nits, 400, 1600)) + " nits";
+        all_vals[21] = std::to_string(std::clamp(vex.hdr_paper_white, 80, 400)) + " nits";
+        {
+            const int fm = std::clamp(vex.fmv_upscale, 0, 2);
+            if (fm == 1) all_vals[22] = nocturne::i18n::tr("qm.graphics.fmv_standard", "Standard (Deblock + Upscale)");
+            else if (fm == 2) all_vals[22] = nocturne::i18n::tr("qm.graphics.fmv_strong", "Strong (Deep Deblock + Sharp)");
+            else all_vals[22] = nocturne::i18n::tr("qm.common.off", "Off");
+        }
 
+        const auto vis_rows = psx_visible_video_rows(beta_on);
         for (int i = 0; i < L.row_count; ++i) {
-            const int abs_row = L.scroll_offset + i;
-            if (abs_row >= 0 && abs_row < kPsxVideoRowCount) {
-                labels[i] = all_labels[abs_row];
-                vals[i] = all_vals[abs_row];
+            const int vis_idx = L.scroll_offset + i;
+            if (vis_idx >= 0 && vis_idx < static_cast<int>(vis_rows.size())) {
+                const int orig_r = vis_rows[static_cast<std::size_t>(vis_idx)];
+                labels[i] = psx_video_row_is_beta(orig_r) ? ("[BETA] " + all_labels[orig_r]) : all_labels[orig_r];
+                vals[i] = all_vals[orig_r];
             }
         }
     } else if (tab == 1) {
@@ -863,20 +962,33 @@ void draw_quick_menu_overlay(ui_draw::Surface &surf, int tab, int cursor, int sc
         const int ad = sys.cdrom.active_disc();
         labels[0] = "Active Disc (1-4)";
         labels[1] = "Fast Disc Loading (8x Data)";
-        labels[2] = "Turbo / Fast-Forward (F3)";
-        labels[3] = "Turbo Speed Multiplier";
-        labels[4] = "Resume Game";
-        labels[5] = "Save Memcard & Quit";
+        labels[2] = nocturne::i18n::tr("qm.beta.toggle", "Experimental / Beta Features");
         std::snprintf(buf, sizeof buf, "Disc %d (SLUS-01%s)", ad,
                       ad == 1 ? "051" : (ad == 2 ? "100" : (ad == 3 ? "101" : "102")));
         vals[0] = buf;
         vals[1] = sys.cdrom.fast_loading() ? "On (Auto 1x/2x XA/FMV)" : "Off (1x/2x PS1 CD)";
-        vals[2] = turbo_toggle ? "On" : "Off";
-        if (cfg.turbo_speed <= 0) vals[3] = "Max";
-        else if (cfg.turbo_speed == 15) vals[3] = "1.5x";
-        else { std::snprintf(buf, sizeof buf, "%dx", std::clamp(cfg.turbo_speed, 2, 4)); vals[3] = buf; }
-        vals[4] = "F1 / Esc";
-        vals[5] = "Exit";
+        vals[2] = beta_on
+            ? nocturne::i18n::tr("qm.beta.on_val", "ON (Use at your own risk)")
+            : nocturne::i18n::tr("qm.beta.off_val", "Off (Greenlit Only)");
+        if (beta_on) {
+            labels[3] = "[BETA] Turbo / Fast-Forward (F3)";
+            labels[4] = "[BETA] Turbo Speed Multiplier";
+            labels[5] = "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_pad_modern", "Modernized Gamepad Layout");
+            labels[6] = "Resume Game";
+            labels[7] = "Save Memcard & Quit";
+            vals[3] = turbo_toggle ? "On" : "Off";
+            if (cfg.turbo_speed <= 0) vals[4] = "Max";
+            else if (cfg.turbo_speed == 15) vals[4] = "1.5x";
+            else { std::snprintf(buf, sizeof buf, "%dx", std::clamp(cfg.turbo_speed, 2, 4)); vals[4] = buf; }
+            vals[5] = vex.kdl_pad_modern ? "Modern (Circle=Act)" : "Classic PS1";
+            vals[6] = "F1 / Esc";
+            vals[7] = "Exit";
+        } else {
+            labels[3] = "Resume Game";
+            labels[4] = "Save Memcard & Quit";
+            vals[3] = "F1 / Esc";
+            vals[4] = "Exit";
+        }
     } else {  // tab == 6: MODS (list or drill-in per-mod settings sub-screen)
         if (in_mod_cfg) {
             const auto &m = mods[static_cast<std::size_t>(mod_settings_idx)];
@@ -959,7 +1071,7 @@ void draw_quick_menu_overlay(ui_draw::Surface &surf, int tab, int cursor, int sc
         draw_text(surf, rr.x + 14, ty, FontStyle::Sans, 14, sel || cap,
                   labels[i], (sel || cap) ? rgba(255, 240, 205) : rgba(218, 214, 224));
 
-        if (psx_row_is_stepper(tab, abs_row)) {
+        if (psx_row_is_stepper(tab, abs_row, beta_on)) {
             const UiRect &lb = L.left_btn[i];
             const UiRect &rb = L.right_btn[i];
             const auto btn_bg = sel ? rgba(62, 24, 36, 230) : rgba(36, 26, 44, 210);
@@ -1082,6 +1194,186 @@ void draw_quick_menu_overlay(ui_draw::Surface &surf, int tab, int cursor, int sc
               footer, (!toast_msg.empty() || capturing_key_row >= 0) ? rgba(248, 214, 128) : rgba(158, 150, 170));
 }
 
+debug_hud::Snapshot build_psx_debug_hud_snapshot(
+    int win_w, int win_h, double fps_smooth, double cpu_pct, double ram_mb, std::uint64_t total_frames,
+    bool turbo_active, int turbo_mul, const keymap::Config &cfg, const PsxVideoExtras &vex,
+    const psx::System &sys, const psx::Gpu &gpu, const psx::Mdec &mdec, const psx::Spu &spu,
+    const ps2sound::SoundPipe &sound_pipe, const mod_engine::Engine &mod_eng, const coop::CoopSession &coop,
+    SDL_GameController *controller, const debug_hud::FrameTimeHistory &hist) {
+    debug_hud::Snapshot snap;
+    snap.title = "Koudelka (PS1)";
+    const int disc = std::clamp(sys.cdrom.active_disc(), 1, 4);
+    const int disc_cnt = std::max(1, sys.cdrom.disc_count());
+    char sub[160];
+    std::snprintf(sub, sizeof(sub), "SLUS-0105%d  •  Disc %d/%d  •  Nocturne PS1 Static Recomp", disc, disc, disc_cnt);
+    snap.subtitle = sub;
+
+    snap.turbo_active = turbo_active;
+    if (turbo_active) {
+        snap.turbo_badge = (turbo_mul == 15) ? "TURBO 1.5x" : ("TURBO " + std::to_string(turbo_mul) + "x");
+    }
+
+    const auto fstats = hist.compute_stats();
+    const double cur_fps = fps_smooth > 0.1 ? fps_smooth : static_cast<double>(fstats.fps_avg);
+    const double cur_ms = cur_fps > 0.1 ? (1000.0 / cur_fps) : static_cast<double>(fstats.avg_ms);
+
+    // ---- LEFT 1: PERFORMANCE & TIMING ----
+    {
+        debug_hud::Section sec;
+        sec.title = "PERFORMANCE & TIMING";
+        char buf[128];
+
+        std::snprintf(buf, sizeof(buf), "%.1f FPS  (1%% low %.0f)", cur_fps, fstats.count > 0 ? fstats.fps_1pct_low : cur_fps);
+        const debug_hud::Tone fps_tone = turbo_active ? debug_hud::Tone::Accent
+                                       : (cur_fps >= 55.0 ? debug_hud::Tone::Good
+                                       : (cur_fps >= 30.0 ? debug_hud::Tone::Warn : debug_hud::Tone::Bad));
+        sec.rows.push_back({"Frame Rate", buf, fps_tone});
+
+        std::snprintf(buf, sizeof(buf), "%.2f ms  (avg %.1f / max %.1f)", cur_ms, fstats.avg_ms, fstats.max_ms);
+        const debug_hud::Tone ms_tone = (cur_ms <= 18.5) ? debug_hud::Tone::Good
+                                      : (cur_ms <= 34.0 ? debug_hud::Tone::Warn : debug_hud::Tone::Bad);
+        sec.rows.push_back({"Frame Time", buf, ms_tone});
+
+        std::snprintf(buf, sizeof(buf), "%.0f%% process  •  %.0f MB RAM", cpu_pct, ram_mb);
+        sec.rows.push_back({"CPU / Memory", buf, cpu_pct > 85.0 ? debug_hud::Tone::Warn : debug_hud::Tone::Normal});
+
+        std::snprintf(buf, sizeof(buf), "frame #%llu  •  R3000A 33.87 MHz", static_cast<unsigned long long>(total_frames));
+        sec.rows.push_back({"Emulation", buf, debug_hud::Tone::Muted});
+
+        snap.left_sections.push_back(std::move(sec));
+    }
+
+    // ---- LEFT 2: PS1 CORE & AUDIO ----
+    {
+        debug_hud::Section sec;
+        sec.title = "PS1 CORE & AUDIO";
+        char buf[128];
+
+        std::snprintf(buf, sizeof(buf), "%llu prims  •  %llu VRAM xfers",
+                      static_cast<unsigned long long>(gpu.primitives_drawn),
+                      static_cast<unsigned long long>(gpu.vram_uploads));
+        sec.rows.push_back({"PS1 GPU", buf, debug_hud::Tone::Normal});
+
+        if (gpu.pgxp_enabled) {
+            const std::uint64_t total_pgxp = gpu.pgxp_hits + gpu.pgxp_misses;
+            const double hit_pct = total_pgxp > 0 ? (100.0 * static_cast<double>(gpu.pgxp_hits) / static_cast<double>(total_pgxp)) : 100.0;
+            std::snprintf(buf, sizeof(buf), "%.1f%% hit  (%llu / %llu)",
+                          hit_pct, static_cast<unsigned long long>(gpu.pgxp_hits), static_cast<unsigned long long>(total_pgxp));
+            sec.rows.push_back({"GTE PGXP", buf, debug_hud::Tone::Good});
+        }
+
+        std::snprintf(buf, sizeof(buf), "%s  •  %llu blocks",
+                      mdec.active_cmd != 0 ? "DECODING FMV" : "Idle",
+                      static_cast<unsigned long long>(mdec.blocks_decoded));
+        sec.rows.push_back({"MDEC Decoder", buf, mdec.active_cmd != 0 ? debug_hud::Tone::Accent : debug_hud::Tone::Muted});
+
+        int active_voices = 0;
+        for (const auto &v : spu.voices) {
+            if (v.phase != psx::Spu::EnvPhase::Off) ++active_voices;
+        }
+        const auto ps = sound_pipe.stats();
+        std::snprintf(buf, sizeof(buf), "%d/24 voices  •  %.0f ms  •  %.2fx",
+                      active_voices, sound_pipe.queued_ms(), sound_pipe.tempo());
+        const debug_hud::Tone aud_tone = (sound_pipe.queued_ms() < 8.0 || sound_pipe.queued_ms() > 180.0)
+                                       ? debug_hud::Tone::Warn : debug_hud::Tone::Good;
+        sec.rows.push_back({"SPU1 / XA", buf, aud_tone});
+
+        std::snprintf(buf, sizeof(buf), "dry %llu  •  drop %llu  •  CD %s",
+                      static_cast<unsigned long long>(ps.dry),
+                      static_cast<unsigned long long>(ps.dropped),
+                      sys.cdrom.fast_loading() ? "8x Smart" : "1x/2x");
+        sec.rows.push_back({"Audio / CD", buf, (ps.dry > 0 || ps.dropped > 0) ? debug_hud::Tone::Warn : debug_hud::Tone::Muted});
+
+        snap.left_sections.push_back(std::move(sec));
+    }
+
+    // ---- RIGHT 1: RENDERER & VISUALS ----
+    {
+        debug_hud::Section sec;
+        sec.title = "RENDERER & VISUALS";
+        char buf[160];
+
+        sec.rows.push_back({"Backend",
+                            gpu.is_hw_renderer_active() ? "Direct3D 11 (Hardware GPU)" : "Software (CPU Rasterizer)",
+                            gpu.is_hw_renderer_active() ? debug_hud::Tone::Accent : debug_hud::Tone::Normal});
+
+        std::snprintf(buf, sizeof(buf), "Win %dx%d  •  PS1 %dx%d (%dx)",
+                      win_w, win_h, 320 * gpu.scale, 240 * gpu.scale, gpu.scale);
+        sec.rows.push_back({"Resolution", buf, debug_hud::Tone::Normal});
+
+        std::snprintf(buf, sizeof(buf), "%s  •  VSync %s  •  %s",
+                      kPsxAspectLabels[std::clamp(vex.aspect_mode, 0, 6)],
+                      gpu.vsync ? "ON" : "OFF",
+                      gpu.is_hdr_active()
+                          ? "scRGB HDR"
+                          : (gpu.is_24bit ? "24-bit FMV" : (gpu.disable_dithering ? "24-bit Smooth" : "15-bit Bayer")));
+        sec.rows.push_back({"Display", buf, gpu.is_hdr_active() ? debug_hud::Tone::Good : debug_hud::Tone::Muted});
+
+        std::string fx;
+        if (gpu.pgxp_enabled) fx += "PGXP ";
+        if (gpu.fsr_upscale) fx += "FSR ";
+        if (gpu.cas_sharpening) fx += "CAS ";
+        if (gpu.fxaa) fx += "FXAA ";
+        if (vex.bloom > 0) fx += "Bloom ";
+        if (cfg.scanlines > 0) fx += "Scanlines";
+        if (fx.empty()) fx = "Stock Clean";
+        sec.rows.push_back({"Post-FX", fx, debug_hud::Tone::Muted});
+
+        snap.right_sections.push_back(std::move(sec));
+    }
+
+    // ---- RIGHT 2: SESSION, MODS & CO-OP ----
+    {
+        debug_hud::Section sec;
+        sec.title = "SESSION, MODS & CO-OP";
+        char buf[160];
+
+        const std::size_t mod_cnt = mod_eng.active_mod_names().size();
+        std::snprintf(buf, sizeof(buf), "%zu loaded%s", mod_cnt, mod_eng.dev_mode() ? "  (MOD-DEV: Shift+F10)" : "");
+        sec.rows.push_back({"Gameplay Mods", buf, mod_cnt > 0 ? debug_hud::Tone::Accent : debug_hud::Tone::Muted});
+
+        std::string pad_str = "Keyboard";
+        if (controller) {
+            const char *cname = SDL_GameControllerName(controller);
+            pad_str = (cname && cname[0]) ? std::string(cname) : std::string("Gamepad");
+        }
+        sec.rows.push_back({"Input", pad_str, debug_hud::Tone::Normal});
+
+        if (coop.active()) {
+            const std::uint32_t rtt = coop.max_peer_rtt_ms();
+            std::snprintf(buf, sizeof(buf), "%s  •  %s  •  RTT %u ms",
+                          coop.has_authority() ? "AUTHORITY" : "SPECTATING",
+                          coop.authority_owner_name().c_str(), rtt);
+            const debug_hud::Tone ct = rtt > 140 ? debug_hud::Tone::Bad
+                                     : (rtt > 80 ? debug_hud::Tone::Warn : debug_hud::Tone::Good);
+            sec.rows.push_back({"Co-op Status", buf, ct});
+            if (!coop.kdl_turn_diag().empty()) {
+                sec.rows.push_back({"Turn Diag", coop.kdl_turn_diag(), debug_hud::Tone::Accent});
+            }
+        } else {
+            sec.rows.push_back({"Co-op", "Solo Offline", debug_hud::Tone::Muted});
+        }
+
+        snap.right_sections.push_back(std::move(sec));
+    }
+
+    // ---- RIGHT 3: LIVE GAME / VRAM STATE ----
+    {
+        debug_hud::Section sec;
+        sec.title = "LIVE GAME STATE";
+        char buf[128];
+        std::snprintf(buf, sizeof(buf), "VRAM (%d,%d)  •  Disp %s",
+                      gpu.disp_vram_x, gpu.disp_vram_y, gpu.display_disabled ? "BLANK" : "ACTIVE");
+        sec.rows.push_back({"Display Window", buf, debug_hud::Tone::Normal});
+        std::snprintf(buf, sizeof(buf), "Disc %d/%d  •  Lid %s",
+                      disc, disc_cnt, sys.cdrom.lid_open() ? "OPEN" : "CLOSED");
+        sec.rows.push_back({"Disc Tray", buf, sys.cdrom.lid_open() ? debug_hud::Tone::Warn : debug_hud::Tone::Good});
+        snap.right_sections.push_back(std::move(sec));
+    }
+
+    return snap;
+}
+
 void draw_hud_and_toast(ui_draw::Surface &surf, bool show_hud, double fps, bool turbo, int turbo_mul,
                         int active_disc, int scale, const std::string &toast_msg, double toast_until, double now,
                         const std::string &coop_diag = {}) {
@@ -1155,7 +1447,8 @@ void draw_photo_mode_bar(ui_draw::Surface &surf, float zoom, float roll_deg,
 }
 
 void update_pad_from_inputs(psx::PadState &pad, const keymap::Config &cfg,
-                            const std::uint8_t *kb, SDL_GameController *ctrl, bool &f1_combo_latch) {
+                            const std::uint8_t *kb, SDL_GameController *ctrl, bool &f1_combo_latch,
+                            bool modern_pad = false) {
     std::uint16_t pressed = 0;
 
     auto action_held = [&](keymap::Action act) -> bool {
@@ -1189,8 +1482,8 @@ void update_pad_from_inputs(psx::PadState &pad, const keymap::Config &cfg,
         if (SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_DPAD_DOWN)) pressed |= psx::kPadDown;
         if (SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_DPAD_LEFT)) pressed |= psx::kPadLeft;
         if (SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) pressed |= psx::kPadRight;
-        if (SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_A)) pressed |= psx::kPadCross;
-        if (SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_B)) pressed |= psx::kPadCircle;
+        if (SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_A)) pressed |= (modern_pad ? psx::kPadCircle : psx::kPadCross);
+        if (SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_B)) pressed |= (modern_pad ? psx::kPadCross : psx::kPadCircle);
         if (SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_X)) pressed |= psx::kPadSquare;
         if (SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_Y)) pressed |= psx::kPadTriangle;
         if (SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) pressed |= psx::kPadL1;
@@ -1384,7 +1677,7 @@ int main(int argc, char **argv) {
     keymap::Config cfg = keymap::defaults();
     std::string keys_text = read_text_file(keys_path);
     if (keys_text.empty()) {
-        keys_text = keymap::default_file_text();
+        keys_text = keymap::default_file_text(true);
         write_text_file(keys_path, keys_text);
     }
     std::vector<std::string> problems;
@@ -1399,13 +1692,41 @@ int main(int argc, char **argv) {
     const int init_scale = (cli_scale > 0) ? cli_scale : vex.scale;
     vex.scale = init_scale;
 
+    // Persist a lightweight session log in games/koudelka/logs/last_run.log for the Launcher Bug Reporter
+    if (!headless) {
+        std::error_code lec;
+        const fs::path klog_dir = game_dir / "logs";
+        fs::create_directories(klog_dir, lec);
+        std::ofstream klf(klog_dir / "last_run.log", std::ios::binary | std::ios::trunc);
+        if (klf.is_open()) {
+            const std::time_t now_t = std::time(nullptr);
+            std::tm tm_now{};
+#ifdef _WIN32
+            localtime_s(&tm_now, &now_t);
+#else
+            localtime_r(&now_t, &tm_now);
+#endif
+            char ts[32] = {};
+            std::strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tm_now);
+            klf << "[koudelka] Session started " << ts << "\n"
+                << "[koudelka] Renderer: " << (vex.hw_renderer ? "D3D11 HW" : "Software")
+                << "  Scale: " << vex.scale << "x  Aspect: " << cfg.aspect
+                << "  Fullscreen: " << (cfg.fullscreen ? 1 : 0)
+                << "  ExperimentalBeta: " << cfg.experimental_beta << "\n"
+                << "[koudelka] PGXP: " << (vex.pgxp ? 1 : 0)
+                << "  HDR: " << vex.hdr_mode
+                << "  ModernPad: " << (vex.kdl_pad_modern ? 1 : 0)
+                << "  VSync: " << cfg.present_mode << "\n";
+        }
+    }
+
     // 2. Initialize PS1 System + GPU + MDEC + SPU1 + 4-Disc Virtual CD-ROM
     psx::System sys;
     psx::Gpu gpu;
     psx::Mdec mdec;
     psx::Spu spu;
     gpu.hw_renderer = vex.hw_renderer;
-    gpu.set_pgxp_enabled(vex.pgxp);
+    gpu.set_pgxp_enabled((cli_pgxp == 1) ? true : (cfg.experimental_beta != 0 && vex.pgxp));
     gpu.set_filter_3d(vex.filter_3d);
     gpu.set_scale(init_scale);
     spu.bgm_gain = std::clamp(cfg.bgm_volume, 0, 100) / 100.0f;
@@ -1438,6 +1759,8 @@ int main(int argc, char **argv) {
     // Wave C+: Load enabled Gameplay Mods (Layer 1-4 + optional --mod-dev hot-reload & F10 Inspector) for Koudelka
     mod_engine::Engine kdl_mod_engine;
     bool kdl_mod_boot_done = false;
+    cheat_engine::Engine kdl_cheat_engine;
+    bool kdl_cheat_boot_done = false;
     bool kdl_mod_inspector_open = false;
     std::vector<mod_engine::InstalledMod> kdl_installed_mods;
     psx::model_swap::GlbModel kdl_swap_model;
@@ -1468,8 +1791,17 @@ int main(int argc, char **argv) {
         const std::string mods_spec = (env_mods && *env_mods) ? std::string(env_mods) : cfg.active_mods;
         kdl_mod_engine.set_game_slug("koudelka");
         kdl_installed_mods = mod_engine::Engine::scan_installed_mods(game_dir, mods_spec);
-        kdl_mod_engine.load_from_game_dir(game_dir, mods_spec, true);
-        refresh_kdl_model_swap();
+        if (cfg.experimental_beta != 0 || dev_on) {
+            kdl_mod_engine.load_from_game_dir(game_dir, mods_spec, true);
+            refresh_kdl_model_swap();
+        }
+        kdl_cheat_boot_done = false;
+        kdl_cheat_engine.load(game_dir, /*is_ps1=*/true, cfg.active_cheats,
+                              (cfg.experimental_beta != 0) && !coop_session.active());
+        if (kdl_cheat_engine.active_cheat_count() > 0) {
+            std::fprintf(stderr, "[koudelka][cheats] loaded %zu active cheat(s) (%s) — trophies paused\n",
+                         kdl_cheat_engine.active_cheat_count(), kdl_cheat_engine.active_summary().c_str());
+        }
         if (dev_on) {
             std::fprintf(stderr, "[koudelka][mods] DEV MODE ACTIVE (auto hot-reload ON | F9 reload | F10 inspector)\n");
         }
@@ -1494,6 +1826,10 @@ int main(int argc, char **argv) {
     gpu.cas_sharpening = (cfg.cas_sharpen != 0);
     gpu.fsr_upscale = (cfg.fsr_upscale != 0);
     gpu.vsync = vex.vsync;
+    gpu.hdr_mode = (cfg.experimental_beta != 0) ? std::clamp(vex.hdr_mode, 0, 2) : 0;
+    gpu.hdr_peak_nits = std::clamp(vex.hdr_peak_nits, 400, 1600);
+    gpu.hdr_paper_white = std::clamp(vex.hdr_paper_white, 80, 400);
+    gpu.fmv_upscale = (cfg.experimental_beta != 0) ? std::clamp(vex.fmv_upscale, 0, 2) : 0;
     gpu.bloom = std::clamp(vex.bloom, 0, 100) / 100.0f;
     gpu.fxaa = vex.fxaa;
     gpu.vignette = std::clamp(vex.vignette, 0, 75) / 100.0f;
@@ -1968,7 +2304,7 @@ int main(int argc, char **argv) {
             list_scroll = 0;
             return;
         }
-        const int total = psx_tab_row_count(menu_tab, kdl_trophies.total_count(), current_mod_tab_count());
+        const int total = psx_tab_row_count(menu_tab, kdl_trophies.total_count(), current_mod_tab_count(), cfg.experimental_beta != 0);
         const int max_s = std::max(0, total - kPsxMaxVisibleRows);
         if (menu_cursor < list_scroll) list_scroll = menu_cursor;
         else if (menu_cursor >= list_scroll + kPsxMaxVisibleRows) {
@@ -1990,6 +2326,17 @@ int main(int argc, char **argv) {
     };
     if (!startup_toast.empty()) {
         show_toast(startup_toast);
+    } else {
+        std::string boot_banner = "Koudelka";
+        if (cfg.experimental_beta != 0 && vex.pgxp) boot_banner += "  •  PGXP";
+        if (kdl_mod_engine.active_mod_count() > 0) {
+            boot_banner += "  •  Mods (" + std::to_string(kdl_mod_engine.active_mod_count()) + ")";
+        }
+        if (kdl_cheat_engine.active_cheat_count() > 0) {
+            boot_banner += "  •  Cheats (" + std::to_string(kdl_cheat_engine.active_cheat_count()) + ") [Trophies Paused]";
+        }
+        boot_banner += "  •  F1 Menu";
+        show_toast(boot_banner);
     }
 
     auto slot_path = [&](int slot) -> std::string {
@@ -2017,14 +2364,20 @@ int main(int argc, char **argv) {
         keys_mtime = mt;
         has_keys_mtime = true;
 
+        const bool beta_on = (cfg.experimental_beta != 0);
         gpu.set_hw_renderer(vex.hw_renderer);
-        gpu.set_pgxp_enabled(vex.pgxp);
+        gpu.set_pgxp_enabled((cli_pgxp == 1) ? true : (beta_on && vex.pgxp));
         gpu.set_filter_3d(vex.filter_3d);
         gpu.set_disable_dithering(cfg.dedither != 0);
         gpu.visual_preset = std::clamp(cfg.visual_preset, 0, 4);
         gpu.cas_sharpening = (cfg.cas_sharpen != 0);
         gpu.fsr_upscale = (cfg.fsr_upscale != 0);
         gpu.vsync = vex.vsync;
+        gpu.hdr_mode = beta_on ? std::clamp(vex.hdr_mode, 0, 2) : 0;
+        gpu.hdr_peak_nits = std::clamp(vex.hdr_peak_nits, 400, 1600);
+        gpu.hdr_paper_white = std::clamp(vex.hdr_paper_white, 80, 400);
+        gpu.fmv_upscale = beta_on ? std::clamp(vex.fmv_upscale, 0, 2) : 0;
+        if (!beta_on) turbo_toggle = false;
         gpu.bloom = std::clamp(vex.bloom, 0, 100) / 100.0f;
         gpu.fxaa = vex.fxaa;
         gpu.vignette = std::clamp(vex.vignette, 0, 75) / 100.0f;
@@ -2082,6 +2435,9 @@ int main(int argc, char **argv) {
 
     auto step_menu_item = [&](int tab, int row, int dir) {
         if (tab == 0) {  // GRAPHICS
+            const auto vis_rows = psx_visible_video_rows(cfg.experimental_beta != 0);
+            if (row < 0 || row >= static_cast<int>(vis_rows.size())) return;
+            row = vis_rows[static_cast<std::size_t>(row)];
             if (row == 0) {
                 vex.hw_renderer = !gpu.is_hw_renderer_active();
                 gpu.set_hw_renderer(vex.hw_renderer);
@@ -2156,10 +2512,11 @@ int main(int argc, char **argv) {
                 keys_text = keymap::with_setting(keys_text, "scanlines", std::to_string(cfg.scanlines));
                 persist_keys();
             } else if (row == 10) {
-                cfg.perf_hud = !cfg.perf_hud;
+                cfg.perf_hud = debug_hud::next_mode(cfg.perf_hud, dir);
                 if (coop_session.active()) coop_session.set_debug_telemetry(cfg.perf_hud != 0);
-                keys_text = keymap::with_setting(keys_text, "perf_hud", cfg.perf_hud ? "1" : "0");
+                keys_text = keymap::with_setting(keys_text, "perf_hud", debug_hud::mode_config_value(cfg.perf_hud));
                 persist_keys();
+                show_toast(std::string("Debug HUD (F10): ") + debug_hud::mode_label_en(cfg.perf_hud));
             } else if (row == 11) {
                 cfg.dedither = !cfg.dedither;
                 gpu.set_disable_dithering(cfg.dedither != 0);
@@ -2213,6 +2570,40 @@ int main(int argc, char **argv) {
                 show_toast(vex.vignette > 0
                     ? ("Filmic Gothic Vignette: " + std::to_string(vex.vignette) + "%")
                     : "Filmic Gothic Vignette: OFF");
+            } else if (row == 19) {
+                vex.hdr_mode = (vex.hdr_mode + 3 + dir) % 3;
+                gpu.hdr_mode = vex.hdr_mode;
+                keys_text = keymap::with_setting(keys_text, "hdr_mode", kPsxHdrModeKeys[vex.hdr_mode]);
+                persist_keys();
+                static constexpr const char *kHdrToast[3] = {
+                    "Native HDR Output: OFF (SDR)",
+                    "Native HDR Output: AUTO (Windows HDR)",
+                    "Native HDR Output: ON (scRGB R16G16B16A16F)"
+                };
+                show_toast(kHdrToast[vex.hdr_mode]);
+            } else if (row == 20) {
+                vex.hdr_peak_nits = std::clamp(vex.hdr_peak_nits + dir * 50, 400, 1600);
+                gpu.hdr_peak_nits = vex.hdr_peak_nits;
+                keys_text = keymap::with_setting(keys_text, "hdr_peak_nits", std::to_string(vex.hdr_peak_nits));
+                persist_keys();
+                show_toast("HDR Peak Brightness: " + std::to_string(vex.hdr_peak_nits) + " nits");
+            } else if (row == 21) {
+                vex.hdr_paper_white = std::clamp(vex.hdr_paper_white + dir * 20, 80, 400);
+                gpu.hdr_paper_white = vex.hdr_paper_white;
+                keys_text = keymap::with_setting(keys_text, "hdr_paper_white", std::to_string(vex.hdr_paper_white));
+                persist_keys();
+                show_toast("HDR Paper White (UI): " + std::to_string(vex.hdr_paper_white) + " nits");
+            } else if (row == 22) {
+                vex.fmv_upscale = (vex.fmv_upscale + 3 + dir) % 3;
+                gpu.fmv_upscale = vex.fmv_upscale;
+                keys_text = keymap::with_setting(keys_text, "fmv_upscale", kPsxFmvUpscaleKeys[vex.fmv_upscale]);
+                persist_keys();
+                static constexpr const char *kFmvToast[3] = {
+                    "Real-Time FMV Enhancer: OFF",
+                    "Real-Time FMV Enhancer: STANDARD (Deblock + Upscale)",
+                    "Real-Time FMV Enhancer: STRONG (Deep Deblock + Sharp)"
+                };
+                show_toast(kFmvToast[vex.fmv_upscale]);
             }
         } else if (tab == 1) {  // AUDIO
             if (row == 0) {
@@ -2251,6 +2642,7 @@ int main(int argc, char **argv) {
                 invalidate_slot_preview();
             }
         } else if (tab == 5) {  // DISC & SYSTEM
+            const bool beta_on = (cfg.experimental_beta != 0);
             if (row == 0) {
                 const int nd = ((sys.cdrom.active_disc() - 1 + 4 + dir) % 4) + 1;
                 sys.cdrom.swap_disc(nd);
@@ -2262,9 +2654,30 @@ int main(int argc, char **argv) {
                 persist_keys();
                 show_toast(cfg.fast_disc ? "Fast Disc Loading (8x Data): ON" : "Fast Disc Loading: OFF (1x/2x PS1)");
             } else if (row == 2) {
+                cfg.experimental_beta = cfg.experimental_beta ? 0 : 1;
+                const bool now_beta = (cfg.experimental_beta != 0);
+                keys_text = keymap::with_setting(keys_text, "experimental_beta", now_beta ? "on" : "off");
+                persist_keys();
+                gpu.set_pgxp_enabled((cli_pgxp == 1) ? true : (now_beta && vex.pgxp));
+                gpu.hdr_mode = now_beta ? std::clamp(vex.hdr_mode, 0, 2) : 0;
+                gpu.fmv_upscale = now_beta ? std::clamp(vex.fmv_upscale, 0, 2) : 0;
+                if (!now_beta) {
+                    turbo_toggle = false;
+                    gpu.model_swap_koudelka = nullptr;
+                    kdl_cheat_engine.load(game_dir, /*is_ps1=*/true, "", false);
+                } else {
+                    kdl_mod_engine.load_from_game_dir(game_dir, cfg.active_mods, true);
+                    refresh_kdl_model_swap(true);
+                    kdl_cheat_boot_done = false;
+                    kdl_cheat_engine.load(game_dir, /*is_ps1=*/true, cfg.active_cheats, !coop_session.active());
+                }
+                show_toast(now_beta
+                    ? nocturne::i18n::tr("qm.beta.toast_on", "Experimental / Beta Features: ON (Use at your own risk)")
+                    : nocturne::i18n::tr("qm.beta.toast_off", "Experimental / Beta Features: OFF (Safe Greenlit Mode)"));
+            } else if (beta_on && row == 3) {
                 turbo_toggle = !turbo_toggle;
                 show_toast(turbo_toggle ? "Turbo Mode: ON" : "Turbo Mode: OFF");
-            } else if (row == 3) {
+            } else if (beta_on && row == 4) {
                 static constexpr int kSpeeds[5] = {15, 2, 3, 4, 0};
                 int idx = 2;
                 for (int i = 0; i < 5; ++i)
@@ -2275,6 +2688,13 @@ int main(int argc, char **argv) {
                 keys_text = keymap::with_setting(keys_text, "turbo_speed", word);
                 persist_keys();
                 show_toast("Turbo Speed: " + word);
+            } else if (beta_on && row == 5) {
+                vex.kdl_pad_modern = !vex.kdl_pad_modern;
+                keys_text = keymap::with_setting(keys_text, "kdl_pad_modern", vex.kdl_pad_modern ? "on" : "off");
+                persist_keys();
+                show_toast(vex.kdl_pad_modern
+                    ? "[BETA] Gamepad Layout: Modernized (Circle = Action)"
+                    : "Gamepad Layout: Classic PS1");
             }
         } else if (tab == 6) {  // GAMEPLAY MODS & PER-MOD SETTINGS
             if (mod_settings_idx >= 0 && mod_settings_idx < static_cast<int>(kdl_installed_mods.size())) {
@@ -2382,11 +2802,14 @@ int main(int argc, char **argv) {
                 show_toast("Restored Default Keyboard Bindings");
             }
         } else if (tab == 5) {  // DISC & SYSTEM
-            if (row <= 3) {
+            const bool beta_on = (cfg.experimental_beta != 0);
+            const int resume_row = beta_on ? 6 : 3;
+            const int quit_row = beta_on ? 7 : 4;
+            if (row < resume_row) {
                 step_menu_item(tab, row, 1);
-            } else if (row == 4) {
+            } else if (row == resume_row) {
                 set_menu_open(false);
-            } else if (row == 5) {
+            } else if (row == quit_row) {
                 sys.hw.memcards[0].save();
                 running = false;
             }
@@ -2427,7 +2850,8 @@ int main(int argc, char **argv) {
     };
 
     auto switch_menu_tab = [&](int new_tab) {
-        menu_tab = ((new_tab % kPsxTabCount) + kPsxTabCount) % kPsxTabCount;
+        const int ntabs = psx_visible_tab_count(cfg.experimental_beta != 0);
+        menu_tab = ((new_tab % ntabs) + ntabs) % ntabs;
         menu_cursor = 0;
         list_scroll = 0;
         capturing_key_row = -1;
@@ -2439,10 +2863,10 @@ int main(int argc, char **argv) {
     auto handle_menu_pointer_hover = [&](int ux, int uy) {
         int uw = 960, uh = 720;
         get_ui_size(uw, uh);
-        const PsxMenuLayout L = compute_psx_menu_layout(uw, uh, menu_tab, list_scroll, kdl_trophies.total_count(), current_mod_tab_count());
+        const PsxMenuLayout L = compute_psx_menu_layout(uw, uh, menu_tab, list_scroll, kdl_trophies.total_count(), current_mod_tab_count(), cfg.experimental_beta != 0);
         hover_close = L.close_btn.contains(ux, uy);
         hover_tab = -1;
-        for (int t = 0; t < kPsxTabCount; ++t) {
+        for (int t = 0; t < L.tab_count; ++t) {
             if (L.tabs[t].contains(ux, uy)) { hover_tab = t; break; }
         }
         hover_row = -1;
@@ -2458,12 +2882,12 @@ int main(int argc, char **argv) {
     auto handle_menu_pointer_click = [&](int ux, int uy) {
         int uw = 960, uh = 720;
         get_ui_size(uw, uh);
-        const PsxMenuLayout L = compute_psx_menu_layout(uw, uh, menu_tab, list_scroll, kdl_trophies.total_count(), current_mod_tab_count());
+        const PsxMenuLayout L = compute_psx_menu_layout(uw, uh, menu_tab, list_scroll, kdl_trophies.total_count(), current_mod_tab_count(), cfg.experimental_beta != 0);
         if (!L.modal.contains(ux, uy) || L.close_btn.contains(ux, uy)) {
             set_menu_open(false);
             return;
         }
-        for (int t = 0; t < kPsxTabCount; ++t) {
+        for (int t = 0; t < L.tab_count; ++t) {
             if (L.tabs[t].contains(ux, uy)) {
                 switch_menu_tab(t);
                 return;
@@ -2473,7 +2897,7 @@ int main(int argc, char **argv) {
             if (L.rows[i].contains(ux, uy)) {
                 const int abs_row = L.scroll_offset + i;
                 menu_cursor = abs_row;
-                if (psx_row_is_stepper(menu_tab, abs_row)) {
+                if (psx_row_is_stepper(menu_tab, abs_row, cfg.experimental_beta != 0)) {
                     if (L.left_btn[i].contains(ux, uy)) {
                         step_menu_item(menu_tab, abs_row, -1);
                         return;
@@ -2502,6 +2926,11 @@ int main(int argc, char **argv) {
     double dt_smooth = 1.0 / 60.0;
     double last_frame_t = steady_seconds();
     double next_frame_deadline = last_frame_t;
+    debug_hud::FrameTimeHistory kdl_frame_hist;
+    debug_hud::ProcessSampler kdl_proc_sampler;
+    double kdl_cpu_pct = 0.0;
+    double kdl_ram_mb = 0.0;
+    std::uint64_t kdl_total_frames = 0;
     int last_disc_shown = -1;
     int turbo_half_phase = 0;
 
@@ -2577,7 +3006,7 @@ int main(int argc, char **argv) {
             } else if (ev.type == SDL_MOUSEWHEEL && photo_mode && !menu_open) {
                 gpu.photo_zoom = std::clamp(gpu.photo_zoom + static_cast<float>(ev.wheel.y) * 0.10f, 0.50f, 3.00f);
             } else if (ev.type == SDL_MOUSEWHEEL && menu_open && capturing_key_row < 0) {
-                const int rc = psx_tab_row_count(menu_tab, kdl_trophies.total_count(), current_mod_tab_count());
+                const int rc = psx_tab_row_count(menu_tab, kdl_trophies.total_count(), current_mod_tab_count(), cfg.experimental_beta != 0);
                 if (psx_tab_is_scrollable(menu_tab)) {
                     const int max_s = std::max(0, rc - kPsxMaxVisibleRows);
                     if (ev.wheel.y > 0) {
@@ -2639,7 +3068,7 @@ int main(int argc, char **argv) {
                             show_toast("Rebind Cancelled");
                         }
                     } else {
-                        const int rc = psx_tab_row_count(menu_tab, kdl_trophies.total_count(), current_mod_tab_count());
+                        const int rc = psx_tab_row_count(menu_tab, kdl_trophies.total_count(), current_mod_tab_count(), cfg.experimental_beta != 0);
                         if (btn == SDL_CONTROLLER_BUTTON_DPAD_UP) {
                             menu_cursor = (menu_cursor + rc - 1) % rc;
                             sync_list_scroll();
@@ -2706,20 +3135,57 @@ int main(int argc, char **argv) {
                     SDL_SetWindowFullscreen(window, cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
                     keys_text = keymap::with_setting(keys_text, "fullscreen", cfg.fullscreen ? "1" : "0");
                     persist_keys();
-                } else if (sym == SDLK_F9 && kdl_mod_engine.dev_mode()) {
-                    kdl_mod_engine.manual_reload(sys.mem.ram, psx::kRamSize, false);
-                    refresh_kdl_model_swap(true);
-                    show_toast("Mod Dev: Reloaded all active mods (F9)");
-                } else if (sym == SDLK_F10) {
+                } else if (sym == SDLK_F9) {
                     if (kdl_mod_engine.dev_mode()) {
-                        kdl_mod_inspector_open = !kdl_mod_inspector_open;
-                        show_toast(std::string("Mod Dev Inspector (F10): ") + (kdl_mod_inspector_open ? "ON" : "OFF"));
+                        kdl_mod_engine.manual_reload(sys.mem.ram, psx::kRamSize, false);
+                        refresh_kdl_model_swap(true);
+                        show_toast("Mod Dev: Reloaded all active mods (F9)");
                     } else {
-                        cfg.perf_hud = !cfg.perf_hud;
+                        std::error_code rec;
+                        const fs::path rep_dir = game_dir / "reports";
+                        fs::create_directories(rep_dir, rec);
+                        const std::time_t now_t = std::time(nullptr);
+                        std::tm tm_now{};
+#ifdef _WIN32
+                        localtime_s(&tm_now, &now_t);
+#else
+                        localtime_r(&now_t, &tm_now);
+#endif
+                        char stamp[32] = {};
+                        std::strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", &tm_now);
+                        const fs::path rep_path = rep_dir / (std::string("koudelka_f9_") + stamp + ".txt");
+                        std::ofstream rf(rep_path, std::ios::binary | std::ios::trunc);
+                        if (rf.is_open()) {
+                            rf << "Problem report of nocturne_psx (Koudelka — pressed F9)\n"
+                               << "Timestamp: " << stamp << "\n"
+                               << "Frame: " << kdl_total_frames << "  FPS: " << static_cast<int>(fps_smooth + 0.5)
+                               << "  ActiveDisc: " << sys.cdrom.active_disc() << "\n"
+                               << "Renderer: " << (vex.hw_renderer ? "D3D11 HW" : "Software")
+                               << "  ResolutionScale: " << vex.scale << "x  AspectMode: " << cfg.aspect
+                               << "  ExperimentalBeta: " << cfg.experimental_beta << "\n"
+                               << "PGXP: " << (vex.pgxp ? 1 : 0) << "  HDR: " << vex.hdr_mode
+                               << "  ModernPad: " << (vex.kdl_pad_modern ? 1 : 0)
+                               << "  PresentMode: " << cfg.present_mode
+                               << "  Fullscreen: " << (cfg.fullscreen ? 1 : 0) << "\n"
+                               << "ActiveMods: " << kdl_installed_mods.size()
+                               << "  CoopActive: " << (coop_session.active() ? 1 : 0) << "\n";
+                            rf.flush();
+                            show_toast("Problem report saved (F9) -> games/koudelka/reports/");
+                        } else {
+                            show_toast("Could not write F9 report");
+                        }
+                    }
+                } else if (sym == SDLK_F10) {
+                    const bool shift_held = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
+                    if (kdl_mod_engine.dev_mode() && shift_held) {
+                        kdl_mod_inspector_open = !kdl_mod_inspector_open;
+                        show_toast(std::string("Mod Dev Inspector (Shift+F10): ") + (kdl_mod_inspector_open ? "ON" : "OFF"));
+                    } else {
+                        cfg.perf_hud = debug_hud::next_mode(cfg.perf_hud, 1);
                         if (coop_session.active()) coop_session.set_debug_telemetry(cfg.perf_hud != 0);
-                        keys_text = keymap::with_setting(keys_text, "perf_hud", cfg.perf_hud ? "1" : "0");
+                        keys_text = keymap::with_setting(keys_text, "perf_hud", debug_hud::mode_config_value(cfg.perf_hud));
                         persist_keys();
-                        show_toast(std::string("Debug HUD & Telemetry (F10): ") + (cfg.perf_hud ? "ON" : "OFF"));
+                        show_toast(std::string("Debug HUD (F10): ") + debug_hud::mode_label_en(cfg.perf_hud));
                     }
                 } else if (!menu_open && (sym == SDLK_F4 || (photo_mode && sym == SDLK_ESCAPE))) {
                     set_photo_mode(!photo_mode);
@@ -2743,21 +3209,53 @@ int main(int argc, char **argv) {
                 } else if (photo_mode && !menu_open && (sym == SDLK_RETURN || sym == SDLK_KP_ENTER)) {
                     take_clean_screenshot();
                 } else if (!menu_open && sym == SDLK_F3) {
-                    turbo_toggle = !turbo_toggle;
+                    if (cfg.experimental_beta != 0) {
+                        turbo_toggle = !turbo_toggle;
+                        show_toast(turbo_toggle ? "Fast-Forward: ON" : "Fast-Forward: OFF");
+                    }
                 } else if (!menu_open && sym == SDLK_F2) {
                     cfg.scanlines = (cfg.scanlines == 0) ? 25 : 0;
                     keys_text = keymap::with_setting(keys_text, "scanlines", std::to_string(cfg.scanlines));
                     persist_keys();
                     show_toast(cfg.scanlines ? "CRT Scanlines: ON (25%)" : "CRT Scanlines: OFF");
+                } else if (!menu_open && !photo_mode && sym == SDLK_F5) {
+                    if (save_koudelka_slot(states_dir, cfg.save_slot, sys, gpu, mdec, spu)) {
+                        invalidate_slot_preview();
+                        show_toast("Quick Saved to Slot " + std::to_string(cfg.save_slot));
+                    } else {
+                        show_toast("Save State Failed");
+                    }
+                } else if (!menu_open && !photo_mode && sym == SDLK_F8) {
+                    if (psx::load_state_file(slot_path(cfg.save_slot), sys, gpu, mdec, spu)) {
+                        sound_pipe.flush();
+                        if (coop_session.active() && coop_session.has_authority()) {
+                            coop_session.broadcast_checkpoint(true);
+                        }
+                        show_toast("Loaded State from Slot " + std::to_string(cfg.save_slot));
+                    } else {
+                        show_toast("Slot " + std::to_string(cfg.save_slot) + " is Empty");
+                    }
                 } else if (sym == SDLK_F6) {
                     if (coop_session.active()) {
                         coop_session.pass_authority_next(coop::AuthorityReason::ManualF6);
                         show_toast("Co-op: " + coop_session.status_summary());
+                    } else if (!menu_open && !photo_mode) {
+                        cfg.save_slot = (cfg.save_slot + 9) % 10;
+                        keys_text = keymap::with_setting(keys_text, "save_slot", std::to_string(cfg.save_slot));
+                        persist_keys();
+                        invalidate_slot_preview();
+                        show_toast("Save Slot: " + std::to_string(cfg.save_slot));
                     }
                 } else if (sym == SDLK_F7) {
                     if (coop_session.active()) {
                         coop_session.cycle_emote_ping();
                         if (const auto *b = coop_session.active_banner()) show_toast(b->title);
+                    } else if (!menu_open && !photo_mode) {
+                        cfg.save_slot = (cfg.save_slot + 1) % 10;
+                        keys_text = keymap::with_setting(keys_text, "save_slot", std::to_string(cfg.save_slot));
+                        persist_keys();
+                        invalidate_slot_preview();
+                        show_toast("Save Slot: " + std::to_string(cfg.save_slot));
                     }
                 } else if (!menu_open && !photo_mode &&
                            ((ev.key.keysym.scancode >= SDL_SCANCODE_KP_1 && ev.key.keysym.scancode <= SDL_SCANCODE_KP_9) ||
@@ -2815,7 +3313,7 @@ int main(int argc, char **argv) {
                 } else if (sym == SDLK_F12) {
                     take_clean_screenshot();
                 } else if (menu_open) {
-                    const int rc = psx_tab_row_count(menu_tab, kdl_trophies.total_count(), current_mod_tab_count());
+                    const int rc = psx_tab_row_count(menu_tab, kdl_trophies.total_count(), current_mod_tab_count(), cfg.experimental_beta != 0);
                     if (sym == SDLK_UP) {
                         menu_cursor = (menu_cursor + rc - 1) % rc;
                         sync_list_scroll();
@@ -2841,7 +3339,8 @@ int main(int argc, char **argv) {
             sys.hw.pads[0].buttons = 0xFFFFu;
             sys.hw.pads[0].lx = sys.hw.pads[0].ly = sys.hw.pads[0].rx = sys.hw.pads[0].ry = 0x80u;
         } else {
-            update_pad_from_inputs(sys.hw.pads[0], cfg, kb, controller, combo_now);
+            update_pad_from_inputs(sys.hw.pads[0], cfg, kb, controller, combo_now,
+                                   (cfg.experimental_beta != 0) && vex.kdl_pad_modern);
         }
         if (coop_session.active()) {
             if (cfg.perf_hud != 0) {
@@ -2913,14 +3412,14 @@ int main(int argc, char **argv) {
         static bool prev_pad_ffw_toggle = false;
         const bool pad_ffw_toggle_now = !menu_open && !photo_mode &&
             nocturne::hotkeys::pad_chord_active(g_psx_raw_pad_mask, vex.hotkeys.ffw_toggle_pad);
-        if (pad_ffw_toggle_now && !prev_pad_ffw_toggle && !coop_session.active()) {
+        if (cfg.experimental_beta != 0 && pad_ffw_toggle_now && !prev_pad_ffw_toggle && !coop_session.active()) {
             turbo_toggle = !turbo_toggle;
             show_toast(turbo_toggle ? "Fast-Forward: ON" : "Fast-Forward: OFF");
         }
         prev_pad_ffw_toggle = pad_ffw_toggle_now;
 
         const bool pad_turbo = nocturne::hotkeys::pad_chord_active(g_psx_raw_pad_mask, vex.hotkeys.ffw_hold_pad);
-        const bool turbo_active = !coop_session.active() && !menu_open && !photo_mode && (kb[SDL_SCANCODE_TAB] || turbo_toggle || pad_turbo);
+        const bool turbo_active = (cfg.experimental_beta != 0) && !coop_session.active() && !menu_open && !photo_mode && (kb[SDL_SCANCODE_TAB] || turbo_toggle || pad_turbo);
         const int turbo_mul = (cfg.turbo_speed <= 0) ? 4 : (cfg.turbo_speed == 15 ? 15 : std::clamp(cfg.turbo_speed, 2, 4));
 
         if (photo_mode && !menu_open) {
@@ -3057,6 +3556,12 @@ int main(int argc, char **argv) {
                     }
                     kdl_mod_engine.set_coop_gameplay_paused(coop_session.active() && coop_session.mod_mismatch());
                     kdl_mod_engine.on_frame(sys.mem.ram, psx::kRamSize);
+                    if (kdl_cheat_engine.active_cheat_count() > 0) {
+                        kdl_cheat_engine.set_coop_paused(coop_session.active());
+                        const bool cboot = !kdl_cheat_boot_done;
+                        kdl_cheat_boot_done = true;
+                        kdl_cheat_engine.apply(sys.mem.ram, psx::kRamSize, cboot);
+                    }
                     if (gpu.model_swap_koudelka && gpu.model_swap_koudelka->valid()) {
                         // Feed live Koudelka GTE 1898 room ambient + directional light into .glb renderer
                         const auto &gte = sys.gte;
@@ -3150,27 +3655,29 @@ int main(int argc, char **argv) {
             }
             const double now_poll = steady_seconds();
             sound_pipe.frame(now_poll);
-            if ((sys.frame_count % 15u) == 0u) {
+            if ((sys.frame_count % 15u) == 0u && !kdl_mod_engine.achievements_paused() && !kdl_cheat_engine.achievements_paused()) {
                 kdl_trophies.poll_ram(sys.mem.ram, sys.cdrom.active_disc(), now_poll);
                 const auto recent_trophies = kdl_trophies.take_recent_unlocks();
                 for (const auto &u : recent_trophies) {
                     if (coop_session.active()) {
                         coop_session.share_trophy_unlock(u.first, u.second);
                     }
-                    // Single-card reward on Trophy unlock (personal per-player roll: Main Characters & NPCs)
-                    kdl_cards.reload_if_changed();
-                    const int trophy_cat = ((sys.frame_count & 1u) == 0u)
-                        ? static_cast<int>(cards::CardCategory::MainCharacter)
-                        : static_cast<int>(cards::CardCategory::Npc);
-                    const auto drop = kdl_cards.roll_single_card(
-                        cards::SeriesGame::Koudelka, 1, "Trophy: " + u.second, {}, trophy_cat, false);
-                    if (const auto *def = cards::find_card_def(drop.card_id)) {
-                        show_toast("Card Earned! [" + cards::variant_label(drop.rarity, drop.foil) + "] " + def->name);
+                    // Single-card reward on Trophy unlock (Soul Tarot [BETA] — only active when Experimental / Beta is ON)
+                    if (cfg.experimental_beta != 0) {
+                        kdl_cards.reload_if_changed();
+                        const int trophy_cat = ((sys.frame_count & 1u) == 0u)
+                            ? static_cast<int>(cards::CardCategory::MainCharacter)
+                            : static_cast<int>(cards::CardCategory::Npc);
+                        const auto drop = kdl_cards.roll_single_card(
+                            cards::SeriesGame::Koudelka, 1, "Trophy: " + u.second, {}, trophy_cat, false);
+                        if (const auto *def = cards::find_card_def(drop.card_id)) {
+                            show_toast("Soul Tarot Earned! [" + cards::variant_label(drop.rarity, drop.foil) + "] " + def->name);
+                        }
                     }
                 }
-                // Live Koudelka battle victory drops & hidden map card pickups
+                // Live Koudelka Soul Tarot [BETA] battle victory drops, hidden map pickups & [Square] NPC duels
                 const psx_ach::PartySnapshot csnap = psx_ach::inspect_ram(sys.mem.ram);
-                if (csnap.valid && csnap.playtime_frames > 60u) {
+                if (cfg.experimental_beta != 0 && csnap.valid && csnap.playtime_frames > 60u) {
                     const std::uint64_t cur_exp =
                         static_cast<std::uint64_t>(csnap.exp[0]) +
                         static_cast<std::uint64_t>(csnap.exp[1]) +
@@ -3325,9 +3832,10 @@ int main(int argc, char **argv) {
                 (!kdl_mod_engine.hud_widgets().empty() || !kdl_mod_engine.canvas_cmds().empty());
             const bool show_mod_dev = !menu_open && kdl_mod_engine.dev_mode() && kdl_mod_inspector_open;
             const bool show_coop_ov = !photo_mode && !menu_open && coop_overlay.has_visible_content(coop_session);
+            const bool show_debug_full = !photo_mode && !menu_open && (cfg.perf_hud == 2);
             const bool toast_active = !toast_msg.empty() && now < toast_until;
-            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov;
-            const bool need_hud_strip = !need_full_ui && ((!photo_mode && (cfg.perf_hud != 0 || turbo_active)) || toast_active);
+            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov || show_debug_full;
+            const bool need_hud_strip = !need_full_ui && ((!photo_mode && (cfg.perf_hud == 1 || turbo_active)) || toast_active);
 
             const std::uint32_t *ui_ptr = nullptr;
             int ui_w = 0, ui_h = 0, ui_dst_h = 0;
@@ -3367,10 +3875,18 @@ int main(int argc, char **argv) {
                 get_ui_size(uw, uh);
                 ui_rgba.assign(static_cast<std::size_t>(uw * uh), 0u);
                 ui_draw::Surface ui_surf(ui_rgba.data(), uw, uh);
-                draw_hud_and_toast(ui_surf, !photo_mode && cfg.perf_hud != 0, fps_smooth,
-                                   !photo_mode && turbo_active, turbo_mul,
+                draw_hud_and_toast(ui_surf, !photo_mode && !show_debug_full && (cfg.perf_hud == 1), fps_smooth,
+                                   !photo_mode && !show_debug_full && turbo_active, turbo_mul,
                                    sys.cdrom.active_disc(), gpu.scale, toast_msg, toast_until, now,
                                    coop_session.active() ? coop_session.kdl_turn_diag() : std::string());
+                if (show_debug_full) {
+                    kdl_proc_sampler.sample(now, kdl_cpu_pct, kdl_ram_mb);
+                    const auto snap = build_psx_debug_hud_snapshot(
+                        win_w, win_h, fps_smooth, kdl_cpu_pct, kdl_ram_mb, kdl_total_frames,
+                        turbo_active, turbo_mul, cfg, vex, sys, gpu, mdec, spu, sound_pipe,
+                        kdl_mod_engine, coop_session, controller, kdl_frame_hist);
+                    debug_hud::draw_full(ui_surf, snap, kdl_frame_hist, 0);
+                }
                 if (trophy_toast) kdl_trophies.draw_active_toast(ui_surf, cfg.toast_theme, now);
                 if (show_photo_bar) {
                     draw_photo_mode_bar(ui_surf, gpu.photo_zoom, gpu.photo_roll_deg,
@@ -3450,9 +3966,10 @@ int main(int argc, char **argv) {
                 (!kdl_mod_engine.hud_widgets().empty() || !kdl_mod_engine.canvas_cmds().empty());
             const bool show_mod_dev = !menu_open && kdl_mod_engine.dev_mode() && kdl_mod_inspector_open;
             const bool show_coop_ov = !photo_mode && !menu_open && coop_overlay.has_visible_content(coop_session);
+            const bool show_debug_full = !photo_mode && !menu_open && (cfg.perf_hud == 2);
             const bool toast_active = !toast_msg.empty() && now < toast_until;
-            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov;
-            const bool need_hud_strip = !need_full_ui && ((!photo_mode && (cfg.perf_hud != 0 || turbo_active)) || toast_active);
+            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov || show_debug_full;
+            const bool need_hud_strip = !need_full_ui && ((!photo_mode && (cfg.perf_hud == 1 || turbo_active)) || toast_active);
             if (need_hud_strip && win_w > 0 && win_h > 0) {
                 int uw = 960, uh = 720;
                 get_ui_size(uw, uh);
@@ -3500,10 +4017,18 @@ int main(int argc, char **argv) {
                 get_ui_size(uw, uh);
                 ui_rgba.assign(static_cast<std::size_t>(uw * uh), 0u);
                 ui_draw::Surface ui_surf(ui_rgba.data(), uw, uh);
-                draw_hud_and_toast(ui_surf, !photo_mode && cfg.perf_hud != 0, fps_smooth,
-                                   !photo_mode && turbo_active, turbo_mul,
+                draw_hud_and_toast(ui_surf, !photo_mode && !show_debug_full && (cfg.perf_hud == 1), fps_smooth,
+                                   !photo_mode && !show_debug_full && turbo_active, turbo_mul,
                                    sys.cdrom.active_disc(), gpu.scale, toast_msg, toast_until, now,
                                    coop_session.active() ? coop_session.kdl_turn_diag() : std::string());
+                if (show_debug_full) {
+                    kdl_proc_sampler.sample(now, kdl_cpu_pct, kdl_ram_mb);
+                    const auto snap = build_psx_debug_hud_snapshot(
+                        win_w, win_h, fps_smooth, kdl_cpu_pct, kdl_ram_mb, kdl_total_frames,
+                        turbo_active, turbo_mul, cfg, vex, sys, gpu, mdec, spu, sound_pipe,
+                        kdl_mod_engine, coop_session, controller, kdl_frame_hist);
+                    debug_hud::draw_full(ui_surf, snap, kdl_frame_hist, 0);
+                }
                 if (trophy_toast) {
                     kdl_trophies.draw_active_toast(ui_surf, cfg.toast_theme, now);
                 }
@@ -3602,6 +4127,11 @@ int main(int argc, char **argv) {
         const double now_t = steady_seconds();
         const double dt = std::max(0.0005, now_t - last_frame_t);
         last_frame_t = now_t;
+        ++kdl_total_frames;
+        if (!menu_open && !photo_mode) {
+            const double dt_ms = dt * 1000.0;
+            if (dt_ms > 0.05 && dt_ms < 250.0) kdl_frame_hist.push(static_cast<float>(dt_ms));
+        }
         dt_smooth = dt_smooth * 0.9 + dt * 0.1;
         fps_smooth = (dt_smooth > 0.0001) ? (1.0 / dt_smooth) : 60.0;
     }

@@ -1,7 +1,23 @@
 # Community Localization Guide (`assets/lang/*.json`)
 
-Shadow Hearts: Nocturne loads UI translations dynamically from plain UTF-8 JSON files in `assets/lang/` (currently bundled: **English** `en.json`, **Spanish** `es.json`, and **Italian** `it.json`).
-No C++ compiler or rebuild is needed — drop a `<lang>.json` file into `assets/lang/`, click **Lang** in the Launcher titlebar (or restart), and both the Gothic Launcher and the in-game `F1` Quick Menu / Achievement Toasts switch immediately.
+Shadow Hearts: Nocturne loads UI translations dynamically from plain UTF-8 JSON files in `assets/lang/`. Currently bundled (**10 languages**):
+
+- **English** (`en.json`) — Primary reference
+- **Spanish** (`es.json`) — Español
+- **Italian** (`it.json`) — Italiano
+- **French** (`fr.json`) — Français
+- **German** (`de.json`) — Deutsch
+- **Brazilian Portuguese** (`pt-BR.json`) — Português (Brasil)
+- **Japanese** (`ja.json`) — 日本語
+- **Russian** (`ru.json`) — Русский *(community-improvable — native speaker PRs welcome!)*
+- **Korean** (`ko.json`) — 한국어 *(community-improvable — native speaker PRs welcome!)*
+- **Simplified Chinese** (`zh-CN.json`) — 简体中文 *(community-improvable — native speaker PRs welcome!)*
+
+> [!TIP]
+> **Community Translation Polishing Welcome!**
+> Our newer packs (**Russian**, **Korean**, and **Simplified Chinese** — as well as any other pack) are marked **community-improvable**. If you're a native speaker and spot stiff phrasing, awkward JRPG terminology, or button labels that could read more naturally, please open a Pull Request editing `assets/lang/<code>.json`!
+
+No C++ compiler or rebuild is needed — drop a `<lang>.json` file into `assets/lang/`, click the **Flag** icon in the Launcher titlebar (or restart), and both the Gothic Launcher and the in-game `F1` Quick Menu / Achievement Toasts switch immediately.
 
 ## Adding or Editing a Language Pack
 

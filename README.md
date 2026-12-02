@@ -4,26 +4,27 @@
 
 ## Nightly Edition (`nightly`)
 
-**Native Windows PC Port Collection of *Koudelka* & the *Shadow Hearts* Quadrilogy (PS1 + PS2) — Bleeding-Edge Pre-Release**
+**Native Windows PC Port of the *Émigré Collection* (*Koudelka* & *Shadow Hearts* 1–3, PS1 + PS2) — Bleeding-Edge Pre-Release**
 
 [![Branch: Nightly](https://img.shields.io/badge/Branch-nightly-9B1B30?style=for-the-badge)](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/tree/nightly)
 [![Windows CI](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/actions/workflows/ci.yml/badge.svg)](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/actions/workflows/ci.yml)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6?style=for-the-badge&logo=windows)](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/1.0.0-B1/R-1.0.0-B1.zip)
-[![Release](https://img.shields.io/github/v/release/NfgOdin/Shadow-Hearts-Nocturne?style=for-the-badge&color=9B1B30&label=Latest%20Release)](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/1.0.0-B1/R-1.0.0-B1.zip)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6?style=for-the-badge&logo=windows)](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/v1.0.0/Nocturne-main-v1.0.0-Win.zip)
+[![Release](https://img.shields.io/github/v/release/NfgOdin/Shadow-Hearts-Nocturne?style=for-the-badge&color=9B1B30&label=Latest%20Release)](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/v1.0.0/Nocturne-main-v1.0.0-Win.zip)
 [![License: MIT](https://img.shields.io/badge/License-MIT-C8A45D?style=for-the-badge)](LICENSE)
-[![Games](https://img.shields.io/badge/Quadrilogy-Koudelka%20%7C%20SH1%20%7C%20SH2%20%7C%20SH3-2B1B3D?style=for-the-badge)](#supported-collection-titles)
+[![Games](https://img.shields.io/badge/%C3%89migr%C3%A9%20Collection-Koudelka%20%7C%20SH1%20%7C%20SH2%20%7C%20SH3-2B1B3D?style=for-the-badge)](#supported-collection-titles)
+[![Reddit: r/ShadowHeartsNocturne](https://img.shields.io/badge/Reddit-r%2FShadowHeartsNocturne-FF4500?style=for-the-badge&logo=reddit&logoColor=white)](https://www.reddit.com/r/ShadowHeartsNocturne/)
 
 <br>
 
-[![Download Latest Release (R-1.0.0-B1.zip)](https://img.shields.io/badge/%E2%AC%87%20DOWNLOAD%20NEWEST%20RELEASE%20HERE-R--1.0.0--B1.zip-9B1B30?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/1.0.0-B1/R-1.0.0-B1.zip)
+[![Download Latest Release (Nocturne-main-v1.0.0-Win.zip)](https://img.shields.io/badge/%E2%AC%87%20DOWNLOAD%20LATEST%20RELEASE-Nocturne--main--v1.0.0--Win.zip-9B1B30?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/v1.0.0/Nocturne-main-v1.0.0-Win.zip)
 
-<sub><b>1-Click Direct Download:</b> Starts downloading immediately — unzip and double-click <code>Install Shadow Hearts Nocturne.cmd</code> (you do <b>not</b> need to download the background <code>engine-*</code> auto-updater releases).</sub>
+<sub><b>1-Click Portable Download (Quiver-Compatible):</b> Unzip anywhere and double-click <code>Shadow Hearts Nocturne.exe</code> — the built-in <b>3-Step Setup Walkthrough</b> opens automatically on first run (you do <b>not</b> need to download the background <code>engine-*</code> auto-updater releases).</sub>
 
 <br>
 
-*Unified inside a single 1890s Gothic Direct2D Command Hub (`Shadow Hearts Nocturne.exe`), powered by native C++20 static recompilation (`psxrecomp` + customized `ps2-native-recomp`) with a Shared Engine + Per-Game `game.dll` architecture for fast Quick Updates, a clean-room *Covenant* Director's Cut Upgrader, *Koudelka* high-poly `.glb` 3D Model Swaps, Online & LAN Co-op (Beta), a 4-Layer Lua/C++ Mod Engine, an interactive Grimoire Archives Library, and a Collectible Card Album.*
+*Unified inside a single 1890s Gothic Direct2D Soul Chronicle Hub (`Shadow Hearts Nocturne.exe`), powered by native C++20 static recompilation (`psxrecomp` + customized `ps2-native-recomp`) with a Shared Engine + Per-Game `game.dll` architecture for fast Quick Updates, a clean-room *Covenant* Director's Cut Upgrader, *Koudelka* high-poly `.glb` 3D Model Swaps, Online & LAN Co-op (Beta), a 4-Layer Lua/C++ Mod Engine, an interactive Grimoire Archives Library, and the opt-in Soul Tarot Card Game (Beta).*
 
-[**✨ What's New in Nightly**](#whats-new-in-nightly-vs-main) · [**🏁 Stable Release (`main`)**](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/tree/main) · [**⬇ Direct Download (`R-1.0.0-B1.zip`)**](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/1.0.0-B1/R-1.0.0-B1.zip) · [**🚀 Quick Start**](#quick-start-5-minutes-to-play) · [**📖 All Tutorials**](#complete-step-by-step-tutorials) · [**🛠 FAQ**](#troubleshooting--faq)
+[**✨ What's New**](#whats-new-in-nightly-vs-main) · [**🏁 Stable Release (`main`)**](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/tree/main) · [**⬇ Direct Download (`Nocturne-main-v1.0.0-Win.zip`)**](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/v1.0.0/Nocturne-main-v1.0.0-Win.zip) · [**🚀 Quick Start**](#quick-start-5-minutes-to-play) · [**🏆 Credits & How to Join**](#-credits-notable-mentions--how-to-get-featured) · [**💬 Reddit (`r/ShadowHeartsNocturne`)**](https://www.reddit.com/r/ShadowHeartsNocturne/) · [**🛠 FAQ**](#troubleshooting--faq)
 
 </div>
 
@@ -41,12 +42,19 @@
 
 Compared to the current [`main`](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/tree/main) release, **Nightly Edition** adds:
 
-- **PAL Region Support & Optional `xdelta3` Patcher** — Recognizes PAL serials across the Quadrilogy with automatic 50 Hz PAL timing (`--ntsc` override), dynamic `MWo3`/`.CPX` overlay support for SH2/SH3, and optional `--patch` / `--patch1` / `--patch2` `xdelta3` fan-translation patching during build.
-- **Multi-Language UI Localization (`EN` / `ES` / `IT`)** — Shared UTF-8 localization engine across the Quadrilogy Hub, Launcher pages, F1 Settings, and PS1/PS2 achievement unlock toasts, with a live language switcher in the Launcher.
+- **1-Click Launcher Bug Reporter & Official Reddit Community (`r/ShadowHeartsNocturne`)** — Click the top-bar **Bug** icon in `Shadow Hearts Nocturne.exe` to collect hardware, disc serials, settings, and privacy-scrubbed logs (`<USER>` redacted; zero ROMs or saves) into a portable `bug_reports/*.md` file and pre-filled GitHub Issue, or click **Reddit** to join [r/ShadowHeartsNocturne](https://www.reddit.com/r/ShadowHeartsNocturne/).
+- **Native `.DDS` HD Texture Support & Built-In PCSX2 Pack Converter *(Beta)*** — Zero-dependency C++20 `.DDS` decoder (RGBA8/BGRA8/RGB24/L8/LA8 + BC1/DXT1, BC2/DXT3, BC3/DXT5, BC4, BC5, and full 8-mode BC7) plus native multi-threaded `engine/nocturne_texconv.exe` & Launcher **Import / Convert PCSX2 Pack (.dds / .png)** workflow (#25).
+- **Drop-In PS2 `.pnach` & PS1 GameShark `.txt` Cheat Engine *(Beta)*** — Drop `.pnach` (PS2) or GameShark `.txt`/`.cht` (PS1 *Koudelka*) cheat files into `games\<slug>\cheats\`, toggle named `[Sections]` in the Launcher, and play safely with automatic Achievement pause & Co-op disable (#26).
+- **8-Tab Nocturne Mod Studio (`Launch Mod Studio.cmd` / `mod-studio` branch)** — Expanded with **Cheats Studio (`.pnach` / PS1 `.txt`)** and **PCSX2 `.DDS` Converter** tabs plus modular helpers under `tools/mod_studio/`.
+- **Shadow Hearts 1 Ultrawide, Deinterlacing & Covenant DC Upgrader Fixes** — Fixed SH1 2D field-room aspect/character alignment & battle UI scaling at 21:9/32:9 (#22), fixed inverted `g_odd_field` deinterlace jitter & blurry 1× field blend (#20), and added dynamic `FIELD.BIN` Tailor patching + PAL guard + idempotency in `sh2_dc_upgrade.py` (#23).
+- **Experimental / Beta Safe-Mode Gate (`OFF` by default)** — Opt-in **Experimental / Beta Features** toggle in Launcher & `F1` Settings keeps un-greenlit graphics (PGXP, Native scRGB HDR, Real-Time FMV Enhancer, heavy Post-FX), HD Packs, Cheats, Turbo/Ring Auto-Pause, Co-op, and Gameplay Mods safely hidden and forced `OFF` until opted into.
+- **PAL Region Support & Optional `xdelta3` Patcher** — Recognizes PAL serials across the Émigré Collection with automatic 50 Hz PAL timing (`--ntsc` override), dynamic `MWo3`/`.CPX` overlay support for SH2/SH3, and optional `--patch` / `--patch1` / `--patch2` `xdelta3` fan-translation patching during build.
+- **1-Click PCSX2 / DuckStation Save Importer & Pre-DC Auto-Backup** — Import standard 8 MB PCSX2 `.ps2` or 128 KB DuckStation/PS1 `.mcr`/`.mcd`/`.srm` memory cards straight from **Launcher → Saves** with header/size validation and automatic timestamped backup of your existing memory card, plus automatic `memcard.ps2` snapshotting before every Director's Cut upgrade (`sh2_dc_upgrade.py`).
+- **100% 10-Language UI Localization (`EN` / `ES` / `IT` / `FR` / `DE` / `PT-BR` / `JA` / `RU` / `KO` / `ZH-CN`)** — Shared UTF-8 localization engine across the Soul Chronicle Hub, Launcher pages, F1 Settings, tooltips, and PS1/PS2 achievement unlock toasts, with crisp vector flags in the Launcher switcher (community PRs welcome to polish `ru`, `ko`, and `zh-CN`!).
 - **Chord Hotkeys, Safer Quick-Saves & Custom Cover Art** — Customizable hotkey chords (including gamepad `L3` toggle / `R3` hold Turbo Fast-Forward), safer `Ctrl+Numpad 0–9` quick-save & `Shift+Numpad 0–9` quick-load states, and custom per-game cover art on the Launcher Home screen.
 - **Co-op Netcode & Desync Recovery Overhaul (Beta)** — Frame-matched `SyncHash` ring buffer for automatic `<1s` desync self-heal, 8-frame UDP input redundancy, semantic *Koudelka* `SyncHash` (eliminating false resyncs), Host-only memory card mirroring, locked 60 Hz spectator / capped 2× catch-up pacing, and cleaner battle-turn handoffs.
 - **Standalone *Koudelka* Durability Mod & Mod Engine Fixes** — New standalone Nocturne Durability Mod displaying the currently highlighted weapon's durability in Equip/Battle menus, plus heap-relocated controller scanning.
-- **Quadrilogy Polish & Stability Fixes** — Unified "Quadrilogy" branding across the Launcher, SH3-as-SH1 matcher fix, *Koudelka* `Start+Select` soft-reset & PGXP 2D bleed fixes, `sh2_build.py` `INSTALL_DIR` fix (#10), and clean headless/no-audio shutdown.
+- **Émigré Collection Polish & Stability Fixes** — Unified **Émigré Collection** branding across the Launcher & all 10 language packs, SH3-as-SH1 matcher fix, *Koudelka* `Start+Select` soft-reset & PGXP 2D bleed fixes, `sh2_build.py` `INSTALL_DIR` fix (#10), and clean headless/no-audio shutdown.
 
 ---
 
@@ -65,6 +73,14 @@ Compared to the current [`main`](https://github.com/NfgOdin/Shadow-Hearts-Noctur
 > [!IMPORTANT]
 > **Legal Notice — Bring Your Own Discs (BYOD):**
 > This repository and its releases contain **ZERO** copyrighted game code, Sony BIOS files, disc images, extracted binaries, overlays, textures, audio, or saves. You must supply your own legally dumped retail disc images (`.iso`, `.chd`, `.cso`, or `.bin`/`.cue`). Each game's code is statically recompiled **locally on your own PC** into `games\<slug>\game.dll`.
+
+---
+
+> [!NOTE]
+> **Artwork Policy — 100% Procedural Vector Defaults & Call for Community Artists:**
+> The Launcher ships with **zero bundled AI artwork and zero copyrighted retail art** — game tiles default to clean, procedural Direct2D **Gothic Crest** emblems (players can drop in their own custom covers anytime via **Change Cover Art** on the Home Hub or `games\<slug>\cover.png`), language flags are procedural vectors, and the opt-in **Soul Tarot *(Beta)*** card game renders procedural gothic tarot faces by default (with custom card-art pack support).
+>
+> **Artists welcome!** If you're a human artist who wants to contribute original cover art, Soul Tarot card illustrations, or icons for the Launcher, please open a [GitHub Issue](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues) or Pull Request—we are more than happy to include your work with full credit in the Launcher and README.
 
 ---
 
@@ -157,10 +173,10 @@ flowchart LR
 
 ### 🏰 4-Panel Gothic Command Hub, Localization, Grimoire Archives & Card Album
 <!-- Screenshot slot: Launcher Home / Grimoire Library / Card Album -->
-- **Quadrilogy Command Hub (`Shadow Hearts Nocturne.exe`):** Mouse, Keyboard, and XInput Gamepad navigation across all 4 chronicles (*Koudelka 1898*, *Shadow Hearts 1913*, *Covenant 1915*, *From the New World 1929*) with era-specific palettes, animated Judgment Ring crests, a **Cover Art Customization Bar** on each game's Home Hub (`.png`/`.jpg`/`.webp` picker with automatic backup, **Image Art / Gothic Crest** toggle, and **Restore Default Cover**), live trophy/save summaries, playtime tracking, window maximize/resize with saved geometry, a 48-bitmap LRU VRAM cache, and unfocused idle power-saving.
-- **Dynamic UTF-8 UI Localization (`assets/lang/`):** Bundled **English**, **Spanish**, and **Italian** language packs switchable live from the Launcher titlebar (**Lang** button, plus a `...` folder shortcut) and synced automatically to the in-game `F1` Quick Menu & Trophy Toasts (see [`docs/LOCALIZATION.md`](docs/LOCALIZATION.md) to contribute new languages).
+- **Émigré Collection Command Hub (`Shadow Hearts Nocturne.exe`):** Mouse, Keyboard, and XInput Gamepad navigation across all 4 chronicles (*Koudelka 1898*, *Shadow Hearts 1913*, *Covenant 1915*, *From the New World 1929*) with era-specific palettes, animated Judgment Ring crests, a **Cover Art Customization Bar** on each game's Home Hub (`.png`/`.jpg`/`.webp` picker with automatic backup, **Image Art / Gothic Crest** toggle, and **Restore Default Cover**), live trophy/save summaries, playtime tracking, window maximize/resize with saved geometry, a 48-bitmap LRU VRAM cache, and unfocused idle power-saving.
+- **Dynamic UTF-8 UI Localization (`assets/lang/`):** Bundled **10 languages** — **English**, **Spanish**, **Italian**, **French**, **German**, **Brazilian Portuguese**, **Japanese**, **Russian**, **Korean**, and **Simplified Chinese** — switchable live from the Launcher titlebar (**Flag** button, plus a `...` folder shortcut) and synced automatically to the in-game `F1` Quick Menu & Trophy Toasts (see [`docs/LOCALIZATION.md`](docs/LOCALIZATION.md) to polish or contribute new languages).
 - **1890s Grimoire Archives & Lore Library:** Shelve your own Manga, Strategy Guides, Novels & Lore, or Custom books inside `library\` (and per-game Manuals on each game's Home Hub), browse with animated book/page-flip effects and silk ribbon bookmarks, toggle **Hide Unshelved**, and read directly in the built-in **PDF & CBZ Reader**.
-- **Collectible Card Album & Judgment Ring Duel *(Beta)*:** Features **602 canonical cards** across the quadrilogy (69 *Koudelka*, 150 *SH1*, 235 *Covenant*, 148 *FTNW* — main characters, NPCs, beasts/bosses, and **12 Crest Spells**, with Standard / Foil / Animated finishes), Essence Tarot Draw, a 3D-tilt Card Inspector, a playable 20-card deck **Judgment Ring Duel** minigame inside the Launcher, and in-game **`[Square]` NPC Card Duels** on both *Koudelka* and the PS2 trilogy. Automatic battle/trophy/pickup card drops are currently wired in **Koudelka** and still pending for the PS2 trilogy.
+- **Soul Tarot Card Game & Judgment Ring Duel *(Beta — opt-in)*:** Features **602 canonical cards** across the Émigré Collection (69 *Koudelka*, 150 *SH1*, 235 *Covenant*, 148 *FTNW* — main characters, NPCs, beasts/bosses, and **12 Crest Spells**, rendered with 100% procedural gothic tarot art by default + custom card-art pack support), Essence Tarot Draw, a 3D-tilt Card Inspector, a playable 20-card deck **Judgment Ring Duel** minigame inside the Launcher, in-game **`[Square]` NPC Card Duels**, and automatic battle-victory & trophy-unlock card drops across **all 4 games** (gated behind **Experimental / Beta Features**).
 - **Built-In Tools Hub:** Stable (`main`) / Nightly (`nightly`) Quick Updater, System Health diagnostics, HD Texture/FMV Pack & Gameplay Mod Manager (with GitHub Mod Catalog browser, per-mod settings UI, drag/reorder, conflict hints), offline `.PKB` extraction & AI upscaling, Director's Cut Upgrader, save bundle export, and screenshot lightbox.
 
 ### 🕯 Koudelka (PS1) Native Engine, Visual Remaster & `.glb` 3D Model Swaps
@@ -214,14 +230,14 @@ Play through *Koudelka* (up to 3 players) or *Shadow Hearts I / II / III* (up to
   - `NemetonLantern` (*Nocturne Item Glow Mod* v1.2.2) — 3D pickup glow highlights (`*` hotkey toggle)
   - `NocturneDurabilityMod` (*Nocturne Durability Mod* v1.0.2) — Live menu-selected & equipped weapon durability HUD + low-durability warnings (`8` hotkey toggle)
   - *(Additional experimental/legacy mods in `assets/mods/` — including `DirectorsCutWarpQA`, `NemetonTracker`, `ChronicleUnleashed`, `CrimsonFlow`, `EclipseChallenge`, `PartyVitalsHUD`, and `NocturneQoL` — remain in the repo for manual install/import if desired.)*
-- **Nocturne Mod Studio & SDK (`Nocturne Mod Studio.cmd`):** 6-tab standalone desktop workbench (`Rules & Presets`, `Lua IDE & Settings`, `Memory Patches (.pnach)`, `Assets & Layers`, `RAM Map & C++ SDK`, `Conflicts & Dev Tools`) with `--mod-dev` auto hot-reload, `F9` manual reload, `F10` Live Modder Inspector, and 1-click `.nocturne-mod` export.
+- **Nocturne Mod Studio & SDK (`Launch Mod Studio.cmd` — dedicated [`mod-studio`](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/tree/mod-studio) branch):** 8-tab standalone desktop workbench (`Rules & Presets`, `Lua IDE & Settings`, `Memory Patches (.pnach)`, `Assets & Layers`, `RAM Map & C++ SDK`, `Conflicts & Dev Tools`, `Cheats Studio`, `PCSX2 .DDS Converter`) with `--mod-dev` auto hot-reload, `F9` manual reload, `F10` Live Modder Inspector, and 1-click `.nocturne-mod` export. See [`tools/mod_studio/README.md`](tools/mod_studio/README.md).
 
 ### 🎯 Judgment Ring Dojo, `F1` Quick Menu, Save States & 310 Trophies
 <!-- Screenshot slot: Judgment Ring Dojo / F1 Quick Menu / Trophy Gallery -->
 - **Judgment Ring Dojo & Strict Ring Challenge:** Practice Judgment Ring timing right inside the Launcher's **Ring Dojo** across **6 modes** (`Standard`, `Tight`, `Blind`, `Fake`, `Gamble`, `Relay Combo`), and toggle **Live Ring HUD** or **Strict Ring Challenge** in-game for *Covenant* and *From the New World*.
 - **`F1` Quick Menu (`Start+Select` on both PS1 & PS2, or `Guide` on PS2):** Live Graphics, Audio (`Master`, `BGM/Core 0`, `SFX/Core 1`, `Chimes`, `Output Device`, `Audio Time-Stretch`), Controls & Co-op, Gameplay Mods, Save State browser (`160×112` thumbnails), Photo Mode (`F4`), and Trophy Gallery. Active controller chords are swallowed on *Koudelka* so `Start+Select` no longer triggers PS1 soft-reset.
-- **310 Live Trophies Across the Quadrilogy:** **50** in *Koudelka*, **75** in *Shadow Hearts*, **110** in *Covenant*, and **75** in *From the New World*—with live unlock toasts, captured unlock screenshots, and a filterable Trophy Gallery.
-- **Save States & Clean Screenshots (`F12`):** 10 Save State slots (`0`–`9`) on all 4 games (LZ4-compressed + Area Autosave on PS2; fast `PSXSTAT3` slots on Koudelka) plus lossless game-only PNG screenshots in `%USERPROFILE%\Pictures\Shadow Hearts Nocturne\<Game>\`.
+- **310 Live Trophies Across the Émigré Collection:** **50** in *Koudelka*, **75** in *Shadow Hearts*, **110** in *Covenant*, and **75** in *From the New World*—with live unlock toasts, captured unlock screenshots, and a filterable Trophy Gallery.
+- **Save States & Clean Screenshots (`F12`):** 10 Save State slots (`0`–`9`) on all 4 games (LZ4-compressed + Area Autosave on PS2; fast `PSXSTAT3` slots on Koudelka) plus lossless game-only PNG screenshots saved portably inside `games\<slug>\screenshots\`.
 
 ---
 
@@ -240,14 +256,11 @@ Play through *Koudelka* (up to 3 players) or *Shadow Hearts I / II / III* (up to
 
 ## Quick Start (5 Minutes to Play)
 
-1. **Direct-download [`R-1.0.0-B1.zip`](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/1.0.0-B1/R-1.0.0-B1.zip)** and unzip it to get **`Install Shadow Hearts Nocturne.cmd`** (no Git, Python, or Visual Studio needed).
-2. **Double-click `Install Shadow Hearts Nocturne.cmd`** *(if Windows SmartScreen appears, click **More info → Run anyway**—it is plain readable text you can inspect in Notepad)*.
-3. Follow the **6-Step Guided Setup Walkthrough**:
-   - Choose which game(s) to install (**All 4** or any single game).
-   - Pick your install folder (default: `C:\ShadowHeartsNocturne`—avoid `C:\Program Files\` to avoid UAC prompts).
-   - Point the **Smart ROM Scanner** at the folder containing your legally dumped retail disc images (`.iso`, `.chd`, `.cso`, or `.bin`/`.cue`).
-   - Confirm CPU compile threads & optional Desktop / Start Menu shortcuts.
-4. Wait for the one-time local `game.dll` build to finish, then double-click **`Shadow Hearts Nocturne.exe`** and click **PLAY**!
+1. **Direct-download [`Nocturne-main-v1.0.0-Win.zip`](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/v1.0.0/Nocturne-main-v1.0.0-Win.zip)** and unzip it anywhere on your PC (avoid `C:\Program Files\` to avoid UAC prompts — everything stays 100% portable inside the extracted folder, compatible with **Quiver**).
+2. **Double-click `Shadow Hearts Nocturne.exe`** — the built-in **3-Step Setup Walkthrough** opens automatically on first run (no Git, Python, or Visual Studio needed).
+3. Click **Scan ROM Folder...** (or pick your legally dumped retail discs manually — `.iso`, `.chd`, `.cso`, or `.bin`/`.cue`), then click **Install & Build Games**.
+   *(First-time installs automatically download the portable toolchain inside `tools\portable\`.)*
+4. Wait for the one-time local `game.dll` build to finish, then click **PLAY** from the **Soul Chronicle Hub**!
 
 ---
 
@@ -259,19 +272,11 @@ Click any tutorial below to expand it (all Table of Contents links jump directly
 <details>
 <summary><b>1. Fresh Install Walkthrough (No Git or Visual Studio Required)</b></summary>
 
-1. Direct-download [**`R-1.0.0-B1.zip`**](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/1.0.0-B1/R-1.0.0-B1.zip) and extract **`Install Shadow Hearts Nocturne.cmd`** (or browse [all Releases](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases)).
-2. Place it anywhere (e.g., Desktop or Downloads) and double-click it.
-3. Choose your release channel (**Main** for Stable releases, or **Nightly** for latest Beta updates).
-4. Choose an install directory outside `C:\Program Files\` (e.g., `C:\ShadowHeartsNocturne` or `D:\Games\ShadowHeartsNocturne`) to avoid Windows UAC permission prompts.
-5. The installer downloads the repository, bootstraps the portable toolchain into `tools\portable\`, and launches the **6-Step Setup Walkthrough**:
-   - **Step 1:** Pick which games to build (`[A]` All 4, or any combination of `1`–`4`).
-   - **Step 2:** Confirm install folder.
-   - **Step 3:** Scan a folder for your disc images (auto-identifies all 4 games by disc header, and auto-detects optional JP `SLPS-73214` Director's Cut ISOs for *Covenant*) or browse each disc individually.
-   - **Step 4:** Pick a CPU thread preset (auto-tuned for your CPU & RAM so your PC stays responsive).
-   - **Step 5:** Choose whether to create Desktop / Start Menu shortcuts and whether to keep your original disc backups (keeping backups is recommended).
-   - **Step 6:** Review the summary and start!
-6. Each disc is unpacked and verified, translated to C++20, and compiled into `games\<slug>\game.dll`.
-7. When finished, launch **`Shadow Hearts Nocturne.exe`**.
+1. Direct-download [**`Nocturne-main-v1.0.0-Win.zip`**](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases/download/v1.0.0/Nocturne-main-v1.0.0-Win.zip) (or browse [all Releases](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/releases)) and unzip it anywhere outside `C:\Program Files\` (e.g., `C:\ShadowHeartsNocturne` or `D:\Games\ShadowHeartsNocturne`).
+2. Double-click **`Shadow Hearts Nocturne.exe`** — the native **3-Step Setup Walkthrough** opens automatically when no games are installed yet.
+3. **Step 1 — Scan or Pick Your Retail Discs:** Click **Scan ROM Folder...** to auto-identify all 4 games (and optional JP `SLPS-73214` Director's Cut ISOs for *Covenant*) directly by disc header, or browse individual discs manually.
+4. **Step 2 — Review & Build:** Click **Install & Build Games**. On a fresh PC, the Launcher automatically downloads the portable toolchain (`tools\portable\`) inside your Nocturne folder, unpacks and verifies each disc, translates it to C++20, and compiles `games\<slug>\game.dll`.
+5. **Step 3 — Play:** Once finished, jump straight into the **Soul Chronicle Hub** and click **PLAY**! *(You can also run the classic CLI installer `Install Shadow Hearts Nocturne.cmd` or `Shadow Hearts Nocturne Setup.cmd` if you prefer terminal setup.)*
 
 </details>
 
@@ -388,7 +393,7 @@ Launch any game directly through `Shadow Hearts Nocturne.exe` without opening th
 1. Place each texture pack in its own subfolder under `games\<slug>\texture_packs\<PackName>\` *(legacy `games\<slug>\mods\textures\` and per-mod `mods\<Mod>\textures\` are also loaded)*.
 2. Open **`Shadow Hearts Nocturne.exe`** → **Tools → HD Packs & Mods → Textures**.
 3. Toggle packs on/off and adjust priority order (higher packs override lower ones).
-4. In-game, press **`F1 → Settings → Graphics → HD Texture Packs`** to toggle live, or **Reload HD Texture & FMV Packs** to reload edits without restarting.
+4. In-game, press **`F1 → Settings → [BETA] HD Packs → HD Texture Packs`** to toggle live, or **Reload HD Texture & FMV Packs** to reload edits without restarting.
 
 ### Creating Your Own AI 4× HD Texture Pack (1-Click — SH1 / SH2 / SH3)
 1. In the Launcher, go to **Tools → HD Packs & Mods**.
@@ -402,7 +407,7 @@ Launch any game directly through `Shadow Hearts Nocturne.exe` without opening th
 <summary><b>8. HD FMV Packs & AI Video Upscaling</b></summary>
 
 1. Place hardware-decoded `.mp4` replacement cutscenes into `games\<slug>\video_packs\<PackName>\` *(legacy `games\<slug>\mods\fmv\` and per-mod `mods\<Mod>\video\` are also supported)*.
-2. Toggle **HD Video Packs** in **Launcher → Tools → HD Packs & Mods** or **`F1 → Settings → Graphics → HD FMV Cutscenes`**.
+2. Toggle **HD Video Packs** in **Launcher → Tools → HD Packs & Mods** or **`F1 → Settings → [BETA] HD Packs → HD FMV Cutscenes`**.
 3. To upscale your own cutscenes for SH1 / SH2 / SH3, use the 1-click **Dump & AI Upscale FMVs** button (`2×` / `3×` / `4×` via `Real-ESRGAN` + `ffmpeg`) in **Launcher → Tools → HD Packs & Mods**.
 
 </details>
@@ -424,7 +429,7 @@ Shadow Hearts: Nocturne includes a **4-Layer Gameplay Mod Engine** across PS2 an
 2. Enable, reorder, or customize per-mod settings right in the Launcher—or toggle & adjust settings live in-game via **`F1 → Gameplay Mods`** (PS2) / **`F1 → MODS`** (Koudelka).
 
 **Creating Mods (Modders & Developers):**
-- Read the [**Modder's Handbook (`docs/MODDING_GUIDE.md`)**](docs/MODDING_GUIDE.md) and launch **`Nocturne Mod Studio.cmd`** for the 6-tab visual + Lua 5.4 + `.pnach` + C++ SDK workbench with `--mod-dev` auto hot-reload, `F9` reload, `F10` Live Modder Inspector, and `.nocturne-mod` packaging.
+- Read the [**Modder's Handbook (`docs/MODDING_GUIDE.md`)**](docs/MODDING_GUIDE.md) and [`tools/mod_studio/README.md`](tools/mod_studio/README.md), then launch **`Launch Mod Studio.cmd`** for the 8-tab visual + Lua 5.4 + `.pnach`/PS1 Cheats + PCSX2 `.DDS` Converter + C++ SDK workbench with `--mod-dev` auto hot-reload, `F9` reload, `F10` Live Modder Inspector, and `.nocturne-mod` packaging.
 
 </details>
 
@@ -467,7 +472,7 @@ Shadow Hearts: Nocturne includes a **4-Layer Gameplay Mod Engine** across PS2 an
   - Press **`Ctrl + Numpad 0`–`9`** anytime to quick-save directly to that slot; press **`Shift + Numpad 0`–`9`** to quick-load that slot (automatically syncing Co-op partners).
   - **PS2 games** use LZ4-compressed states with live `160×112` thumbnails and optional **Area Autosave** (`autosave.state`, written on area transitions while avoiding mid-battle/cutscene saves).
   - **Koudelka (PS1)** uses fast uncompressed **`PSXSTAT3`** states (`slot_0.state`–`slot_9.state`, no automatic area-autosave yet).
-- **Backup & Export:** Use **Saves & Media** or **Tools → System Health → Export Full Save & State Bundle (`.nocturne-save.zip`)** in `Shadow Hearts Nocturne.exe` to back up your saves before testing new Nightly builds.
+- **Backup & Export:** Use **Saves** or **Tools → System Health → Export Full Save & State Bundle (`.nocturne-save.zip`)** in `Shadow Hearts Nocturne.exe` to back up your saves before testing new Nightly builds.
 
 </details>
 
@@ -498,6 +503,7 @@ To bake all captured VU1/VU0 programs directly into your `games\<slug>\game.dll`
 
 | Key / Combo | PS2 (*SH1 / SH2 / SH3*) | PS1 (*Koudelka*) |
 |---|---|---|
+| **`F5` / `F8`** | Quick Save / Quick Load active Slot `0`–`9` | Quick Save / Quick Load active Slot `0`–`9` |
 | **`Ctrl + Numpad 0`–`9`** | Quick Save directly to Slot `0`–`9` | Quick Save directly to Slot `0`–`9` |
 | **`Shift + Numpad 0`–`9`** | Quick Load Slot `0`–`9` *(syncs Co-op partners)* | Quick Load Slot `0`–`9` *(syncs Co-op partners)* |
 | **`F1`** *(or `Start+Select` on PS1 & PS2 / `Guide` on PS2)* | Open / close **Quick Menu Hub** | Open / close **Quick Menu Hub** *(swallowed from game)* |
@@ -505,8 +511,8 @@ To bake all captured VU1/VU0 programs directly into your `games\<slug>\game.dll`
 | **`F3`** *(or gamepad **`L3`**)* | Toggle **Turbo Fast-Forward** *(disabled in Co-op)* | Toggle **Turbo Fast-Forward** *(disabled in Co-op)* |
 | **`Tab`** / gamepad **`R3`** *(hold)* | Hold Turbo *(in-game)* · Reveal Secrets *(Trophies)* · Hide HUD *(Photo Mode)* | Hold Turbo *(in-game)* · Hide HUD *(Photo Mode)* |
 | **`F4`** | Toggle **Photo Mode** (freeze, frame-step, 2D pan/zoom/tilt, hide 2D HUD) | Toggle **Photo Mode** (freeze, frame-step, 2D pan/zoom/tilt, hide 2D HUD) |
-| **`F6`** *(Co-op)* | Pass Control (`F6 ×2` Host = force-reclaim) | Pass Control (`F6 ×2` Host = force-reclaim) |
-| **`F7`** *(Co-op)* | Cycle Emote Ping | Cycle Emote Ping |
+| **`F6`** | Previous Save Slot *(or Co-op Pass Control; `F6 ×2` Host = force-reclaim)* | Previous Save Slot *(or Co-op Pass Control; `F6 ×2` Host = force-reclaim)* |
+| **`F7`** | Next Save Slot *(or Co-op Cycle Emote Ping)* | Next Save Slot *(or Co-op Cycle Emote Ping)* |
 | **`F9`** | Write diagnostic problem report *(or reload mods in `--mod-dev`)* | Reload mods in `--mod-dev` mode |
 | **`F10`** | Toggle **Corner FPS HUD + Co-op Telemetry** *(or Mod Inspector in `--mod-dev`)* | Toggle **Corner FPS HUD + Co-op Telemetry** *(or Mod Inspector in `--mod-dev`)* |
 | **`F11`** *(or `Alt+Enter`)* | Toggle Borderless Fullscreen | Toggle Borderless Fullscreen |
@@ -623,15 +629,18 @@ Supported base retail disc dumps (**NTSC-U** and **PAL**):
 ShadowHeartsNocturne\
 ├── Shadow Hearts Nocturne.exe      # Unified 4-Game Gothic Launcher, Archives & Card Album
 ├── Shadow Hearts Nocturne Setup.cmd# Interactive Setup, Updater, DC Upgrader & Repair CLI
-├── Nocturne Mod Studio.cmd         # 6-Tab Visual / Lua 5.4 / .pnach / C++ Mod Workbench
+├── Launch Mod Studio.cmd           # 8-Tab Visual / Lua 5.4 / Cheats / .DDS / C++ Mod Workbench
 ├── launcher.ini                    # Global launcher preferences, UI language & Co-op defaults
 ├── install_config.json             # Update channel, compile threads & installed commit stamp
+├── bug_reports\                    # Portable privacy-scrubbed diagnostic .md bug reports
+├── logs\                           # Setup Wizard & Director's Cut Upgrader logs
 ├── SDL2.dll, dxcompiler.dll, ...   # Shared runtime DLLs (zero duplicates per game)
-├── assets\lang\                    # Dynamic UTF-8 JSON UI language packs (en, es, it, ...)
+├── assets\lang\                    # Dynamic UTF-8 JSON UI language packs (en, es, it, fr, de, pt-BR, ja)
 ├── library\                        # Your Grimoire Archives PDFs & CBZs (Manga/Guides/Novels)
 ├── engine\
 │   ├── nocturne_ps2.exe            # Shared PS2 engine (runs SH1, SH2, SH3)
-│   └── nocturne_psx.exe            # Shared PS1 engine (runs Koudelka)
+│   ├── nocturne_psx.exe            # Shared PS1 engine (runs Koudelka)
+│   └── nocturne_texconv.exe        # Native multi-threaded PCSX2 .dds/.png texture pack converter
 └── games\
     ├── shared\mods\                # Cross-game bundled & community mods (CrimsonFlow, QoL, etc.)
     ├── koudelka\
@@ -639,19 +648,14 @@ ShadowHeartsNocturne\
     │   ├── disc_files\             # Deduplicated 4-disc virtual library
     │   ├── memcard.mcr             # 128 KB PS1 Memory Card (atomic saves)
     │   ├── keys.ini                # Per-game video, audio & control settings
+    │   ├── cheats\                 # Drop-in PS1 GameShark .txt/.cht cheat files (Beta)
     │   ├── states\                 # PSXSTAT3 save states (slot_0..9.state)
     │   ├── coop_saves\             # Isolated Co-op campaigns & mirrored memcards
     │   ├── achievements.json       # Koudelka 50-trophy progress
-    │   └── mods\ & backups\ & logs\
-    ├── sh1\                        # Shadow Hearts (1913) — game.dll, disc_files\, memcard.ps2...
+    │   └── screenshots\ & mods\ & backups\ & logs\
+    ├── sh1\                        # Shadow Hearts (1913) — game.dll, disc_files\, memcard.ps2, screenshots\...
     ├── sh2-covenant\               # Covenant (1915) — game.dll, disc1_files\, disc2_files\, dc_upgrade.json...
-    └── sh3-ftnw\                   # From the New World (1929) — game.dll, disc_files\, memcard.ps2...
-
-%USERPROFILE%\Pictures\Shadow Hearts Nocturne\
-├── Koudelka\
-├── Shadow Hearts\
-├── Covenant\
-└── From the New World\
+    └── sh3-ftnw\                   # From the New World (1929) — game.dll, disc_files\, memcard.ps2, screenshots\...
 ```
 
 ---
@@ -695,6 +699,51 @@ foreach ($t in @("analysis_tailcall","elf_bss","codegen_fallthrough","codegen_la
 ```
 
 For deep engine architecture notes (`SDRV_IOP`, `IOPUTY`, `FIO`, `MWo3` overlays, GPU tile binning, `SSHSys::DiskChange`), see [`SHADOW_HEARTS_COVENANT.md`](SHADOW_HEARTS_COVENANT.md), [`docs/MODDING_GUIDE.md`](docs/MODDING_GUIDE.md), and [`docs/LOCALIZATION.md`](docs/LOCALIZATION.md).
+
+---
+
+## 💬 Community, Mods & Suggestions (`r/ShadowHeartsNocturne`)
+
+Want to talk about **Shadow Hearts: Nocturne**, share your **mods or HD texture/FMV packs**, pitch **feature suggestions**, post ultrawide screenshots, find **Co-op partners**, or chat with other fans of the **Émigré Collection** (*Koudelka* & *Shadow Hearts* 1–3)?
+
+- **Official Subreddit:** [**reddit.com/r/ShadowHeartsNocturne**](https://www.reddit.com/r/ShadowHeartsNocturne/) — The hub for community discussion, mod showcases, feature ideas, guides, and general feedback!
+- **Found a Bug or Crash?** Click the **Bug icon** in the top-right bar of `Shadow Hearts Nocturne.exe` (next to the Reddit & GitHub buttons) to auto-generate a privacy-scrubbed diagnostic stat sheet + pre-filled [**GitHub Issue**](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues) in one click.
+
+---
+
+## 🏆 Credits, Notable Mentions & How to Get Featured
+
+**Shadow Hearts: Nocturne** includes a full, scrollable **Credits & Notable Mentions** showcase directly inside the Launcher (**About & Links → Credits & Notable Mentions**) with live GitHub syncing, section filter pills, sorting (`Featured` / `A–Z` / `Newest`), clickable profile links, and **bespoke gothic crest badges & honor cards for every section**.
+
+**Yes — you can appear in multiple sections!** If you help in more than one area (for example, you earn **Bug Hunter** on GitHub *and* publish a **Mod** *and* help newcomers on **Reddit**), you earn a badge card in **every** qualifying section plus a multi-section **`★2x` / `★3x`** star indicator.
+
+### Section Hierarchy, Tier Ladder & Exact Qualification Rules
+
+| Order | Section & Crest | Tier 1 (Single Ring) | Tier 2 (Single Ring) | Tier 3+ (Double-Ring Seal) | Auto or Curated? |
+| :---: | :--- | :--- | :--- | :--- | :--- |
+| **1** | **★ Creators** *(Pinned)* | **The NfgBro's — NfgOdin & NfgAnarchy** *(hardcoded & unmovable at the very top)* | — | — | Pinned in C++ |
+| **2** | **♥ Supporters** | **Supporter** *(single flat voluntary thank-you — intentionally no dollar tiers; donations never buy perks)* | — | — | Manual opt-in |
+| **3** | **◈ Testers & Bug Hunters** | **Playtester** (`1+` verified issue) | **Visual Scout** *(screenshot)* / **Clip Chronicler** *(video clip)* | **⚔ Bug Hunter** (`5+` verified) → **★ Elite Bug Hunter** (`15+` verified) | Auto via GitHub Action *(Review PR)* |
+| **4** | **⚙ Mod & Pack Makers** | **Mod Apprentice** (`1` merged mod/pack PR) | **Mod Craftsman** (`3+` merged PRs or published pack) | **Master Modsmith** (`5+` merged PRs or major mod/HD pack) | Auto (PRs) + Curated |
+| **5** | **✦ Translators & Artists** | **Scribe / Artist** (`1` merged lang/art PR) | **Senior Scribe / Illustrator** (`3+` merged PRs) | **Grand Archivist** (`5+` merged PRs or full language/art pack) | Auto (PRs) + Curated |
+| **6** | **✧ Reddit & Community** | **Community Helper** *(Reddit)* / **Idea Architect** (`1+` shipped `enhancement` issue) | **Guide Chronicler** *(guides)* / **Feature Visionary** (`3+` shipped features) | **Nemeton Elder** *(subreddit pillar)* / **Grand Visionary** (`5+` shipped features) | Auto (Shipped Ideas) + Curated |
+| **7** | **❖ Special Thanks & Open Source** | **Contributor** (`1` merged code/doc PR) | **Core Contributor** (`3+` merged PRs) | **Engine Architect** (`10+` merged PRs) + **★ GitHub Stargazers** collective card & open-source libraries | Auto (PRs) + Curated |
+
+> **★ Stargazer Bonus Flair:** Every credited GitHub contributor who has also starred the repository automatically receives a gold **`★`** Stargazer flair on their Honor Card, alongside the collective **`★ GitHub Stargazers`** thank-you card in Special Thanks!
+
+### Badge & Icon Legend (Quick Cheat Sheet)
+- **Single-Ring Crest:** Tier 1 & Tier 2 earned community badges (`Playtester`, `Visual Scout`, `Clip Chronicler`, `Mod Apprentice`, `Mod Craftsman`, `Scribe`, `Artist`, `Community Helper`, `Contributor`).
+- **Double-Ring Seal:** Prestigious Tier 3+ badges (`Bug Hunter`, `Elite Bug Hunter`, `Master Modsmith`, `Grand Archivist`, `Nemeton Elder`, `Engine Architect`), **Creators**, and **Supporters**.
+- **Section Emblems:** `★` Creators / Elite Bug Hunter · `♥` Supporters · `◈` Playtesters / Scouts · `⚔` Bug Hunters (5+) · `⚙` Mod & Pack Makers · `✦` Translators & Artists · `✧` Reddit & Community Helpers · `❖` Contributors & Open Source.
+- **`★2x` / `★3x` (next to name):** Multi-section contributor who earned badges in 2 or more categories.
+- **`★` (before role):** **Stargazer Bonus Flair** — credited contributor who also starred the GitHub repository.
+
+### Fair-Play Rules, Anti-Spam & Privacy Terms
+1. **Zero Spam Farming:** Raw unlabeled issues, duplicates, `invalid`, `spam`, `wontfix`, `not_planned`, or low-effort/AI-generated issue spam are strictly excluded from Playtester & Bug Hunter counts.
+2. **Maintainer Review Gate:** The automated weekly bot ([`scripts/sync_credits.py`](scripts/sync_credits.py) / [`.github/workflows/sync-credits.yml`](.github/workflows/sync-credits.yml)) always opens a **Review PR** against `nightly` — no automated name is ever published without maintainer approval.
+3. **Manual Entries Protected:** All manual entries (Supporters, Reddit Helpers, custom role notes) are preserved untouched across every automated sync.
+4. **Privacy & Opt-Out Anytime:** We only list public handles/nicknames (never real names or private PayPal emails without explicit opt-in). Missing a credit, earned a tier upgrade, helped on Reddit, or want a handle change/removal? Use the 1-click [**Credit / Notable Mention Request Form**](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/new?template=credit_request.yml) (also built right into the Launcher's Credits tab as **✎ Request Credit ↗**).
+5. **Voluntary Support Disclaimer:** Supporting via PayPal is a voluntary gift to help cover development time and Co-op relay server costs — it never buys software features, game content, or guaranteed placement.
 
 ---
 

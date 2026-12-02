@@ -955,7 +955,7 @@ def build_and_stage_shared_engine(
     """Configure & incrementally build the shared engine (build/engine) and stage EXEs into install_dir."""
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     engine_build = os.path.join(repo_root, "build", "engine")
-    want = list(targets or ["sh2launcher", "nocturne_ps2", "nocturne_psx"])
+    want = list(targets or ["sh2launcher", "nocturne_ps2", "nocturne_psx", "nocturne_texconv"])
 
     run_env = dict(env or os.environ)
     portable = os.path.join(repo_root, "tools", "portable")
@@ -1005,6 +1005,7 @@ def build_and_stage_shared_engine(
         "sh2launcher": (os.path.join(engine_build, "sh2launcher.exe"), os.path.join(install_dir, "Shadow Hearts Nocturne.exe")),
         "nocturne_ps2": (os.path.join(engine_build, "nocturne_ps2.exe"), os.path.join(eng_dir, "nocturne_ps2.exe")),
         "nocturne_psx": (os.path.join(engine_build, "nocturne_psx.exe"), os.path.join(eng_dir, "nocturne_psx.exe")),
+        "nocturne_texconv": (os.path.join(engine_build, "nocturne_texconv.exe"), os.path.join(eng_dir, "nocturne_texconv.exe")),
     }
     for tgt in want:
         pair = staging_map.get(tgt)
@@ -1014,9 +1015,11 @@ def build_and_stage_shared_engine(
         if os.path.isfile(src):
             tmp_dst = dst + ".upd_tmp"
             shutil.copy2(src, tmp_dst)
+            staged = False
             for attempt in range(12):
                 try:
                     os.replace(tmp_dst, dst)
+                    staged = True
                     break
                 except OSError:
                     if attempt == 11:
@@ -1024,16 +1027,20 @@ def build_and_stage_shared_engine(
                             os.remove(tmp_dst)
                         except OSError:
                             pass
+                        if tgt == "sh2launcher" and os.path.isfile(dst):
+                            print(f"  [Note] {os.path.basename(dst)} is currently running; skipped live overwrite (close Launcher to stage latest exe).")
+                            break
                         raise
                     time.sleep(0.25)
-            print(f"  Staged {os.path.basename(dst)} -> {dst}")
+            if staged:
+                print(f"  Staged {os.path.basename(dst)} -> {dst}")
 
     stage_shared_runtime_dlls(install_dir, build_dir=engine_build)
 
     # Sync UI localization packs (assets/lang/*.json) into standalone install directories
     src_lang_dir = os.path.join(repo_root, "assets", "lang")
     dst_lang_dir = os.path.join(install_dir, "assets", "lang")
-    if os.path.isdir(src_lang_dir) and os.path.abspath(src_lang_dir) != os.path.abspath(dst_lang_dir):
+    if os.path.isdir(src_lang_dir) and os.path.normcase(os.path.abspath(src_lang_dir)) != os.path.normcase(os.path.abspath(dst_lang_dir)):
         os.makedirs(dst_lang_dir, exist_ok=True)
         for fn in os.listdir(src_lang_dir):
             if fn.lower().endswith(".json"):

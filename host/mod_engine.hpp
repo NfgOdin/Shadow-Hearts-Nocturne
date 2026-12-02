@@ -981,7 +981,7 @@ public:
     static bool mod_matches_game(const std::string &target_game, const std::string &game_slug) {
         const std::string tg = to_lower_str(trim_str(target_game));
         const std::string gs = to_lower_str(trim_str(game_slug));
-        if (tg.empty() || tg == "all" || tg == "shared" || tg == "quadrilogy" || tg == "*" || gs.empty()) return true;
+        if (tg.empty() || tg == "all" || tg == "shared" || tg == "emigre" || tg == "quadrilogy" || tg == "*" || gs.empty()) return true;
         auto norm_slug = [](const std::string &s) -> std::string {
             if (s == "sh2" || s == "covenant") return "sh2-covenant";
             if (s == "sh3" || s == "ftnw") return "sh3-ftnw";
@@ -992,7 +992,7 @@ public:
         while (pos <= tg.size()) {
             const std::size_t c = tg.find(',', pos);
             const std::string tok = trim_str((c == std::string::npos) ? tg.substr(pos) : tg.substr(pos, c - pos));
-            if (tok == "all" || tok == "shared" || tok == "quadrilogy" || tok == "*") return true;
+            if (tok == "all" || tok == "shared" || tok == "emigre" || tok == "quadrilogy" || tok == "*") return true;
             if (tok == "all_ps2" || tok == "ps2" || tok == "trilogy") {
                 if (ngs == "sh1" || ngs == "sh2-covenant" || ngs == "sh3-ftnw") return true;
             }

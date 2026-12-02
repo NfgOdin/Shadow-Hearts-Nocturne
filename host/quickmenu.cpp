@@ -24,19 +24,21 @@ constexpr Command kMainCmds[kMainEntries] = {
 };
 constexpr const char *kMainKeys[kMainEntries] = {"F1", "Ctrl+Num", "Shift+Num", "", "F4", "F12", "", "", "", ""};
 
-// Settings > Graphics Tab (Display, Resolution, Widescreen, GPU Backend, HUD + Back = 19)
-constexpr int kGfxEntries = 19;
+// Settings > Graphics Tab (Beta toggle, Display, Resolution, Widescreen, GPU Backend, HUD + Back = 21)
+constexpr int kGfxEntries = 21;
 constexpr Command kGfxCmds[kGfxEntries] = {
+    Command::experimental_beta,
     Command::gfx_preset, Command::scale_pow2, Command::scale_custom_begin, Command::adaptive_scale, Command::present_mode,
-    Command::aspect, Command::true_widescreen, Command::hud_anchor, Command::fullscreen,
+    Command::aspect, Command::true_widescreen, Command::fmv_keep_43, Command::hud_anchor, Command::fullscreen,
     Command::gpu_adapter, Command::gpu_api, Command::gpu_submit, Command::gpu_binning,
     Command::perf_hud, Command::ring_hud, Command::strict_ring, Command::title_perf, Command::reset_graphics, Command::none
 };
 
-// Settings > Post-FX Tab (Upscaling, AA, Filtering, Color Grading, Lighting, CRT + Back = 23)
-constexpr int kPostFxEntries = 23;
+// Settings > Post-FX Tab (Upscaling, AA, Filtering, Color Grading, Lighting, CRT + Back = 26)
+constexpr int kPostFxEntries = 26;
 constexpr Command kPostFxCmds[kPostFxEntries] = {
-    Command::look, Command::sharp_2d, Command::sharp_3d, Command::fsr_upscale, Command::cas_sharpen, Command::aa_mode, Command::lod_bias,
+    Command::look, Command::sharp_2d, Command::sharp_3d, Command::anisotropy, Command::force_bilinear_3d, Command::ssaa_downsample,
+    Command::fsr_upscale, Command::cas_sharpen, Command::aa_mode, Command::lod_bias,
     Command::brightness, Command::contrast, Command::saturation, Command::color_temp, Command::gamma,
     Command::scanlines, Command::crt_mask, Command::film_grain, Command::deinterlace,
     Command::ssao, Command::bloom, Command::ssgi, Command::filmic, Command::vignette, Command::toast_theme, Command::none
@@ -67,27 +69,107 @@ constexpr Command kCtlCmds[kCtlEntries] = {
     Command::none
 };
 
-int tab_entry_count(SettingsTab t) {
-    switch (t) {
-    case SettingsTab::graphics: return kGfxEntries;
-    case SettingsTab::postfx: return kPostFxEntries;
-    case SettingsTab::packs: return kPacksEntries;
-    case SettingsTab::audio: return kAudEntries;
-    case SettingsTab::controls: return kCtlEntries;
-    default: return kGfxEntries;
+bool is_beta_command(Command c) {
+    switch (c) {
+    case Command::open_mods:
+    case Command::fmv_keep_43:
+    case Command::force_bilinear_3d:
+    case Command::ssaa_downsample:
+    case Command::scanlines:
+    case Command::crt_mask:
+    case Command::film_grain:
+    case Command::ssao:
+    case Command::ssgi:
+    case Command::filmic:
+    case Command::hd_textures:
+    case Command::hd_fmv:
+    case Command::tex_dump:
+    case Command::fmv_dump:
+    case Command::reload_packs:
+    case Command::turbo_speed:
+    case Command::turbo_ring_pause:
+    case Command::coop_pass_control:
+    case Command::coop_resync:
+    case Command::coop_slot_1:
+    case Command::coop_slot_2:
+    case Command::coop_slot_3:
+    case Command::coop_slot_4:
+    case Command::coop_auto_turn:
+    case Command::coop_relay_combos:
+    case Command::coop_hud_toggle:
+    case Command::coop_ping_toggle:
+    case Command::coop_chat_toggle:
+        return true;
+    default:
+        return false;
     }
 }
 
-Command tab_cmd_at(SettingsTab t, int idx) {
-    if (idx < 0 || idx >= tab_entry_count(t)) return Command::none;
-    switch (t) {
-    case SettingsTab::graphics: return kGfxCmds[idx];
-    case SettingsTab::postfx: return kPostFxCmds[idx];
-    case SettingsTab::packs: return kPacksCmds[idx];
-    case SettingsTab::audio: return kAudCmds[idx];
-    case SettingsTab::controls: return kCtlCmds[idx];
-    default: return Command::none;
+int main_entry_count(bool beta_on) {
+    int n = 0;
+    for (int i = 0; i < kMainEntries; ++i) {
+        if (!beta_on && is_beta_command(kMainCmds[i])) continue;
+        ++n;
     }
+    return n;
+}
+
+Command main_cmd_at(int idx, bool beta_on) {
+    int k = 0;
+    for (int i = 0; i < kMainEntries; ++i) {
+        if (!beta_on && is_beta_command(kMainCmds[i])) continue;
+        if (k++ == idx) return kMainCmds[i];
+    }
+    return Command::none;
+}
+
+const char *main_key_at(int idx, bool beta_on) {
+    int k = 0;
+    for (int i = 0; i < kMainEntries; ++i) {
+        if (!beta_on && is_beta_command(kMainCmds[i])) continue;
+        if (k++ == idx) return kMainKeys[i];
+    }
+    return "";
+}
+
+void raw_tab_cmds(SettingsTab t, const Command *&arr, int &count) {
+    switch (t) {
+    case SettingsTab::graphics: arr = kGfxCmds; count = kGfxEntries; break;
+    case SettingsTab::postfx:   arr = kPostFxCmds; count = kPostFxEntries; break;
+    case SettingsTab::packs:    arr = kPacksCmds; count = kPacksEntries; break;
+    case SettingsTab::audio:    arr = kAudCmds; count = kAudEntries; break;
+    case SettingsTab::controls: arr = kCtlCmds; count = kCtlEntries; break;
+    default:                    arr = kGfxCmds; count = kGfxEntries; break;
+    }
+}
+
+int tab_entry_count(SettingsTab t, bool beta_on = true) {
+    const Command *arr = nullptr;
+    int raw_n = 0;
+    raw_tab_cmds(t, arr, raw_n);
+    if (beta_on) return raw_n;
+    int n = 0;
+    for (int i = 0; i < raw_n; ++i) {
+        if (is_beta_command(arr[i])) continue;
+        ++n;
+    }
+    return n;
+}
+
+Command tab_cmd_at(SettingsTab t, int idx, bool beta_on = true) {
+    const Command *arr = nullptr;
+    int raw_n = 0;
+    raw_tab_cmds(t, arr, raw_n);
+    if (beta_on) {
+        if (idx < 0 || idx >= raw_n) return Command::none;
+        return arr[idx];
+    }
+    int k = 0;
+    for (int i = 0; i < raw_n; ++i) {
+        if (is_beta_command(arr[i])) continue;
+        if (k++ == idx) return arr[i];
+    }
+    return Command::none;
 }
 
 constexpr int kSettingsVisible = 11;
@@ -255,8 +337,10 @@ void draw_gothic_scrollbar(ui_draw::Surface &surf, int sb_x, int track_y, int sb
 
 bool is_side_command(Command c) {
     switch (c) {
+    case Command::experimental_beta:
     case Command::gfx_preset: case Command::scale_pow2: case Command::adaptive_scale: case Command::present_mode:
     case Command::look: case Command::sharp_2d: case Command::sharp_3d: case Command::anisotropy:
+    case Command::force_bilinear_3d: case Command::ssaa_downsample: case Command::fmv_keep_43:
     case Command::fsr_upscale: case Command::cas_sharpen: case Command::aa_mode: case Command::lod_bias:
     case Command::aspect: case Command::true_widescreen: case Command::hud_anchor: case Command::brightness:
     case Command::contrast: case Command::saturation: case Command::color_temp: case Command::gamma: case Command::scanlines:
@@ -293,15 +377,25 @@ struct SettingRowInfo {
 };
 
 SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, bool typing_scale, const std::string &scale_input) {
+    const bool beta_on = v.experimental_beta;
     SettingRowInfo r;
+    const Command row_cmd = tab_cmd_at(tab, i, beta_on);
     if (tab == SettingsTab::graphics || tab == SettingsTab::postfx || tab == SettingsTab::packs) {
-        if (i == tab_entry_count(tab) - 1) {
+        if (i == tab_entry_count(tab, beta_on) - 1) {
             r.label = nocturne::i18n::tr("qm.common.back_main", "Back to Main Menu");
             r.value = "Esc";
             r.help = "Return to the main pause menu.";
             return r;
         }
-        switch (tab_cmd_at(tab, i)) {
+        switch (row_cmd) {
+        case Command::experimental_beta: {
+            r.label = nocturne::i18n::tr("qm.beta.toggle", "Experimental / Beta Features");
+            r.kind = WidgetKind::toggle;
+            r.toggle_on = v.experimental_beta;
+            r.badge = v.experimental_beta ? nocturne::i18n::tr("qm.beta.risk_badge", "USE AT YOUR OWN RISK") : "";
+            r.help = nocturne::i18n::tr("qm.beta.help", "Unlock un-greenlit graphics, heavy Post-FX, HD Packs, Turbo, Co-op, and Mods. Turning OFF hides and disables them at runtime while keeping your saved preferences.");
+            return r;
+        }
         case Command::gfx_preset: {
             static const char *const kPresets[] = {"Nocturne Turbo (Vulkan)", "Balanced 1080p", "Authentic PS2", "4K Ultra"};
             r.label = "1-Click Performance Preset";
@@ -347,12 +441,19 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             r.badge = v.adaptive_scale ? "auto 4x->3x" : "";
             r.help = "Temporarily trims 4x scale to 3x during heavy multi-spell battles to keep 60 FPS locked.";
             return r;
-        case Command::present_mode:
+        case Command::present_mode: {
             r.label = "VSync / Present Mode";
             r.kind = WidgetKind::selector;
-            r.value = v.present_mode;
-            r.help = "Mailbox gives tear-free low latency; Fifo enforces strict VSync; Immediate minimizes input lag.";
+            std::string pm_low = v.present_mode;
+            for (char &ch : pm_low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (pm_low == "mailbox") r.value = nocturne::i18n::tr("qm.graphics.vsync_fast", "Fast VSync (Mailbox)");
+            else if (pm_low == "fifo") r.value = nocturne::i18n::tr("qm.graphics.vsync_on", "VSync On (Fifo)");
+            else if (pm_low == "immediate") r.value = nocturne::i18n::tr("qm.graphics.vsync_off", "VSync Off (Immediate)");
+            else if (pm_low == "fiforelaxed" || pm_low == "relaxed") r.value = nocturne::i18n::tr("qm.graphics.vsync_relaxed", "Adaptive VSync (Relaxed)");
+            else r.value = v.present_mode;
+            r.help = "Fast VSync (Mailbox) gives tear-free low latency; VSync On (Fifo) enforces strict sync; VSync Off (Immediate) minimizes input lag.";
             return r;
+        }
         case Command::look:
             r.label = "Picture Filter / Look";
             r.kind = WidgetKind::selector;
@@ -378,10 +479,28 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             r.help = "Smooth Hermite 3D bilinear sampling for crisper floors, walls, and models at oblique angles (zero FPS cost).";
             return r;
         case Command::anisotropy:
-            r.label = "Anisotropic Filtering";
+            r.label = nocturne::i18n::tr("launcher.settings.anisotropy", "Anisotropic Texture Filtering");
             r.kind = WidgetKind::selector;
             r.value = v.anisotropy <= 1 ? "Off (1x)" : (std::to_string(v.anisotropy) + "x Anisotropic");
-            r.help = "Hardware 16x anisotropic texture filtering for razor-sharp oblique surfaces at high resolution.";
+            r.help = nocturne::i18n::tr("launcher.settings.anisotropy_tip", "Sharpens 3D textures at oblique angles (16x recommended for crisp models & floors).");
+            return r;
+        case Command::force_bilinear_3d:
+            r.label = "[BETA] " + nocturne::i18n::tr("launcher.settings.force_bilinear_3d", "Forced Bilinear 3D Filtering");
+            r.kind = WidgetKind::toggle;
+            r.toggle_on = v.force_bilinear_3d;
+            r.help = nocturne::i18n::tr("launcher.settings.force_bilinear_3d_tip", "[BETA] Forces bilinear filtering on 3D triangles (like PCSX2 Forced Bilinear) while keeping 2D menus & fonts crisp.");
+            return r;
+        case Command::ssaa_downsample:
+            r.label = "[BETA] " + nocturne::i18n::tr("launcher.settings.ssaa_downsample", "Lanczos-2 SSAA Downsampling");
+            r.kind = WidgetKind::toggle;
+            r.toggle_on = v.ssaa_downsample;
+            r.help = nocturne::i18n::tr("launcher.settings.ssaa_downsample_tip", "[BETA] Uses a crisp 4x4 Lanczos-2 reconstruction kernel for true supersampled anti-aliasing with zero ghosting.");
+            return r;
+        case Command::fmv_keep_43:
+            r.label = "[BETA] " + nocturne::i18n::tr("launcher.settings.fmv_keep_43", "Keep FMVs in 4:3 Aspect");
+            r.kind = WidgetKind::toggle;
+            r.toggle_on = v.fmv_keep_43;
+            r.help = nocturne::i18n::tr("launcher.settings.fmv_keep_43_tip", "[BETA] Prevents widescreen stretching/cropping during pre-rendered PS2 FMV cutscenes.");
             return r;
         case Command::fsr_upscale:
             r.label = "AMD FSR 1.0 Spatial Upscaling";
@@ -612,12 +731,16 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             r.toggle_on = v.fullscreen;
             r.help = "Toggles borderless fullscreen display (also bound to F11 / Alt+Enter).";
             return r;
-        case Command::perf_hud:
-            r.label = "Fullscreen Corner FPS HUD (F10)";
-            r.kind = WidgetKind::toggle;
-            r.toggle_on = v.perf_hud;
-            r.help = "Shows a compact live FPS, frame time, resolution, and Turbo indicator pill in the top-left corner.";
+        case Command::perf_hud: {
+            r.label = nocturne::i18n::tr("qm.graphics.debug_hud", "Debug & Performance HUD (F10)");
+            r.kind = WidgetKind::selector;
+            const int m = std::clamp(v.perf_hud, 0, 2);
+            if (m == 1) r.value = nocturne::i18n::tr("qm.graphics.debug_hud_compact", "Compact");
+            else if (m == 2) r.value = nocturne::i18n::tr("qm.graphics.debug_hud_full", "Full");
+            else r.value = nocturne::i18n::tr("qm.common.off", "Off");
+            r.help = nocturne::i18n::tr("qm.graphics.debug_hud_help", "Cycles Off -> Compact FPS Pill -> Full F3-style Debug Overlay with frame-time graph and live telemetry.");
             return r;
+        }
         case Command::ring_hud:
             r.label = "Battle Judgment Ring Streak HUD";
             r.kind = WidgetKind::toggle;
@@ -704,13 +827,13 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             return r;
         }
     }
-    if (i == kCtlEntries - 1) {
+    if (i == tab_entry_count(SettingsTab::controls, beta_on) - 1) {
         r.label = "Back to Pause Menu";
         r.value = "Esc";
         r.help = "Return to the main pause menu.";
         return r;
     }
-    switch (kCtlCmds[i]) {
+    switch (row_cmd) {
     case Command::fast_disc:
         r.label = "Fast Disc Loading (SSD)";
         r.kind = WidgetKind::toggle;
@@ -833,15 +956,15 @@ std::string Menu::format_bytes(std::uint64_t bytes) {
 
 int Menu::count(const Values *) const {
     switch (page_) {
-    case Page::main: return kMainEntries;
+    case Page::main: return main_entry_count(beta_on_);
     case Page::settings:
-        return tab_entry_count(tab_);
+        return tab_entry_count(tab_, beta_on_);
     case Page::keys: return key_rows_ + 2;
     case Page::achievements: return static_cast<int>(ach_filtered_.size()) + 1;  // +1 for Back
     case Page::mods: return (mod_settings_idx_ >= 0) ? (mod_settings_rows_ + 2) : (mod_rows_ + 1);  // +Reset/+Back or +Back
     case Page::save_states: return 12;  // Slots 0..9 + Auto (10) + Back (11)
     }
-    return kMainEntries;
+    return main_entry_count(beta_on_);
 }
 
 void Menu::fit(int total_rows, int visible_rows) {
@@ -921,12 +1044,17 @@ void Menu::switch_tab(int delta) {
     typing_scale_ = false;
     scale_pristine_ = false;
     const int n = static_cast<int>(SettingsTab::count);
-    tab_ = static_cast<SettingsTab>((static_cast<int>(tab_) + delta % n + n) % n);
+    int next = (static_cast<int>(tab_) + delta % n + n) % n;
+    if (!beta_on_ && static_cast<SettingsTab>(next) == SettingsTab::packs) {
+        next = (next + (delta >= 0 ? 1 : -1) + n) % n;
+    }
+    tab_ = static_cast<SettingsTab>(next);
     selected_ = 0;
     top_ = 0;
 }
 
 void Menu::set_tab(SettingsTab t) {
+    if (!beta_on_ && t == SettingsTab::packs) return;
     if (tab_ == t) return;
     typing_scale_ = false;
     scale_pristine_ = false;
@@ -1078,7 +1206,7 @@ void Menu::move(int delta) {
 
 Command Menu::choose() {
     if (page_ == Page::main) {
-        const Command c = kMainCmds[selected_];
+        const Command c = main_cmd_at(selected_, beta_on_);
         if (c == Command::open_settings) {
             main_selected_ = selected_;
             page_ = Page::settings;
@@ -1121,7 +1249,7 @@ Command Menu::choose() {
             back();
             return Command::none;
         }
-        const Command c = tab_cmd_at(tab_, selected_);
+        const Command c = tab_cmd_at(tab_, selected_, beta_on_);
         if (c == Command::change_keys) {
             settings_selected_ = selected_;
             page_ = Page::keys;
@@ -1188,7 +1316,7 @@ Command Menu::side() const {
     if (page_ != Page::settings) return Command::none;
     const int n = count();
     if (selected_ >= n - 1) return Command::none;
-    const Command c = tab_cmd_at(tab_, selected_);
+    const Command c = tab_cmd_at(tab_, selected_, beta_on_);
     return is_side_command(c) ? c : Command::none;
 }
 
@@ -1213,7 +1341,8 @@ bool Menu::hit_row(int x, int y, int &out_row) const {
     if (entry_h_ <= 0) return false;
     if (x < entry_x_ || x >= entry_x_ + entry_w_) return false;
     if (page_ == Page::main) {
-        if (y < entry_y_ || y >= entry_y_ + kMainEntries * entry_h_) return false;
+        const int mc = main_entry_count(beta_on_);
+        if (y < entry_y_ || y >= entry_y_ + mc * entry_h_) return false;
         out_row = (y - entry_y_) / entry_h_;
         return true;
     }
@@ -1383,7 +1512,8 @@ void Menu::draw_main(int window_width, int window_height, const Values &values, 
     const int row_gap = spx(5.0f, 3);
     const int row_h = row_stride - row_gap;
     const int footer_h = spx(28.0f, 20);
-    const int panel_h = std::min(window_height - 20, pad + header_h + spx(10.0f, 6) + kMainEntries * row_stride + spx(10.0f, 6) + footer_h + pad);
+    const int main_n = main_entry_count(beta_on_);
+    const int panel_h = std::min(window_height - 20, pad + header_h + spx(10.0f, 6) + main_n * row_stride + spx(10.0f, 6) + footer_h + pad);
 
     out.width = panel_w;
     out.height = panel_h;
@@ -1403,8 +1533,11 @@ void Menu::draw_main(int window_width, int window_height, const Values &values, 
     const int sub_px = spx(11.5f, 9);
     ui_draw::draw_text(surf, ix, y, ui_draw::FontStyle::Serif, title_px, true,
                        game_display_title(), pal::kTitle, true);
+    const std::string pause_sub = values.dc_badge.empty()
+        ? "PAUSE MENU"
+        : ("PAUSE MENU  •  " + values.dc_badge);
     ui_draw::draw_text(surf, ix, y + spx(28.0f, 20), ui_draw::FontStyle::Sans, sub_px, false,
-                       "PAUSE MENU", pal::kDim, false);
+                       pause_sub, values.dc_badge.empty() ? pal::kDim : pal::kTitle, false);
 
     const std::string meta_pill = "Disc " + std::to_string(values.active_disc + 1) + "  •  Slot " + std::to_string(values.active_slot);
     const int mp_px = spx(11.0f, 9);
@@ -1425,15 +1558,15 @@ void Menu::draw_main(int window_width, int window_height, const Values &values, 
     const int lbl_px = spx(15.0f, 11);
     const int sub_row_px = spx(11.5f, 9);
 
-    for (int i = 0; i < kMainEntries; ++i) {
-        const Command c = kMainCmds[i];
+    for (int i = 0; i < main_n; ++i) {
+        const Command c = main_cmd_at(i, beta_on_);
         const bool lit = (i == selected_);
         const bool is_quit = (c == Command::quit);
         const bool danger = is_quit && quit_armed_;
         draw_nocturne_row(surf, ix, y, iw, row_h, sc, lit, danger, false);
 
         std::string label;
-        std::string right_badge = kMainKeys[i];
+        std::string right_badge = main_key_at(i, beta_on_);
         std::string sub_tag;
         bool is_trophy_pill = false;
         switch (c) {
@@ -1448,7 +1581,7 @@ void Menu::draw_main(int window_width, int window_height, const Values &values, 
             is_trophy_pill = true;
             break;
         case Command::open_mods:
-            label = nocturne::i18n::tr("qm.main.mods", "Gameplay Mods");
+            label = "[BETA] " + nocturne::i18n::tr("qm.main.mods", "Gameplay Mods");
             sub_tag = values.active_mod_count > 0
                 ? (std::to_string(values.active_mod_count) + " active (live toggle)")
                 : "Layer 1-3 Mod Manager";
@@ -1537,23 +1670,34 @@ void Menu::draw_settings(int window_width, int window_height, const Values &valu
     }
     y += spx(34.0f, 24);
 
-    // 2. Gothic Pill Tab Bar: [ Graphics ] [ Post-FX ] [ HD Packs ] [ Audio ] [ Controls ]
-    const int n_tabs = static_cast<int>(SettingsTab::count);
+    // 2. Gothic Pill Tab Bar: [ Graphics ] [ Post-FX ] [ [BETA] HD Packs ] [ Audio ] [ Controls ]
+    const int n_tabs_total = static_cast<int>(SettingsTab::count);
+    std::vector<int> vis_tabs;
+    for (int t = 0; t < n_tabs_total; ++t) {
+        if (!beta_on_ && static_cast<SettingsTab>(t) == SettingsTab::packs) {
+            tab_x0_[t] = -1;
+            tab_x1_[t] = -1;
+            continue;
+        }
+        vis_tabs.push_back(t);
+    }
+    const int n_tabs = static_cast<int>(vis_tabs.size());
     const int tab_h = spx(34.0f, 24);
     const int tab_gap = spx(8.0f, 5);
-    const int tab_w = (iw - (n_tabs - 1) * tab_gap) / n_tabs;
+    const int tab_w = (iw - (n_tabs - 1) * tab_gap) / std::max(1, n_tabs);
     tabs_y_ = out.y + y;
     tabs_h_ = tab_h;
     const std::string tab_names[5] = {
         nocturne::i18n::tr("qm.tab.graphics_short", "Graphics"),
         nocturne::i18n::tr("qm.tab.postfx", "Post-FX"),
-        nocturne::i18n::tr("qm.tab.packs", "HD Packs"),
+        "[BETA] " + nocturne::i18n::tr("qm.tab.packs", "HD Packs"),
         nocturne::i18n::tr("qm.tab.audio_short", "Audio"),
         nocturne::i18n::tr("qm.tab.controls_short", "Controls"),
     };
     const int tab_px = spx(12.5f, 9);
-    for (int t = 0; t < n_tabs; ++t) {
-        const int tx = ix + t * (tab_w + tab_gap);
+    for (int vi = 0; vi < n_tabs; ++vi) {
+        const int t = vis_tabs[static_cast<std::size_t>(vi)];
+        const int tx = ix + vi * (tab_w + tab_gap);
         const bool active = static_cast<int>(tab_) == t;
         const float trad = static_cast<float>(spx(8.0f, 5));
         if (active) {
@@ -1600,7 +1744,10 @@ void Menu::draw_settings(int window_width, int window_height, const Values &valu
     for (int r = 0; r < shown; ++r) {
         const int idx = top_ + r;
         const bool lit = (idx == selected_);
-        const SettingRowInfo info = describe_setting_row(tab_, idx, values, typing_scale_, scale_input_);
+        SettingRowInfo info = describe_setting_row(tab_, idx, values, typing_scale_, scale_input_);
+        if (is_beta_command(tab_cmd_at(tab_, idx, beta_on_)) && !info.label.empty() && info.label.rfind("[BETA]", 0) != 0) {
+            info.label = "[BETA] " + info.label;
+        }
         if (lit) active_help = info.help;
 
         const int ry = y + r * row_stride;
@@ -2790,6 +2937,21 @@ void Menu::draw_mods(int window_width, int window_height, const Values &values, 
 }
 
 void Menu::draw(int window_width, int window_height, const Values &values, Picture &out) {
+    beta_on_ = values.experimental_beta;
+    if (!beta_on_) {
+        if (page_ == Page::mods) {
+            page_ = Page::main;
+            selected_ = 0;
+            top_ = 0;
+        }
+        if (page_ == Page::settings && tab_ == SettingsTab::packs) {
+            tab_ = SettingsTab::graphics;
+            selected_ = 0;
+            top_ = 0;
+        }
+    }
+    const int n_cur = count(&values);
+    if (n_cur > 0 && selected_ >= n_cur) selected_ = n_cur - 1;
     switch (page_) {
     case Page::main: draw_main(window_width, window_height, values, out); break;
     case Page::settings: draw_settings(window_width, window_height, values, out); break;

@@ -58,7 +58,7 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang++ `
             -DPS2_WGPU_DIR="$PWD/third_party/wgpu-native" `
             -DCMAKE_PREFIX_PATH="$PWD/third_party/sdl2"
-          ninja -C build/engine sh2launcher nocturne_ps2 nocturne_psx
+          ninja -C build/engine sh2launcher nocturne_ps2 nocturne_psx nocturne_texconv
 
       - name: Package nocturne-engine-win64.zip & engine-manifest.json
         shell: pwsh
@@ -68,6 +68,7 @@ jobs:
           Copy-Item "build/engine/sh2launcher.exe" "$stage/Shadow Hearts Nocturne.exe"
           Copy-Item "build/engine/nocturne_ps2.exe" "$stage/engine/nocturne_ps2.exe"
           Copy-Item "build/engine/nocturne_psx.exe" "$stage/engine/nocturne_psx.exe"
+          Copy-Item "build/engine/nocturne_texconv.exe" "$stage/engine/nocturne_texconv.exe"
           if (Test-Path "third_party/sdl2/bin/SDL2.dll") {
             Copy-Item "third_party/sdl2/bin/SDL2.dll" "$stage/SDL2.dll"
           }
@@ -135,7 +136,11 @@ jobs:
             "",
             "### What's Inside This Feed",
             "- **``Nocturne-$channel-Win.zip``** — Full portable download for new players & Quiver.",
-            "- **``nocturne-engine-win64.zip`` & ``engine-manifest.json``** — Used automatically by the in-Launcher Quick Updater."
+            "- **``nocturne-engine-win64.zip`` & ``engine-manifest.json``** — Used automatically by the in-Launcher Quick Updater.",
+            "",
+            "### Community & Support",
+            "- **Mods, Suggestions & Discussion:** [**r/ShadowHeartsNocturne**](https://www.reddit.com/r/ShadowHeartsNocturne/) on Reddit.",
+            "- **Bug Reports:** Click the **Bug icon** in the top bar of **``Shadow Hearts Nocturne.exe``** for 1-click diagnostic collection."
           ) -join "`n"
           # Always mark rolling engine-* auto-updater feeds as prerelease so they never steal
           # GitHub's "Latest" badge from actual player-facing versioned releases.

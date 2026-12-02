@@ -293,12 +293,15 @@ def check_native(label, tool, chd_path, expect, sha1=None):
 
 def damaged_cases(tmp, name, raw):
     """Files that must be refused with a clear message and leave nothing behind."""
+    map_off = struct.unpack_from('>Q', raw, 40)[0]
+    bad_map_bits = raw[:map_off + 12] + bytes([48, 48]) + raw[map_off + 14:]
     cases = {
         'not a chd': b'hello world' * 50,
         'old version': raw[:12] + struct.pack('>I', 4) + raw[16:],
         'unknown codec': raw[:16] + b'avhu' + raw[20:],
         'has a parent': raw[:104] + b'\x01' * 20 + raw[124:],
         'cut off': raw[:len(raw) // 2],
+        'bad map bit widths': bad_map_bits,
     }
     for label, data in cases.items():
         path = os.path.join(tmp, 'bad.chd')

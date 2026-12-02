@@ -223,6 +223,7 @@ struct Chd {
         const uint64_t mapbytes = be(mh, 4), first = be(mh + 4, 6);
         const int length_bits = mh[12], self_bits = mh[13], parent_bits = mh[14];
         (void)parent_bits;
+        if (length_bits > 32 || self_bits > 32) throw ChdError("the hunk map is damaged");
         std::vector<uint8_t> blob(mapbytes);
         if (mapbytes && file.read_at(map_offset + 16, blob.data(), mapbytes) < mapbytes) throw ChdError("the hunk map is cut off");
         BitsMsb bits(blob.data(), blob.size());

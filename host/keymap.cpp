@@ -557,6 +557,21 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             else bad("true_widescreen is on or off, ignored");
             continue;
         }
+        if (name == "fmvkeep43") {
+            const std::string v = squash(value);
+            config.fmv_keep_43 = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
+        if (name == "forcebilinear3d") {
+            const std::string v = squash(value);
+            config.force_bilinear_3d = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
+        if (name == "ssaadownsample") {
+            const std::string v = squash(value);
+            config.ssaa_downsample = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
         if (name == "autosave") {
             const std::string v = squash(value);
             if (v == "on" || v == "yes" || v == "1" || v == "true") config.autosave = 1;
@@ -604,6 +619,10 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             config.active_mods = trim(value);
             continue;
         }
+        if (name == "activecheats") {
+            config.active_cheats = trim(value);
+            continue;
+        }
         if (name == "moddevmode") {
             const std::string v = squash(value);
             config.mod_dev_mode = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
@@ -625,7 +644,9 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
         }
         if (name == "perfhud") {
             const std::string v = squash(value);
-            config.perf_hud = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            if (v == "2" || v == "full" || v == "expanded" || v == "debug" || v == "f3") config.perf_hud = 2;
+            else if (v == "on" || v == "yes" || v == "1" || v == "true" || v == "compact" || v == "pill") config.perf_hud = 1;
+            else config.perf_hud = 0;
             continue;
         }
         if (name == "ringhud") {
@@ -653,9 +674,15 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             config.turbo_ring_pause = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
             continue;
         }
+        if (name == "experimentalbeta") {
+            const std::string v = squash(value);
+            config.experimental_beta = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
         if (name == "renderer" || name == "pgxp" || name == "filter3d" || name == "vsync" ||
             name == "psxbloom" || name == "psxfxaa" || name == "psxvignette" || name == "dedither" ||
-            name == "visualpreset") {
+            name == "visualpreset" || name == "hdrmode" || name == "hdrpeaknits" || name == "hdrpaperwhite" ||
+            name == "fmvupscale") {
             continue;  // Koudelka PS1 keys.ini settings shared in common keys.ini
         }
         if (name.rfind("launcher", 0) == 0 || name == "covermode" || name.rfind("hotkey", 0) == 0) {
@@ -714,7 +741,7 @@ std::string list(const Config &c, int action) {
 
 }  // namespace
 
-std::string default_file_text() {
+std::string default_file_text(bool is_ps1) {
     const Config c = defaults();
     std::string t =
         "# keys.ini: which key or mouse button works which button of the game's controller.\n"
@@ -725,9 +752,12 @@ std::string default_file_text() {
         "# A line is   name = key, key, key   (several keys for one button are fine; 'none' means no key).\n"
         "# Keys are written the English way: Space, Enter, Esc, Tab, Left Shift, Left Ctrl, Backspace, Up, Down, A, B, 1, 2, ...\n"
         "# and mean the place on the keyboard, whatever is printed there: on a German keyboard 'Z' is the key labelled Y.\n"
-        "# Mouse: Left Mouse, Right Mouse, Middle Mouse, Mouse X1 and Mouse X2 (the two side buttons), Wheel Up, Wheel Down.\n"
-        "# F1, F2, F5, F6, F7, F8, F9, F11 and F12 belong to the program (quick menu, picture look, quick save, prev/next slot,\n"
-        "# quick load, problem report, full screen, screenshot). On some laptops they need Fn: Fn + F1 opens the quick menu.\n"
+        "# Mouse: Left Mouse, Right Mouse, Middle Mouse, Mouse X1 and Mouse X2 (the two side buttons), Wheel Up, Wheel Down.\n" +
+        std::string(is_ps1
+            ? "# F1, F6, F7, F11 and F12 belong to the program (quick menu, prev/next slot, full screen, screenshot),\n"
+              "# and Ctrl+Numpad 0-9 / Shift+Numpad 0-9 quick-save / quick-load slots 0-9. On some laptops F-keys need Fn.\n"
+            : "# F1, F2, F5, F6, F7, F8, F9, F11 and F12 belong to the program (quick menu, picture look, quick save, prev/next slot,\n"
+              "# quick load, problem report, full screen, screenshot). On some laptops they need Fn: Fn + F1 opens the quick menu.\n") +
         "# A line that cannot be read is ignored and written to the log (logs folder); the rest still works.\n"
         "\n";
     for (int a = 0; a < ActionCount; ++a) {

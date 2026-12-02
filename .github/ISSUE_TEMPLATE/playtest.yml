@@ -1,73 +1,74 @@
-name: Playtest report
-description: Tell me how a game ran for you, good or bad.
+name: Playtest Report
+description: Share how a game ran for you from start to finish (smooth or with issues).
 title: "[Playtest] "
 labels: ["playtest"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thank you for testing! Every report helps, "it just worked" too.
-        Please do not attach disc images, save states or other files from the game: text is enough, and I ask if I need more.
-  - type: input
+        Thank you for playtesting **Shadow Hearts: Nocturne**! Every report helps us hit 100% start-to-finish playability across the entire Émigré Collection — *"it ran great!"* reports help too.
+        Please do **not** attach disc images, BIOS files, or game assets.
+
+  - type: dropdown
     id: game
     attributes:
       label: Game
-      description: The name and the region, and the boot file if you know it (`port.sh` and the app's log print it, for example SCUS_974.81).
-      placeholder: God of War II (USA), SCUS_974.81
+      options:
+        - Koudelka (1898, PS1 NTSC-U)
+        - Shadow Hearts (1913, PS2 NTSC-U / PAL)
+        - Shadow Hearts: Covenant (1915, PS2 NTSC-U / PAL / Director's Cut)
+        - Shadow Hearts: From the New World (1929, PS2 NTSC-U / PAL)
     validations:
       required: true
+
   - type: dropdown
     id: system
     attributes:
-      label: System
+      label: Windows Version
       options:
         - Windows 11
         - Windows 10
-        - Linux
-        - macOS
     validations:
       required: true
+
   - type: input
     id: pc
     attributes:
-      label: PC
-      description: The processor and the graphics card, or for example "laptop with Intel graphics".
-      placeholder: Ryzen 5 5600, GeForce RTX 3060
-  - type: dropdown
-    id: build
-    attributes:
-      label: How did you build it?
-      options:
-        - The app (Start.cmd)
-        - port.sh from the command line
+      label: PC Specs (CPU & GPU)
+      placeholder: Ryzen 5 5600, GeForce RTX 3060, 1440p / 21:9
+
   - type: dropdown
     id: controls
     attributes:
-      label: How did you play?
+      label: Controls Used
       options:
-        - Keyboard and mouse
-        - Game controller
+        - Game Controller (Xbox / PlayStation / Switch)
+        - Keyboard & Mouse
         - Both
+
   - type: textarea
     id: far
     attributes:
-      label: How far did you get?
-      description: For example "the title menu", "the first boss", "played it through".
+      label: How Far Did You Get?
+      description: e.g., "Disc 1 Nemeton Monastery", "Trans-Siberian train & first boss", "Completed full playthrough".
     validations:
       required: true
+
   - type: input
     id: speed
     attributes:
-      label: Speed
-      description: Roughly how many frames per second, if you know. "Smooth" or "slow in fights" is fine too.
+      label: Performance / FPS & Resolution Scale
+      description: e.g., "Locked 60 FPS at 4x", "Slight stutter on battle transitions at 8x".
+
   - type: textarea
     id: problems
     attributes:
-      label: What went wrong, if anything
-      description: What you saw or heard, and where in the game. Say so if you pressed F9 there.
+      label: Visual, Audio, Text, or Gameplay Notes
+      description: Note anything odd you saw or heard (tip — press F9 in-game or click the Bug icon in the Launcher to generate a diagnostic report!).
+
   - type: textarea
     id: log
     attributes:
-      label: Log
-      description: Paste `log.txt` and `info.txt` from the newest folder in `reports\` (F9 makes one), or the end of the text the game printed.
+      label: Diagnostic Report / Log (Optional)
+      description: Paste or drag-and-drop a `.md` report from `bug_reports\` or an `F9` report from `reports\`.
       render: text

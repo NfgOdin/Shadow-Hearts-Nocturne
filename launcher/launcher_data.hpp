@@ -4,6 +4,7 @@
 // for Shadow Hearts Nocturne.exe (zero PS2 emulator runtime dependency).
 
 #include "achievements_catalog.hpp"
+#include "cheat_engine.hpp"
 #include "mod_engine.hpp"
 
 #include <array>
@@ -66,6 +67,8 @@ struct GlobalLauncherConfig {
     // Window state & UI localization
     bool launcher_maximized = false;
     std::string ui_language = "en";
+    // Experimental / Beta Feature Gate ("Use at your own risk", default OFF)
+    bool experimental_beta = false;
 };
 
 struct UpdateCheckResult {
@@ -90,8 +93,11 @@ struct Settings {
     int scale = 1;                  // 1..64 (1 = Native 1x stock; players can bump to 2x..8x anytime)
     int aspect = 0;                 // 0 = 4:3 (stock), 1 = 16:9, 2 = stretch, 3 = auto, 4 = 16:10, 5 = 21:9, 6 = 32:9
     bool true_widescreen = false;   // Hor+ 3D camera projection (opt-in when using 16:9+)
+    bool fmv_keep_43 = false;       // [BETA] Keep FMVs 4:3 while gameplay is widescreen
     int hud_anchor = 0;             // 0 = Off (stock), 1 = Ultrawide Only, 2 = All Widescreen (16:10+)
-    int anisotropy = 1;             // 1 = Off (stock), 4, 8, 16
+    int anisotropy = 16;            // 1 = Off, 4, 8, 16 (default 16x for crisp 3D textures)
+    bool force_bilinear_3d = false; // [BETA] Force bilinear filtering on point-sampled 3D character/world triangles
+    bool ssaa_downsample = false;   // [BETA] 4x4 Lanczos-2 anti-ringing super-res downsample filter
     bool dedither = false;          // Koudelka 24-bit Smooth De-Dithering (off = authentic PS1 dither)
     int visual_preset = 0;          // Koudelka preset: 0=Raw PS1, 1=Gothic Noir, 2=Crisp Classic, 3=Vibrant HD
     int cas_sharpen = 0;            // Wave G: AMD CAS Contrast-Adaptive Sharpening (0..100%)
@@ -109,6 +115,7 @@ struct Settings {
     // Koudelka PS1 hardware renderer settings
     int renderer = 1;               // 1 = D3D11 Hardware GPU (auto CPU fallback), 0 = Software CPU
     bool pgxp = false;              // PGXP subpixel vertex precision (opt-in enhancement)
+    bool kdl_pad_modern = false;    // [BETA] Koudelka modernized gamepad layout (Circle=Action, Cross=Cancel)
     int filter_3d = 0;              // 0 = Nearest (stock), 1 = Bilinear, 2 = Sharp-3D
     // Wave G: Expert Engine & GPU Controls (persisted in keys.ini & exported to PS2_* env vars)
     int vram_budget = 0;            // 0 = Auto, 512, 1024, 2048, 4096 MB
@@ -120,6 +127,11 @@ struct Settings {
     bool fps_speed_sync = true;     // Always enabled (native 60/50 Hz FMV lock)
     std::string gpu_api = "auto";   // "auto" (Vulkan -> DX12 DXC -> DX12 FXC), "vulkan", "dx12"
     std::string present_mode = "Mailbox";  // "Mailbox", "Fifo", "Immediate"
+    bool psx_vsync = false;         // Koudelka D3D11 VSync (vsync = on/off)
+    int hdr_mode = 0;               // Koudelka scRGB HDR: 0=off, 1=auto, 2=on
+    int hdr_peak_nits = 800;        // 400..1600 nits
+    int hdr_paper_white = 200;      // 80..400 nits
+    int fmv_upscale = 0;            // Real-time GPU FMV Enhancer: 0=off, 1=standard, 2=strong
     std::string look = "crisp";            // "crisp" (1-tap stock), "sharp_edges", "sharp", "crisp_edges", "soft", "soft_edges"
     std::string sharp_2d = "soft";         // "soft" (stock), "sharp", "sharpest"
     bool sharp_3d = false;          // sharp-bilinear 3D texture filter (crisper polygons)
@@ -164,8 +176,10 @@ struct Settings {
     std::string texture_packs;      // comma-separated pack order ("PackA,PackB,!DisabledPack")
     std::string video_packs;        // comma-separated video pack order ("VideoPackA,!DisabledPack")
     std::string active_mods;        // comma-separated gameplay mod order ("ModA,ModB,!DisabledMod")
+    std::string active_cheats;      // pipe-separated active cheat IDs ("file.pnach::Cheat Name|...")
 
     // Launcher preferences (stored cleanly in keys.ini)
+    bool experimental_beta = false;
     bool launcher_hide_on_play = true;
     bool launcher_chimes = true;
     bool launcher_hero_screenshot = true;
@@ -322,6 +336,7 @@ struct LauncherPaths {
     std::filesystem::path texture_packs_dir; // Dedicated: games/<slug>/texture_packs
     std::filesystem::path video_packs_dir;   // Dedicated: games/<slug>/video_packs
     std::filesystem::path mods_dir;          // Dedicated: games/<slug>/mods (real gameplay mods)
+    std::filesystem::path cheats_dir;        // Dedicated: games/<slug>/cheats (.pnach / .txt / .cht)
     std::filesystem::path mods_textures_dir; // Legacy fallback: games/<slug>/mods/textures
     std::filesystem::path mods_fmv_dir;      // Legacy fallback: games/<slug>/mods/fmv
     std::filesystem::path dumps_textures_dir;
@@ -409,6 +424,7 @@ struct LauncherState {
     std::vector<TexturePackInfo> texture_packs;
     std::vector<VideoPackInfo> video_packs;
     std::vector<ModInfo> mods;
+    std::vector<cheat_engine::CheatEntry> cheats;
     std::vector<LibraryItem> library;
     PlaytimeStats playtime;
     FmvModSummary fmv_mods;
@@ -452,6 +468,9 @@ void load_screenshots(LauncherState &state);
 void load_texture_packs(LauncherState &state);
 void load_video_packs(LauncherState &state);
 void load_mods(LauncherState &state);
+void load_cheats(LauncherState &state);
+bool toggle_cheat(LauncherState &state, std::size_t index);
+bool import_cheat_file(const LauncherPaths &paths, const std::filesystem::path &src_path, std::string *out_msg = nullptr);
 void load_playtime(LauncherState &state);
 void load_dc_upgrade_status(const std::filesystem::path &game_dir, bool &upgraded, std::string &edition);
 void evaluate_health(LauncherState &state);
@@ -482,6 +501,8 @@ std::string format_bytes(std::uint64_t bytes);
 // Maintenance & Save Bundle Export / Import actions
 bool delete_save_slot(const LauncherPaths &paths, int slot);
 bool backup_memcard(const LauncherPaths &paths, std::filesystem::path *out_backup_path = nullptr, std::string *out_msg = nullptr);
+bool import_emulator_memcard(const LauncherPaths &paths, GameId game, const std::filesystem::path &src_path,
+                             std::filesystem::path *out_backup_path = nullptr, std::string *out_msg = nullptr);
 bool export_save_bundle(const LauncherPaths &paths, std::filesystem::path *out_bundle_path = nullptr, std::string *out_msg = nullptr);
 bool import_save_bundle(const LauncherPaths &paths, const std::filesystem::path &bundle_path, std::string *out_msg = nullptr);
 int clear_live_caches(const LauncherPaths &paths);
