@@ -130,8 +130,8 @@ def probe_ps2_iso_serial(path: str) -> str | None:
                 nlen = buf[pos + 32]
                 name = buf[pos + 33: pos + 33 + nlen].decode("ascii", "replace").split(";", 1)[0].upper()
                 pos += rlen
-                if name == "SYSTEM.CNF" and 0 < esize <= 4096:
-                    cnf_bytes = _read_iso_sector(f, elba, sector_size, user_off)[:esize]
+                if name == "SYSTEM.CNF" and 0 < esize <= 65536:
+                    cnf_bytes = _read_iso_sector(f, elba, sector_size, user_off)[:min(esize, 2048)]
                     cnf = cnf_bytes.decode("ascii", "replace")
                     m = re.search(r"BOOT2?\s*=\s*cdrom0?:\\?([A-Za-z0-9_.\-]+)", cnf, re.IGNORECASE)
                     if m:
@@ -237,19 +237,27 @@ def scan_folder_for_discs(folder: str, max_depth: int = 4) -> dict:
                 continue
 
             # Detect Japanese Shadow Hearts II Director's Cut (SLPS_732.14, PVD marker '0'/'1')
+            # Note: standalone English-patched / UnDub Covenant DC hacks (e.g. "Director's Cut v0.3.2 UnDub")
+            # route to sh2_d1/sh2_d2 so the Setup Wizard builds them directly as Covenant.
             if serial == "SLPS_732.14" and probe_target:
                 try:
                     import sh2_prepare_overlays as _po
                     mk = _po.read_pvd_disc_marker(probe_target)
-                    dc_slot = "sh2_dc_d2" if mk == "1" else "sh2_dc_d1"
-                    if not found[dc_slot]:
-                        found[dc_slot] = path
+                    bn_low = os.path.basename(path).lower()
+                    is_d2 = (mk == "1") or bool(re.search(r"(disc|disk|cd)\s*2|\(2\)|_2\b|-2\b", bn_low))
+                    is_en_hack = any(k in bn_low for k in ("covenant", "undub", "english", "hack"))
+                    if is_en_hack:
+                        slot = "sh2_d2" if is_d2 else "sh2_d1"
+                    else:
+                        slot = "sh2_dc_d2" if is_d2 else "sh2_dc_d1"
+                    if not found[slot]:
+                        found[slot] = path
                 except Exception:
                     pass
                 continue
 
-            # Fallback filename probe for compressed .chd / .cso
-            if ext in (".chd", ".cso"):
+            # Fallback filename probe for compressed .chd / .cso, or rebuilt/patched .iso / .bin
+            if ext in (".chd", ".cso", ".iso", ".bin"):
                 slot = _guess_ps2_slot_from_filename(path)
                 if slot and not found[slot]:
                     found[slot] = path

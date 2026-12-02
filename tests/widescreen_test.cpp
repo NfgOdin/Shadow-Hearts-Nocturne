@@ -82,6 +82,20 @@ int main() {
     check(ps2::true_widescreen_active(), "Auto 3440x1440: active");
     check(near_f(ps2::true_widescreen_scale_bits(), expected_uw), "Auto 3440x1440: scale matches (4/3)/window_aspect");
     check(near_f(ps2::true_widescreen_clip_bits(), 2.0f * expected_uw), "Auto 3440x1440: clip matches 2*scale");
+    check(std::fabs(ps2::effective_hud_pillar_scale(vp) - expected_uw) < 1e-5f, "Auto 3440x1440: hud_pillar_scale matches (4/3)/window_aspect");
+    check(std::fabs(ps2::effective_present_aspect(vp) - (3440.0f / 1440.0f)) < 1e-5f, "Auto 3440x1440: present aspect matches monitor outside SH1 2D field");
+
+    // HUD anchor modes: 0=Off, 1=Ultrawide Only, 2=All Widescreen
+    vp.aspect_mode = 1;  // 16:9
+    vp.hud_anchor_mode = 0;
+    check(std::fabs(ps2::effective_hud_pillar_scale(vp) - 1.0f) < 1e-5f, "16:9 hud_anchor=0: neutral 1.0");
+    vp.hud_anchor_mode = 1;
+    check(std::fabs(ps2::effective_hud_pillar_scale(vp) - 1.0f) < 1e-5f, "16:9 hud_anchor=1 (UW only): neutral 1.0");
+    vp.hud_anchor_mode = 2;
+    check(std::fabs(ps2::effective_hud_pillar_scale(vp) - 0.75f) < 1e-5f, "16:9 hud_anchor=2 (All WS): 0.75");
+    vp.aspect_mode = 5;  // 21:9
+    vp.hud_anchor_mode = 1;
+    check(std::fabs(ps2::effective_hud_pillar_scale(vp) - ((4.0f / 3.0f) / (21.0f / 9.0f))) < 1e-5f, "21:9 hud_anchor=1 (UW only): 4/7");
 
     return g_failed ? 1 : 0;
 }

@@ -1,4 +1,5 @@
 #include "ps2/vu_ops.hpp"
+#include "ps2/vu_live.hpp"
 #include "vu_micro.hpp"
 #include "gs/gif.hpp"
 #include "gs/queue.hpp"
@@ -32,12 +33,11 @@ namespace jit {
     int mode() { return 0; }
 }
 namespace live {
-    bool g_ready = false;
+    std::atomic<bool> g_ready{false};
     bool active() { return false; }
     void note_call(std::uint64_t) {}
-    ProgramFn unknown(std::uint64_t, std::uint32_t, const std::uint8_t *) { return nullptr; }
-    bool ready() { return false; }
-    std::vector<std::pair<std::uint64_t, ProgramFn>> take() { return {}; }
+    void unknown(std::uint64_t, std::uint32_t, const std::uint8_t *) {}
+    std::vector<Program> take() { return {}; }
 }
 }
 }

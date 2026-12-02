@@ -108,6 +108,7 @@ public:
     bool failed() const { return failed_.load(std::memory_order_relaxed); }
 
     std::shared_ptr<const VideoFrame> fetch_for_pts(double target_sec) {
+        if (failed_.load(std::memory_order_relaxed)) return nullptr;
         std::unique_lock<std::mutex> lk(mtx_);
         // If save-state load jumped PTS backward or far forward (> 1.0s), request a Media Foundation seek.
         // Skip forward seeks once EOS is reached so an HD MP4 that ends slightly early doesn't thrash seeks every second.
@@ -249,7 +250,14 @@ private:
                         LONGLONG ts = 0;
                         IMFSample *sample = nullptr;
                         const HRESULT rhr = reader->ReadSample(static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), 0, &stream_idx, &flags, &ts, &sample);
-                        if (FAILED(rhr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM)) {
+                        if (FAILED(rhr)) {
+                            if (sample) sample->Release();
+                            std::fprintf(stderr, "[fmv] ReadSample failed (HRESULT 0x%08lX); falling back to native PS2 video\n",
+                                         static_cast<unsigned long>(rhr));
+                            failed_.store(true, std::memory_order_relaxed);
+                            break;
+                        }
+                        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
                             if (sample) sample->Release();
                             eos_.store(true, std::memory_order_relaxed);
                             // Wait for either stop or a backward seek (e.g. save-state load)

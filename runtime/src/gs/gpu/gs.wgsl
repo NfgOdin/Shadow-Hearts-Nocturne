@@ -836,6 +836,7 @@ override SHARP: u32 = 0u;
 override SHARP_3D: bool = false;
 var<private> sharp_sprite: bool = false;
 var<private> crisp_aa_sprite: bool = false;
+var<private> sprite_uv_clamp: bool = false;
 var<private> sprite_u_lo: i32 = 0;
 var<private> sprite_u_hi: i32 = 0;
 var<private> sprite_v_lo: i32 = 0;
@@ -949,21 +950,25 @@ fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
     var ix1 = x0 + 1;
     var iy0 = y0;
     var iy1 = y0 + 1;
-    if (crisp_aa_sprite) {
-        // Clamp 2x2 taps strictly inside the sprite's native texel rect so tight font sheets never bleed.
+    if (sprite_uv_clamp) {
+        // Clamp 2x2 bilinear taps strictly inside the 2D sprite/quad's native texel rect so
+        // upscaled 2x-8K background tiles and font sheets never bleed into adjacent VRAM padding.
         ix0 = clamp(ix0, sprite_u_lo, sprite_u_hi);
         ix1 = clamp(ix1, sprite_u_lo, sprite_u_hi);
         iy0 = clamp(iy0, sprite_v_lo, sprite_v_hi);
         iy1 = clamp(iy1, sprite_v_lo, sprite_v_hi);
-    } else if (sharp_sprite) {
-        fx = sharpen(fx);
-        fy = sharpen(fy);
-    } else if (SHARP_3D && SCALE > 1u && !upscaled_source) {
-        let gain = min(f32(SCALE), 3.0);
-        let sx = clamp((fx - 0.5) * gain + 0.5, 0.0, 1.0);
-        let sy = clamp((fy - 0.5) * gain + 0.5, 0.0, 1.0);
-        fx = sx * sx * (3.0 - 2.0 * sx);
-        fy = sy * sy * (3.0 - 2.0 * sy);
+    }
+    if (!crisp_aa_sprite) {
+        if (sharp_sprite) {
+            fx = sharpen(fx);
+            fy = sharpen(fy);
+        } else if (SHARP_3D && SCALE > 1u && !upscaled_source) {
+            let gain = min(f32(SCALE), 3.0);
+            let sx = clamp((fx - 0.5) * gain + 0.5, 0.0, 1.0);
+            let sy = clamp((fy - 0.5) * gain + 0.5, 0.0, 1.0);
+            fx = sx * sx * (3.0 - 2.0 * sx);
+            fy = sy * sy * (3.0 - 2.0 * sy);
+        }
     }
     let xa = texel_x(s, ix0);
     let xb = texel_x(s, ix1);
@@ -1476,6 +1481,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
     var at: Attr;
     sharp_sprite = false;
     crisp_aa_sprite = false;
+    sprite_uv_clamp = false;
     switch kind {
         case 0u {
             let x0 = fat(p + 4u);
@@ -1553,7 +1559,8 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             var t = weighted4(t0, t1, t2, w0, w1, w2);
             t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
             let tri_hd_override = s.dec != 0xFFFFFFFFu && ((s.dec >> 28u) & 7u) > 0u;
-            if (SHARP == 3u && SCALE > 1u && has(s, F_TME) && (rect || has(s, F_FST)) && !tri_hd_override && !upscaled_source && !mip_levels(s)) {
+            let tri_2d_clamp = SCALE > 1u && has(s, F_TME) && (rect || has(s, F_FST)) && !tri_hd_override && !upscaled_source && !mip_levels(s);
+            if (tri_2d_clamp && (has(s, F_BILINEAR) || SHARP == 3u)) {
                 var u0 = t0.x;
                 var u1 = t1.x;
                 var u2 = t2.x;
@@ -1576,7 +1583,8 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
                 sprite_u_hi = max(sprite_u_lo, i32(ceil(max(u0, max(u1, u2)))) - 1);
                 sprite_v_lo = i32(floor(min(v0, min(v1, v2))));
                 sprite_v_hi = max(sprite_v_lo, i32(ceil(max(v0, max(v1, v2)))) - 1);
-                crisp_aa_sprite = true;
+                sprite_uv_clamp = true;
+                crisp_aa_sprite = (SHARP == 3u);
             }
             at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, z_at(p, sum2(fat(p + 25u), fat(p + 26u), w1, w2)));
         }
@@ -1619,8 +1627,10 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             rt_copy = SCALE > 1u && has(s, F_TME) && direct && s.dec == 0xFFFFFFFFu && near_x && near_y && !exact;
             // HD Crisp-AA (SHARP == 3): smooth diagonal anti-aliasing on both Nearest & Bilinear 2D UI/font sprites
             // (including 480i interlaced 2:1 glyphs and scaled headers/banners), clamped to the sprite's own texel rect.
-            crisp_aa_sprite = SHARP == 3u && SCALE > 1u && has(s, F_TME) && !is_hd_override && !upscaled_source && !rt_copy && !mip_levels(s);
-            if (crisp_aa_sprite) {
+            let sprite_2d_eligible = SCALE > 1u && has(s, F_TME) && !is_hd_override && !upscaled_source && !rt_copy && !mip_levels(s);
+            crisp_aa_sprite = SHARP == 3u && sprite_2d_eligible;
+            sprite_uv_clamp = sprite_2d_eligible && (has(s, F_BILINEAR) || crisp_aa_sprite);
+            if (sprite_uv_clamp) {
                 var ua = a.x;
                 var ub = b.x;
                 var va = a.y;

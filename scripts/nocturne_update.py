@@ -294,6 +294,112 @@ def fetch_prebuilt_engine_release(channel: str, timeout: float = 10.0) -> dict |
     }
 
 
+def _apply_staged_extract(extract_dir: str, install_dir: str) -> bool:
+    """Atomically swap already-extracted engine EXEs, DLLs, and localization packs into install_dir."""
+    os.makedirs(install_dir, exist_ok=True)
+    os.makedirs(os.path.join(install_dir, "engine"), exist_ok=True)
+    expected = [
+        ("Shadow Hearts Nocturne.exe", os.path.join(install_dir, "Shadow Hearts Nocturne.exe")),
+        (os.path.join("engine", "nocturne_ps2.exe"), os.path.join(install_dir, "engine", "nocturne_ps2.exe")),
+        (os.path.join("engine", "nocturne_psx.exe"), os.path.join(install_dir, "engine", "nocturne_psx.exe")),
+    ]
+    for rel_src, _dst in expected:
+        if not os.path.isfile(os.path.join(extract_dir, rel_src)):
+            return False
+    for rel_src, dst in expected:
+        _atomic_replace_with_retry(os.path.join(extract_dir, rel_src), dst)
+    for fn in os.listdir(extract_dir):
+        if fn.lower().endswith(".dll"):
+            ui.copy_dll_if_needed(os.path.join(extract_dir, fn), os.path.join(install_dir, fn))
+    zip_lang_dir = os.path.join(extract_dir, "assets", "lang")
+    if os.path.isdir(zip_lang_dir):
+        dst_lang_dir = os.path.join(install_dir, "assets", "lang")
+        os.makedirs(dst_lang_dir, exist_ok=True)
+        for fn in os.listdir(zip_lang_dir):
+            if fn.lower().endswith(".json"):
+                _atomic_replace_with_retry(os.path.join(zip_lang_dir, fn), os.path.join(dst_lang_dir, fn))
+    return True
+
+
+def _stage_prebuilt_engine(
+    channel: str,
+    target_sha: str,
+    extract_dir: str,
+    emit=None,
+) -> tuple[bool, str]:
+    """Download, SHA-256 verify, and extract prebuilt engine zip into extract_dir while Launcher stays open."""
+    def _progress(pct: int, stage: str, detail: str) -> None:
+        if emit is not None:
+            emit(pct, stage, detail)
+
+    _progress(22, "release", f"Checking prebuilt engine release ({channel})...")
+    rel = fetch_prebuilt_engine_release(channel)
+    if not rel:
+        return False, "No prebuilt engine release found; local build required."
+    manifest_sha = str(rel["manifest"].get("commit") or "").strip().lower()
+    if target_sha and manifest_sha and manifest_sha != target_sha.lower():
+        return False, f"Prebuilt engine is at {manifest_sha[:7]} (latest is {target_sha[:7]}); local build required."
+
+    os.makedirs(extract_dir, exist_ok=True)
+    zip_path = os.path.join(os.path.dirname(extract_dir), "engine.zip")
+    try:
+        req = urllib.request.Request(rel["zip_url"], headers={"User-Agent": "ShadowHeartsNocturne-Updater/1.0"})
+        with urllib.request.urlopen(req, timeout=60) as resp, open(zip_path, "wb") as out:
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            t0 = time.monotonic()
+            last_emit = 0.0
+            _progress(25, "download", "Downloading shared engine & launcher...")
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                out.write(chunk)
+                done += len(chunk)
+                now = time.monotonic()
+                if now - last_emit >= 0.12 or (total > 0 and done >= total):
+                    elapsed = max(0.05, now - t0)
+                    mb = done / (1024 * 1024)
+                    spd = mb / elapsed
+                    if total > 0:
+                        tmb = total / (1024 * 1024)
+                        pct = 25 + int(min(1.0, done / total) * 55)
+                        _progress(pct, "download", f"Downloading engine ({mb:.1f} / {tmb:.1f} MiB @ {spd:.1f} MiB/s)")
+                    else:
+                        _progress(50, "download", f"Downloading engine ({mb:.1f} MiB @ {spd:.1f} MiB/s)")
+                    last_emit = now
+
+        expected_sha = str(rel["manifest"].get("sha256") or "").strip().lower()
+        if expected_sha:
+            _progress(82, "verify", "Verifying SHA-256 checksum...")
+            h = hashlib.sha256()
+            with open(zip_path, "rb") as hf:
+                for chunk in iter(lambda: hf.read(65536), b""):
+                    h.update(chunk)
+            actual_sha = h.hexdigest().lower()
+            if actual_sha != expected_sha:
+                raise RuntimeError(f"SHA-256 mismatch (expected {expected_sha[:12]}, got {actual_sha[:12]})")
+
+        _progress(87, "extract", "Extracting verified binaries...")
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            zf.extractall(extract_dir)
+    finally:
+        if os.path.isfile(zip_path):
+            try:
+                os.remove(zip_path)
+            except OSError:
+                pass
+
+    for rel_src in (
+        "Shadow Hearts Nocturne.exe",
+        os.path.join("engine", "nocturne_ps2.exe"),
+        os.path.join("engine", "nocturne_psx.exe"),
+    ):
+        if not os.path.isfile(os.path.join(extract_dir, rel_src)):
+            return False, f"Engine archive missing {rel_src}"
+    return True, "ok"
+
+
 def try_install_prebuilt_engine(channel: str, target_sha: str, install_dir: str, quiet: bool = False) -> bool:
     """Download & stage prebuilt Shadow Hearts Nocturne.exe + engine/nocturne_ps2.exe + engine/nocturne_psx.exe."""
     rel = fetch_prebuilt_engine_release(channel)
@@ -323,7 +429,6 @@ def try_install_prebuilt_engine(channel: str, target_sha: str, install_dir: str,
                 _download_zip_with_progress(rel["zip_url"], zip_path)
             expected_sha = str(rel["manifest"].get("sha256") or "").strip().lower()
             if expected_sha:
-                import hashlib
                 h = hashlib.sha256()
                 with open(zip_path, "rb") as hf:
                     for chunk in iter(lambda: hf.read(65536), b""):
@@ -338,30 +443,8 @@ def try_install_prebuilt_engine(channel: str, target_sha: str, install_dir: str,
                 print(ui.paint(f"  [note] Prebuilt engine download skipped ({exc}); falling back to local build.", ui.Style.YELLOW))
             return False
 
-        os.makedirs(install_dir, exist_ok=True)
-        os.makedirs(os.path.join(install_dir, "engine"), exist_ok=True)
-        expected = [
-            ("Shadow Hearts Nocturne.exe", os.path.join(install_dir, "Shadow Hearts Nocturne.exe")),
-            (os.path.join("engine", "nocturne_ps2.exe"), os.path.join(install_dir, "engine", "nocturne_ps2.exe")),
-            (os.path.join("engine", "nocturne_psx.exe"), os.path.join(install_dir, "engine", "nocturne_psx.exe")),
-        ]
-        for rel_src, dst in expected:
-            src = os.path.join(extract_dir, rel_src)
-            if not os.path.isfile(src):
-                return False
-            _atomic_replace_with_retry(src, dst)
-        # Also refresh shared DLLs if bundled in the engine zip (e.g. SDL2.dll)
-        for fn in os.listdir(extract_dir):
-            if fn.lower().endswith(".dll"):
-                ui.copy_dll_if_needed(os.path.join(extract_dir, fn), os.path.join(install_dir, fn))
-        # Sync bundled UI localization packs (assets/lang/*.json) if present in the engine zip
-        zip_lang_dir = os.path.join(extract_dir, "assets", "lang")
-        if os.path.isdir(zip_lang_dir):
-            dst_lang_dir = os.path.join(install_dir, "assets", "lang")
-            os.makedirs(dst_lang_dir, exist_ok=True)
-            for fn in os.listdir(zip_lang_dir):
-                if fn.lower().endswith(".json"):
-                    _atomic_replace_with_retry(os.path.join(zip_lang_dir, fn), os.path.join(dst_lang_dir, fn))
+        if not _apply_staged_extract(extract_dir, install_dir):
+            return False
     if not quiet:
         print(ui.paint("  Installed prebuilt Nocturne engine & launcher (zero compiling needed!).", ui.Style.GREEN))
     return True
@@ -783,15 +866,68 @@ def run_interactive_updater(
     return 0
 
 
+def run_stage_update(channel_override: str | None, stage_dir: str) -> int:
+    """Stage 1 of the in-Launcher Quick Update flow (runs while Launcher stays open).
+    Downloads, SHA-256 verifies, and extracts engine binaries into `stage_dir`, streaming
+    structured `NOCTURNE_UPD|<pct>|<stage>|<detail>` progress lines to stdout.
+    """
+    def emit(pct: int, stage: str, detail: str) -> None:
+        clean = str(detail).replace("\r", " ").replace("\n", " ").replace("|", "/")
+        print(f"NOCTURNE_UPD|{pct}|{stage}|{clean}", flush=True)
+
+    cfg = ui.load_install_config()
+    local = detect_local_version(cfg)
+    channel = (channel_override or local["channel"]).strip().lower()
+    if channel not in VALID_CHANNELS:
+        channel = "main"
+    install_dir = ui.resolve_install_dir()
+
+    os.makedirs(stage_dir, exist_ok=True)
+    extract_dir = os.path.join(stage_dir, "extract")
+    meta_path = os.path.join(stage_dir, "stage_meta.json")
+
+    try:
+        emit(5, "check", f"Checking GitHub ({channel}) for latest build...")
+        remote = fetch_github_latest(channel)
+        emit(14, "source", f"Syncing repository scripts & assets ({remote['short']})...")
+        update_repo_source(channel)
+
+        prebuilt_ok, note = _stage_prebuilt_engine(channel, remote["sha"], extract_dir, emit=emit)
+        installed_games = detect_installed_games(install_dir)
+        needs_game_build = plan_game_dll_updates(install_dir, installed_games, force=False) if prebuilt_ok else [("engine", note)]
+
+        meta = {
+            "channel": channel,
+            "remote": remote,
+            "prebuilt_ok": bool(prebuilt_ok),
+            "needs_console": bool((not prebuilt_ok) or bool(needs_game_build)),
+            "extract_dir": extract_dir,
+            "note": note,
+        }
+        with open(meta_path, "w", encoding="utf-8") as mf:
+            json.dump(meta, mf, indent=2)
+
+        if meta["needs_console"]:
+            emit(95, "fallback", "Local compile / ABI rebuild needed — opening build console...")
+        else:
+            emit(95, "ready", f"Verified {remote['short']}! Applying files & restarting Launcher...")
+        return 0
+    except Exception as exc:
+        emit(-1, "error", str(exc))
+        return 1
+
+
 def run_self_update(
     channel_override: str | None,
     wait_pid: int,
     relaunch: bool,
     launcher_exe: str | None = None,
+    staged_dir: str | None = None,
 ) -> int:
     """Fast headless self-update invoked by Shadow Hearts Nocturne.exe.
-    Swaps prebuilt engine binaries in ~3-5s and relaunches immediately. If first-time migration,
-    ABI rebuild, or local compile fallback is needed, opens a visible console window automatically.
+    When `staged_dir` is provided, Stage 1 already downloaded & verified the update while the
+    Launcher showed a live progress bar — this step simply waits for exit, performs the ~0.5s
+    atomic swap, syncs bundled mods, and relaunches immediately.
     """
     _wait_for_pid_exit(wait_pid, timeout_s=12.0)
     cfg = ui.load_install_config()
@@ -801,22 +937,45 @@ def run_self_update(
         channel = "main"
     install_dir = ui.resolve_install_dir()
 
-    try:
-        remote = fetch_github_latest(channel)
-        update_repo_source(channel)
-        prebuilt_ok = try_install_prebuilt_engine(channel, remote["sha"], install_dir, quiet=True)
-        installed_games = detect_installed_games(install_dir)
-        needs_game_build = plan_game_dll_updates(install_dir, installed_games, force=False) if prebuilt_ok else [("engine", "local build")]
+    if staged_dir:
+        meta_path = os.path.join(staged_dir, "stage_meta.json")
+        try:
+            if os.path.isfile(meta_path):
+                with open(meta_path, "r", encoding="utf-8") as mf:
+                    meta = json.load(mf)
+                channel = str(meta.get("channel") or channel)
+                remote = meta.get("remote") or {}
+                extract_dir = str(meta.get("extract_dir") or os.path.join(staged_dir, "extract"))
+                if meta.get("prebuilt_ok") and not meta.get("needs_console") and os.path.isdir(extract_dir):
+                    if _apply_staged_extract(extract_dir, install_dir):
+                        installed_games = detect_installed_games(install_dir)
+                        if installed_games:
+                            sync_bundled_mods(Path(install_dir), installed_games)
+                        stamp_installed_version(cfg, channel, remote if remote else None)
+                        shutil.rmtree(staged_dir, ignore_errors=True)
+                        if relaunch:
+                            _relaunch_launcher(install_dir, launcher_exe)
+                        return 0
+        except Exception:
+            pass
+        shutil.rmtree(staged_dir, ignore_errors=True)
+    else:
+        try:
+            remote = fetch_github_latest(channel)
+            update_repo_source(channel)
+            prebuilt_ok = try_install_prebuilt_engine(channel, remote["sha"], install_dir, quiet=True)
+            installed_games = detect_installed_games(install_dir)
+            needs_game_build = plan_game_dll_updates(install_dir, installed_games, force=False) if prebuilt_ok else [("engine", "local build")]
 
-        if prebuilt_ok and not needs_game_build:
-            if installed_games:
-                sync_bundled_mods(Path(install_dir), installed_games)
-            stamp_installed_version(cfg, channel, remote)
-            if relaunch:
-                _relaunch_launcher(install_dir, launcher_exe)
-            return 0
-    except Exception:
-        pass
+            if prebuilt_ok and not needs_game_build:
+                if installed_games:
+                    sync_bundled_mods(Path(install_dir), installed_games)
+                stamp_installed_version(cfg, channel, remote)
+                if relaunch:
+                    _relaunch_launcher(install_dir, launcher_exe)
+                return 0
+        except Exception:
+            pass
 
     # Needs visible progress (one-time migration, ABI change, or local engine compile fallback).
     # Pass --apply so run_interactive_updater still builds/stages the engine even though
@@ -853,6 +1012,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--apply", action="store_true", help="Always build/stage engine & check game.dll ABI even if source HEAD matches remote")
     ap.add_argument("--non-interactive", action="store_true", help="Do not prompt interactively")
     ap.add_argument("--self-update", action="store_true", help="Silent 1-click launcher self-update (opens console only if compiling is needed)")
+    ap.add_argument("--stage-update", action="store_true", help="Stage 1: download, verify, and extract update with live progress lines while Launcher stays open")
+    ap.add_argument("--stage-dir", default=None, help="Temporary staging folder for --stage-update")
+    ap.add_argument("--staged-dir", default=None, help="Pre-staged folder produced by --stage-update for instant ~0.5s swap in --self-update")
     ap.add_argument("--relaunch", action="store_true", help="Relaunch Shadow Hearts Nocturne.exe after updating")
     ap.add_argument("--launcher-exe", default=None, help="Explicit Shadow Hearts Nocturne.exe path to relaunch after updating")
     ap.add_argument("--wait-pid", type=int, default=0, help="Wait for this PID to exit before swapping executables")
@@ -898,12 +1060,17 @@ def main(argv: list[str] | None = None) -> int:
             print(ui.paint(f"[ERROR] {exc}", ui.Style.CRIMSON), file=sys.stderr)
             return 1
 
+    if args.stage_update:
+        sdir = args.stage_dir or tempfile.mkdtemp(prefix="nocturne_upd_stage_")
+        return run_stage_update(args.channel, stage_dir=sdir)
+
     if args.self_update:
         return run_self_update(
             args.channel,
             wait_pid=args.wait_pid,
             relaunch=args.relaunch,
             launcher_exe=args.launcher_exe,
+            staged_dir=args.staged_dir,
         )
 
     return run_interactive_updater(

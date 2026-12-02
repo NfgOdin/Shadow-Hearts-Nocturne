@@ -64,7 +64,7 @@ void LauncherApp::render_trophies(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                         page_ = Page::Home;
                     });
         draw_button(rt, "tr_back_trilogy", D2D1::RectF(mcx + 8.0f, cr.bottom - 56.0f, mcx + bw + 8.0f, cr.bottom - 18.0f),
-                    nocturne::i18n::tr("launcher.trophies.back_trilogy", "<- Return to Quadrilogy"), with_a(pal.accent_crimson, 0.55f), pal.border_hi, col_rgba(255, 248, 230), false, [this]() {
+                    nocturne::i18n::tr("launcher.trophies.back_trilogy", "<- Return to Émigré Collection"), with_a(pal.accent_crimson, 0.55f), pal.border_hi, col_rgba(255, 248, 230), false, [this]() {
                         audio_.play(SoundCue::TabSwitch);
                         return_to_trilogy();
                     });

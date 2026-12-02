@@ -35,6 +35,10 @@ public:
     bool cas_sharpening = false;         // Contrast-Adaptive Sharpening post-pass
     bool fsr_upscale = false;            // Optional AMD FSR 1.0 (EASU) edge-directed spatial upscaling (D3D11)
     bool vsync = false;                  // D3D11 VSync (false = ALLOW_TEARING unlocked FPS, safe on 30Hz TVs)
+    int hdr_mode = 0;                    // 0 = Off, 1 = Auto (Windows HDR display), 2 = On (scRGB R16G16B16A16F)
+    int hdr_peak_nits = 800;             // 400 .. 1600 peak HDR luminance in nits
+    int hdr_paper_white = 200;           // 80 .. 400 SDR/UI paper-white luminance in nits
+    int fmv_upscale = 0;                 // 0 = Off, 1 = Standard, 2 = Strong (real-time 24-bit MDEC FMV deblock+upscale)
     float bloom = 0.0f;                  // 0.0 .. 1.0 Gothic Candlelight HDR Bloom (D3D11)
     bool fxaa = false;                   // Fast edge anti-aliasing (D3D11)
     float item_glow_strength = 0.0f;         // Mod-driven item glow base strength (0 = off, up to 1.5)
@@ -102,6 +106,8 @@ public:
     bool present_direct(int dst_x, int dst_y, int dst_w, int dst_h, int win_w, int win_h,
                         bool linear_filter, float brightness, float contrast, float scanlines,
                         const std::uint32_t *ui_rgba, int ui_w, int ui_h, int ui_dst_h, bool ui_dirty) const;
+    bool is_hdr_active() const noexcept;
+    bool is_hdr_display_supported() const noexcept;
 
     // Rebuild hires canvas (and D3D11 RT) from current 1x VRAM (used after scale change or save-state load).
     void sync_hires_from_vram();

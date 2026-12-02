@@ -13,10 +13,58 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
     const float w = area.right - area.left - pad * 2.0f;
     const float y0 = area.top + 12.0f;
 
+    const bool beta_on = global_cfg_.experimental_beta;
     const std::string title_str = is_ps1
         ? nocturne::i18n::tr("launcher.settings.title_ps1", "Koudelka — PS1 Game & Engine Settings")
         : nocturne::i18n::tr("launcher.settings.title_ps2", "PS2 Game & Engine Settings");
-    draw_text(rt, title_str, fmt_h1_, D2D1::RectF(x, y0, x + w - 20.0f, y0 + 30), pal.accent);
+    draw_text(rt, title_str, fmt_h1_, D2D1::RectF(x, y0, x + w - 420.0f, y0 + 30), pal.accent);
+
+    // Reset to Defaults button (clears all per-game settings AND resets Experimental/Beta OFF)
+    {
+        const float rbw = 140.0f;
+        const float bbw = 258.0f;
+        const D2D1_RECT_F rbr{x + w - bbw - rbw - 10.0f, y0 + 1.0f, x + w - bbw - 10.0f, y0 + 30.0f};
+        draw_button(rt, "set_reset_defaults", rbr,
+                    nocturne::i18n::tr("launcher.settings.reset_defaults", "Reset Defaults"),
+                    pal.card_bg, pal.border, pal.text_dim, false, [this]() {
+                        audio_.play(SoundCue::Click);
+                        Settings stock{};
+                        stock.experimental_beta = false;
+                        state_.settings = stock;
+                        global_cfg_.experimental_beta = false;
+                        save_global_config(state_.paths.root_dir, global_cfg_);
+                        persist_settings();
+                        show_toast(nocturne::i18n::tr("launcher.settings.reset_toast",
+                                                      "All settings & Beta toggles reset to clean defaults."));
+                    });
+        register_tooltip(rbr, nocturne::i18n::tr("launcher.settings.reset_tip",
+                                                 "Reset all graphics, audio, gameplay sliders, and Experimental/Beta toggles for this game back to clean defaults."));
+    }
+
+    // Master Experimental / Beta Gate toggle pill right in the Settings header
+    {
+        const float bw = 258.0f;
+        const D2D1_RECT_F br{x + w - bw, y0 + 1.0f, x + w, y0 + 30.0f};
+        const std::string blbl = beta_on
+            ? nocturne::i18n::tr("launcher.beta.pill_on", "[BETA] Experimental: ON (Own Risk)")
+            : nocturne::i18n::tr("launcher.beta.pill_off", "Experimental / Beta: OFF");
+        draw_button(rt, "set_beta_gate", br, blbl,
+                    beta_on ? col_rgba(145, 78, 18, 0.88f) : pal.card_bg,
+                    beta_on ? col_rgba(245, 190, 82, 0.95f) : pal.border,
+                    beta_on ? col_rgba(255, 245, 214) : pal.text_dim, false, [this]() {
+                        audio_.play(SoundCue::Click);
+                        global_cfg_.experimental_beta = !global_cfg_.experimental_beta;
+                        state_.settings.experimental_beta = global_cfg_.experimental_beta;
+                        save_global_config(state_.paths.root_dir, global_cfg_);
+                        persist_settings();
+                        show_toast(global_cfg_.experimental_beta
+                            ? nocturne::i18n::tr("launcher.beta.toast_on", "Experimental / Beta Features: ON (Use at your own risk)")
+                            : nocturne::i18n::tr("launcher.beta.toast_off", "Experimental / Beta Features: OFF (Greenlit safe mode)"));
+                    });
+        register_tooltip(br, beta_on
+            ? nocturne::i18n::tr("launcher.beta.tip_on", "Experimental / Beta Mode is ON — Use at your own risk. Click to return to Greenlit safe mode (hides & disables beta features at runtime while keeping saved preferences).")
+            : nocturne::i18n::tr("launcher.beta.tip_off", "Experimental / Beta Mode is OFF (Safe Greenlit Mode). Click to unlock [BETA] features (PGXP, HDR, FMV Enhancer, heavy Post-FX, HD Packs, Turbo, Co-op, Mods)."));
+    }
 
     // 4 Clean Sub-Tabs (strictly game & engine specific — Launcher settings live on the main Soul Chronicle Hub)
     const float tab_y = y0 + 38.0f;
@@ -206,15 +254,32 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                });
             cy += 56.0f;
         }
-        int pm_i = state_.settings.present_mode == "Fifo" ? 1 : (state_.settings.present_mode == "Immediate" ? 2 : 0);
-        draw_segmented_row(rt, "set_pm", lx + 6, cy, cw - 12,
-                           nocturne::i18n::tr("launcher.settings.vsync", "VSync / Present Mode"),
-                           {"Mailbox", "Fifo", "Immediate"}, pm_i, pal, [this](int idx) {
-                               static const char *const kPM[3] = {"Mailbox", "Fifo", "Immediate"};
-                               state_.settings.present_mode = kPM[idx];
-                               persist_settings("Present mode updated");
-                           });
-        cy += 56.0f;
+        if (is_ps1) {
+            draw_toggle_row(rt, "set_kdl_vsync", lx + 6, cy, cw - 12,
+                            nocturne::i18n::tr("launcher.settings.kdl_vsync", "VSync (Sync to Display)"),
+                            nocturne::i18n::tr("launcher.settings.kdl_vsync_sub", "Off minimizes input lag & supports G-Sync/VRR; On eliminates screen tearing"),
+                            state_.settings.psx_vsync, pal, [this](bool v) {
+                                state_.settings.psx_vsync = v;
+                                persist_settings("VSync updated");
+                            });
+            cy += 48.0f;
+        } else {
+            int pm_i = state_.settings.present_mode == "Fifo" ? 1 : (state_.settings.present_mode == "Immediate" ? 2 : 0);
+            draw_segmented_row(rt, "set_pm", lx + 6, cy, cw - 12,
+                               nocturne::i18n::tr("launcher.settings.vsync", "VSync / Present Mode"),
+                               {nocturne::i18n::tr("launcher.settings.vsync_fast", "Fast VSync"),
+                                nocturne::i18n::tr("launcher.settings.vsync_on", "VSync On"),
+                                nocturne::i18n::tr("launcher.settings.vsync_off", "VSync Off")},
+                               pm_i, pal, [this](int idx) {
+                                   static const char *const kPM[3] = {"Mailbox", "Fifo", "Immediate"};
+                                   state_.settings.present_mode = kPM[idx];
+                                   persist_settings("Present mode updated");
+                               });
+            register_tooltip(D2D1::RectF(lx + 6, cy, lx + cw - 6, cy + 50.0f),
+                             nocturne::i18n::tr("launcher.settings.vsync_tip",
+                                                "Fast VSync (Mailbox): tear-free low latency. VSync On (Fifo): strict display sync. VSync Off (Immediate): lowest input lag."));
+            cy += 56.0f;
+        }
         if (!is_ps1) {
             draw_toggle_row(rt, "set_bin", lx + 6, cy, cw - 12,
                             nocturne::i18n::tr("launcher.settings.binning", "GPU Tile Binning"),
@@ -233,7 +298,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                         state_.settings.perf_hud, pal, [this](bool v) { state_.settings.perf_hud = v; persist_settings(); });
 
         // Right column: strictly PS1 or strictly PS2 GPU panel
-        panel(rx, by, cw, is_ps1 ? 340.0f : 470.0f,
+        panel(rx, by, cw, is_ps1 ? (beta_on ? 396.0f : 340.0f) : (beta_on ? 676.0f : 526.0f),
               is_ps1
                   ? nocturne::i18n::tr("launcher.settings.kdl_hdr", "KOUDELKA PS1 GPU REMASTER")
                   : nocturne::i18n::tr("launcher.settings.ps2_hdr", "PS2 GS & PRESENTATION TUNING"));
@@ -246,11 +311,21 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                    persist_settings("Koudelka Renderer updated");
                                });
             cy += 56.0f;
-            draw_toggle_row(rt, "set_kdl_pgxp", rx + 6, cy, cw - 12,
-                            nocturne::i18n::tr("launcher.settings.kdl_pgxp", "PGXP Geometry Precision"),
-                            nocturne::i18n::tr("launcher.settings.kdl_pgxp_sub", "Sub-pixel vertex snapping eliminates PS1 polygon wobble"),
-                            state_.settings.pgxp, pal, [this](bool v) { state_.settings.pgxp = v; persist_settings(); });
-            cy += 48.0f;
+            if (beta_on) {
+                draw_toggle_row(rt, "set_kdl_pgxp", rx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_pgxp", "PGXP Geometry Precision"),
+                                nocturne::i18n::tr("launcher.settings.kdl_pgxp_sub", "Sub-pixel vertex snapping eliminates PS1 polygon wobble"),
+                                state_.settings.pgxp, pal, [this](bool v) { state_.settings.pgxp = v; persist_settings(); });
+                cy += 48.0f;
+                draw_toggle_row(rt, "set_kdl_pad_modern", rx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_pad_modern", "Modernized Gamepad Layout"),
+                                nocturne::i18n::tr("launcher.settings.kdl_pad_modern_sub", "Swaps Circle/Cross (Circle = Confirm/Action, Cross = Cancel/Run)"),
+                                state_.settings.kdl_pad_modern, pal, [this](bool v) { state_.settings.kdl_pad_modern = v; persist_settings(); });
+                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                 nocturne::i18n::tr("launcher.settings.kdl_pad_modern_tip",
+                                                    "[BETA] Optional JRPG controller layout for Koudelka: Circle/B confirms & interacts, Cross/A cancels."));
+                cy += 48.0f;
+            }
             draw_segmented_row(rt, "set_kdl_f3d", rx + 6, cy, cw - 12,
                                nocturne::i18n::tr("launcher.settings.kdl_f3d", "3D Texture Filter"),
                                {"Nearest", "Bilinear", "Sharp"}, std::clamp(state_.settings.filter_3d, 0, 2), pal, [this](int idx) {
@@ -274,6 +349,46 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                    state_.settings.hud_anchor = idx; persist_settings();
                                });
             cy += 56.0f;
+            {
+                const int af_idx = state_.settings.anisotropy >= 16 ? 3 : (state_.settings.anisotropy >= 8 ? 2 : (state_.settings.anisotropy >= 4 ? 1 : 0));
+                draw_segmented_row(rt, "set_anisotropy", rx + 6, cy, cw - 12,
+                                   nocturne::i18n::tr("launcher.settings.anisotropy", "Anisotropic Texture Filtering"),
+                                   {"1x", "4x", "8x", "16x"}, af_idx, pal, [this](int idx) {
+                                       static constexpr int kAf[4] = {1, 4, 8, 16};
+                                       state_.settings.anisotropy = kAf[std::clamp(idx, 0, 3)];
+                                       persist_settings();
+                                   });
+                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 50.0f),
+                                 nocturne::i18n::tr("launcher.settings.anisotropy_tip",
+                                                    "Sharpens 3D textures at oblique angles (16x recommended for crisp models & floors)."));
+            }
+            cy += 56.0f;
+            if (beta_on) {
+                draw_toggle_row(rt, "set_fmv_keep_43", rx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.fmv_keep_43", "Keep FMVs in 4:3 Aspect"),
+                                nocturne::i18n::tr("launcher.settings.fmv_keep_43_sub", "Pillarbox cutscenes to 4:3 while keeping gameplay in 16:9 / ultrawide"),
+                                state_.settings.fmv_keep_43, pal, [this](bool v) { state_.settings.fmv_keep_43 = v; persist_settings(); });
+                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                 nocturne::i18n::tr("launcher.settings.fmv_keep_43_tip",
+                                                    "[BETA] Prevents widescreen stretching/cropping during pre-rendered PS2 FMV cutscenes."));
+                cy += 48.0f;
+                draw_toggle_row(rt, "set_force_bilinear_3d", rx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.force_bilinear_3d", "Forced Bilinear 3D Filtering"),
+                                nocturne::i18n::tr("launcher.settings.force_bilinear_3d_sub", "Smooths pixelated point-sampled PS2 character & world textures"),
+                                state_.settings.force_bilinear_3d, pal, [this](bool v) { state_.settings.force_bilinear_3d = v; persist_settings(); });
+                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                 nocturne::i18n::tr("launcher.settings.force_bilinear_3d_tip",
+                                                    "[BETA] Forces bilinear filtering on 3D triangles (like PCSX2 Forced Bilinear) while keeping 2D menus & fonts crisp."));
+                cy += 48.0f;
+                draw_toggle_row(rt, "set_ssaa_downsample", rx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.ssaa_downsample", "Lanczos-2 SSAA Downsampling"),
+                                nocturne::i18n::tr("launcher.settings.ssaa_downsample_sub", "16-tap anti-ringing super-res downsample (ideal at 4x-8x scale)"),
+                                state_.settings.ssaa_downsample, pal, [this](bool v) { state_.settings.ssaa_downsample = v; persist_settings(); });
+                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                 nocturne::i18n::tr("launcher.settings.ssaa_downsample_tip",
+                                                    "[BETA] Uses a crisp 4x4 Lanczos-2 reconstruction kernel for true supersampled anti-aliasing with zero ghosting."));
+                cy += 48.0f;
+            }
             char lod_buf[24];
             std::snprintf(lod_buf, sizeof(lod_buf), "%+.1f", static_cast<double>(state_.settings.lod_bias) * 0.1);
             draw_slider_row(rt, "set_lod_bias", rx + 6, cy, cw - 12,
@@ -296,7 +411,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
     } else if (settings_subtab_ == 1) {
         // ---- TAB 1: POST-FX & IMAGE ----
         if (is_ps1) {
-            panel(lx, top_y, cw, 310.0f, nocturne::i18n::tr("launcher.settings.ps1_color_hdr", "PS1 IMAGE & COLOR GRADING"));
+            panel(lx, top_y, cw, 355.0f, nocturne::i18n::tr("launcher.settings.ps1_color_hdr", "PS1 IMAGE & COLOR GRADING"));
             float cy = top_y + 34.0f;
             char brt_buf[16];
             std::snprintf(brt_buf, sizeof(brt_buf), "%+d", state_.settings.brightness);
@@ -317,22 +432,79 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
             draw_slider_row(rt, "set_sat", lx + 6, cy, cw - 12, nocturne::i18n::tr("launcher.settings.saturation", "Color Saturation"),
                             std::to_string(state_.settings.saturation) + "%", static_cast<float>(state_.settings.saturation) / 200.0f, pal,
                             [this](float t) { state_.settings.saturation = std::clamp(static_cast<int>(t * 40.0f + 0.5f) * 5, 0, 200); persist_settings(); });
+            cy += 56.0f;
+            if (beta_on) {
+                draw_segmented_row(rt, "set_kdl_fmv_up", lx + 6, cy, cw - 12,
+                                   "[BETA] " + nocturne::i18n::tr("launcher.settings.fmv_upscale", "Real-Time FMV Enhancer"),
+                                   {nocturne::i18n::tr("launcher.common.off", "Off"),
+                                    nocturne::i18n::tr("launcher.settings.fmv_standard", "Standard"),
+                                    nocturne::i18n::tr("launcher.settings.fmv_strong", "Strong")},
+                                   std::clamp(state_.settings.fmv_upscale, 0, 2), pal, [this](int idx) {
+                                       state_.settings.fmv_upscale = std::clamp(idx, 0, 2);
+                                       persist_settings("FMV Enhancer updated");
+                                   });
+                register_tooltip(D2D1::RectF(lx + 6, cy, lx + cw - 6, cy + 50.0f),
+                                 nocturne::i18n::tr("launcher.settings.fmv_upscale_tip",
+                                                    "Real-time GPU video enhancer for built-in FMVs: 8x8 macroblock deblocking + edge-directed upscale + adaptive detail sharpening (Off by default)."));
+            }
 
-            panel(rx, top_y, cw, 240.0f, nocturne::i18n::tr("launcher.settings.ps1_fx_hdr", "ATMOSPHERE & CRT"));
+            panel(rx, top_y, cw, beta_on ? 240.0f : 110.0f, nocturne::i18n::tr("launcher.settings.ps1_fx_hdr", "ATMOSPHERE & CRT"));
             cy = top_y + 34.0f;
             draw_slider_row(rt, "set_vig", rx + 6, cy, cw - 12, nocturne::i18n::tr("launcher.settings.vignette", "Gothic Vignette"),
                             std::to_string(state_.settings.vignette) + "%", static_cast<float>(state_.settings.vignette) / 100.0f, pal,
                             [this](float t) { state_.settings.vignette = std::clamp(static_cast<int>(t * 20.0f + 0.5f) * 5, 0, 100); persist_settings(); });
-            cy += 48.0f;
-            draw_slider_row(rt, "set_grain", rx + 6, cy, cw - 12, nocturne::i18n::tr("launcher.settings.grain", "Animated Film Grain"),
-                            std::to_string(state_.settings.film_grain) + "%", static_cast<float>(state_.settings.film_grain) / 100.0f, pal,
-                            [this](float t) { state_.settings.film_grain = std::clamp(static_cast<int>(t * 20.0f + 0.5f) * 5, 0, 100); persist_settings(); });
-            cy += 48.0f;
-            draw_segmented_row(rt, "set_crt_mask", rx + 6, cy, cw - 12,
-                               nocturne::i18n::tr("launcher.settings.crt", "CRT Phosphor Mask"),
-                               {"Off", "Aperture", "Shadow"}, std::clamp(state_.settings.crt_mask, 0, 2), pal, [this](int idx) {
-                                   state_.settings.crt_mask = idx; persist_settings();
-                               });
+            if (beta_on) {
+                cy += 48.0f;
+                draw_slider_row(rt, "set_grain", rx + 6, cy, cw - 12, "[BETA] " + nocturne::i18n::tr("launcher.settings.grain", "Animated Film Grain"),
+                                std::to_string(state_.settings.film_grain) + "%", static_cast<float>(state_.settings.film_grain) / 100.0f, pal,
+                                [this](float t) { state_.settings.film_grain = std::clamp(static_cast<int>(t * 20.0f + 0.5f) * 5, 0, 100); persist_settings(); });
+                cy += 48.0f;
+                draw_segmented_row(rt, "set_crt_mask", rx + 6, cy, cw - 12,
+                                   "[BETA] " + nocturne::i18n::tr("launcher.settings.crt", "CRT Phosphor Mask"),
+                                   {"Off", "Aperture", "Shadow"}, std::clamp(state_.settings.crt_mask, 0, 2), pal, [this](int idx) {
+                                       state_.settings.crt_mask = idx; persist_settings();
+                                   });
+
+                const float hdr_y = top_y + 252.0f;
+                panel(rx, hdr_y, cw, 200.0f, "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_hdr_out", "NATIVE HDR OUTPUT (scRGB)"));
+                cy = hdr_y + 34.0f;
+                draw_segmented_row(rt, "set_kdl_hdr_mode", rx + 6, cy, cw - 12,
+                                   "[BETA] " + nocturne::i18n::tr("launcher.settings.hdr_mode", "HDR Output Mode"),
+                                   {nocturne::i18n::tr("launcher.common.off", "Off"),
+                                    nocturne::i18n::tr("launcher.settings.hdr_auto", "Auto"),
+                                    nocturne::i18n::tr("launcher.common.on", "On")},
+                                   std::clamp(state_.settings.hdr_mode, 0, 2), pal, [this](int idx) {
+                                       state_.settings.hdr_mode = std::clamp(idx, 0, 2);
+                                       persist_settings("HDR Output updated");
+                                   });
+                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 50.0f),
+                                 nocturne::i18n::tr("launcher.settings.hdr_mode_tip",
+                                                    "Native 16-bit linear scRGB HDR on Windows HDR displays. Off: SDR. Auto: engages automatically on HDR monitors. On: requests scRGB with safe SDR fallback."));
+                cy += 56.0f;
+                draw_slider_row(rt, "set_kdl_hdr_peak", rx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.hdr_peak", "HDR Peak Brightness"),
+                                std::to_string(std::clamp(state_.settings.hdr_peak_nits, 400, 1600)) + " nits",
+                                static_cast<float>(std::clamp(state_.settings.hdr_peak_nits, 400, 1600) - 400) / 1200.0f, pal,
+                                [this](float t) {
+                                    state_.settings.hdr_peak_nits = std::clamp(400 + static_cast<int>(t * 24.0f + 0.5f) * 50, 400, 1600);
+                                    persist_settings();
+                                });
+                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                 nocturne::i18n::tr("launcher.settings.hdr_peak_tip",
+                                                    "Maximum highlight luminance (400-1600 nits) for candlelight, spells, and HDR Bloom."));
+                cy += 48.0f;
+                draw_slider_row(rt, "set_kdl_hdr_pw", rx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.hdr_paper_white", "HDR Paper White (UI)"),
+                                std::to_string(std::clamp(state_.settings.hdr_paper_white, 80, 400)) + " nits",
+                                static_cast<float>(std::clamp(state_.settings.hdr_paper_white, 80, 400) - 80) / 320.0f, pal,
+                                [this](float t) {
+                                    state_.settings.hdr_paper_white = std::clamp(80 + static_cast<int>(t * 16.0f + 0.5f) * 20, 80, 400);
+                                    persist_settings();
+                                });
+                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                 nocturne::i18n::tr("launcher.settings.hdr_paper_white_tip",
+                                                    "Reference brightness (80-400 nits) for normal midtones and the F1/F10 UI overlay."));
+            }
         } else {
             panel(lx, top_y, cw, 470.0f, nocturne::i18n::tr("launcher.settings.upscale_hdr", "UPSCALING, AA & FILTERING"));
             float cy = top_y + 34.0f;
@@ -372,27 +544,33 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                             nocturne::i18n::tr("launcher.settings.deint", "Interlaced Field Blend"),
                             nocturne::i18n::tr("launcher.settings.deint_sub", "Smooths 480i interlaced flicker across odd/even fields"),
                             state_.settings.deinterlace, pal, [this](bool v) { state_.settings.deinterlace = v; persist_settings(); });
-            cy += 48.0f;
-            draw_segmented_row(rt, "set_crt_mask", lx + 6, cy, cw - 12,
-                               nocturne::i18n::tr("launcher.settings.crt", "CRT Phosphor Mask"),
-                               {"Off", "Aperture", "Shadow"}, std::clamp(state_.settings.crt_mask, 0, 2), pal, [this](int idx) {
-                                   state_.settings.crt_mask = idx; persist_settings();
-                               });
+            if (beta_on) {
+                cy += 48.0f;
+                draw_segmented_row(rt, "set_crt_mask", lx + 6, cy, cw - 12,
+                                   "[BETA] " + nocturne::i18n::tr("launcher.settings.crt", "CRT Phosphor Mask"),
+                                   {"Off", "Aperture", "Shadow"}, std::clamp(state_.settings.crt_mask, 0, 2), pal, [this](int idx) {
+                                       state_.settings.crt_mask = idx; persist_settings();
+                                   });
+            }
 
-            panel(rx, top_y, cw, 640.0f, nocturne::i18n::tr("launcher.settings.lighting_hdr", "LIGHTING & COLOR GRADING"));
+            panel(rx, top_y, cw, beta_on ? 640.0f : 440.0f, nocturne::i18n::tr("launcher.settings.lighting_hdr", "LIGHTING & COLOR GRADING"));
             cy = top_y + 34.0f;
-            draw_slider_row(rt, "set_ssao", rx + 6, cy, cw - 12, nocturne::i18n::tr("launcher.settings.ssao", "SSAO Ambient Occlusion"),
-                            std::to_string(state_.settings.ssao) + "%", static_cast<float>(state_.settings.ssao) / 100.0f, pal,
-                            [this](float t) { state_.settings.ssao = std::clamp(static_cast<int>(t * 20.0f + 0.5f) * 5, 0, 100); persist_settings(); });
-            cy += 48.0f;
+            if (beta_on) {
+                draw_slider_row(rt, "set_ssao", rx + 6, cy, cw - 12, "[BETA] " + nocturne::i18n::tr("launcher.settings.ssao", "SSAO Ambient Occlusion"),
+                                std::to_string(state_.settings.ssao) + "%", static_cast<float>(state_.settings.ssao) / 100.0f, pal,
+                                [this](float t) { state_.settings.ssao = std::clamp(static_cast<int>(t * 20.0f + 0.5f) * 5, 0, 100); persist_settings(); });
+                cy += 48.0f;
+            }
             draw_slider_row(rt, "set_bloom", rx + 6, cy, cw - 12, nocturne::i18n::tr("launcher.settings.bloom", "HDR Bloom Glow"),
                             std::to_string(state_.settings.bloom) + "%", static_cast<float>(state_.settings.bloom) / 100.0f, pal,
                             [this](float t) { state_.settings.bloom = std::clamp(static_cast<int>(t * 20.0f + 0.5f) * 5, 0, 100); persist_settings(); });
             cy += 48.0f;
-            draw_slider_row(rt, "set_ssgi", rx + 6, cy, cw - 12, nocturne::i18n::tr("launcher.settings.ssgi", "SSGI Light Bounce"),
-                            std::to_string(state_.settings.ssgi) + "%", static_cast<float>(state_.settings.ssgi) / 100.0f, pal,
-                            [this](float t) { state_.settings.ssgi = std::clamp(static_cast<int>(t * 20.0f + 0.5f) * 5, 0, 100); persist_settings(); });
-            cy += 48.0f;
+            if (beta_on) {
+                draw_slider_row(rt, "set_ssgi", rx + 6, cy, cw - 12, "[BETA] " + nocturne::i18n::tr("launcher.settings.ssgi", "SSGI Light Bounce"),
+                                std::to_string(state_.settings.ssgi) + "%", static_cast<float>(state_.settings.ssgi) / 100.0f, pal,
+                                [this](float t) { state_.settings.ssgi = std::clamp(static_cast<int>(t * 20.0f + 0.5f) * 5, 0, 100); persist_settings(); });
+                cy += 48.0f;
+            }
             draw_slider_row(rt, "set_vig", rx + 6, cy, cw - 12, nocturne::i18n::tr("launcher.settings.vignette", "Gothic Vignette"),
                             std::to_string(state_.settings.vignette) + "%", static_cast<float>(state_.settings.vignette) / 100.0f, pal,
                             [this](float t) { state_.settings.vignette = std::clamp(static_cast<int>(t * 20.0f + 0.5f) * 5, 0, 100); persist_settings(); });
@@ -422,15 +600,17 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
             draw_slider_row(rt, "set_temp", rx + 6, cy, cw - 12, nocturne::i18n::tr("launcher.settings.temp", "Gothic Color Temperature"),
                             tmp_buf, static_cast<float>(state_.settings.color_temp + 50) / 100.0f, pal,
                             [this](float t) { state_.settings.color_temp = std::clamp(-50 + static_cast<int>(t * 20.0f + 0.5f) * 5, -50, 50); persist_settings(); });
-            cy += 48.0f;
-            draw_slider_row(rt, "set_grain", rx + 6, cy, cw - 12, nocturne::i18n::tr("launcher.settings.grain", "Animated Film Grain"),
-                            std::to_string(state_.settings.film_grain) + "%", static_cast<float>(state_.settings.film_grain) / 100.0f, pal,
-                            [this](float t) { state_.settings.film_grain = std::clamp(static_cast<int>(t * 20.0f + 0.5f) * 5, 0, 100); persist_settings(); });
-            cy += 48.0f;
-            draw_toggle_row(rt, "set_filmic", rx + 6, cy, cw - 12,
-                            nocturne::i18n::tr("launcher.settings.filmic", "Filmic Tone Mapping"),
-                            nocturne::i18n::tr("launcher.settings.filmic_sub", "Rich cinematic contrast curve in blit.wgsl"),
-                            state_.settings.filmic, pal, [this](bool v) { state_.settings.filmic = v; persist_settings(); });
+            if (beta_on) {
+                cy += 48.0f;
+                draw_slider_row(rt, "set_grain", rx + 6, cy, cw - 12, "[BETA] " + nocturne::i18n::tr("launcher.settings.grain", "Animated Film Grain"),
+                                std::to_string(state_.settings.film_grain) + "%", static_cast<float>(state_.settings.film_grain) / 100.0f, pal,
+                                [this](float t) { state_.settings.film_grain = std::clamp(static_cast<int>(t * 20.0f + 0.5f) * 5, 0, 100); persist_settings(); });
+                cy += 48.0f;
+                draw_toggle_row(rt, "set_filmic", rx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.filmic", "Filmic Tone Mapping"),
+                                nocturne::i18n::tr("launcher.settings.filmic_sub", "Rich cinematic contrast curve in blit.wgsl"),
+                                state_.settings.filmic, pal, [this](bool v) { state_.settings.filmic = v; persist_settings(); });
+            }
         }
     } else if (settings_subtab_ == 2) {
         // ---- TAB 2: GAMEPLAY & AUDIO (Per-Game only; Launcher settings live in the Soul Chronicle Gear modal!) ----
@@ -449,24 +629,26 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                         nocturne::i18n::tr("launcher.settings.autosave_sub", "Rolling safety save on new area entry (never overwrites Slots 0-9)"),
                         state_.settings.autosave, pal, [this](bool v) { state_.settings.autosave = v; persist_settings(); });
         cy += 46.0f;
-        {
-            static constexpr int kSp[5] = {15, 2, 3, 4, 0};
-            int ti = 2;
-            for (int i = 0; i < 5; ++i)
-                if (kSp[i] == state_.settings.turbo_speed) ti = i;
-            draw_segmented_row(rt, "set_turbo", lx + 6, cy, cw - 12,
-                               nocturne::i18n::tr("launcher.settings.turbo", "Turbo Speed (Tab / F3 / L3)"),
-                               {"1.5x", "2x", "3x", "4x", "Max"}, ti, pal, [this](int idx) {
-                                   state_.settings.turbo_speed = kSp[std::clamp(idx, 0, 4)]; persist_settings();
-                               });
-        }
-        cy += 56.0f;
-        if (!is_ps1) {
-            draw_toggle_row(rt, "set_turbo_ring_pause", lx + 6, cy, cw - 12,
-                            nocturne::i18n::tr("launcher.settings.turbo_ring", "Auto-Pause Turbo on Judgment Ring"),
-                            nocturne::i18n::tr("launcher.settings.turbo_ring_sub", "Suspend fast-forward during Judgment Rings and restore afterward"),
-                            state_.settings.turbo_ring_pause, pal, [this](bool v) { state_.settings.turbo_ring_pause = v; persist_settings(); });
-            cy += 46.0f;
+        if (beta_on) {
+            {
+                static constexpr int kSp[5] = {15, 2, 3, 4, 0};
+                int ti = 2;
+                for (int i = 0; i < 5; ++i)
+                    if (kSp[i] == state_.settings.turbo_speed) ti = i;
+                draw_segmented_row(rt, "set_turbo", lx + 6, cy, cw - 12,
+                                   "[BETA] " + nocturne::i18n::tr("launcher.settings.turbo", "Turbo Speed (Tab / F3 / L3)"),
+                                   {"1.5x", "2x", "3x", "4x", "Max"}, ti, pal, [this](int idx) {
+                                       state_.settings.turbo_speed = kSp[std::clamp(idx, 0, 4)]; persist_settings();
+                                   });
+            }
+            cy += 56.0f;
+            if (!is_ps1) {
+                draw_toggle_row(rt, "set_turbo_ring_pause", lx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.turbo_ring", "Auto-Pause Turbo on Judgment Ring"),
+                                nocturne::i18n::tr("launcher.settings.turbo_ring_sub", "Suspend fast-forward during Judgment Rings and restore afterward"),
+                                state_.settings.turbo_ring_pause, pal, [this](bool v) { state_.settings.turbo_ring_pause = v; persist_settings(); });
+                cy += 46.0f;
+            }
         }
         draw_toggle_row(rt, "set_power_save", lx + 6, cy, cw - 12,
                         nocturne::i18n::tr("launcher.settings.power_save", "Idle / Minimized Power-Save"),
@@ -678,7 +860,7 @@ void LauncherApp::render_launcher_settings_modal(ID2D1RenderTarget *rt, float w,
     }
 
     const float mw = std::min(560.0f, w - 80.0f);
-    const float mh = std::min(520.0f, h - kTitlebarH - 48.0f);
+    const float mh = std::min(574.0f, h - kTitlebarH - 36.0f);
     const D2D1_RECT_F box{(w - mw) * 0.5f, kTitlebarH + (h - kTitlebarH - mh) * 0.5f,
                           (w + mw) * 0.5f, kTitlebarH + (h - kTitlebarH + mh) * 0.5f};
 
@@ -816,6 +998,28 @@ void LauncherApp::render_launcher_settings_modal(ID2D1RenderTarget *rt, float w,
                                start_update_check();
                            }
                        });
+    cy += 58.0f;
+
+    // 8. Experimental / Beta Features Master Gate ("Use at your own risk")
+    draw_toggle_row(rt, "lset_experimental_beta", ix, cy, iw,
+                    nocturne::i18n::tr("launcher.beta.toggle", "Experimental / Beta Features"),
+                    nocturne::i18n::tr("launcher.beta.toggle_sub", "Use at your own risk — unlocks PGXP, HDR, FMV Enhancer, heavy Post-FX, HD Packs, Turbo, Co-op & Mods"),
+                    global_cfg_.experimental_beta, pal, [this](bool v) {
+                        global_cfg_.experimental_beta = v;
+                        state_.settings.experimental_beta = v;
+                        save_global_config(state_.paths.root_dir, global_cfg_);
+                        if (page_ != Page::Trilogy) persist_settings();
+                        if (!v && (page_ == Page::Tools || page_ == Page::Coop)) {
+                            page_ = Page::Home;
+                        }
+                        show_toast(v
+                            ? nocturne::i18n::tr("launcher.beta.toast_on", "Experimental / Beta Features: ON (Use at your own risk)")
+                            : nocturne::i18n::tr("launcher.beta.toast_off", "Experimental / Beta Features: OFF (Greenlit safe mode)"));
+                    });
+    register_tooltip(D2D1::RectF(ix, cy, ix + iw, cy + 44.0f),
+                     global_cfg_.experimental_beta
+                         ? nocturne::i18n::tr("launcher.beta.tip_on", "Experimental / Beta Mode is ON — Use at your own risk. Click to return to Greenlit safe mode (hides & disables beta features at runtime while keeping saved preferences).")
+                         : nocturne::i18n::tr("launcher.beta.tip_off", "Experimental / Beta Mode is OFF (Safe Greenlit Mode). Click to unlock [BETA] features (PGXP, HDR, FMV Enhancer, heavy Post-FX, HD Packs, Turbo, Co-op, Mods)."));
 }
 
 void LauncherApp::render_updates_view(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal) {
@@ -904,9 +1108,18 @@ void LauncherApp::render_updates_view(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
         status_text = nocturne::i18n::tr_fmt("launcher.updates.uptodate_status", "UP TO DATE on {0} ({1})", {uinfo.channel, uinfo.local_short});
         status_col = pal.good;
     }
+    float status_tx = sbox.left + 14.0f;
+    if (uinfo.checking) {
+        draw_spinner(rt, sbox.left + 23.0f, sbox.top + 23.0f, 8.0f, pal, 2.0f);
+        status_tx = sbox.left + 38.0f;
+    }
     draw_text(rt, status_text, fmt_card_title_,
-              D2D1::RectF(sbox.left + 14, sbox.top + 12, sbox.right - 14, sbox.top + 48), status_col,
+              D2D1::RectF(status_tx, sbox.top + 12, sbox.right - 14, sbox.top + 48), status_col,
               DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
+    if (uinfo.checking) {
+        draw_activity_bar(rt, D2D1::RectF(sbox.left + 14, sbox.bottom - 14, sbox.right - 14, sbox.bottom - 6),
+                          -1.0f, true, false, pal);
+    }
 
     const std::string loc_str = uinfo.local_short.empty()
         ? nocturne::i18n::tr("launcher.updates.installed_none", "Installed Build: —")
@@ -951,31 +1164,7 @@ void LauncherApp::render_updates_view(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
     draw_button(rt, "upd_install_now", D2D1::RectF(ac.left + 16, ay, ac.left + 16 + bw, ay + 44),
                 upd_lbl, hi_upd ? with_a(pal.accent_crimson, 0.80f) : with_a(pal.accent_crimson, 0.40f),
                 hi_upd ? pal.accent : pal.border_hi, pal.text, hi_upd, [this]() {
-                    std::error_code ec;
-                    const std::wstring wch = (global_cfg_.update_channel == "nightly") ? L"nightly" : L"main";
-                    const std::filesystem::path sr = state_.paths.scripts_root.empty() ? state_.paths.root_dir : state_.paths.scripts_root;
-                    if (std::filesystem::is_regular_file(state_.paths.update_script, ec)) {
-                        wchar_t self_exe[MAX_PATH * 4] = {};
-                        GetModuleFileNameW(nullptr, self_exe, static_cast<DWORD>(std::size(self_exe)));
-                        const std::filesystem::path py = sr / "tools" / "portable" / "python" / "python.exe";
-                        const std::wstring py_exe = std::filesystem::is_regular_file(py, ec) ? py.wstring() : L"python.exe";
-                        std::wstring params = L"\"" + state_.paths.update_script.wstring() +
-                                              L"\" --self-update --relaunch --channel " + wch +
-                                              L" --wait-pid " + std::to_wstring(GetCurrentProcessId());
-                        if (self_exe[0] != L'\0') params += L" --launcher-exe \"" + std::wstring(self_exe) + L"\"";
-                        ShellExecuteW(nullptr, L"open", py_exe.c_str(), params.c_str(), sr.c_str(), SW_HIDE);
-                        if (hwnd_) PostMessageW(hwnd_, WM_CLOSE, 0, 0);
-                        return;
-                    }
-                    if (state_.paths.build_cmd.empty() || !std::filesystem::is_regular_file(state_.paths.build_cmd, ec)) {
-                        show_toast(nocturne::i18n::tr("launcher.updates.missing_toast",
-                            "Updater script not found — re-run Install Shadow Hearts Nocturne.cmd (saves preserved) or check launcher.ini."));
-                        return;
-                    }
-                    const std::wstring params = L"/c \"timeout /t 1 /nobreak >nul & call \"" +
-                                                state_.paths.build_cmd.wstring() + L"\" update --non-interactive --relaunch --channel " + wch + L"\"";
-                    ShellExecuteW(nullptr, L"open", L"cmd.exe", params.c_str(), sr.c_str(), SW_SHOWNORMAL);
-                    if (hwnd_) PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+                    start_quick_update();
                 });
     ay += 58.0f;
 
@@ -985,6 +1174,287 @@ void LauncherApp::render_updates_view(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
                     audio_.play(SoundCue::TabSwitch);
                     open_setup_wizard(-1);
                 });
+}
+
+void LauncherApp::start_quick_update() {
+    std::error_code ec;
+    const std::string ch = (global_cfg_.update_channel == "nightly") ? "nightly" : "main";
+    const std::wstring wch = (ch == "nightly") ? L"nightly" : L"main";
+    const std::filesystem::path sr = state_.paths.scripts_root.empty() ? state_.paths.root_dir : state_.paths.scripts_root;
+
+    if (!std::filesystem::is_regular_file(state_.paths.update_script, ec)) {
+        if (state_.paths.build_cmd.empty() || !std::filesystem::is_regular_file(state_.paths.build_cmd, ec)) {
+            show_toast(nocturne::i18n::tr("launcher.updates.missing_toast",
+                "Updater script not found — re-run Install Shadow Hearts Nocturne.cmd (saves preserved) or check launcher.ini."));
+            return;
+        }
+        const std::wstring params = L"/c \"timeout /t 1 /nobreak >nul & call \"" +
+                                    state_.paths.build_cmd.wstring() + L"\" update --non-interactive --relaunch --channel " + wch + L"\"";
+        ShellExecuteW(nullptr, L"open", L"cmd.exe", params.c_str(), sr.c_str(), SW_SHOWNORMAL);
+        if (hwnd_) PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(quick_upd_mu_);
+        if (quick_upd_running_) return;
+        quick_upd_open_ = true;
+        quick_upd_running_ = true;
+        quick_upd_failed_ = false;
+        quick_upd_progress_ = 0.03f;
+        quick_upd_stage_ = nocturne::i18n::tr("launcher.updates.modal_stage_init", "Preparing update...");
+        quick_upd_detail_ = nocturne::i18n::tr_fmt("launcher.updates.checking_chan", "Checking GitHub ({0})...", {ch});
+        quick_upd_error_.clear();
+    }
+    if (quick_upd_thread_.joinable()) {
+        quick_upd_thread_.join();
+    }
+    start_anim_timer();
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+
+    wchar_t self_exe_buf[MAX_PATH * 4] = {};
+    GetModuleFileNameW(nullptr, self_exe_buf, static_cast<DWORD>(std::size(self_exe_buf)));
+    const std::wstring self_exe(self_exe_buf);
+    const std::filesystem::path py = sr / "tools" / "portable" / "python" / "python.exe";
+    const std::wstring py_exe = std::filesystem::is_regular_file(py, ec) ? py.wstring() : L"python.exe";
+    const std::filesystem::path script = state_.paths.update_script;
+    const DWORD my_pid = GetCurrentProcessId();
+    const std::filesystem::path stage_dir =
+        std::filesystem::temp_directory_path(ec) / ("nocturne_upd_stage_" + std::to_string(my_pid));
+    HWND target_hwnd = hwnd_;
+
+    quick_upd_thread_ = std::thread([this, sr, py_exe, script, wch, self_exe, my_pid, stage_dir, target_hwnd]() {
+        std::error_code tec;
+        std::filesystem::remove_all(stage_dir, tec);
+        std::filesystem::create_directories(stage_dir, tec);
+
+        SECURITY_ATTRIBUTES sa{};
+        sa.nLength = sizeof(sa);
+        sa.bInheritHandle = TRUE;
+        HANDLE h_read = nullptr, h_write = nullptr;
+        if (!CreatePipe(&h_read, &h_write, &sa, 0)) {
+            std::lock_guard<std::mutex> lk(quick_upd_mu_);
+            quick_upd_running_ = false;
+            quick_upd_failed_ = true;
+            quick_upd_error_ = "Failed to create updater pipe.";
+            if (target_hwnd && IsWindow(target_hwnd)) InvalidateRect(target_hwnd, nullptr, FALSE);
+            return;
+        }
+        SetHandleInformation(h_read, HANDLE_FLAG_INHERIT, 0);
+
+        std::wstring cmd = L"\"" + py_exe + L"\" -X utf8 -u \"" + script.wstring() +
+                           L"\" --stage-update --channel " + wch +
+                           L" --stage-dir \"" + stage_dir.wstring() + L"\"";
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+        si.hStdOutput = h_write;
+        si.hStdError = h_write;
+        si.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION pi{};
+        std::vector<wchar_t> cmd_buf(cmd.begin(), cmd.end());
+        cmd_buf.push_back(L'\0');
+
+        const BOOL ok = CreateProcessW(nullptr, cmd_buf.data(), nullptr, nullptr, TRUE,
+                                       CREATE_NO_WINDOW, nullptr, sr.c_str(), &si, &pi);
+        CloseHandle(h_write);
+        if (!ok) {
+            CloseHandle(h_read);
+            std::lock_guard<std::mutex> lk(quick_upd_mu_);
+            quick_upd_running_ = false;
+            quick_upd_failed_ = true;
+            quick_upd_error_ = "Failed to launch portable Python updater.";
+            if (target_hwnd && IsWindow(target_hwnd)) InvalidateRect(target_hwnd, nullptr, FALSE);
+            return;
+        }
+
+        auto handle_line = [&](const std::string &line) {
+            constexpr const char *kPrefix = "NOCTURNE_UPD|";
+            if (line.rfind(kPrefix, 0) != 0) return;
+            const std::string rest = line.substr(std::strlen(kPrefix));
+            const std::size_t p1 = rest.find('|');
+            if (p1 == std::string::npos) return;
+            const std::size_t p2 = rest.find('|', p1 + 1);
+            if (p2 == std::string::npos) return;
+            const int pct = std::atoi(rest.substr(0, p1).c_str());
+            const std::string st = rest.substr(p1 + 1, p2 - p1 - 1);
+            const std::string det = rest.substr(p2 + 1);
+
+            std::lock_guard<std::mutex> lk(quick_upd_mu_);
+            if (pct < 0 || st == "error") {
+                quick_upd_failed_ = true;
+                quick_upd_error_ = det.empty() ? "Update failed." : det;
+            } else {
+                quick_upd_progress_ = std::clamp(static_cast<float>(pct) / 100.0f, 0.0f, 1.0f);
+                if (st == "check") quick_upd_stage_ = nocturne::i18n::tr("launcher.updates.modal_stage_check", "Checking GitHub");
+                else if (st == "source") quick_upd_stage_ = nocturne::i18n::tr("launcher.updates.modal_stage_source", "Syncing Scripts & Assets");
+                else if (st == "release" || st == "download") quick_upd_stage_ = nocturne::i18n::tr("launcher.updates.modal_stage_download", "Downloading Engine Update");
+                else if (st == "verify") quick_upd_stage_ = nocturne::i18n::tr("launcher.updates.modal_stage_verify", "Verifying SHA-256");
+                else if (st == "extract") quick_upd_stage_ = nocturne::i18n::tr("launcher.updates.modal_stage_extract", "Extracting Binaries");
+                else if (st == "ready" || st == "fallback") quick_upd_stage_ = nocturne::i18n::tr("launcher.updates.modal_stage_apply", "Applying & Restarting");
+                quick_upd_detail_ = det;
+            }
+            if (target_hwnd && IsWindow(target_hwnd)) InvalidateRect(target_hwnd, nullptr, FALSE);
+        };
+
+        std::string pending;
+        char buf[1024];
+        DWORD got = 0;
+        while (ReadFile(h_read, buf, sizeof(buf), &got, nullptr) && got > 0) {
+            pending.append(buf, got);
+            std::size_t nl = 0;
+            while ((nl = pending.find('\n')) != std::string::npos) {
+                std::string ln = pending.substr(0, nl);
+                if (!ln.empty() && ln.back() == '\r') ln.pop_back();
+                handle_line(ln);
+                pending.erase(0, nl + 1);
+            }
+        }
+        if (!pending.empty()) {
+            if (pending.back() == '\r') pending.pop_back();
+            handle_line(pending);
+        }
+        CloseHandle(h_read);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        DWORD exit_code = 1;
+        GetExitCodeProcess(pi.hProcess, &exit_code);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+
+        bool failed = (exit_code != 0);
+        {
+            std::lock_guard<std::mutex> lk(quick_upd_mu_);
+            if (quick_upd_failed_) failed = true;
+            if (failed) {
+                quick_upd_running_ = false;
+                quick_upd_failed_ = true;
+                if (quick_upd_error_.empty()) {
+                    quick_upd_error_ = "Update stage failed (exit code " + std::to_string(exit_code) + ").";
+                }
+            } else {
+                quick_upd_progress_ = 1.0f;
+                quick_upd_stage_ = nocturne::i18n::tr("launcher.updates.modal_stage_apply", "Applying & Restarting");
+                if (quick_upd_detail_.empty()) {
+                    quick_upd_detail_ = nocturne::i18n::tr("launcher.updates.modal_restarting", "Swapping verified files & relaunching...");
+                }
+            }
+        }
+        if (target_hwnd && IsWindow(target_hwnd)) InvalidateRect(target_hwnd, nullptr, FALSE);
+        if (failed) {
+            std::filesystem::remove_all(stage_dir, tec);
+            return;
+        }
+
+        // Brief ~0.5s handoff: Stage 2 swaps the already-downloaded & verified files and relaunches immediately.
+        Sleep(180);
+        std::wstring swap_params = L"-X utf8 \"" + script.wstring() +
+                                   L"\" --self-update --relaunch --channel " + wch +
+                                   L" --staged-dir \"" + stage_dir.wstring() + L"\"" +
+                                   L" --wait-pid " + std::to_wstring(my_pid);
+        if (!self_exe.empty()) {
+            swap_params += L" --launcher-exe \"" + self_exe + L"\"";
+        }
+        ShellExecuteW(nullptr, L"open", py_exe.c_str(), swap_params.c_str(), sr.c_str(), SW_HIDE);
+        if (target_hwnd && IsWindow(target_hwnd)) {
+            PostMessageW(target_hwnd, WM_CLOSE, 0, 0);
+        }
+    });
+}
+
+void LauncherApp::render_quick_update_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal) {
+    bool open = false, running = false, failed = false;
+    float prog = 0.0f;
+    std::string stage, detail, err;
+    {
+        std::lock_guard<std::mutex> lk(quick_upd_mu_);
+        open = quick_upd_open_;
+        running = quick_upd_running_;
+        failed = quick_upd_failed_;
+        prog = quick_upd_progress_;
+        stage = quick_upd_stage_;
+        detail = quick_upd_detail_;
+        err = quick_upd_error_;
+    }
+    if (!open) return;
+
+    // Dim backdrop & swallow underlying clicks while modal is visible
+    if (ID2D1SolidColorBrush *scrim = solid_brush(rt, col_rgba(5, 4, 10, 0.76f))) {
+        rt->FillRectangle(D2D1::RectF(0, 0, w, h), scrim);
+    }
+    // Register full-screen modal blocker so clicks behind the modal cannot trigger background buttons
+    hits_.clear();
+
+    const float mw = std::min(560.0f, w - 64.0f);
+    const float mh = failed ? 256.0f : 224.0f;
+    const float mx = (w - mw) * 0.5f;
+    const float my = (h - mh) * 0.5f;
+    const D2D1_RECT_F card{mx, my, mx + mw, my + mh};
+
+    if (ID2D1SolidColorBrush *bg = solid_brush(rt, col_rgba(15, 14, 24, 0.98f))) {
+        rt->FillRoundedRectangle(D2D1::RoundedRect(card, 14, 14), bg);
+    }
+    if (ID2D1SolidColorBrush *bdr = solid_brush(rt, failed ? pal.warn : pal.border_hi)) {
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(card, 14, 14), bdr, 1.5f);
+    }
+
+    float cy = my + 22.0f;
+    const float ix = mx + 24.0f;
+    const float iw = mw - 48.0f;
+    float tx = ix;
+    if (running && !failed) {
+        draw_spinner(rt, ix + 11.0f, cy + 13.0f, 9.0f, pal, 2.2f);
+        tx = ix + 30.0f;
+    }
+    const std::string title = failed
+        ? nocturne::i18n::tr("launcher.updates.modal_title_err", "Quick Update Failed")
+        : nocturne::i18n::tr("launcher.updates.modal_title", "Updating Shadow Hearts: Nocturne");
+    draw_text(rt, title, fmt_h2_, D2D1::RectF(tx, cy, mx + mw - 24.0f, cy + 28.0f), failed ? pal.warn : pal.accent);
+    cy += 38.0f;
+
+    if (!failed) {
+        const int pct_i = std::clamp(static_cast<int>(prog * 100.0f + 0.5f), 0, 100);
+        char pct_buf[16];
+        std::snprintf(pct_buf, sizeof(pct_buf), "%d%%", pct_i);
+        draw_text(rt, stage, fmt_card_title_, D2D1::RectF(ix, cy, ix + iw - 56.0f, cy + 22.0f), pal.text);
+        draw_text(rt, pct_buf, fmt_card_title_, D2D1::RectF(ix + iw - 56.0f, cy, ix + iw, cy + 22.0f), pal.accent,
+                  DWRITE_TEXT_ALIGNMENT_TRAILING);
+        cy += 30.0f;
+
+        draw_activity_bar(rt, D2D1::RectF(ix, cy, ix + iw, cy + 14.0f), prog, running, false, pal);
+        cy += 26.0f;
+
+        draw_text(rt, detail, fmt_body_, D2D1::RectF(ix, cy, ix + iw, cy + 40.0f), pal.text_dim,
+                  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
+        cy += 44.0f;
+
+        draw_text(rt, nocturne::i18n::tr("launcher.updates.modal_note",
+                                         "Downloading & verifying inside the Launcher — it will close briefly (~0.5s) to swap files and restart."),
+                  fmt_small_, D2D1::RectF(ix, cy, ix + iw, cy + 32.0f), with_a(pal.text_dim, 0.80f),
+                  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
+    } else {
+        draw_text(rt, err, fmt_body_, D2D1::RectF(ix, cy, ix + iw, cy + 88.0f), pal.text,
+                  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
+        const float by = my + mh - 56.0f;
+        const float bw = (iw - 12.0f) * 0.5f;
+        const D2D1_RECT_F r_retry{ix, by, ix + bw, by + 36.0f};
+        const D2D1_RECT_F r_close{ix + bw + 12.0f, by, ix + iw, by + 36.0f};
+        draw_button(rt, "qupd_retry", r_retry,
+                    nocturne::i18n::tr("launcher.updates.modal_retry", "Retry Update"),
+                    with_a(pal.accent_crimson, 0.78f), pal.accent, pal.text, true, [this]() {
+                        audio_.play(SoundCue::Click);
+                        start_quick_update();
+                    });
+        register_tooltip(r_retry, nocturne::i18n::tr("launcher.updates.modal_retry_tip", "Retry downloading and verifying the update."));
+        draw_button(rt, "qupd_close", r_close,
+                    nocturne::i18n::tr("launcher.updates.modal_close", "Close"),
+                    pal.card_bg, pal.border, pal.text_dim, false, [this]() {
+                        audio_.play(SoundCue::Click);
+                        std::lock_guard<std::mutex> lk(quick_upd_mu_);
+                        quick_upd_open_ = false;
+                        quick_upd_failed_ = false;
+                    });
+        register_tooltip(r_close, nocturne::i18n::tr("launcher.updates.modal_close_tip", "Dismiss this update error dialog."));
+    }
 }
 
 }  // namespace launcher

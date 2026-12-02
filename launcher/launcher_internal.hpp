@@ -133,6 +133,44 @@ inline void draw_flag_icon(ID2D1RenderTarget *rt, D2D1_RECT_F r, const std::stri
             rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.left + w * 0.5f, r.top + h * 0.5f), h * 0.28f, h * 0.28f), b);
             b->Release();
         }
+    } else if (code == "ru") {
+        // Russian Federation: white / blue / red horizontal tricolor
+        fill_r(D2D1::RectF(r.left, r.top, r.right, r.top + h / 3.0f), col_rgba(248, 248, 248));
+        fill_r(D2D1::RectF(r.left, r.top + h / 3.0f, r.right, r.top + h * 2.0f / 3.0f), col_rgba(0, 57, 166));
+        fill_r(D2D1::RectF(r.left, r.top + h * 2.0f / 3.0f, r.right, r.bottom), col_rgba(213, 43, 30));
+    } else if (code == "ko") {
+        // South Korea: white field, red/blue Taegeuk center + 4 dark corner trigram bars
+        fill_r(r, col_rgba(248, 248, 248));
+        const float cx = r.left + w * 0.5f, cy = r.top + h * 0.5f, rad = h * 0.26f;
+        ID2D1SolidColorBrush *br_r = nullptr, *br_b = nullptr;
+        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(205, 46, 58), &br_r)) && br_r) {
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad, rad), br_r);
+            br_r->Release();
+        }
+        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(0, 71, 160), &br_b)) && br_b) {
+            rt->PushAxisAlignedClip(D2D1::RectF(r.left, cy, r.right, r.bottom), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad, rad), br_b);
+            rt->PopAxisAlignedClip();
+            br_b->Release();
+        }
+        const D2D1_COLOR_F ink = col_rgba(24, 24, 28);
+        fill_r(D2D1::RectF(r.left + w * 0.12f, r.top + h * 0.16f, r.left + w * 0.26f, r.top + h * 0.28f), ink);
+        fill_r(D2D1::RectF(r.right - w * 0.26f, r.top + h * 0.16f, r.right - w * 0.12f, r.top + h * 0.28f), ink);
+        fill_r(D2D1::RectF(r.left + w * 0.12f, r.bottom - h * 0.28f, r.left + w * 0.26f, r.bottom - h * 0.16f), ink);
+        fill_r(D2D1::RectF(r.right - w * 0.26f, r.bottom - h * 0.28f, r.right - w * 0.12f, r.bottom - h * 0.16f), ink);
+    } else if (code == "zh-CN" || code == "zh-cn" || code == "zh") {
+        // Simplified Chinese: crimson field + gold canton star accent
+        fill_r(r, col_rgba(222, 41, 16));
+        const D2D1_COLOR_F gold = col_rgba(255, 222, 0);
+        ID2D1SolidColorBrush *bg = nullptr;
+        if (SUCCEEDED(rt->CreateSolidColorBrush(gold, &bg)) && bg) {
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.left + w * 0.24f, r.top + h * 0.34f), h * 0.16f, h * 0.16f), bg);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.left + w * 0.42f, r.top + h * 0.20f), h * 0.055f, h * 0.055f), bg);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.left + w * 0.48f, r.top + h * 0.32f), h * 0.055f, h * 0.055f), bg);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.left + w * 0.46f, r.top + h * 0.46f), h * 0.055f, h * 0.055f), bg);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.left + w * 0.38f, r.top + h * 0.56f), h * 0.055f, h * 0.055f), bg);
+            bg->Release();
+        }
     } else {
         // Default: US/English stripes + blue canton
         fill_r(r, col_rgba(245, 245, 248));
@@ -250,6 +288,56 @@ inline void draw_github_icon(ID2D1RenderTarget *rt, D2D1_RECT_F r, D2D1_COLOR_F 
         rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx - rad * 0.34f, cy - rad * 0.44f), rad * 0.17f, rad * 0.20f), b);
         rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + rad * 0.34f, cy - rad * 0.44f), rad * 0.17f, rad * 0.20f), b);
         rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - rad * 0.32f, cy + rad * 0.24f, cx + rad * 0.32f, cy + rad * 0.88f), 2.5f, 2.5f), b);
+        b->Release();
+    }
+}
+
+// Vector Reddit Snoo-inspired icon (circle, antenna + orb, ears & alien head)
+inline void draw_reddit_icon(ID2D1RenderTarget *rt, D2D1_RECT_F r, D2D1_COLOR_F col, D2D1_COLOR_F eye_col) {
+    const float cx = (r.left + r.right) * 0.5f;
+    const float cy = (r.top + r.bottom) * 0.5f;
+    const float rad = std::min(r.right - r.left, r.bottom - r.top) * 0.44f;
+    ID2D1SolidColorBrush *b = nullptr;
+    if (SUCCEEDED(rt->CreateSolidColorBrush(col, &b)) && b) {
+        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad, rad), b, 1.5f);
+        // Antenna + tip orb
+        rt->DrawLine(D2D1::Point2F(cx, cy - rad * 0.24f), D2D1::Point2F(cx + rad * 0.18f, cy - rad * 0.66f), b, 1.3f);
+        rt->DrawLine(D2D1::Point2F(cx + rad * 0.18f, cy - rad * 0.66f), D2D1::Point2F(cx + rad * 0.48f, cy - rad * 0.58f), b, 1.3f);
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + rad * 0.52f, cy - rad * 0.56f), rad * 0.14f, rad * 0.14f), b);
+        // Ears + oval Snoo head
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx - rad * 0.54f, cy + rad * 0.08f), rad * 0.15f, rad * 0.15f), b);
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + rad * 0.54f, cy + rad * 0.08f), rad * 0.15f, rad * 0.15f), b);
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy + rad * 0.14f), rad * 0.50f, rad * 0.36f), b);
+        b->Release();
+    }
+    if (SUCCEEDED(rt->CreateSolidColorBrush(eye_col, &b)) && b) {
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx - rad * 0.20f, cy + rad * 0.10f), rad * 0.10f, rad * 0.10f), b);
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + rad * 0.20f, cy + rad * 0.10f), rad * 0.10f, rad * 0.10f), b);
+        b->Release();
+    }
+}
+
+// Vector Bug / Beetle icon (head, segmented shell, antennae & 6 legs)
+inline void draw_bug_icon(ID2D1RenderTarget *rt, D2D1_RECT_F r, D2D1_COLOR_F col) {
+    const float cx = (r.left + r.right) * 0.5f;
+    const float cy = (r.top + r.bottom) * 0.5f;
+    const float rad = std::min(r.right - r.left, r.bottom - r.top) * 0.44f;
+    ID2D1SolidColorBrush *b = nullptr;
+    if (SUCCEEDED(rt->CreateSolidColorBrush(col, &b)) && b) {
+        // Head + antennae
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy - rad * 0.46f), rad * 0.26f, rad * 0.22f), b);
+        rt->DrawLine(D2D1::Point2F(cx - rad * 0.14f, cy - rad * 0.62f), D2D1::Point2F(cx - rad * 0.36f, cy - rad * 0.88f), b, 1.3f);
+        rt->DrawLine(D2D1::Point2F(cx + rad * 0.14f, cy - rad * 0.62f), D2D1::Point2F(cx + rad * 0.36f, cy - rad * 0.88f), b, 1.3f);
+        // Oval shell + center seam
+        rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy + rad * 0.14f), rad * 0.44f, rad * 0.56f), b, 1.6f);
+        rt->DrawLine(D2D1::Point2F(cx, cy - rad * 0.36f), D2D1::Point2F(cx, cy + rad * 0.68f), b, 1.2f);
+        // 3 pairs of legs
+        for (int k = -1; k <= 1; ++k) {
+            const float ly = cy + rad * (0.14f + static_cast<float>(k) * 0.32f);
+            const float tip_y = ly + static_cast<float>(k) * rad * 0.12f;
+            rt->DrawLine(D2D1::Point2F(cx - rad * 0.44f, ly), D2D1::Point2F(cx - rad * 0.84f, tip_y), b, 1.4f);
+            rt->DrawLine(D2D1::Point2F(cx + rad * 0.44f, ly), D2D1::Point2F(cx + rad * 0.84f, tip_y), b, 1.4f);
+        }
         b->Release();
     }
 }

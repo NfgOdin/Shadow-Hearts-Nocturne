@@ -103,8 +103,35 @@ def test_parse_semver() -> None:
     print("PASS: _parse_semver ordering verified")
 
 
+def test_staged_update_apply_and_cleanup() -> None:
+    with tempfile.TemporaryDirectory(prefix="nocturne_stage_test_") as td:
+        root = Path(td)
+        stage = root / "stage"
+        extract = stage / "extract"
+        install = root / "install"
+        (extract / "engine").mkdir(parents=True)
+        (extract / "assets" / "lang").mkdir(parents=True)
+        (extract / "Shadow Hearts Nocturne.exe").write_bytes(b"NEW_LAUNCHER_BIN")
+        (extract / "engine" / "nocturne_ps2.exe").write_bytes(b"NEW_PS2_BIN")
+        (extract / "engine" / "nocturne_psx.exe").write_bytes(b"NEW_PSX_BIN")
+        (extract / "assets" / "lang" / "en.json").write_text('{"ok": true}\n', encoding="utf-8")
+
+        ok = upd._apply_staged_extract(str(extract), str(install))
+        assert ok, "_apply_staged_extract returned False on valid staged directory"
+        assert (install / "Shadow Hearts Nocturne.exe").read_bytes() == b"NEW_LAUNCHER_BIN"
+        assert (install / "engine" / "nocturne_ps2.exe").read_bytes() == b"NEW_PS2_BIN"
+        assert (install / "engine" / "nocturne_psx.exe").read_bytes() == b"NEW_PSX_BIN"
+        assert (install / "assets" / "lang" / "en.json").read_text(encoding="utf-8") == '{"ok": true}\n'
+
+        # Missing required binary must cleanly return False
+        (extract / "engine" / "nocturne_psx.exe").unlink()
+        assert not upd._apply_staged_extract(str(extract), str(install))
+        print("PASS: _apply_staged_extract swaps binaries & lang packs and rejects incomplete archives")
+
+
 if __name__ == "__main__":
     test_parse_semver()
     test_sync_bundled_mods_uses_slugs()
     test_sync_bundled_mods_prunes_staged_only()
+    test_staged_update_apply_and_cleanup()
     print("ALL NOCTURNE UPDATER TESTS PASSED!")

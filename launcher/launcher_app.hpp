@@ -4,6 +4,8 @@
 // for Shadow Hearts: Nocturne (launches Shadow Hearts Covenant.exe).
 
 #include "launcher_audio.hpp"
+#include "launcher_bugreport.hpp"
+#include "launcher_credits.hpp"
 #include "launcher_data.hpp"
 #include "library_reader.hpp"
 #include "ring_dojo.hpp"
@@ -12,6 +14,7 @@
 #include "coop_net.hpp"
 #include "coop_session.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -217,6 +220,8 @@ private:
     void draw_segmented_row(ID2D1RenderTarget *rt, const std::string &id_prefix, float x, float y, float w,
                             const std::string &label, const std::vector<std::string> &opts, int active_idx,
                             const Palette &pal, std::function<void(int)> on_change);
+    void draw_spinner(ID2D1RenderTarget *rt, float cx, float cy, float radius, const Palette &pal, float thickness = 2.4f);
+    void draw_activity_bar(ID2D1RenderTarget *rt, D2D1_RECT_F rect, float progress, bool active, bool ok, const Palette &pal);
 
     // Actions & Win32 message handling
     void launch_game(int load_slot = -1);
@@ -227,6 +232,11 @@ private:
     void show_toast(const std::string &msg);
     void open_in_explorer(const std::filesystem::path &path);
     void start_update_check();
+    void start_quick_update();
+    void render_quick_update_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
+    void open_bug_report_modal();
+    void start_bug_report_collect(bool auto_open_github);
+    void render_bug_report_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
     void start_mod_catalog_fetch();
     void start_mod_catalog_install(const std::string &mod_id);
     void start_anim_timer();
@@ -353,6 +363,31 @@ private:
     std::thread update_thread_;
     UpdateCheckResult update_info_;
 
+    // In-Launcher Quick Update Progress Modal state (download & verify before ~0.5s swap/relaunch)
+    std::mutex quick_upd_mu_;
+    std::thread quick_upd_thread_;
+    bool quick_upd_open_ = false;
+    bool quick_upd_running_ = false;
+    bool quick_upd_failed_ = false;
+    float quick_upd_progress_ = 0.0f;
+    std::string quick_upd_stage_;
+    std::string quick_upd_detail_;
+    std::string quick_upd_error_;
+
+    // 1-Click Bug Report & Diagnostic Collector Modal state
+    std::mutex bug_mu_;
+    std::thread bug_thread_;
+    bool bug_modal_open_ = false;
+    bool bug_running_ = false;
+    bool bug_done_ = false;
+    bool bug_failed_ = false;
+    float bug_progress_ = 0.0f;
+    int bug_scope_ = 0;
+    std::string bug_stage_;
+    std::string bug_detail_;
+    std::string bug_error_;
+    BugReportResult bug_result_;
+
     // Background GitHub Mod Catalog browser & 1-click installer state
     std::mutex catalog_mu_;
     std::thread catalog_thread_;
@@ -399,7 +434,7 @@ private:
     // Collectible Card Binder, Deck Builder & Judgment Ring Duel
     cards::Collection card_collection_;
     bool card_album_from_trilogy_ = true;
-    int card_view_mode_ = 0;         // 0 = 3-Ring Binder, 1 = Deck Builder, 2 = Judgment Ring Duel
+    int card_view_mode_ = 2;         // 0 = 3-Ring Binder, 1 = Deck Builder, 2 = Judgment Ring Duel (default)
     int card_game_filter_ = -1;      // -1 = All, 0..3 = SeriesGame
     int card_cat_filter_ = -1;       // -1 = All, 0 = Main Characters, 1 = NPCs, 2 = Beasts
     int card_rarity_filter_ = -1;    // -1 = All, 0..4 = Fixed Rarity, 5 = Foil, 6 = Animated
@@ -468,11 +503,32 @@ private:
     bool setup_build_done_ = false;
     bool setup_build_ok_ = false;
     float setup_progress_ = 0.0f;
+    std::uint64_t setup_build_start_ms_ = 0;
     std::string setup_status_line_;
+    std::string setup_active_detail_;
     std::string setup_scan_summary_;
     std::vector<std::string> setup_log_lines_;
     std::mutex setup_mu_;
     std::thread setup_thread_;
+
+    // Credits & Notable Mentions (launcher_credits.cpp)
+    int links_subtab_ = 0;  // 0 = Links & Info, 1 = Credits & Notable Mentions
+    bool credits_loaded_ = false;
+    bool credits_remote_attempted_ = false;
+    CreditsRoster credits_roster_;
+    CreditsRoster credits_pending_roster_;
+    bool credits_has_pending_ = false;
+    CreditCategory credits_filter_ = CreditCategory::All;
+    CreditSort credits_sort_ = CreditSort::Featured;
+    float credits_scroll_ = 0.0f;
+    float credits_max_scroll_ = 0.0f;
+    bool credits_rules_open_ = false;
+    std::atomic<bool> credits_fetching_{false};
+    std::mutex credits_mtx_;
+    std::thread credits_fetch_thread_;
+    void ensure_credits_loaded(bool force_github_refresh);
+    void render_credits_view(ID2D1RenderTarget *rt, D2D1_RECT_F view, const Palette &pal);
+    void render_credits_rules_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
 };
 
 }  // namespace launcher

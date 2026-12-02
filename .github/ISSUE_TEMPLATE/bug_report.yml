@@ -1,0 +1,59 @@
+name: Bug Report
+description: Report a crash, visual/audio glitch, build error, or gameplay bug in Shadow Hearts: Nocturne.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Fastest way to report:** Click the **Bug icon** in the top-right bar of **`Shadow Hearts Nocturne.exe`** — it automatically collects your hardware, disc serials, settings, and recent logs, pre-fills this form, and saves a privacy-scrubbed `.md` report in `bug_reports\` you can drag-and-drop below!
+
+        > Looking for **feature requests, mods, HD packs, or general discussion**? Head over to [**r/ShadowHeartsNocturne on Reddit**](https://www.reddit.com/r/ShadowHeartsNocturne/)!
+        >
+        > *Never attach copyrighted disc images, BIOS files, or save states.*
+
+  - type: dropdown
+    id: game
+    attributes:
+      label: Game / Component
+      options:
+        - Koudelka (1898, PS1)
+        - Shadow Hearts (1913, PS2)
+        - Shadow Hearts: Covenant (1915, PS2)
+        - Shadow Hearts: From the New World (1929, PS2)
+        - Launcher / Setup Wizard / Updater
+        - Director's Cut Upgrader
+        - Co-op Multiplayer (Beta)
+        - Mods / HD Packs
+    validations:
+      required: true
+
+  - type: input
+    id: system
+    attributes:
+      label: System & Build
+      description: Auto-filled when opened from the Launcher's Bug Reporter (Windows version, GPU, Nocturne channel/commit).
+      placeholder: Windows 11 • RTX 3060 • Nightly (abc1234)
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What Happened & How to Reproduce
+      description: Describe what went wrong, where in the game it happened, and steps to reproduce. Screenshots are welcome!
+      placeholder: Describe the issue here...
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Nocturne Diagnostic Stat Sheet
+      description: Auto-filled by the Launcher's Bug Reporter (hardware, installed games/serials, active settings, Beta gate, mods). You can also drag-and-drop the full `.md` report from `bug_reports\` here!
+      render: markdown
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Recent Logs / Error Output
+      description: Auto-filled with the latest error lines from your Launcher, Setup Wizard, DC Upgrader, crash dump, or in-game F9 report.
+      render: text

@@ -85,6 +85,13 @@ public:
     void write8(System &sys, std::uint32_t vaddr, std::uint8_t val);
     void write16(System &sys, std::uint32_t vaddr, std::uint16_t val);
     void write32(System &sys, std::uint32_t vaddr, std::uint32_t val);
+
+    // Register-accurate PGXP 32-bit bus helpers (zero raw_xy collision guessing).
+    std::uint32_t read32_reg(System &sys, std::uint32_t vaddr, std::uint32_t cpu_rt) const;
+    void write32_reg(System &sys, std::uint32_t vaddr, std::uint32_t cpu_rt, std::uint32_t val);
+    std::uint32_t read32_gte(System &sys, std::uint32_t vaddr, std::uint32_t gte_rt) const;
+    void write32_gte(System &sys, std::uint32_t vaddr, std::uint32_t gte_rt, std::uint32_t val);
+    void pgxp_move_reg(std::uint32_t dst, std::uint32_t src) const noexcept;
 };
 
 }  // namespace psx

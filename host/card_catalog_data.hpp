@@ -1,5 +1,5 @@
 #pragma once
-// Auto-generated 100% Canonical Shadow Hearts Quadrilogy Card Catalog
+// Auto-generated 100% Canonical Shadow Hearts Émigré Collection Card Catalog
 // Pulled directly from Koudelka (1898), SH1 COMMON.PKB, SH2 COMMON.PKB, and SH3 COMMON.PKB.
 // Zero invented/non-canonical creatures.
 
