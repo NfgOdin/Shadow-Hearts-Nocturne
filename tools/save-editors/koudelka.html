@@ -28,6 +28,7 @@ table.dur td{padding:6px 8px;border-top:1px solid var(--soft);vertical-align:mid
 tr.flash td{background:color-mix(in srgb,var(--accent) 18%,transparent)}
 select,option{background-color:Canvas;color:CanvasText}
 .dur .o{font-size:.75rem;opacity:.55;margin-left:6px}.dur .n{display:inline}
+.cl{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:3px 0;border-top:1px solid var(--soft)}.chsub{margin:10px 0 2px;font-weight:600}.cl .o{font-size:.75rem;opacity:.55;margin-left:6px}input.wide{width:120px}
 </style></head><body>
 <h1>Koudelka &mdash; Memory Card Editor</h1>
 <p class="m s">Edits the weapons, armour, accessories and items held in the Koudelka (SLUS-01051) save on a PS1 memory-card image. Your original card file is never changed: export always creates a new copy.</p>
@@ -43,10 +44,12 @@ select,option{background-color:Canvas;color:CanvasText}
   <button id="t-inv" role="tab" aria-selected="true">Inventory</button>
   <button id="t-dur" role="tab" aria-selected="false">Durability</button>
   <button id="t-add" role="tab" aria-selected="false">Add item</button>
+  <button id="t-chr" role="tab" aria-selected="false">Characters</button>
  </div>
  <div id="filterRow" class="row s" style="margin-bottom:8px"><input id="q" type="text" placeholder="Filter by name" aria-label="Filter by name"><span id="gaps" class="warn"></span></div>
  <div id="p-inv"></div>
  <div id="p-dur" class="hidden"></div>
+ <div id="p-chr" class="hidden"></div>
  <div id="p-add" class="hidden"><div class="grp form">
   <div class="row"><label>Type <select id="cat"><option value="wep">Weapons</option><option value="arm">Armour</option><option value="acc">Accessories</option><option value="itm">Items &amp; ammunition</option></select></label>
    <label>Item <select id="w"></select></label></div>
@@ -199,9 +202,66 @@ function renderDur(){const root=$('p-dur');root.replaceChildren();
   rp.onclick=()=>{const a=recAt(k);card[a+0x68]=card[a+0x69];renderAll(true);msg(recName(p)+' repaired.')};td5.append(rp);
   tr.append(td1,td2,td3,td4,td5);tb.append(tr)});
  t.append(tb);const wrap=document.createElement('div');wrap.className='tw';wrap.append(t);root.append(wrap)}
-function renderAll(keepScroll){const y=window.scrollY;renderInv();renderDur();status();if(keepScroll)window.scrollTo(0,y)}
+function renderAll(keepScroll){const y=window.scrollY;renderInv();renderDur();chRender();status();if(keepScroll)window.scrollTo(0,y)}
 function filter(){const q=$('q').value.trim().toLowerCase();document.querySelectorAll('#p-inv .it').forEach(l=>l.classList.toggle('hidden',!!q&&!l.dataset.name.includes(q)))}
 const msg=t=>$('msg').textContent=t;
+const LEVEL_NOTE="Changing <b>Level</b> does not hand out the stat gains of levelling up, so set stats directly. <b>EXP</b> is the total earned. ";
+
+const CH={
+ chars:()=>["Koudelka","Edward","James"].map((name,r)=>({name,base:base+0x1A80+r*0x60,r})),
+ present:(d,b)=>d[b]===(b-base-0x1A80)/0x60&&d[b+1]===0&&d[b+0x20]>=1&&d[b+0x20]<=99&&chRead(d,b+6,2)>0,
+ note:'HP and MP set both the maximum and the current value. '+LEVEL_NOTE+'Weapon skill EXP is the experience for each weapon type (999 is the most the game counts).',
+ none:'The character records were not found where this editor expects them in this save, so the Characters tab is turned off for it.',
+ maxTip:'Max raises HP and MP to 9,999, every stat to 99 and every weapon skill to 999. It never lowers anything and leaves Level and EXP alone.',
+ fields:[
+  {label:'Level',w:[[0x20,1]],min:1,cap:99},
+  {label:'EXP',w:[[0x24,4]],min:0,cap:99999999},
+  {label:'HP',w:[[0x06,2],[0x04,2]],min:1,cap:9999,max:9999},
+  {label:'MP',w:[[0x0A,2],[0x08,2]],min:0,cap:9999,max:9999},
+  ...['STR','VIT','DEX','AGL','INT','PIE','MND','LUC'].map((label,k)=>({label,w:[[0x0C+k,1]],min:0,cap:99,max:99})),
+  {head:'Weapon skill EXP'},
+  ...['Fist','Club','Knife','Sabre','Two-handed sword','Axe','Spear','Bowgun','Rifle','Handgun'].map((label,k)=>({label,w:[[0x28+2*k,2]],min:0,cap:999,max:999}))]};
+const CH_API=()=>card&&base>=0?{data:()=>card,put:(o,v)=>{card[o]=v},done:()=>{status()},ok:()=>true,
+ msg:t=>msg(t+'Click “Export edited memory card” to save.')}:null;
+// ---- Characters tab (same renderer in every editor; CH holds this game's layout, CH_API how this editor reads and writes) ----
+const chRead=(d,o,n)=>{let v=0;for(let k=n-1;k>=0;k--)v=v*256+d[o+k];return v};
+function chSet(A,c,f,v){f.w.forEach(([o,n])=>{for(let k=0;k<n;k++)A.put(c.base+o+k,Math.floor(v/2**(8*k))&255)})}
+function chMaxChar(A,c){const D=A.data();let n=0;CH.fields.forEach(f=>{if(f.max===undefined)return;if(chRead(D,c.base+f.w[0][0],f.w[0][1])<f.max){chSet(A,c,f,f.max);n++}});return n}
+function chRender(){
+ const root=$('p-chr');if(!root)return;root.replaceChildren();
+ const A=CH_API();if(!A)return;const d=A.data(),ok=A.ok();
+ const note=document.createElement('div');note.className='note s';note.innerHTML=CH.note;root.append(note);
+ const chars=CH.chars(d).filter(c=>CH.present(d,c.base));
+ if(!chars.length){const p=document.createElement('p');p.className='m s';p.textContent=CH.none;root.append(p);return}
+ const bar=document.createElement('div');bar.className='row s';bar.style.margin='0 0 10px';
+ const all=document.createElement('button');all.id='chAll';all.dataset.dirty='1';all.textContent='Max everyone';all.title=CH.maxTip;all.disabled=!ok;
+ const tip=document.createElement('span');tip.className='m';tip.textContent=CH.maxTip;
+ bar.append(all,tip);root.append(bar);
+ all.onclick=()=>{let n=0;CH.chars(A.data()).filter(c=>CH.present(A.data(),c.base)).forEach(c=>n+=chMaxChar(A,c));A.done();chRender();A.msg(n?'Everyone maxed ('+n+' value'+(n>1?'s':'')+' raised). ':'Nothing to raise: everyone is already at or above the maximum. ')};
+ const grid=document.createElement('div');grid.className='grid';
+ chars.forEach(c=>{
+  const g=document.createElement('section');g.className='grp';
+  const h=document.createElement('div');h.className='row sp';h.style.marginBottom='6px';
+  const t=document.createElement('h3');t.style.margin='0';t.textContent=c.name;
+  const mb=document.createElement('button');mb.className='sm';mb.textContent='Max';mb.dataset.dirty='1';mb.title=CH.maxTip;mb.disabled=!ok;mb.setAttribute('aria-label','Max '+c.name);
+  mb.onclick=()=>{const n=chMaxChar(A,c);A.done();chRender();A.msg(n?c.name+' maxed. ':c.name+' is already at or above the maximum. ')};
+  h.append(t,mb);g.append(h);
+  CH.fields.forEach(f=>{
+   if(f.head){const s=document.createElement('div');s.className='chsub m s';s.textContent=f.head;g.append(s);return}
+   const line=document.createElement('div');line.className='cl';
+   const n=document.createElement('span');n.textContent=f.label;if(f.hint){const o=document.createElement('span');o.className='o';o.textContent=f.hint;n.append(o)}
+   const v0=chRead(d,c.base+f.w[0][0],f.w[0][1]);
+   const inp=document.createElement('input');inp.type='number';inp.min=f.min;inp.max=Math.max(f.cap,v0);inp.value=v0;inp.disabled=!ok;
+   if(f.cap>99999)inp.className='wide';
+   inp.setAttribute('aria-label',c.name+' '+f.label);
+   inp.onchange=()=>{const D=A.data(),now=chRead(D,c.base+f.w[0][0],f.w[0][1]),top=Math.max(f.cap,now);let v=Math.round(+inp.value);
+    if(!isFinite(v)||inp.value==='')v=now;v=Math.min(Math.max(v,f.min),top);inp.value=v;
+    chSet(A,c,f,v);A.done();A.msg(c.name+': '+f.label+' set to '+v.toLocaleString()+'. ')};
+   line.append(n,inp);g.append(line)});
+  grid.append(g)});
+ root.append(grid);
+}
+
 // ---------- add form ----------
 const STATN=['STR','VIT','AGL','DEX','PIE','MND','INT','LUC'];
 function statInputs(){const box=$('stats');box.replaceChildren();STATN.forEach((n,i)=>{const l=document.createElement('label');l.className='s';l.textContent=n+' ';const x=document.createElement('input');x.type='number';x.min=-128;x.max=127;x.id='st'+i;x.placeholder='–';l.append(x);box.append(l)})}
@@ -222,8 +282,8 @@ function preset(name,weaponId,stats,dur){$('cat').value='wep';clearForm();fillIt
  const sel=$('dmax');if(![...sel.options].some(o=>+o.value===dur))sel.add(new Option(dur,dur));sel.value=dur;
  msg('Form filled with '+name+'. Click “Add to inventory”.')}
 // ---------- wiring ----------
-function show(t){tab=t;['inv','dur','add'].forEach(b=>{$('p-'+b).classList.toggle('hidden',b!==t);$('t-'+b).setAttribute('aria-selected',String(b===t))});$('filterRow').classList.toggle('hidden',t!=='inv')}
-$('t-inv').onclick=()=>show('inv');$('t-dur').onclick=()=>show('dur');$('t-add').onclick=()=>show('add');$('q').oninput=filter;
+function show(t){tab=t;['inv','dur','add','chr'].forEach(b=>{$('p-'+b).classList.toggle('hidden',b!==t);$('t-'+b).setAttribute('aria-selected',String(b===t))});$('filterRow').classList.toggle('hidden',t!=='inv')}
+$('t-inv').onclick=()=>show('inv');$('t-dur').onclick=()=>show('dur');$('t-add').onclick=()=>show('add');$('t-chr').onclick=()=>show('chr');$('q').oninput=filter;
 $('cat').onchange=()=>{clearForm();fillItems()};$('w').onchange=updFields;statInputs();fillItems();
 $('rog').onclick=()=>preset("Roger's Staff",18,[0,0,0,0,99,0,99,0],255);
 $('gar').onclick=()=>preset('Gargoyle Killer',36,[99,99,99,99,236,236,236,236],30);

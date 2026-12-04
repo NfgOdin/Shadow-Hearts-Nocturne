@@ -6,12 +6,21 @@ offline HTML page: no install, no server, nothing uploaded anywhere.
 
 | Game | Serial | Card | What you can edit |
 |---|---|---|---|
-| Koudelka | SLUS-01051 | PS1 `.mcr` (128 KB) | Weapons, armour, accessories, items and ammunition (add, remove, quantity, rounds, durability, stat bonuses) |
-| Shadow Hearts | SLUS-20347 | PS2 `.ps2` (8 MB) | Cash, items (62), equipment/accessories (64), weapons (48), armour (24) |
-| Shadow Hearts: Covenant | SLUS-21041 | PS2 `.ps2` | Cash, items (42), weapons (84), armour (34), accessories (80) |
-| Shadow Hearts: From the New World | SLUS-21326 | PS2 `.ps2` | Cash, items (37), weapons (51), armour (19), accessories (69) |
+| Koudelka | SLUS-01051 | PS1 `.mcr` (128 KB) | Weapons, armour, accessories, items and ammunition (add, remove, quantity, rounds, durability, stat bonuses); character level, EXP, HP, MP, stats and weapon skills |
+| Shadow Hearts | SLUS-20347 | PS2 `.ps2` (8 MB) | Cash, items (62), equipment/accessories (64), weapons (48), armour (24); character level, EXP, HP, MP, SP and stats |
+| Shadow Hearts: Covenant | SLUS-21041 | PS2 `.ps2` | Cash, items (42), weapons (84), armour (34), accessories (80); character level, EXP, HP, MP, SP and stats |
+| Shadow Hearts: From the New World | SLUS-21326 | PS2 `.ps2` | Cash, items (37), weapons (51), armour (19), accessories (69); character level, EXP, HP, MP, SP and stats |
 
 Key (story) items are never added or removed, so the story can't be broken by accident.
+
+### Characters tab
+
+Every editor has a **Characters** tab. Each character shows Level, EXP, HP, MP (and SP in the Shadow Hearts games) and
+their stats; Koudelka also shows weapon-skill experience. Setting HP, MP or SP sets both the maximum and the current
+value. **Max** (per character) and **Max everyone** only ever raise values (Shadow Hearts games: HP/MP 999, SP and stats
+99; Koudelka: HP/MP 9,999, stats 99, weapon skills 999) and leave Level and EXP alone. Changing Level does not hand out
+the stat gains of levelling up, so set the stats you want directly. In Covenant a character is listed once their record
+exists in the save (it stays empty until they join).
 
 ## Files
 
@@ -67,21 +76,32 @@ card's ECC for the pages that changed; nothing else on the card is modified.
 
 **Shadow Hearts** – 8,192-byte save, checksum at `0x1FFC` = byte sum of `0x0000–0x1FFB`. Cash `0x08`.
 Weapons `0x81` (48), armour `0xB2` (24), equipment/accessories `0xCE` (64), items `0x10F–0x14B` plus Tent at `0x14D`
-(bytes `0x10E` and `0x14C` are not item slots).
+(bytes `0x10E` and `0x14C` are not item slots). Characters: 0x50-byte records from `0x280` (Yuri, Alice, Zhuzhen,
+Margarete, Keith, Halley, guest): level `+0x03`, current HP/MP/SP `+0x06/+0x08/+0x0A`, EXP `+0x0C` (32-bit), STR VIT AGL
+INT POW LCK `+0x10`, maximum HP/MP/SP `+0x20/+0x22/+0x24`; the save also keeps copies of the stats at `+0x3A` and of the
+maximums at `+0x40`, and the editor writes those too.
 
 **Shadow Hearts: Covenant** – 12,332-byte save, checksum at `0x0000` = byte sum of `0x0004–end`. Items `0x0CEC` (42),
 weapons `0x0D5C` (84), armour `0x0DBC` (34), accessories `0x0DEC` (80); the save keeps a second copy of the inventory
-`0x200` bytes earlier and both are written. Cash at `0x2C30` and `0x2C34` (both written).
+`0x200` bytes earlier and both are written. Cash at `0x2C30` and `0x2C34` (both written). Characters: 0xC0-byte records from `0x006C` (Yuri, Blanca, Gepetto, Lucia,
+Anastasia, Karin, Joachim, Kurando, Ouka, Hien, Raiden, Nicolai, Rene, Veronica): level `+0x03`, max/current HP
+`+0x1C/+0x1E`, max/current MP `+0x20/+0x22`, max/current SP `+0x24/+0x25`, STR VIT INT POW AGL LUC DCP `+0x26`,
+EXP `+0x3C` (32-bit).
 
 **Shadow Hearts: From the New World** – 16,720-byte save. After a 32-byte header the data is scrambled in 16-byte
 blocks by nibble swaps chosen by an 8-byte key stored at `0x08` (the game's own routine is its own inverse). Three
 checksums: `0x18` = byte sum of the unscrambled data from `0x20`, `0x04` = byte sum of the first 224 scrambled bytes,
 `0x00` = byte sum of everything from `0x04`. Unscrambled: cash `0xD54`, items `0x110C` (37), weapons `0x117C` (51),
-armour `0x11DC` (19), accessories `0x120C` (69).
+armour `0x11DC` (19), accessories `0x120C` (69). Characters: 0x84-byte records from `0xD70` (Johnny, Shania, Natan,
+Frank, Mao, Hilda, Ricardo): level `+0x03`, max/current HP `+0x1C/+0x1E`, max/current MP `+0x20/+0x22`, max/current SP
+`+0x24/+0x25`, STR VIT INT POW AGL LUC `+0x28`, EXP `+0x58` (32-bit).
 
 **Koudelka** – each save block holds 48 inventory records of `0x70` bytes from `+0x200` (category `+0x18`, item ID
 `+0x1B`, name `+0x1C`, equipped `+0x1A`, amount `+0x68`, maximum `+0x69`). New records are built from the game's own
-item table (`ITMTBL.ITM`, embedded).
+item table (`ITMTBL.ITM`, embedded). Characters: three 0x60-byte records at block `+0x1A80` (Koudelka, Edward, James):
+current/max HP `+0x04/+0x06`, current/max MP `+0x08/+0x0A`, STR VIT DEX AGL INT PIE MND LUC `+0x0C`, level `+0x20`,
+EXP `+0x24` (32-bit), weapon-skill experience `+0x28` (Fist, Club, Knife, Sabre, two-handed sword, Axe, Spear, Bowgun,
+Rifle, Handgun; 16-bit each).
 
 Equipped gear is not counted in the Shadow Hearts inventory arrays: equipping something lowers its count by one.
 
@@ -94,12 +114,18 @@ Equipped gear is not counted in the Shadow Hearts inventory arrays: equipping so
   From the New World save buffer.
 * The From the New World scramble and checksums were read from the game executable (`SLUS_213.26`).
 * Shadow Hearts item slots come from the decrypted item codes; weapons and armour were confirmed by comparing a card
-  before and after in-game changes.
+  before and after in-game changes. Its character records come from the unencrypted CodeBreaker character codes on
+  [European CodeBase](https://www.european-codebase.de/daten.php?act=detail1&id=13275&system=ps2) (RAM `0x100000` =
+  save `0x0000`), checked against an early save and a clear-data save.
+* Covenant and From the New World character records come from the per-character CodeBreaker codes on almarsguides.com
+  (decrypted the same way); From the New World's were checked against an early save and a level 50–62 save.
+* Koudelka's character records were matched against the GameShark character codes on almarsguides.com (same field order)
+  and against an early save, where each character's starting stats line up.
 * Every layout was checked against real saves, and each editor was tested by round-tripping cards (an unedited export
   is byte-identical; edited exports pass every checksum and ECC check).
 
 ## Status
 
 * Shadow Hearts weapons and armour: confirmed in game.
-* Everything else: verified against saves and the game's own checksums, but please report anything that doesn't show
-  up in game. Keep the backups until you are happy.
+* Everything else, including the Characters tab: verified against saves and the game's own checksums, but please report
+  anything that doesn't show up in game. Keep the backups until you are happy.

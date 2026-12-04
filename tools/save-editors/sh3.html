@@ -22,9 +22,10 @@ input[type=number]{width:72px;padding:5px 7px}
 @media(max-width:700px){.grid{grid-template-columns:1fr}.grp.wide{column-count:1}}
 select,option{background-color:Canvas;color:CanvasText}
 .sm{padding:4px 9px;font-size:.85rem}
+.cl{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:3px 0;border-top:1px solid var(--soft)}.chsub{margin:10px 0 2px;font-weight:600}.cl .o{font-size:.75rem;opacity:.55;margin-left:6px}input.wide{width:120px}
 </style></head><body>
 <h1>Shadow Hearts: From the New World &mdash; Memory Card Editor</h1>
-<p class="m s">Edits item, weapon, armour and accessory counts in the Shadow Hearts: From the New World (SLUS-21326) save on a PS2 memory-card image. Your original card file is never changed: export always creates a new copy.</p>
+<p class="m s">Edits cash, character stats and item, weapon, armour and accessory counts in the Shadow Hearts: From the New World (SLUS-21326) save on a PS2 memory-card image. Your original card file is never changed: export always creates a new copy.</p>
 <div class="panel">
  <div class="row"><button id="open" class="p">Open memory card (.ps2 / .mcr / .mcd / .bin)</button>
  <select id="sv" class="hidden"></select><span id="info" class="m s"></span></div>
@@ -39,10 +40,11 @@ select,option{background-color:Canvas;color:CanvasText}
   <button id="t-wep" role="tab" aria-selected="false">Weapons (51)</button>
   <button id="t-arm" role="tab" aria-selected="false">Armour (19)</button>
   <button id="t-acc" role="tab" aria-selected="false">Accessories (69)</button>
+  <button id="t-chr" role="tab" aria-selected="false">Characters</button>
  </div>
- <div class="row s" style="margin-bottom:8px"><input id="q" type="text" placeholder="Filter by name" aria-label="Filter by name">
+ <div id="qrow" class="row s" style="margin-bottom:8px"><input id="q" type="text" placeholder="Filter by name" aria-label="Filter by name">
   <span class="m">Set every entry on this tab to</span><input id="bulk" type="number" min="0" max="99" value="1"><button id="apply">Apply to tab</button></div>
- <div id="p-inv"></div><div id="p-wep" class="hidden"></div><div id="p-arm" class="hidden"></div><div id="p-acc" class="hidden"></div>
+ <div id="p-inv"></div><div id="p-wep" class="hidden"></div><div id="p-arm" class="hidden"></div><div id="p-acc" class="hidden"></div><div id="p-chr" class="hidden"></div>
  <div class="row" style="margin-top:14px"><button id="reset">Reset changes</button><button id="exp" class="p">Export edited memory card</button></div>
  <div id="msg" class="s"></div>
 </div>
@@ -120,6 +122,61 @@ const getCash=p=>u32(p,CASH_OFF);
 function setCash(card,s,plain,v){put32(plain,CASH_OFF,v);commit(card,s,plain)}
 //UI
 if(typeof document!=='undefined'){
+const LEVEL_NOTE="Changing <b>Level</b> does not hand out the stat gains of levelling up, so set stats directly. <b>EXP</b> is the total earned. ";
+
+const CH={
+ chars:()=>["Johnny","Shania","Natan","Frank","Mao","Hilda","Ricardo"].map((name,i)=>({name,base:0xD70+i*0x84})),
+ present:(d,b)=>d.subarray(b,b+0x40).some(x=>x),
+ note:'Every character the save has a record for is listed (the game fills in each record before that character joins). HP, MP and SP set both the maximum and the current value. '+LEVEL_NOTE+'Stats can be typed up to 255, the limit the CodeBreaker codes use.',
+ none:'No character records were found in this save.',
+ maxTip:'Max raises HP and MP to 999, and SP and every stat to 99. It never lowers anything and leaves Level and EXP alone.',
+ fields:[
+  {label:'Level',w:[[0x03,1]],min:1,cap:99},
+  {label:'EXP',w:[[0x58,4]],min:0,cap:9999999},
+  {label:'HP',w:[[0x1C,2],[0x1E,2]],min:1,cap:999,max:999},
+  {label:'MP',w:[[0x20,2],[0x22,2]],min:0,cap:999,max:999},
+  {label:'SP',w:[[0x24,1],[0x25,1]],min:0,cap:99,max:99},
+  ...['STR','VIT','INT','POW','AGL','LUC'].map((label,k)=>({label,w:[[0x28+k,1]],min:0,cap:255,max:99}))]};
+const CH_API=()=>card&&cur&&plain?{data:()=>plain,put:(o,v)=>{plain[o]=v},done:()=>{commit(card,cur,plain);status()},
+ ok:()=>checks(readFile(card,cur)).ok,msg:t=>{$('msg').textContent=t+'Click “Export edited memory card” to save.'}}:null;
+// ---- Characters tab (same renderer in every editor; CH holds this game's layout, CH_API how this editor reads and writes) ----
+const chRead=(d,o,n)=>{let v=0;for(let k=n-1;k>=0;k--)v=v*256+d[o+k];return v};
+function chSet(A,c,f,v){f.w.forEach(([o,n])=>{for(let k=0;k<n;k++)A.put(c.base+o+k,Math.floor(v/2**(8*k))&255)})}
+function chMaxChar(A,c){const D=A.data();let n=0;CH.fields.forEach(f=>{if(f.max===undefined)return;if(chRead(D,c.base+f.w[0][0],f.w[0][1])<f.max){chSet(A,c,f,f.max);n++}});return n}
+function chRender(){
+ const root=$('p-chr');if(!root)return;root.replaceChildren();
+ const A=CH_API();if(!A)return;const d=A.data(),ok=A.ok();
+ const note=document.createElement('div');note.className='note s';note.innerHTML=CH.note;root.append(note);
+ const chars=CH.chars(d).filter(c=>CH.present(d,c.base));
+ if(!chars.length){const p=document.createElement('p');p.className='m s';p.textContent=CH.none;root.append(p);return}
+ const bar=document.createElement('div');bar.className='row s';bar.style.margin='0 0 10px';
+ const all=document.createElement('button');all.id='chAll';all.dataset.dirty='1';all.textContent='Max everyone';all.title=CH.maxTip;all.disabled=!ok;
+ const tip=document.createElement('span');tip.className='m';tip.textContent=CH.maxTip;
+ bar.append(all,tip);root.append(bar);
+ all.onclick=()=>{let n=0;CH.chars(A.data()).filter(c=>CH.present(A.data(),c.base)).forEach(c=>n+=chMaxChar(A,c));A.done();chRender();A.msg(n?'Everyone maxed ('+n+' value'+(n>1?'s':'')+' raised). ':'Nothing to raise: everyone is already at or above the maximum. ')};
+ const grid=document.createElement('div');grid.className='grid';
+ chars.forEach(c=>{
+  const g=document.createElement('section');g.className='grp';
+  const h=document.createElement('div');h.className='row sp';h.style.marginBottom='6px';
+  const t=document.createElement('h3');t.style.margin='0';t.textContent=c.name;
+  const mb=document.createElement('button');mb.className='sm';mb.textContent='Max';mb.dataset.dirty='1';mb.title=CH.maxTip;mb.disabled=!ok;mb.setAttribute('aria-label','Max '+c.name);
+  mb.onclick=()=>{const n=chMaxChar(A,c);A.done();chRender();A.msg(n?c.name+' maxed. ':c.name+' is already at or above the maximum. ')};
+  h.append(t,mb);g.append(h);
+  CH.fields.forEach(f=>{
+   if(f.head){const s=document.createElement('div');s.className='chsub m s';s.textContent=f.head;g.append(s);return}
+   const line=document.createElement('div');line.className='cl';
+   const n=document.createElement('span');n.textContent=f.label;if(f.hint){const o=document.createElement('span');o.className='o';o.textContent=f.hint;n.append(o)}
+   const v0=chRead(d,c.base+f.w[0][0],f.w[0][1]);
+   const inp=document.createElement('input');inp.type='number';inp.min=f.min;inp.max=Math.max(f.cap,v0);inp.value=v0;inp.disabled=!ok;
+   if(f.cap>99999)inp.className='wide';
+   inp.setAttribute('aria-label',c.name+' '+f.label);
+   inp.onchange=()=>{const D=A.data(),now=chRead(D,c.base+f.w[0][0],f.w[0][1]),top=Math.max(f.cap,now);let v=Math.round(+inp.value);
+    if(!isFinite(v)||inp.value==='')v=now;v=Math.min(Math.max(v,f.min),top);inp.value=v;
+    chSet(A,c,f,v);A.done();A.msg(c.name+': '+f.label+' set to '+v.toLocaleString()+'. ')};
+   line.append(n,inp);g.append(line)});
+  grid.append(g)});
+ root.append(grid);
+}
 const $=id=>document.getElementById(id);let card,saves=[],cur,plain,tab='inv';
 const hex=n=>'0x'+n.toString(16).toUpperCase();
 function groupsFor(block){if(block==='wep')return WG;const n=BLOCKS[block].names.length;return [[{inv:'Items',arm:'Armour',acc:'Accessories'}[block],0,n,true]]}
@@ -146,14 +203,14 @@ function status(){
  return ok;
 }
 function render(){
- const d=readFile(card,cur);plain=decode(d);TABS.forEach(b=>panel(b,d));filter();$('cash').value=getCash(plain);
+ const d=readFile(card,cur);plain=decode(d);TABS.forEach(b=>panel(b,d));chRender();filter();$('cash').value=getCash(plain);
  const ok=status();document.querySelectorAll('#ed input[type=number]').forEach(i=>i.disabled=!ok&&i.id!=='bulk');
  $('apply').disabled=!ok;
  $('msg').textContent=ok?'':'This save\u2019s checksums do not match its contents (or it is not a normal From the New World save), so editing is disabled to avoid making things worse.';
 }
 function filter(){const q=$('q').value.trim().toLowerCase();document.querySelectorAll('#ed .it').forEach(l=>l.classList.toggle('hidden',!!q&&!l.dataset.name.includes(q)))}
-function show(t){tab=t;TABS.forEach(b=>{$('p-'+b).classList.toggle('hidden',b!==t);$('t-'+b).setAttribute('aria-selected',String(b===t))})}
-TABS.forEach(b=>$('t-'+b).onclick=()=>show(b));
+function show(t){tab=t;[...TABS,'chr'].forEach(b=>{$('p-'+b).classList.toggle('hidden',b!==t);$('t-'+b).setAttribute('aria-selected',String(b===t))});$('qrow').classList.toggle('hidden',t==='chr')}
+[...TABS,'chr'].forEach(b=>$('t-'+b).onclick=()=>show(b));
 $('q').oninput=filter;
 $('cash').onchange=()=>{let v=Math.round(+$('cash').value);if(!(v>=0))v=0;if(v>CASH_MAX)v=CASH_MAX;$('cash').value=v;setCash(card,cur,plain,v);status();$('msg').textContent='Cash set to '+v.toLocaleString()+'. Click \u201CExport edited memory card\u201D to save.'};
 $('cashMax').onclick=()=>{$('cash').value=CASH_MAX;$('cash').onchange()};
