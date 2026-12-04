@@ -36,6 +36,38 @@ static void draw_links_icon(ID2D1RenderTarget *rt, D2D1_RECT_F r, D2D1_COLOR_F f
     br->Release();
 }
 
+// Crisp Direct2D memory-card icon for the Save Editor tile: card outline, label window and contact strip.
+static void draw_memcard_icon(ID2D1RenderTarget *rt, D2D1_RECT_F r, D2D1_COLOR_F fg, D2D1_COLOR_F accent) {
+    const float w = r.right - r.left;
+    const float h = r.bottom - r.top;
+    const float cx = (r.left + r.right) * 0.5f;
+    const float cy = (r.top + r.bottom) * 0.5f;
+    const float ch = std::min(h * 0.86f, w * 1.10f);
+    const float cw = ch * 0.74f;
+    const D2D1_RECT_F card{cx - cw * 0.5f, cy - ch * 0.5f, cx + cw * 0.5f, cy + ch * 0.5f};
+
+    ID2D1SolidColorBrush *br = nullptr;
+    if (FAILED(rt->CreateSolidColorBrush(fg, &br)) || !br) return;
+    ID2D1SolidColorBrush *ab = nullptr;
+    rt->CreateSolidColorBrush(accent, &ab);
+
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(card, cw * 0.12f, cw * 0.12f), br, 1.7f);
+    // label window
+    const D2D1_RECT_F label{card.left + cw * 0.18f, card.top + ch * 0.16f, card.right - cw * 0.18f, card.top + ch * 0.50f};
+    if (ab) rt->FillRoundedRectangle(D2D1::RoundedRect(label, cw * 0.06f, cw * 0.06f), ab);
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(label, cw * 0.06f, cw * 0.06f), br, 1.2f);
+    // contact strip
+    const int pins = 4;
+    const float py0 = card.bottom - ch * 0.24f, py1 = card.bottom - ch * 0.10f;
+    for (int i = 0; i < pins; ++i) {
+        const float px = card.left + cw * (0.22f + 0.56f * static_cast<float>(i) / static_cast<float>(pins - 1));
+        rt->DrawLine(D2D1::Point2F(px, py0), D2D1::Point2F(px, py1), br, 1.5f);
+    }
+
+    if (ab) ab->Release();
+    br->Release();
+}
+
 void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal) {
     constexpr std::size_t kCount = static_cast<std::size_t>(GameId::Count);
     static constexpr GameId kOrder[4] = {
@@ -376,7 +408,7 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
 
     // Pinned bottom utility bar on the left rail:
     //   [Update Available banner — ONLY shown above the icons when an update exists]
-    //   [Library]  ([Soul Tarot [BETA]] if Beta ON)  [Links]  [Settings Gear]  (zero text — full tooltips on hover!)
+    //   [Library]  [Save Editor]  ([Soul Tarot [BETA]] if Beta ON)  [Links]  [Settings Gear]  (zero text — full tooltips on hover!)
     {
         const float icon_h = 46.0f;
         const float icon_y = rail_rect.bottom - icon_h - 14.0f;
@@ -384,7 +416,7 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
         const float bar_w = rail_rect.right - rail_rect.left - 28.0f;
         const float gap4 = 8.0f;
         const bool show_tarot = global_cfg_.experimental_beta;
-        const int n_icons = show_tarot ? 4 : 3;
+        const int n_icons = show_tarot ? 5 : 4;
         const float iw = (bar_w - gap4 * static_cast<float>(n_icons - 1)) / static_cast<float>(n_icons);
 
         if (has_upd) {
@@ -403,8 +435,9 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
         }
 
         const D2D1_RECT_F r_lib{bar_x0, icon_y, bar_x0 + iw, icon_y + icon_h};
-        const D2D1_RECT_F r_cards{r_lib.right + gap4, icon_y, r_lib.right + gap4 + iw, icon_y + icon_h};
-        const float links_x = show_tarot ? (r_cards.right + gap4) : (r_lib.right + gap4);
+        const D2D1_RECT_F r_save{r_lib.right + gap4, icon_y, r_lib.right + gap4 + iw, icon_y + icon_h};
+        const D2D1_RECT_F r_cards{r_save.right + gap4, icon_y, r_save.right + gap4 + iw, icon_y + icon_h};
+        const float links_x = show_tarot ? (r_cards.right + gap4) : (r_save.right + gap4);
         const D2D1_RECT_F r_links{links_x, icon_y, links_x + iw, icon_y + icon_h};
         const D2D1_RECT_F r_gear{r_links.right + gap4, icon_y, bar_x0 + bar_w, icon_y + icon_h};
 
@@ -433,7 +466,27 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
         register_tooltip(r_lib, nocturne::i18n::tr("launcher.hub.grimoire", "Grimoire Library") + "\n" +
             nocturne::i18n::tr("launcher.tooltip.grimoire", "Open the Grimoire Archives: manuals, lore compendiums, and strategy guides."));
 
-        // 2. Soul Tarot [BETA] Icon (zero text — hidden when Experimental / Beta Features is OFF)
+        // 2. Save Editor Icon (zero text): opens tools/save-editors/nocturne_save_editor.html in the default browser
+        const bool save_hi = draw_icon_tile("quad_save_editor", r_save, false, [this]() {
+            audio_.play(SoundCue::TabSwitch);
+            const std::filesystem::path editor =
+                state_.paths.root_dir / "tools" / "save-editors" / "nocturne_save_editor.html";
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(editor, ec)) {
+                ShellExecuteW(hwnd_, L"open", editor.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            } else {
+                show_toast(nocturne::i18n::tr("launcher.save_editor.missing",
+                    "Save Editor not found (tools\\save-editors\\nocturne_save_editor.html)."));
+            }
+        });
+        draw_memcard_icon(rt, D2D1::RectF(r_save.left + 8.0f, r_save.top + 6.0f, r_save.right - 8.0f, r_save.bottom - 6.0f),
+                          save_hi ? col_rgba(255, 250, 236) : pal.accent, with_a(pal.accent_crimson, 0.85f));
+        register_tooltip(r_save, nocturne::i18n::tr("launcher.hub.save_editor", "Save Editor") + "\n" +
+            nocturne::i18n::tr("launcher.tooltip.save_editor",
+                "Edit items, weapons, armour, accessories and cash for Koudelka and Shadow Hearts 1-3. "
+                "Opens in your web browser; backs up each memory card before saving."));
+
+        // 3. Soul Tarot [BETA] Icon (zero text — hidden when Experimental / Beta Features is OFF)
         if (show_tarot) {
             const bool card_hi = draw_icon_tile("quad_cards", r_cards, false, [this]() {
                 audio_.play(SoundCue::TabSwitch);
@@ -451,7 +504,7 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                 nocturne::i18n::tr("launcher.tooltip.cards", "Experimental / Beta: Play Judgment Ring Duel, build 20-card decks, and browse your 602-card Soul Tarot collection."));
         }
 
-        // 3. Project Links & Support Icon (zero text)
+        // 4. Project Links & Support Icon (zero text)
         const bool links_hi = draw_icon_tile("quad_links", r_links, false, [this]() {
             audio_.play(SoundCue::TabSwitch);
             launcher_settings_open_ = false;
@@ -464,7 +517,7 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
         register_tooltip(r_links, nocturne::i18n::tr("launcher.links.title", "Links") + "\n" +
             nocturne::i18n::tr("launcher.tooltip.links", "GitHub repository, bug reports, portable releases, and optional PayPal support."));
 
-        // 4. Launcher Settings Gear Icon (zero text)
+        // 5. Launcher Settings Gear Icon (zero text)
         const bool gear_hi = draw_icon_tile("quad_launcher_settings", r_gear, launcher_settings_open_, [this]() {
             audio_.play(SoundCue::TabSwitch);
             lang_popup_open_ = false;
