@@ -1,519 +1,157 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Shadow Hearts — SH1 Memory Card Inventory & Equipment Editor</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shadow Hearts 1 - Memory Card Editor</title>
 <style>
-:root{color-scheme:dark;--bg:#11151c;--panel:#1a222d;--panel2:#202b38;--line:#344253;--text:#edf2f7;--muted:#aab7c5;--accent:#8db7ff;--good:#85d6a2;--warn:#f0c879;--bad:#ff9999;font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text)}main{max-width:1080px;margin:0 auto;padding:28px 18px 48px}h1{font-size:clamp(1.55rem,3vw,2.15rem);margin:0 0 6px}h2{font-size:1.2rem;margin:0}h3{font-size:1rem;margin:0 0 12px}.sub{color:var(--muted);margin:0 0 22px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin:16px 0}.notice{border-left:3px solid var(--warn);padding:10px 13px;background:#2b281f;color:#f2e8d2;border-radius:6px;margin:14px 0}.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.row.spread{justify-content:space-between}.filepick{display:block;border:1px dashed #63758b;border-radius:10px;padding:18px;background:var(--panel2);cursor:pointer}.filepick input{display:block;margin-top:10px;max-width:100%}.muted{color:var(--muted)}.small{font-size:.87rem}.status{padding:5px 9px;border-radius:999px;background:#293748;color:var(--muted);font-size:.82rem}.status.good{color:var(--good);background:#1d3429}.status.bad{color:var(--bad);background:#3a2427}.status.warn{color:var(--warn);background:#3a3221}.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:14px}.stat{background:var(--panel2);padding:12px;border-radius:9px}.stat strong{display:block;font-size:1.3rem;font-variant-numeric:tabular-nums}.stat span{color:var(--muted);font-size:.82rem}.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}.tab,button{border:1px solid var(--line);background:var(--panel2);color:var(--text);padding:9px 13px;border-radius:8px;font:inherit;cursor:pointer}.tab[aria-selected=true]{border-color:var(--accent);background:#263b58;color:#fff}.tab:disabled,button:disabled{opacity:.45;cursor:not-allowed}button.primary{background:#294b76;border-color:#527db5}button:hover:not(:disabled),.tab:hover:not(:disabled){filter:brightness(1.13)}.groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.group{border:1px solid var(--line);border-radius:11px;padding:14px;background:var(--panel2)}.grouphead{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:10px}.item{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:7px 2px;border-top:1px solid #344253}.item:first-of-type{border-top:0}.item label{display:flex;align-items:center;gap:9px;cursor:pointer;min-width:0}.item label span{overflow-wrap:anywhere}.item input[type=checkbox]{width:18px;height:18px;accent-color:#8db7ff;flex:0 0 auto}.item input[type=number]{width:78px;padding:7px 8px;background:#111923;border:1px solid #526276;border-radius:7px;color:var(--text);font:inherit;font-variant-numeric:tabular-nums}.count{color:var(--muted);font-size:.8rem;white-space:nowrap}.armourlist{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 18px}.inventorygroups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.inventorygroup{border:1px solid var(--line);border-radius:11px;padding:14px;background:var(--panel2)}.inventorygroup .item input[type=number]{width:76px}.inventory-actions{display:flex;gap:9px;flex-wrap:wrap;margin:10px 0 14px}.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:16px}.hidden{display:none!important}.footer{color:var(--muted);font-size:.82rem;margin-top:24px}.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.88rem}.error{color:var(--bad);white-space:pre-wrap;margin-top:10px}.goodtext{color:var(--good)}@media(max-width:850px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:700px){main{padding:20px 12px}.groups,.armourlist,.inventorygroups,.stats{grid-template-columns:1fr}.panel{padding:14px}}
-</style>
-</head>
-<body>
-<main>
-  <header>
-    <h1>Shadow Hearts — SH1 Memory Card Inventory & Equipment Editor</h1>
-    <p class="sub">Edits the SH1 save inside a PS2 memory-card image · 126 inventory counts · 48 weapon flags · 24 armour quantities</p>
-  </header>
+:root{color-scheme:light dark;--line:#8886;--soft:#8881;--accent:#3b82f6;--good:#1a9d5c;--bad:#d03a3a;--warn:#c58a00;font:15px/1.45 system-ui,Segoe UI,sans-serif}
+*{box-sizing:border-box}body{max-width:1000px;margin:0 auto;padding:22px 16px 60px}
+h1{font-size:1.5rem;margin:0 0 4px}h2{font-size:1.1rem;margin:0}h3{font-size:.98rem;margin:0 0 8px}
+.m{opacity:.7}.s{font-size:.86rem}.panel{border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px 0}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.sp{justify-content:space-between}
+button,select,input[type=number],input[type=text]{font:inherit;padding:7px 11px;border:1px solid var(--line);border-radius:8px;background:var(--soft);color:inherit}
+button{cursor:pointer}button:hover:not(:disabled){filter:brightness(1.12)}button:disabled{opacity:.45;cursor:not-allowed}
+button.p{background:var(--accent);border-color:var(--accent);color:#fff}
+input[type=number]{width:72px;padding:5px 7px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.tabs button[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.grp{border:1px solid var(--line);border-radius:10px;padding:12px}
+.it{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:4px 0;border-top:1px solid var(--soft)}
+.it:first-of-type{border-top:0}.it .n{min-width:0;overflow-wrap:anywhere}.it .o{font-size:.75rem;opacity:.55;margin-left:6px}
+.tag{padding:3px 9px;border-radius:99px;font-size:.8rem;border:1px solid var(--line)}
+.good{color:var(--good)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.note{border-left:3px solid var(--warn);padding:8px 12px;background:var(--soft);border-radius:6px;margin:10px 0}
+.hidden{display:none!important}#msg{white-space:pre-wrap;margin-top:10px}
+@media(max-width:700px){.grid{grid-template-columns:1fr}}
+</style></head><body>
+<h1>Shadow Hearts 1 &mdash; Memory Card Editor</h1>
+<p class="m s">Edits inventory, weapon and armour counts in the Shadow Hearts (SLUS-20347) save on a PS2 memory-card image. Your original card file is never changed: export always creates a new copy.</p>
 
-  <section class="panel">
-    <h2>1. Open the PS2 memory card</h2>
-    <p class="muted small">Select your complete <span class="mono">memcard.ps2</span> / <span class="mono">.mcr</span> image. The editor locates <span class="mono">BASLUS-20347-SH1-04</span> inside its save folder. It does not use SharkPort files or extracted standalone saves.</p>
-    <label class="filepick" for="saveFile"><strong>Select a PS2 memory-card image</strong><br><span class="muted small">Supported: 8 MB memory-card images with 528-byte pages + ECC, or 512-byte pages without ECC</span><input id="saveFile" type="file" accept=".ps2,.mcr,.mcd,.bin,application/octet-stream"></label>
-    <label class="filepick" for="commonFile" style="margin-top:10px"><strong>Load SH1 COMMON.PKB</strong><br><span class="muted small">Used to populate the names for the 126 inventory entries. Select the SH1 file from your game’s disc_files\layer0 folder.</span><input id="commonFile" type="file" accept=".pkb,application/octet-stream"></label>
-    <div id="commonStatus" class="muted small" aria-live="polite">SH1 inventory names not loaded yet.</div>
-    <div id="loadError" class="error" role="alert"></div>
-    <div id="fileInfo" class="hidden">
-      <div class="row spread" style="margin-top:14px"><div><strong id="fileName"></strong><div class="muted small" id="fileFormat"></div></div><span id="checksumStatus" class="status"></span></div>
-      <div class="stats">
-        <div class="stat"><strong id="itemTypes">—</strong><span>Inventory item types owned</span></div>
-        <div class="stat"><strong id="itemTotal">—</strong><span>Total inventory quantity</span></div>
-        <div class="stat"><strong id="weaponOwned">—</strong><span>Weapons marked owned</span></div>
-        <div class="stat"><strong id="armourTotal">—</strong><span>Total armour quantity</span></div>
-        <div class="stat"><strong id="armourTypes">—</strong><span>Armour types in inventory</span></div>
-      </div>
-      <div class="notice small">This tool edits the existing SH1 inventory at <span class="mono">0xCE–0x14B</span> (126 item counts), adds 48 weapon flags at <span class="mono">0x80–0xAF</span>, and 24 armour quantities at <span class="mono">0xB0–0xC7</span>. It recalculates the save checksum at <span class="mono">0x1FFC</span>. It writes the updated save back into a new copy of the memory-card image and regenerates ECC for the changed memory-card pages.</div>
-    </div>
-  </section>
+<div class="panel">
+ <div class="row"><button id="open" class="p">Open memory card (.ps2 / .mcr / .mcd / .bin)</button>
+ <select id="sv" class="hidden"></select><span id="info" class="m s"></span></div>
+ <div id="err" class="bad s" role="alert"></div>
+</div>
 
-  <section id="editor" class="panel hidden">
-    <div class="row spread"><h2>2. Edit equipment</h2><span id="editState" class="status">Unchanged</span></div>
-    <div class="tabs" role="tablist" aria-label="Inventory and equipment categories">
-      <button class="tab" id="inventoryTab" role="tab" aria-selected="true" aria-controls="inventoryPanel">Inventory (126)</button>
-      <button class="tab" id="weaponsTab" role="tab" aria-selected="false" aria-controls="weaponsPanel">Weapons (48)</button>
-      <button class="tab" id="armourTab" role="tab" aria-selected="false" aria-controls="armourPanel">Armour (24)</button>
-    </div>
-    <div id="inventoryPanel" role="tabpanel" aria-labelledby="inventoryTab">
-      <p class="muted small">The original 126 item-count entries are retained at <span class="mono">0xCE–0x14B</span>. Load the SH1 COMMON.PKB above to display their names in the verified order.</p>
-      <div id="inventoryMissing" class="notice small">Load the SH1 COMMON.PKB to populate the inventory names. The inventory data remains in the memory-card save and will be preserved when exporting.</div>
-      <div class="inventory-actions">
-        <button id="all99Button" type="button" disabled>Set all 126 items to 99</button>
-        <button id="allZeroButton" type="button" disabled>Set all 126 items to 0</button>
-      </div>
-      <div id="inventoryGroups" class="inventorygroups"></div>
-    </div>
-    <div id="weaponsPanel" role="tabpanel" aria-labelledby="weaponsTab" class="hidden">
-      <p class="muted small">Tick a weapon to set its ownership flag to <span class="mono">1</span>; untick it to set the flag to <span class="mono">0</span>.</p>
-      <div id="weaponGroups" class="groups"></div>
-    </div>
-    <div id="armourPanel" role="tabpanel" aria-labelledby="armourTab" class="hidden">
-      <p class="muted small">Set the quantity for each armour entry. Values are stored as one byte, so the editor accepts 0–255; this is the storage range, not a claim about the game's normal inventory limit.</p>
-      <div id="armourList" class="armourlist"></div>
-    </div>
-    <div class="actions">
-      <button id="resetButton">Reset changes</button>
-      <button id="exportButton" class="primary">Export edited memory card</button>
-    </div>
-    <p id="exportNote" class="muted small">Export creates a new .ps2/.mcr memory-card image and leaves your original untouched.</p>
-  </section>
-  <p class="footer">SH1 memory-card inventory and equipment editor. Your original memory-card image is never overwritten. Always keep a backup of your original memory card.</p>
-</main>
+<div id="ed" class="panel hidden">
+ <div class="row sp"><h2>Edit</h2><span><span id="cs" class="tag"></span> <span id="chg" class="tag">No changes</span></span></div>
+ <div class="note s">Equipped gear is <b>not</b> counted: when a character equips something the game lowers that item's count by one, and raises it again when unequipped. A count of 0 on something you can see equipped is normal.</div>
+ <div class="tabs" role="tablist">
+  <button id="t-inv" role="tab" aria-selected="true">Inventory (126)</button>
+  <button id="t-wep" role="tab" aria-selected="false">Weapons (48)</button>
+  <button id="t-arm" role="tab" aria-selected="false">Armour (24)</button>
+ </div>
+ <div class="row s" style="margin-bottom:8px"><input id="q" type="text" placeholder="Filter by name" aria-label="Filter by name">
+  <span class="m">Set every entry on this tab to</span><input id="bulk" type="number" min="0" max="99" value="1"><button id="apply">Apply to tab</button></div>
+ <div id="p-inv"></div><div id="p-wep" class="hidden"></div><div id="p-arm" class="hidden"></div>
+ <div class="row" style="margin-top:14px"><button id="reset">Reset changes</button><button id="exp" class="p">Export edited memory card</button></div>
+ <div id="msg" class="s"></div>
+</div>
+
+<p class="m s">Save layout used (offsets inside the 8,192-byte save): weapons 0x81&ndash;0xB0 (48), armour 0xB2&ndash;0xC9 (24), inventory 0xCE&ndash;0x14B (126), checksum 0x1FFC = sum of bytes 0x0000&ndash;0x1FFB. Counts are limited to 0&ndash;99 here.</p>
+
 <script>
-(() => {
-  'use strict';
-  const SAVE_SIZE = 8192;
-  const CHECKSUM_OFFSET = 0x1FFC;
-  const WEAPON_BASE = 0x80;
-  const ARMOUR_BASE = 0xB0;
-  const ITEM_COUNT_BASE = 0xCE;
-  const ITEM_COUNT_LENGTH = 126;
-  const PKB_NAME_TABLE = 0xA2B00;
-  const PKB_NAME_STRIDE = 32;
-  const CARD_MAGIC = 'Sony PS2 Memory Card Format ';
-  const PAGE_DATA_SIZE = 512;
-  const CLUSTER_SIZE = 1024;
-  const SAVE_FOLDER = 'BASLUS-20347-SH1-04';
-  const SAVE_FILE = 'BASLUS-20347-SH1-04';
-  const FAT_ALLOCATED = 0x80000000;
-  const FAT_CHAIN_END = 0xFFFFFFFF;
-
-  const weapons = [
-    {character:'Yuri',items:['Leather Gloves','Knuckle Blade','Steel Claw','Hand Needle','Brass Knuckles','Silver Talon','Silver Wolf Fang','Nightbird Claw']},
-    {character:'Alice',items:['Small Bible','ShootingStarTome','Tome of the Moon','Tome of the Sun','Ever-Bible','Grand Bible','HolyBook-Martyrs','Holy Book-Flesh']},
-    {character:'Zhuzhen',items:['Oak Staff','Hexagonal Staff',"Pilgrim's Staff","Hermit's Staff","Oracle's Staff","Four Gods' Staff",'Sage Staff','Holy Peak Staff']},
-    {character:'Margarete',items:['Mini-Mauser','Type 94 pistol','Nanbu pistol','Zeruel','Draze','12 Gauge','Mauser prototype','10 Gauge']},
-    {character:'Keith',items:['Antique Rapier','Royal Estoc','SilverCrscntSwd','SwdOfTheBrsrkr','ExecutionerSwd','Deathblade, Jiru','V-blade-Blodauth','DemonSwd-Tyrving']},
-    {character:'Halley',items:['Slingshot','Oak Slingshot','Laurel Slingshot','Steel Slingshot','Imp. Slingshot','HiAlloySlingshot','Crank Slingshot','Volt Snipe']}
-  ];
-  const armour = ['Cotton Shirt','Leather Vest','Studded Harness','Chainmail Vest','RedLeatherJacket','Stygian Robe','Cotton Blouse','Leather Skirt','Studded Bustier','Silk Bolero','Jasper Cape','Snow-White Robe',"Heretic's Coat","Father's Coat",'SilverThreadCoat','GoldThreadCoat','Coat of the Sage','CoatOfTheAdept','Rubber Suit','Leather Suit','Mant.OfNobility','Mant.OfShivering','Punk Jacket','Metal Jacket'];
-
-  const $ = id => document.getElementById(id);
-  let originalCard = null;
-  let workingSave = null;
-  let originalSave = null;
-  let card = null;
-  let targetSave = null;
-  let sourceName = '';
-  let sourceExtension = '.ps2';
-  let inventoryNames = null;
-
-  const u16 = (bytes, o) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint16(o, true);
-  const u32 = (bytes, o) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(o, true);
-  const putU32 = (bytes, o, n) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setUint32(o, n >>> 0, true);
-  const ascii = (bytes, start, length) => new TextDecoder('ascii').decode(bytes.subarray(start, start + length)).split('\0')[0].trim();
-  const clone = bytes => new Uint8Array(bytes);
-
-  function checkedRange(offset, length, total, what) {
-    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 || offset + length > total) {
-      throw new Error('Memory-card image is truncated or has an invalid ' + what + '.');
-    }
-  }
-
-  function parseMemoryCard(bytes) {
-    if (bytes.length !== 8650752 && bytes.length !== 8388608) {
-      throw new Error('Unsupported memory-card size: ' + bytes.length.toLocaleString() + ' bytes. Expected 8,650,752 bytes (512+16 ECC) or 8,388,608 bytes (512-byte pages).');
-    }
-    if (new TextDecoder('ascii').decode(bytes.subarray(0, 28)) !== CARD_MAGIC) throw new Error('This is not a recognised Sony PS2 memory-card image. Select memcard.ps2 or an .mcr image, not an .sps save.');
-
-    const pageSize = u16(bytes, 0x28);
-    const pagesPerCluster = u16(bytes, 0x2A);
-    const pagesPerBlock = u16(bytes, 0x2C);
-    const clustersPerCard = u32(bytes, 0x30);
-    const allocOffset = u32(bytes, 0x34);
-    const allocEnd = u32(bytes, 0x38);
-    const rootCluster = u32(bytes, 0x3C);
-    const goodBlock1 = u32(bytes, 0x40);
-    const goodBlock2 = u32(bytes, 0x44);
-    const rawPageSize = bytes.length === 8650752 ? 528 : 512;
-    const hasECC = rawPageSize === 528;
-
-    if (pageSize !== PAGE_DATA_SIZE || pagesPerCluster !== 2 || pagesPerBlock !== 16 || clustersPerCard < 8192 || allocOffset < 1 || allocEnd < 2 || rootCluster >= allocEnd) {
-      throw new Error('The memory-card superblock geometry is not the expected PS2 8 MB layout.');
-    }
-    if (bytes.length !== (clustersPerCard * pagesPerCluster * rawPageSize)) {
-      throw new Error('The memory-card file size does not match its superblock geometry.');
-    }
-
-    const ifcList = [];
-    for (let i = 0; i < 32; i++) ifcList.push(u32(bytes, 0x50 + i * 4));
-    const clusterCache = new Map();
-
-    function readPage(pageNumber) {
-      const offset = pageNumber * rawPageSize;
-      checkedRange(offset, rawPageSize, bytes.length, 'page');
-      return bytes.subarray(offset, offset + PAGE_DATA_SIZE);
-    }
-
-    function readRawCluster(physicalCluster) {
-      if (!Number.isInteger(physicalCluster) || physicalCluster < 0 || physicalCluster >= clustersPerCard) throw new Error('Invalid physical memory-card cluster ' + physicalCluster + '.');
-      if (clusterCache.has(physicalCluster)) return clusterCache.get(physicalCluster);
-      const firstPage = physicalCluster * pagesPerCluster;
-      const out = new Uint8Array(CLUSTER_SIZE);
-      out.set(readPage(firstPage), 0);
-      out.set(readPage(firstPage + 1), PAGE_DATA_SIZE);
-      clusterCache.set(physicalCluster, out);
-      return out;
-    }
-
-    function fatValue(index) {
-      if (!Number.isInteger(index) || index < 0 || index >= allocEnd) throw new Error('FAT entry index is outside the allocatable area.');
-      const fatClusterIndex = Math.floor(index / 256);
-      const indirectListIndex = Math.floor(fatClusterIndex / 256);
-      if (indirectListIndex >= ifcList.length) throw new Error('Memory-card FAT indirect index is out of range.');
-      const indirectCluster = ifcList[indirectListIndex];
-      if (indirectCluster === 0xFFFFFFFF || indirectCluster >= clustersPerCard) throw new Error('Memory-card indirect FAT table is invalid.');
-      const indirect = readRawCluster(indirectCluster);
-      const fatCluster = u32(indirect, (fatClusterIndex % 256) * 4);
-      if (fatCluster === 0xFFFFFFFF || fatCluster >= clustersPerCard) throw new Error('Memory-card FAT cluster pointer is invalid.');
-      return u32(readRawCluster(fatCluster), (index % 256) * 4);
-    }
-
-    function readAllocatedFile(firstCluster, length) {
-      if (!Number.isInteger(firstCluster) || firstCluster >= allocEnd || !Number.isInteger(length) || length < 0 || length > 16 * 1024 * 1024) throw new Error('Invalid memory-card file entry.');
-      const count = Math.ceil(length / CLUSTER_SIZE);
-      const output = new Uint8Array(length);
-      const clusters = [];
-      let current = firstCluster;
-      const seen = new Set();
-      for (let i = 0; i < count; i++) {
-        if (current >= allocEnd || seen.has(current)) throw new Error('Memory-card file has an invalid or looping FAT chain.');
-        seen.add(current);
-        clusters.push(current);
-        const data = readRawCluster(current + allocOffset);
-        const amount = Math.min(CLUSTER_SIZE, length - i * CLUSTER_SIZE);
-        output.set(data.subarray(0, amount), i * CLUSTER_SIZE);
-        if (i + 1 < count) {
-          const next = fatValue(current);
-          if (next === FAT_CHAIN_END || (next & FAT_ALLOCATED) === 0) throw new Error('Memory-card FAT chain ends before the file is complete.');
-          current = next & 0x7FFFFFFF;
-        }
-      }
-      return {data: output, clusters};
-    }
-
-    // As in the PS2 directory layout, the first entry (.) stores the directory's entry count.
-    const rootHeader = readAllocatedFile(rootCluster, 512).data;
-    const rootCount = u32(rootHeader, 4);
-    if (rootCount < 2 || rootCount > 4096) throw new Error('The memory-card root directory entry count is invalid (' + rootCount + ').');
-    const root = readAllocatedFile(rootCluster, rootCount * 512).data;
-    const candidates = [];
-
-    for (let i = 2; i < rootCount; i++) {
-      const off = i * 512;
-      const mode = u16(root, off);
-      if ((mode & 0x8000) === 0 || (mode & 0x20) === 0) continue;
-      const folderName = ascii(root, off + 0x40, 32);
-      const entryCount = u32(root, off + 4);
-      const folderCluster = u32(root, off + 0x10);
-      if (entryCount < 2 || entryCount > 4096 || folderCluster >= allocEnd) continue;
-      const folder = readAllocatedFile(folderCluster, entryCount * 512).data;
-
-      for (let j = 2; j < entryCount; j++) {
-        const fo = j * 512;
-        const fileMode = u16(folder, fo);
-        if ((fileMode & 0x8000) === 0 || (fileMode & 0x10) === 0) continue;
-        const fileName = ascii(folder, fo + 0x40, 32);
-        const length = u32(folder, fo + 4);
-        const first = u32(folder, fo + 0x10);
-        if (length === SAVE_SIZE && /^BASLUS-20347/i.test(fileName)) {
-          const contents = readAllocatedFile(first, length);
-          candidates.push({folderName, fileName, length, firstCluster:first, clusters:contents.clusters, save:contents.data});
-        }
-      }
-    }
-
-    if (!candidates.length) throw new Error('No 8,192-byte BASLUS-20347 Shadow Hearts save was found in the memory card.');
-    let selected = candidates.find(c => c.folderName === SAVE_FOLDER && c.fileName === SAVE_FILE);
-    if (!selected && candidates.length === 1) selected = candidates[0];
-    if (!selected) throw new Error('Found multiple Shadow Hearts saves: ' + candidates.map(c => c.folderName + '/' + c.fileName).join(', ') + '. The editor needs an unambiguous BASLUS-20347-SH1-04 save.');
-
-    return {
-      pageSize, pagesPerCluster, pagesPerBlock, clustersPerCard, allocOffset, allocEnd, rootCluster,
-      goodBlock1, goodBlock2, rawPageSize, hasECC, selected,
-      getPhysicalPageForFileOffset(fileOffset) {
-        const clusterIndex = Math.floor(fileOffset / CLUSTER_SIZE);
-        const withinCluster = fileOffset % CLUSTER_SIZE;
-        const pageInCluster = Math.floor(withinCluster / PAGE_DATA_SIZE);
-        if (clusterIndex >= selected.clusters.length) throw new Error('Save offset is outside the file cluster chain.');
-        const physicalCluster = selected.clusters[clusterIndex] + allocOffset;
-        return physicalCluster * pagesPerCluster + pageInCluster;
-      }
-    };
-  }
-
-  function sumSave(save) {
-    let total = 0;
-    for (let i = 0; i < CHECKSUM_OFFSET; i++) total = (total + save[i]) >>> 0;
-    return total >>> 0;
-  }
-  function storedChecksum(save) { return u32(save, CHECKSUM_OFFSET); }
-  function writeChecksum(save) { putU32(save, CHECKSUM_OFFSET, sumSave(save)); }
-  function checksumIsValid(save) { return storedChecksum(save) === sumSave(save); }
-
-  function parity8(value) {
-    value ^= value >>> 4; value ^= value >>> 2; value ^= value >>> 1;
-    return value & 1;
-  }
-  function calculateEcc128(chunk) {
-    const masks = [0x55,0x33,0x0F,0x00,0xAA,0xCC,0xF0];
-    let columnParity = 0x77;
-    let lineParity0 = 0x7F;
-    let lineParity1 = 0x7F;
-    for (let i = 0; i < 128; i++) {
-      const b = chunk[i];
-      let mask = 0;
-      for (let bit = 0; bit < masks.length; bit++) mask |= parity8(b & masks[bit]) << bit;
-      columnParity ^= mask;
-      if (parity8(b)) {
-        lineParity0 ^= ~i;
-        lineParity1 ^= i;
-      }
-    }
-    return [columnParity & 0xFF, lineParity0 & 0x7F, lineParity1 & 0x7F];
-  }
-  function updatePageEcc(cardBytes, pageNumber, pageData) {
-    if (!card.hasECC) return;
-    const rawOffset = pageNumber * card.rawPageSize;
-    for (let chunk = 0; chunk < 4; chunk++) {
-      const ecc = calculateEcc128(pageData.subarray(chunk * 128, chunk * 128 + 128));
-      const spareOffset = rawOffset + PAGE_DATA_SIZE + chunk * 3;
-      cardBytes.set(ecc, spareOffset);
-    }
-  }
-
-  function parseSH1InventoryNames(bytes) {
-    if (bytes.length !== 886912) throw new Error('Wrong COMMON.PKB size. The SH1 COMMON.PKB should be 886,912 bytes.');
-    const all = [];
-    for (let i = 0; i < 150; i++) {
-      const start = PKB_NAME_TABLE + i * PKB_NAME_STRIDE;
-      if (start + PKB_NAME_STRIDE > bytes.length) throw new Error('SH1 item-name table extends beyond COMMON.PKB.');
-      all.push(ascii(bytes, start, PKB_NAME_STRIDE));
-    }
-    if (all[0] !== 'Bandanna' || all[64] !== 'Cotton Shirt' || all[88] !== 'Thera Leaf' || all[149] !== 'Tent') {
-      throw new Error('The expected SH1 name table was not found at 0xA2B00. Check that this is the SH1 COMMON.PKB, not Covenant or another game file.');
-    }
-    const names = all.slice(0,64).concat(all.slice(88,150));
-    if (names.length !== ITEM_COUNT_LENGTH || names.some(n => !n)) throw new Error('The SH1 COMMON.PKB did not yield all 126 inventory names.');
-    return names;
-  }
-
-  function renderInventory() {
-    const root = $('inventoryGroups'); root.replaceChildren();
-    const missing = $('inventoryMissing');
-    const set99 = $('all99Button'), set0 = $('allZeroButton');
-    const loaded = !!inventoryNames && !!workingSave;
-    missing.classList.toggle('hidden', loaded);
-    set99.disabled = !loaded; set0.disabled = !loaded;
-    if (!loaded) return;
-    const categories = [
-      {title:'Accessories & equipment', start:0, end:64},
-      {title:'Items & consumables', start:64, end:126}
-    ];
-    categories.forEach(category => {
-      const panel = document.createElement('section'); panel.className = 'inventorygroup';
-      const heading = document.createElement('h3'); heading.textContent = category.title; panel.append(heading);
-      for (let i = category.start; i < category.end; i++) {
-        const offset = ITEM_COUNT_BASE + i;
-        const line = document.createElement('div'); line.className = 'item';
-        const label = document.createElement('label');
-        const name = document.createElement('span'); name.textContent = inventoryNames[i];
-        const meta = document.createElement('span'); meta.className = 'count'; meta.textContent = '0x' + offset.toString(16).toUpperCase();
-        label.append(name, meta);
-        const input = document.createElement('input'); input.type = 'number'; input.min = '0'; input.max = '255'; input.step = '1'; input.dataset.offset = String(offset); input.setAttribute('aria-label', inventoryNames[i] + ' quantity');
-        input.value = String(workingSave[offset]);
-        input.addEventListener('change', () => {
-          const n = Number(input.value);
-          if (!Number.isInteger(n) || n < 0 || n > 255) { input.setCustomValidity('Enter a whole number from 0 to 255.'); input.reportValidity(); input.value = String(workingSave[offset]); return; }
-          input.setCustomValidity(''); workingSave[offset] = n; markChanged(); refreshStats();
-        });
-        line.append(label, input); panel.append(line);
-      }
-      root.append(panel);
-    });
-  }
-
-  function setAllInventory(value) {
-    if (!workingSave || !inventoryNames) return;
-    for (let i = 0; i < ITEM_COUNT_LENGTH; i++) workingSave[ITEM_COUNT_BASE + i] = value;
-    syncControls(); markChanged(); refreshStats();
-  }
-
-  function renderWeaponGroups() {
-    const root = $('weaponGroups'); root.replaceChildren();
-    weapons.forEach((group, g) => {
-      const cardEl = document.createElement('section'); cardEl.className = 'group';
-      const head = document.createElement('div'); head.className = 'grouphead';
-      const title = document.createElement('h3'); title.textContent = group.character;
-      const count = document.createElement('span'); count.className = 'count'; count.id = 'weaponGroupCount' + g;
-      head.append(title, count); cardEl.append(head);
-      group.items.forEach((name, j) => {
-        const index = g * 8 + j, offset = WEAPON_BASE + index;
-        const line = document.createElement('div'); line.className = 'item';
-        const label = document.createElement('label');
-        const input = document.createElement('input'); input.type = 'checkbox'; input.dataset.offset = String(offset); input.setAttribute('aria-label', group.character + ' — ' + name);
-        input.addEventListener('change', () => { workingSave[offset] = input.checked ? 1 : 0; markChanged(); refreshStats(); });
-        const text = document.createElement('span'); text.textContent = name;
-        label.append(input, text);
-        const byte = document.createElement('span'); byte.className = 'count'; byte.textContent = '0x' + offset.toString(16).toUpperCase().padStart(2, '0');
-        line.append(label, byte); cardEl.append(line);
-      });
-      root.append(cardEl);
-    });
-  }
-  function renderArmour() {
-    const root = $('armourList'); root.replaceChildren();
-    armour.forEach((name, i) => {
-      const offset = ARMOUR_BASE + i;
-      const line = document.createElement('div'); line.className = 'item';
-      const label = document.createElement('label');
-      const text = document.createElement('span'); text.textContent = name;
-      const meta = document.createElement('span'); meta.className = 'count'; meta.textContent = '0x' + offset.toString(16).toUpperCase();
-      label.append(text, meta);
-      const input = document.createElement('input'); input.type = 'number'; input.min = '0'; input.max = '255'; input.step = '1'; input.dataset.offset = String(offset); input.setAttribute('aria-label', name + ' quantity');
-      input.addEventListener('change', () => {
-        const n = Number(input.value);
-        if (!Number.isInteger(n) || n < 0 || n > 255) { input.setCustomValidity('Enter a whole number from 0 to 255.'); input.reportValidity(); input.value = String(workingSave[offset]); return; }
-        input.setCustomValidity(''); workingSave[offset] = n; markChanged(); refreshStats();
-      });
-      line.append(label, input); root.append(line);
-    });
-  }
-  function syncControls() {
-    document.querySelectorAll('#inventoryGroups input[type=number]').forEach(input => input.value = String(workingSave[Number(input.dataset.offset)]));
-    document.querySelectorAll('#weaponGroups input[type=checkbox]').forEach(input => input.checked = workingSave[Number(input.dataset.offset)] === 1);
-    document.querySelectorAll('#armourList input[type=number]').forEach(input => input.value = String(workingSave[Number(input.dataset.offset)]));
-  }
-  function refreshStats() {
-    let itemTotal = 0, itemTypes = 0, owned = 0, armourTotal = 0, armourTypes = 0;
-    for (let i = 0; i < ITEM_COUNT_LENGTH; i++) { const n = workingSave[ITEM_COUNT_BASE + i]; itemTotal += n; if (n > 0) itemTypes++; }
-    for (let i = 0; i < 48; i++) if (workingSave[WEAPON_BASE + i] === 1) owned++;
-    $('itemTypes').textContent = inventoryNames ? itemTypes + ' / 126' : '—';
-    $('itemTotal').textContent = inventoryNames ? itemTotal : '—';
-    for (let i = 0; i < 24; i++) { const n = workingSave[ARMOUR_BASE + i]; armourTotal += n; if (n > 0) armourTypes++; }
-    $('weaponOwned').textContent = owned + ' / 48';
-    $('armourTotal').textContent = armourTotal;
-    $('armourTypes').textContent = armourTypes + ' / 24';
-    weapons.forEach((g, index) => { let n = 0; for (let j = 0; j < 8; j++) if (workingSave[WEAPON_BASE + index * 8 + j] === 1) n++; $('weaponGroupCount' + index).textContent = n + '/8 owned'; });
-  }
-  function updateChecksumStatus() {
-    const el = $('checksumStatus');
-    if (checksumIsValid(workingSave)) { el.textContent = 'Save checksum valid'; el.className = 'status good'; }
-    else { el.textContent = 'Save checksum mismatch'; el.className = 'status bad'; }
-  }
-  function markChanged() {
-    writeChecksum(workingSave);
-    $('editState').textContent = 'Edited'; $('editState').className = 'status warn';
-    updateChecksumStatus();
-  }
-  function showEditor() {
-    $('fileInfo').classList.remove('hidden'); $('editor').classList.remove('hidden');
-    $('fileName').textContent = sourceName;
-    const pageType = card.hasECC ? '528-byte pages (512 data + 16 spare/ECC)' : '512-byte pages (no spare ECC)';
-    $('fileFormat').textContent = 'PS2 memory card · ' + pageType + ' · ' + targetSave.folderName + '/' + targetSave.fileName;
-    $('editState').textContent = 'Unchanged'; $('editState').className = 'status';
-    renderInventory(); syncControls(); refreshStats(); updateChecksumStatus();
-  }
-  function fail(message) {
-    $('loadError').textContent = message;
-    $('fileInfo').classList.add('hidden'); $('editor').classList.add('hidden');
-  }
-
-  $('commonFile').addEventListener('change', async event => {
-    $('loadError').textContent = '';
-    const file = event.target.files && event.target.files[0]; if (!file) return;
-    try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      inventoryNames = parseSH1InventoryNames(bytes);
-      $('commonStatus').textContent = 'Loaded ' + file.name + ' · 126 inventory names verified.';
-      $('commonStatus').className = 'goodtext small';
-      $('all99Button').disabled = !workingSave; $('allZeroButton').disabled = !workingSave;
-      if (workingSave) { renderInventory(); syncControls(); refreshStats(); }
-    } catch (err) {
-      inventoryNames = null;
-      $('commonStatus').textContent = 'SH1 COMMON.PKB not loaded.';
-      $('commonStatus').className = 'error';
-      renderInventory(); refreshStats();
-      $('loadError').textContent = err && err.message ? err.message : String(err);
-    }
-  });
-
-  $('all99Button').addEventListener('click', () => setAllInventory(99));
-  $('allZeroButton').addEventListener('click', () => setAllInventory(0));
-
-  $('saveFile').addEventListener('change', async event => {
-    $('loadError').textContent = '';
-    const file = event.target.files && event.target.files[0]; if (!file) return;
-    try {
-      const input = new Uint8Array(await file.arrayBuffer());
-      sourceName = file.name;
-      sourceExtension = (file.name.match(/\.[^.]+$/) || ['.ps2'])[0];
-      card = parseMemoryCard(input);
-      originalCard = clone(input);
-      targetSave = card.selected;
-      originalSave = clone(targetSave.save);
-      workingSave = clone(originalSave);
-      renderWeaponGroups(); renderArmour(); showEditor();
-      if (!checksumIsValid(originalSave)) $('loadError').textContent = 'Warning: the selected SH1 save checksum does not match its stored value. The editor will recalculate the save checksum on export; verify this is the intended save.';
-    } catch (err) { fail(err && err.message ? err.message : String(err)); }
-  });
-
-  function selectTab(active) {
-    const tabs = ['inventory','weapons','armour'];
-    tabs.forEach(name => {
-      $(name + 'Tab').setAttribute('aria-selected', String(name === active));
-      $(name + 'Panel').classList.toggle('hidden', name !== active);
-    });
-  }
-  $('inventoryTab').addEventListener('click', () => selectTab('inventory'));
-  $('weaponsTab').addEventListener('click', () => selectTab('weapons'));
-  $('armourTab').addEventListener('click', () => selectTab('armour'));
-  $('resetButton').addEventListener('click', () => {
-    if (!originalSave) return;
-    workingSave = clone(originalSave); syncControls(); refreshStats();
-    $('editState').textContent = 'Unchanged'; $('editState').className = 'status'; updateChecksumStatus();
-  });
-  $('exportButton').addEventListener('click', () => {
-    if (!workingSave || !originalCard || !card || !targetSave) return;
-    try {
-      writeChecksum(workingSave);
-      const output = clone(originalCard);
-      // Only two save pages contain modified bytes: the page holding the equipment block
-      // and the page holding the save checksum. All other card bytes are retained unchanged.
-      const pageFileOffsets = [0, SAVE_SIZE - PAGE_DATA_SIZE];
-      for (const filePageOffset of pageFileOffsets) {
-        const pageNumber = card.getPhysicalPageForFileOffset(filePageOffset);
-        const rawPageOffset = pageNumber * card.rawPageSize;
-        const pageData = workingSave.subarray(filePageOffset, filePageOffset + PAGE_DATA_SIZE);
-        checkedRange(rawPageOffset, card.rawPageSize, output.length, 'output page');
-        output.set(pageData, rawPageOffset);
-        updatePageEcc(output, pageNumber, pageData);
-      }
-      const extension = /\.(ps2|mcr|mcd|bin)$/i.test(sourceExtension) ? sourceExtension : '.ps2';
-      const filename = sourceName.replace(/\.[^.]+$/, '') + '_SH1_equipment_edited' + extension;
-      const blob = new Blob([output], {type: 'application/octet-stream'});
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a'); a.href = url; a.download = filename; document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
-      $('editState').textContent = 'Exported memory-card copy'; $('editState').className = 'status good';
-      $('exportNote').textContent = 'Created ' + filename + '. Your original memory card was not changed.';
-      updateChecksumStatus();
-    } catch (err) {
-      $('loadError').textContent = 'Export failed: ' + (err && err.message ? err.message : String(err));
-    }
-  });
-
-  renderInventory(); renderWeaponGroups(); renderArmour();
-})();
-</script>
-</body>
-</html>
+const INV=["Bandanna", "Leather Cap", "Studded Cap", "Face Guard", "Headgear", "Circlet", "Comet Mask", "Seven-Eyed Mask", "Leather Belt", "Casual Belt", "Western Belt", "Metal Belt", "Charming Pareo", "Loin Guard", "Belt of Power", "Belt of Thor", "Shell Bracelet", "Bone Bracelet", "Rosewood Bracelet", "Bell Bracelet", "Mirror Bracelet", "Zodiac Bracelet", "Cosmic Bracelet", "Spikes", "Pocket Watch", "Will Power", "Leonardo's Bear", "Crucifix", "Moonstone Ring", "Obsidian Ring", "Amber Ring", "Pearl Ring", "Carnelian Ring", "Lazurite Ring", "Crystal Ring", "Diamond Ring", "Star Brooch", "Anne's Cross", "Voodoo Doll", "Weird Bottle", "Huge Jug", "Small Jug", "Jade Lariat", "Coral Lariat", "Mind's Eye", "Flash Badge", "Iron Clogs", "Brigand Earrings", "Pirate Earrings", "Thief Earrings", "Demon Earrings", "Warlock Earrings", "Monk Earrings", "Berserker Earrings", "Oracle Earrings", "Angel Earrings", "Priest Earrings", "Flare Brooch", "Cotton Underpants", "Black Silk Underpants", "Demon Ward Necklace", "Warning Device", "Pedometer", "Accelerator", "Thera Leaf", "Thera Seed", "Thera Root", "Thera Extract", "Mana Leaf", "Mana Seed", "Mana Root", "Mana Extract", "Pure Leaf", "Pure Seed", "Pure Root", "Pure Extract", "Talisman of Luck", "Talisman of Mercy", "Talisman of Wisdom", "Talisman of Purity", "Talisman of Power", "Mermaid's Tear", "Holy Mother Bust", "Angel's Feather", "Faerie's Sigh", "Imp's Fang", "Phoenix Tail", "Soul Benediction", "Tea of the Healer", "Tea of the Sage", "Tea of the Holy One", "Fruit of Yggdrasil", "Witch's Broth", "Priest's Wine", "Alchemist's Water", "Eye of Ouroboros", "Bronze Arrowhead", "Bronze Dagger", "Silver Hourglass", "Gold Hourglass", "White Tiger Hair", "Blue Dragon Horn", "Black Tortoise Fang", "Red Phoenix Talon", "Star Swallow", "Moon Swallow", "Kirin Scale", "Monkey Paw", "Silver Hand", "Key to Success", "Dice of Caesar", "Third Key", "Fifth Key", "Seventh Key", "Seal of Life", "Seal of Aura", "Seal of the Soul", "Seal of Strength", "Seal of Vitality", "Seal of Speed", "Seal of Wisdom", "Seal of Force", "Seal of Luck", "Lottery Ticket", "Tissues", "Tent"];
+const WEAP=["Leather Gloves", "Knuckle Blade", "Steel Claw", "Hand Needle", "Brass Knuckles", "Silver Talon", "Silver Wolf Fang", "Nightbird Claw", "Small Bible", "Tome of the Shooting Star", "Tome of the Moon", "Tome of the Sun", "Ever-Bible", "Grand Bible", "Holy Book of the Martyrs", "Holy Book of Flesh", "Oak Staff", "Hexagonal Staff", "Pilgrim's Staff", "Hermit's Staff", "Oracle's Staff", "Four Gods' Staff", "Sage Staff", "Holy Peak Staff", "Mini-Mauser", "Type 94 Pistol", "Nanbu Pistol", "Zeruel", "Draze", "12 Gauge", "Mauser Prototype", "10 Gauge", "Antique Rapier", "Royal Estoc", "Silver Crescent Sword", "Sword of the Berserker", "Executioner's Sword", "Deathblade, Jiru", "Vampire-blade, Blodauth", "Demon Sword, Tyrving", "Slingshot", "Oak Slingshot", "Laurel Slingshot", "Steel Slingshot", "Imperial Slingshot", "High Alloy Slingshot", "Crank Slingshot", "Volt Snipe"];
+const ARM=["Cotton Shirt", "Leather Vest", "Studded Harness", "Chainmail Vest", "Red Leather Jacket", "Stygian Robe", "Cotton Blouse", "Leather Skirt", "Studded Bustier", "Silk Bolero", "Jasper Cape", "Snow-White Robe", "Heretic's Coat", "Father's Coat", "Silver Thread Coat", "Gold Thread Coat", "Coat of the Sage", "Coat of the Adept", "Rubber Suit", "Leather Suit", "Mantle of Nobility", "Mantle of Shivering", "Punk Jacket", "Metal Jacket"];
+const WEAPON_BASE=0x81,ARMOUR_BASE=0xB2,ITEM_BASE=0xCE,CS_OFF=0x1FFC,SAVE_LEN=8192;
+const CHARS=['Yuri','Alice','Zhuzhen','Margarete','Keith','Halley'];
+const ARM_GROUPS=[['Men\u2019s clothing',0,6],['Women\u2019s clothing',6,12],['Yuri',12,14],['Alice',14,16],['Zhuzhen',16,18],['Margarete',18,20],['Keith',20,22],['Halley',22,24]];
+const INV_GROUPS=[['Accessories & equipment',0,64],['Items & consumables',64,126]];
+// ---- PS2 memory card (error-correction routine verified against a real card) ----
+const ECC=(()=>{const par=new Uint8Array(256);for(let b=0;b<256;b++){let x=b,p=0;while(x){p^=x&1;x>>=1}par[b]=p}
+ const MK=[0x55,0xAA,0x33,0xCC,0x0F,0xF0],POS=[0,4,1,5,2,6],cm=new Uint8Array(256);
+ for(let b=0;b<256;b++){let c=0;MK.forEach((m,i)=>{if(par[b&m])c|=1<<POS[i]});cm[b]=c}
+ return (a,o)=>{let cp=0x77,l0=0x7f,l1=0x7f;for(let i=0;i<128;i++){const b=a[o+i];cp^=cm[b];if(par[b]){l0^=(~i)&0x7f;l1^=i}}return [cp,l0&0x7f,l1&0x7f]}})();
+const str=(a,o,n)=>{let s='';for(let i=0;i<n&&a[o+i];i++)s+=String.fromCharCode(a[o+i]);return s};
+function openCard(buf){
+ const u=new Uint8Array(buf);let spare;
+ if(u.length===8650752)spare=true;else if(u.length===8388608)spare=false;else throw 'Unsupported file size '+u.length.toLocaleString()+' bytes. Expected an 8 MB PS2 memory-card image (8,388,608 or 8,650,752 bytes).';
+ const stride=spare?528:512,pages=u.length/stride,clean=new Uint8Array(pages*512);
+ for(let p=0;p<pages;p++)clean.set(u.subarray(p*stride,p*stride+512),p*512);
+ const dv=new DataView(clean.buffer);
+ if(str(clean,0,28)!=='Sony PS2 Memory Card Format ')throw 'This is not a PS2 memory-card image (try memcard.ps2, not a .sps/.max/.psu save file).';
+ const CS=dv.getUint16(0x28,true)*dv.getUint16(0x2A,true),CPC=dv.getUint32(0x30,true),ALLOC=dv.getUint32(0x34,true),ROOT=dv.getUint32(0x3C,true),IFC=dv.getUint32(0x50,true);
+ const per=CS/4,nfat=Math.ceil(CPC/per),fat=[];
+ for(let i=0;i<nfat;i++){const fc=dv.getUint32(IFC*CS+i*4,true);for(let j=0;j<per;j++)fat.push(dv.getUint32(fc*CS+j*4,true))}
+ const chain=s=>{const o=[],seen=new Set();let c=s;while(c!==0xffffffff&&o.length<100000&&!seen.has(c)){seen.add(c);o.push(c);const e=fat[c];if(!(e&0x80000000))break;const n=e&0x7fffffff;if(n===0x7fffffff)break;c=n}return o};
+ const readdir=cl=>{const ents=[];for(const c of chain(cl)){const base=(ALLOC+c)*CS;for(let k=0;k<CS/512;k++){const o=base+k*512;ents.push({mode:dv.getUint16(o,true),len:dv.getUint32(o+4,true),cl:dv.getUint32(o+0x10,true),name:str(clean,o+0x40,32)})}}return ents};
+ return {raw:u,spare,stride,pages,clean,orig:clean.slice(),CS,ALLOC,chain,readdir,ROOT};
+}
+function findSaves(card){
+ const out=[],root=card.readdir(card.ROOT),n=root[0].len;
+ for(let i=2;i<n;i++){const d=root[i];if(!(d.mode&0x20)||!(d.mode&0x8000)||!d.name.startsWith('BASLUS-20347'))continue;
+  const ents=card.readdir(d.cl);
+  for(let j=2;j<d.len;j++){const f=ents[j];if(f&&(f.mode&0x10)&&(f.mode&0x8000)&&f.len===SAVE_LEN&&f.name.startsWith('BASLUS-20347'))
+   out.push({dir:d.name,file:f.name,cl:card.chain(f.cl),len:f.len})}}
+ return out;
+}
+const fpos=(card,s,i)=>(card.ALLOC+s.cl[i>>10])*card.CS+(i&1023);
+function readFile(card,s){const o=new Uint8Array(s.len);for(let i=0;i<s.len;i++)o[i]=card.clean[fpos(card,s,i)];return o}
+function writeByte(card,s,i,v){card.clean[fpos(card,s,i)]=v}
+function sum(d){let t=0;for(let i=0;i<CS_OFF;i++)t=(t+d[i])>>>0;return t}
+function stored(d){return (d[CS_OFF]|d[CS_OFF+1]<<8|d[CS_OFF+2]<<16|d[CS_OFF+3]<<24)>>>0}
+function fixSum(card,s){const v=sum(readFile(card,s));for(let k=0;k<4;k++)writeByte(card,s,CS_OFF+k,(v>>>(8*k))&255)}
+function buildOutput(card){
+ const out=new Uint8Array(card.raw);
+ for(let p=0;p<card.pages;p++){const o=p*512;let ch=false;
+  for(let i=0;i<512;i++)if(card.clean[o+i]!==card.orig[o+i]){ch=true;break}
+  if(!ch)continue;
+  out.set(card.clean.subarray(o,o+512),p*card.stride);
+  if(card.spare)for(let k=0;k<4;k++)out.set(ECC(card.clean,o+k*128),p*card.stride+512+k*3)}
+ return out}
+const BLOCKS={inv:{base:ITEM_BASE,names:INV},wep:{base:WEAPON_BASE,names:WEAP},arm:{base:ARMOUR_BASE,names:ARM}};
+function setCount(card,s,block,i,v){writeByte(card,s,BLOCKS[block].base+i,v);fixSum(card,s)}
+//UI
+if(typeof document!=='undefined'){
+const $=id=>document.getElementById(id);let card,saves=[],cur,tab='inv';
+const hex=n=>'0x'+n.toString(16).toUpperCase();
+function groupsFor(block){
+ if(block==='inv')return INV_GROUPS;
+ if(block==='arm')return ARM_GROUPS;
+ return CHARS.map((c,g)=>[c,g*8,g*8+8]);
+}
+function panel(block,d){
+ const root=$('p-'+block);root.replaceChildren();const grid=document.createElement('div');grid.className='grid';
+ groupsFor(block).forEach(([title,a,b])=>{
+  const g=document.createElement('section');g.className='grp';g.innerHTML='<h3></h3>';g.firstChild.textContent=title;
+  for(let i=a;i<b;i++){
+   const off=BLOCKS[block].base+i,line=document.createElement('div');line.className='it';line.dataset.name=BLOCKS[block].names[i].toLowerCase();
+   const n=document.createElement('span');n.className='n';n.textContent=BLOCKS[block].names[i];
+   const o=document.createElement('span');o.className='o';o.textContent=hex(off);n.append(o);
+   const inp=document.createElement('input');inp.type='number';inp.min=0;inp.max=99;inp.value=d[off];inp.dataset.block=block;inp.dataset.i=i;
+   inp.setAttribute('aria-label',BLOCKS[block].names[i]+' count');
+   inp.onchange=()=>{let v=Math.round(+inp.value);if(!(v>=0))v=0;if(v>99)v=99;inp.value=v;setCount(card,cur,block,i,v);status()};
+   line.append(n,inp);g.append(line)}
+  grid.append(g)});
+ root.append(grid);
+}
+function status(){
+ const d=readFile(card,cur),ok=stored(d)===sum(d);
+ $('cs').textContent=ok?'Checksum OK':'Checksum mismatch';$('cs').className='tag '+(ok?'good':'bad');
+ let n=0;for(let i=0;i<SAVE_LEN;i++)if(card.clean[fpos(card,cur,i)]!==card.orig[fpos(card,cur,i)])n++;
+ $('chg').textContent=n?n+' byte'+(n>1?'s':'')+' changed':'No changes';$('chg').className='tag '+(n?'warn':'');
+ return ok;
+}
+function render(){
+ const d=readFile(card,cur);['inv','wep','arm'].forEach(b=>panel(b,d));filter();
+ const ok=status();document.querySelectorAll('#ed input[type=number]').forEach(i=>i.disabled=!ok&&i.id!=='bulk');
+ $('apply').disabled=!ok;
+ $('msg').textContent=ok?'':'This save\u2019s checksum does not match its contents, so editing is disabled to avoid making things worse.';
+}
+function filter(){const q=$('q').value.trim().toLowerCase();document.querySelectorAll('#ed .it').forEach(l=>l.classList.toggle('hidden',!!q&&!l.dataset.name.includes(q)))}
+function show(t){tab=t;['inv','wep','arm'].forEach(b=>{$('p-'+b).classList.toggle('hidden',b!==t);$('t-'+b).setAttribute('aria-selected',String(b===t))})}
+['inv','wep','arm'].forEach(b=>$('t-'+b).onclick=()=>show(b));
+$('q').oninput=filter;
+$('apply').onclick=()=>{let v=Math.round(+$('bulk').value);if(!(v>=0))v=0;if(v>99)v=99;$('bulk').value=v;
+ const b=BLOCKS[tab];b.names.forEach((_,i)=>writeByte(card,cur,b.base+i,v));fixSum(card,cur);render();$('msg').textContent='Every entry on this tab set to '+v+'. Click \u201CExport edited memory card\u201D to save.'};
+$('reset').onclick=()=>{card.clean.set(card.orig);render();$('msg').textContent='Reset to the file you opened.'};
+$('open').onclick=()=>{const inp=document.createElement('input');inp.type='file';inp.accept='.ps2,.mcr,.mcd,.bin,application/octet-stream';
+ inp.onchange=async()=>{$('err').textContent='';try{const f=inp.files[0];if(!f)return;card=openCard(await f.arrayBuffer());card.name=f.name;saves=findSaves(card);
+  if(!saves.length){$('ed').classList.add('hidden');$('info').textContent='';throw 'No Shadow Hearts (BASLUS-20347) save of the expected size was found on this card.'}
+  $('sv').innerHTML='';saves.forEach((s,i)=>$('sv').add(new Option(s.dir,i)));$('sv').classList.toggle('hidden',saves.length<2);
+  $('info').textContent=f.name+' \u00B7 '+(card.spare?'528-byte pages (with ECC)':'512-byte pages')+' \u00B7 '+saves.length+' save'+(saves.length>1?'s':'')+' found';
+  cur=saves[0];$('ed').classList.remove('hidden');render()}catch(e){$('err').textContent=String(e&&e.message?e.message:e)}};inp.click()};
+$('sv').onchange=()=>{cur=saves[+$('sv').value];render()};
+$('exp').onclick=()=>{try{const out=buildOutput(card),m=card.name.match(/\.[^.]+$/),ext=m?m[0]:'.ps2',base=card.name.replace(/\.[^.]+$/,'');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out],{type:'application/octet-stream'}));a.download=base+'_SH1_edited'+ext;document.body.append(a);a.click();a.remove();
+ $('msg').textContent='Downloaded '+base+'_SH1_edited'+ext+'. Your original file was not changed. Test the copy as a separate card.'}catch(e){$('err').textContent='Export failed: '+e}};
+}
+</script></body></html>
