@@ -10,6 +10,7 @@
 /tools/*
 !/tools/ps2_disc_toolkit/
 !/tools/coop_relay/
+!/tools/save-editors/
 !/tools/nocturne_texconv.cpp
 !/tools/mod_studio/
 /build/
