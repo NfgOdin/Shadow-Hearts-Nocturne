@@ -2237,6 +2237,25 @@ void test_dev_branch_and_build_stamp_audit() {
     check(md_bad.find("MISMATCH (branch & commit)") != std::string::npos,
           "format_markdown_section reports MISMATCH (branch & commit) for stale engine binary");
 
+    // Issue #40: a pre-release zip built from nightly, installed with the channel still on main.
+    // Same commit everywhere, so it is the same build and must not be flagged.
+    std::ofstream(tmp / "install_config.json")
+        << R"({"update_channel":"main","installed_commit":"19ec45d","installed_date":"2026-12-06"})";
+    const std::string nightly_stamp = "NOCTURNE_BUILD_STAMP|branch=nightly|commit=19ec45d|END";
+    std::ofstream(tmp / "Shadow Hearts Nocturne.exe", std::ios::binary) << nightly_stamp;
+    std::ofstream(tmp / "engine" / "nfg_ps2.exe", std::ios::binary) << nightly_stamp;
+    std::ofstream(tmp / "engine" / "nfg_psx.exe", std::ios::binary) << nightly_stamp;
+    const auto rep_label = nocturne::build_stamp::audit_install(tmp);
+    check(rep_label.checked_count == 3 && rep_label.mismatch_count == 0,
+          "audit_install ignores a branch label difference when the commit matches");
+
+    // Same branch label but an older commit is still a real mismatch.
+    std::ofstream(tmp / "engine" / "nfg_psx.exe", std::ios::binary)
+        << "NOCTURNE_BUILD_STAMP|branch=nightly|commit=1111111|END";
+    const auto rep_stale = nocturne::build_stamp::audit_install(tmp);
+    check(rep_stale.mismatch_count == 1,
+          "audit_install still flags a binary whose commit differs");
+
     std::filesystem::remove_all(tmp, ec);
 }
 

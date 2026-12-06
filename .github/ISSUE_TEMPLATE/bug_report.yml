@@ -1,12 +1,12 @@
 name: Bug Report
-description: Report a crash, visual/audio glitch, build error, or gameplay bug in Shadow Hearts: Nocturne.
+description: "Report a crash, visual/audio glitch, build error, or gameplay bug in Shadow Hearts: Nocturne."
 title: "[Bug] "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        **Fastest way to report:** Click the **Bug icon** in the top-right bar of **`Shadow Hearts Nocturne.exe`** — it automatically collects your hardware, disc serials, settings, and recent logs, pre-fills this form, and saves a privacy-scrubbed `.md` report in `bug_reports\` you can drag-and-drop below!
+        **Fastest way to report:** Click the **Bug icon** in the top-right bar of **`Shadow Hearts Nocturne.exe`**. It automatically collects your hardware, disc serials, settings, and recent logs, pre-fills this form, and saves a privacy-scrubbed `.md` report in `bug_reports\` you can drag-and-drop below!
 
         > Looking for **feature requests, mods, HD packs, or general discussion**? Head over to [**r/ShadowHeartsNocturne on Reddit**](https://www.reddit.com/r/ShadowHeartsNocturne/)!
         >
@@ -19,8 +19,8 @@ body:
       options:
         - Koudelka (1898, PS1)
         - Shadow Hearts (1913, PS2)
-        - Shadow Hearts: Covenant (1915, PS2)
-        - Shadow Hearts: From the New World (1929, PS2)
+        - "Shadow Hearts: Covenant (1915, PS2)"
+        - "Shadow Hearts: From the New World (1929, PS2)"
         - Launcher / Setup Wizard / Updater
         - Director's Cut Upgrader
         - Co-op Multiplayer (Beta)

@@ -243,8 +243,13 @@ inline BinaryProbe probe_binary_file(const std::filesystem::path &path,
     const bool commit_known = !expected_commit.empty() && expected_commit != "unknown" &&
                               !p.commit.empty() && p.commit != "unknown";
 
-    const bool branch_diff = branch_known && (to_lower_copy(p.branch) != to_lower_copy(expected_branch));
     const bool commit_diff = commit_known && (to_lower_copy(p.commit) != to_lower_copy(expected_commit));
+    // Same commit means same code. A tagged pre-release zip is stamped with the branch it was built
+    // from (nightly) while a fresh install's channel can still say main, so only count a branch
+    // difference when the commit can't vouch for the binary.
+    const bool commit_matches = commit_known && !commit_diff;
+    const bool branch_diff = branch_known && !commit_matches &&
+                             (to_lower_copy(p.branch) != to_lower_copy(expected_branch));
 
     if (branch_diff || commit_diff) {
         p.mismatch = true;

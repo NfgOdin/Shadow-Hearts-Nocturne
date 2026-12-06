@@ -15,10 +15,10 @@ body:
     attributes:
       label: Game
       options:
-        - Koudelka (PS1 — 4 Discs)
-        - Shadow Hearts (PS2 — 1 Disc)
-        - Shadow Hearts: Covenant (PS2 — 2 Discs)
-        - Shadow Hearts: From the New World (PS2 — 1 Disc)
+        - "Koudelka (PS1, 4 Discs)"
+        - "Shadow Hearts (PS2, 1 Disc)"
+        - "Shadow Hearts: Covenant (PS2, 2 Discs)"
+        - "Shadow Hearts: From the New World (PS2, 1 Disc)"
     validations:
       required: true
 
@@ -47,8 +47,8 @@ body:
     attributes:
       label: Experimental / Beta Features
       options:
-        - OFF — Default Safe-Mode Baseline (required for PLAYABILITY.md Verified sign-off)
-        - ON — Experimental / Beta Features enabled
+        - OFF, Default Safe-Mode Baseline (required for PLAYABILITY.md Verified sign-off)
+        - ON, Experimental / Beta Features enabled
     validations:
       required: true
 
@@ -57,9 +57,9 @@ body:
     attributes:
       label: Milestone Result
       options:
-        - "[x] Verified — Cleared milestone cleanly (no blocking bugs)"
-        - "[~] Playable with Known Issues — Progressed, but hit visual/audio/minor bugs"
-        - "[ ] Blocked — Crash, freeze, or softlock prevented progress"
+        - "[x] Verified: Cleared milestone cleanly (no blocking bugs)"
+        - "[~] Playable with Known Issues: Progressed, but hit visual/audio/minor bugs"
+        - "[ ] Blocked: Crash, freeze, or softlock prevented progress"
     validations:
       required: true
 
@@ -67,7 +67,7 @@ body:
     id: far
     attributes:
       label: Milestone / How Far Did You Get?
-      description: Match a milestone from PLAYABILITY.md if possible (e.g., "Disc 1 -> Disc 2 Auto Disc Swap", "Asia Arc — Zhaoyang to Kowloon", "Full start-to-finish playthrough").
+      description: Match a milestone from PLAYABILITY.md if possible (e.g., "Disc 1 -> Disc 2 Auto Disc Swap", "Asia Arc, Zhaoyang to Kowloon", "Full start-to-finish playthrough").
     validations:
       required: true
 
