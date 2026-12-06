@@ -7,13 +7,17 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(PS2_GPU) && !defined(__EMSCRIPTEN__)
@@ -736,10 +740,8 @@ WGPURenderPipeline create_pipeline(WGPUDevice device,
     return wgpuDeviceCreateRenderPipeline(device, &pd);
 }
 
-WGPURenderPipeline get_or_create_pipeline(std::uint32_t pipe_idx) {
-    if (pipe_idx >= g_gpu.pipelines.size()) return nullptr;
-    if (g_gpu.pipelines[pipe_idx]) return g_gpu.pipelines[pipe_idx];
-    if (!g_gpu.device || !g_gpu.pl || !g_gpu.shader) return nullptr;
+WGPURenderPipeline build_pipeline_idx(WGPUDevice device, WGPUPipelineLayout pl, WGPUShaderModule shader, std::uint32_t msaa,
+                                      std::uint32_t pipe_idx) {
     const std::uint32_t wm_slot = pipe_idx / 36u;
     const std::uint32_t rem = pipe_idx % 36u;
     const std::uint32_t blend_mode = rem / 6u;
@@ -748,8 +750,144 @@ WGPURenderPipeline get_or_create_pipeline(std::uint32_t pipe_idx) {
     const WGPUCompareFunction cmp = kDepthCompares[depth_mode / 2u];
     const bool zw = (depth_mode & 1u) != 0u;
     const WGPUColorWriteMask write_mask = write_mask_bits_to_wgpu((wm_slot ^ 0xFu) & 0xFu);
-    WGPURenderPipeline p = create_pipeline(g_gpu.device, g_gpu.pl, g_gpu.shader,
-                                           bc.enable, bc.src, bc.dst, bc.op, cmp, zw, g_gpu.msaa, write_mask);
+    return create_pipeline(device, pl, shader, bc.enable, bc.src, bc.dst, bc.op, cmp, zw, msaa, write_mask);
+}
+
+// The pipelines a game used are written to games/<name>/hw/nfg_hwgs_pipelines_msaa<N>.txt (next to hw-live's
+// pipelines.txt) and built again by a worker thread at the next start. With the driver's shader cache warm a pipeline
+// takes about 1 ms, but after a shader change or on a fresh install one can take over a second (1.2 to 1.6 s each on
+// an RTX 2050 at MSAA 4x), and a battle start that met three new ones stood still for 3.8 s. The worker fills the
+// cache in the background, so that cost is paid while the player is still on the title screen or loading a save.
+// A pipeline the window thread needs that is still queued is taken off the queue and built right there; one the
+// worker is building is waited for.
+struct PipeWarmup {
+    std::mutex m;
+    std::condition_variable cv;
+    std::deque<std::uint32_t> jobs;
+    std::vector<std::pair<std::uint32_t, WGPURenderPipeline>> done;
+    std::uint32_t building = UINT32_MAX;  // the index the worker is on
+    bool stop = false;
+    std::thread worker;
+    std::string path;
+    std::array<bool, 36 * 16> recorded{};
+};
+PipeWarmup &g_warm = *new PipeWarmup();  // never destroyed, so a worker still running at exit is not a joinable std::thread being destroyed
+
+std::string pipeline_list_path(std::uint32_t msaa) {
+    const std::string rec = os::env("PS2_VU_RECORD");  // set by the window for the recorded vector programs; headless runs record nothing
+    if (rec.empty()) return {};
+    std::error_code ec;
+    const std::filesystem::path dir = std::filesystem::path(rec).parent_path() / "hw";
+    std::filesystem::create_directories(dir, ec);
+    return (dir / ("nfg_hwgs_pipelines_msaa" + std::to_string(msaa) + ".txt")).string();
+}
+
+void record_pipeline(std::uint32_t pipe_idx) {
+    if (g_warm.path.empty() || g_warm.recorded[pipe_idx]) return;
+    g_warm.recorded[pipe_idx] = true;
+    std::ofstream out(g_warm.path, std::ios::app);
+    out << pipe_idx << '\n';
+}
+
+// Takes the worker's finished pipelines over. Window thread only.
+void drain_warmup() {
+    std::vector<std::pair<std::uint32_t, WGPURenderPipeline>> got;
+    {
+        std::lock_guard<std::mutex> lk(g_warm.m);
+        got.swap(g_warm.done);
+    }
+    for (const auto &kp : got) {
+        if (!g_gpu.pipelines[kp.first]) g_gpu.pipelines[kp.first] = kp.second;
+        else if (kp.second) wgpuRenderPipelineRelease(kp.second);
+    }
+}
+
+std::uint32_t start_pipeline_warmup() {
+    g_warm.path = pipeline_list_path(g_gpu.msaa);
+    g_warm.recorded.fill(false);
+    if (g_warm.path.empty()) return 0;
+    std::vector<std::uint32_t> list;
+    {
+        std::ifstream in(g_warm.path);
+        for (std::string line; std::getline(in, line);) {
+            char *end = nullptr;
+            const unsigned long v = std::strtoul(line.c_str(), &end, 10);
+            if (end == line.c_str() || v >= g_gpu.pipelines.size() || g_warm.recorded[v]) continue;
+            g_warm.recorded[v] = true;
+            if (!g_gpu.pipelines[v]) list.push_back(static_cast<std::uint32_t>(v));
+        }
+    }
+    if (list.empty()) return 0;
+    {
+        std::lock_guard<std::mutex> lk(g_warm.m);
+        g_warm.stop = false;
+        g_warm.jobs.assign(list.begin(), list.end());
+    }
+    const WGPUDevice device = g_gpu.device;
+    const WGPUPipelineLayout pl = g_gpu.pl;
+    const WGPUShaderModule shader = g_gpu.shader;
+    const std::uint32_t msaa = g_gpu.msaa;
+    // shutdown() joins the worker before it releases the device objects it uses
+    g_warm.worker = std::thread([device, pl, shader, msaa] {
+        for (;;) {
+            std::uint32_t idx;
+            {
+                std::lock_guard<std::mutex> lk(g_warm.m);
+                if (g_warm.stop || g_warm.jobs.empty()) return;
+                idx = g_warm.jobs.front();
+                g_warm.jobs.pop_front();
+                g_warm.building = idx;
+            }
+            WGPURenderPipeline p = build_pipeline_idx(device, pl, shader, msaa, idx);
+            {
+                std::lock_guard<std::mutex> lk(g_warm.m);
+                g_warm.done.emplace_back(idx, p);
+                g_warm.building = UINT32_MAX;
+            }
+            g_warm.cv.notify_all();
+        }
+    });
+    return static_cast<std::uint32_t>(list.size());
+}
+
+void stop_pipeline_warmup() {
+    {
+        std::lock_guard<std::mutex> lk(g_warm.m);
+        g_warm.stop = true;
+        g_warm.jobs.clear();
+    }
+    if (g_warm.worker.joinable()) g_warm.worker.join();
+    std::vector<std::pair<std::uint32_t, WGPURenderPipeline>> left;
+    {
+        std::lock_guard<std::mutex> lk(g_warm.m);
+        left.swap(g_warm.done);
+    }
+    for (const auto &kp : left) {
+        if (kp.second) wgpuRenderPipelineRelease(kp.second);
+    }
+    g_warm.path.clear();
+}
+
+WGPURenderPipeline get_or_create_pipeline(std::uint32_t pipe_idx) {
+    if (pipe_idx >= g_gpu.pipelines.size()) return nullptr;
+    if (g_gpu.pipelines[pipe_idx]) return g_gpu.pipelines[pipe_idx];
+    if (!g_gpu.device || !g_gpu.pl || !g_gpu.shader) return nullptr;
+    record_pipeline(pipe_idx);
+    drain_warmup();
+    if (g_gpu.pipelines[pipe_idx]) return g_gpu.pipelines[pipe_idx];
+    {
+        std::unique_lock<std::mutex> lk(g_warm.m);
+        const auto it = std::find(g_warm.jobs.begin(), g_warm.jobs.end(), pipe_idx);
+        if (it != g_warm.jobs.end()) {
+            g_warm.jobs.erase(it);
+        } else if (g_warm.building == pipe_idx) {
+            g_warm.cv.wait(lk, [&] { return g_warm.building != pipe_idx; });
+            lk.unlock();
+            drain_warmup();
+            if (g_gpu.pipelines[pipe_idx]) return g_gpu.pipelines[pipe_idx];
+        }
+    }
+    WGPURenderPipeline p = build_pipeline_idx(g_gpu.device, g_gpu.pl, g_gpu.shader, g_gpu.msaa, pipe_idx);
     g_gpu.pipelines[pipe_idx] = p;
     return p;
 }
@@ -1518,11 +1656,13 @@ bool init(const Context &ctx) {
     g_gpu.msaa = msaa;
     g_gpu.sharp_2d = std::min(ctx.sharp_2d, 3u);
     g_gpu.sharp_3d = ctx.sharp_3d;
+    const std::uint32_t warming = start_pipeline_warmup();
     g_active.store(true, std::memory_order_release);
 
     std::fprintf(stderr, "[nfg-hwgs] initialized standalone hardware GS (scale=%ux, msaa=%ux, takeover=%s, pipelines=%u/%zu)\n",
                  g_gpu.scale, g_gpu.msaa, takeover_enabled() ? "ON" : "OFF (shadow)",
                  compiled_pipeline_count(), g_gpu.pipelines.size());
+    if (warming) std::fprintf(stderr, "[nfg-hwgs] building %u pipelines this game used before in the background, from %s\n", warming, g_warm.path.c_str());
     return true;
 }
 
@@ -2143,6 +2283,7 @@ WGPUComputePassEncoder encode_until(WGPUCommandEncoder enc, std::uint32_t upto_c
 
 void shutdown() {
     g_active.store(false, std::memory_order_release);
+    stop_pipeline_warmup();
     prof::shutdown();
     {
         std::lock_guard<std::mutex> qlk(g_gpu.queue_mutex);

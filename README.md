@@ -72,7 +72,7 @@ powershell -ExecutionPolicy Bypass -File scripts/verify_all.ps1
 
 ## Credits and license
 
-- Original NFG work (`NFG-PSXRecomp`, `NFG-PSXRuntime`, `NFG-HWGS`, the launcher, host, co-op, mod engine, tools, scripts and assets) is licensed under [CC BY-NC-SA 4.0](LICENSE), Copyright (c) 2026 NfgOdin, NfgAnarchy.
+- Original NFG work (`NFG-PSXRecomp`, `NFG-PSXRuntime`, `NFG-HWGS`, the launcher, host, co-op, mod engine, tools, scripts and assets) is licensed under [CC BY-NC-SA 4.0](LICENSE), Copyright (c) 2026 NfgOdin, NfgAnarchy. The NFG Software Addendum at the end of the license adds a patent grant and spells out how the license applies to code: free to use, share and change, never to be sold.
 - The PS2 recompiler and runtime come from [`exoteric33/ps2-native-recomp`](https://github.com/exoteric33/ps2-native-recomp) (`eerecomp`, `vurecomp`, `chdunpack`, `ps2runtime`) and stay under the [MIT License](LICENSE-MIT-UPSTREAM.txt), Copyright (c) 2026 Samir Nuri, exoteric33. The PS1 recompiler and runtime were written from scratch in this repo.
 - Also used: SDL2, wgpu-native, Direct2D / DirectWrite / D3D11, Lua 5.4, cgltf, stb_image and LZ4.
 - We use AI coding tools alongside our own work. All of the code is here to read.

@@ -59,3 +59,43 @@ Summary & notices:
     permissions necessary for your intended use. To the extent permitted by law,
     the Licensed Material is offered as-is and as-available without warranty or
     liability of any kind.
+
+================================================================================
+NFG Software Addendum
+
+This addendum belongs to the CC BY-NC-SA 4.0 license above and covers the same
+original NFG work. It only gives extra permissions and explains how we, the
+licensors, read the license for software. It takes nothing away from the
+license. If anything here conflicts with the license, the license wins, except
+for the extra permissions granted below.
+
+1. Software is covered
+   Source code, shaders, build scripts, tools, and programs compiled from them
+   are all Licensed Material. A modified version of any of them, or a program
+   built from modified code, is Adapted Material.
+
+2. Patent permission (extra permission)
+   Each contributor to the NFG work grants you a worldwide, royalty-free,
+   non-exclusive, irrevocable license under any patent claims they control
+   that their contribution necessarily infringes, to make, use, copy, modify
+   and share the work for noncommercial purposes under this license. This
+   patent permission ends for you if you start a patent lawsuit claiming the
+   work infringes a patent.
+
+3. How we read NonCommercial for this project
+   Not allowed: selling builds, paid early access, paywalled or subscription
+   downloads, bundling the work into anything you charge for, and locking
+   features or builds behind donations or a membership.
+   Allowed: optional tip links that buy nothing, using the work at schools,
+   clubs or nonprofits, and playing, recording or streaming games with it.
+
+4. What we ask of forks (a request, not a condition)
+   If you share a program built from modified NFG code, please publish the
+   matching source code under this same license, so the community can keep
+   learning from and fixing it.
+
+5. Not covered
+   Game modules and other files a user builds on their own machine from their
+   own disc are not part of this work and are not distributed by us. Do not
+   share them. Upstream MIT components (LICENSE-MIT-UPSTREAM.txt) and
+   third-party code in third_party/ keep their own licenses.
