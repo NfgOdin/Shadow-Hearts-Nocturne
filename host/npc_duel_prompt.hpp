@@ -150,12 +150,12 @@ inline std::uint32_t poll_modal_gamepad_mask() {
         ji.dwFlags = JOY_RETURNALL;
         if (joyGetPosEx(id, &ji) == JOYERR_NOERROR) {
             std::uint32_t m = 0;
-            bool is_sony = false;
+            // Only a device with a stick and buttons is a pad: WinMM also lists the joystick interface some gaming mice add
+            // (0 axes, 0 buttons, Y 0, POV 0), which read as Up held (same filter as launcher/launcher_gamepad.cpp).
             JOYCAPSW caps{};
-            if (joyGetDevCapsW(id, &caps, sizeof(caps)) == JOYERR_NOERROR) {
-                is_sony = (caps.wMid == 0x054Cu);
-            }
-            if (ji.dwPOV != 65535u && ji.dwPOV <= 36000u) {
+            if (joyGetDevCapsW(id, &caps, sizeof(caps)) != JOYERR_NOERROR || caps.wNumAxes < 2u || caps.wNumButtons < 4u) continue;
+            const bool is_sony = (caps.wMid == 0x054Cu);
+            if ((caps.wCaps & JOYCAPS_HASPOV) && ji.dwPOV != 65535u && ji.dwPOV <= 36000u) {
                 if (ji.dwPOV <= 4500u || ji.dwPOV >= 31500u) m |= MGP_UP;
                 if (ji.dwPOV >= 4500u && ji.dwPOV <= 13500u) m |= MGP_RIGHT;
                 if (ji.dwPOV >= 13500u && ji.dwPOV <= 22500u) m |= MGP_DOWN;

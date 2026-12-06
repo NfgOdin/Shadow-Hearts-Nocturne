@@ -123,8 +123,8 @@ GamepadSample sample_system_gamepad() {
             return;
         }
 
-        // POV hat (hundredths of a degree; 65535 = centered)
-        if (ji.dwPOV != 65535u && ji.dwPOV <= 36000u) {
+        // POV hat (hundredths of a degree; 65535 = centered), only on a device that says it has one
+        if ((caps.wCaps & JOYCAPS_HASPOV) && ji.dwPOV != 65535u && ji.dwPOV <= 36000u) {
             if (ji.dwPOV <= 4500u || ji.dwPOV >= 31500u) out.mask |= GP_UP;
             if (ji.dwPOV >= 4500u && ji.dwPOV <= 13500u) out.mask |= GP_RIGHT;
             if (ji.dwPOV >= 13500u && ji.dwPOV <= 22500u) out.mask |= GP_DOWN;
@@ -205,13 +205,17 @@ GamepadSample sample_system_gamepad() {
             JOYINFOEX ji{};
             ji.dwSize = sizeof(ji);
             ji.dwFlags = JOY_RETURNALL;
-            if (joyGetPosEx(id, &ji) == JOYERR_NOERROR) {
-                s_winmm_slot = static_cast<int>(id);
-                s_winmm_caps = {};
-                s_winmm_has_caps = (joyGetDevCapsW(id, &s_winmm_caps, sizeof(s_winmm_caps)) == JOYERR_NOERROR);
-                decode_winmm(id, ji, s_winmm_caps, s_winmm_has_caps);
-                return out;
-            }
+            if (joyGetPosEx(id, &ji) != JOYERR_NOERROR) continue;
+            // WinMM lists every HID device that calls itself a joystick, not only pads. Some gaming mice add one (an ASUS
+            // mouse, VID 0B05, shows 0 axes, 0 buttons, X 0, Y 0, POV 0), which read as Up held forever and scrolled the
+            // launcher up on its own. Only a device with a stick and buttons counts, and the scan goes on past the others.
+            JOYCAPSW caps{};
+            if (joyGetDevCapsW(id, &caps, sizeof(caps)) != JOYERR_NOERROR || caps.wNumAxes < 2u || caps.wNumButtons < 4u) continue;
+            s_winmm_slot = static_cast<int>(id);
+            s_winmm_caps = caps;
+            s_winmm_has_caps = true;
+            decode_winmm(id, ji, s_winmm_caps, s_winmm_has_caps);
+            return out;
         }
     }
     return out;
