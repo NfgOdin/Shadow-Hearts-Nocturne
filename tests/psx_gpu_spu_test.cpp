@@ -8,7 +8,9 @@
 #include "psx/state.hpp"
 #include "psx/system.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -137,6 +139,142 @@ void test_mdec_decode() {
     check_eq("MDEC Q16 IDCT gain R (~178)", (br >= 176 && br <= 180) ? 1u : 0u, 1u);
     check_eq("MDEC Q16 IDCT gain G (~178)", (bg >= 176 && bg <= 180) ? 1u : 0u, 1u);
     check_eq("MDEC Q16 IDCT gain B (~178)", (bb >= 176 && bb <= 180) ? 1u : 0u, 1u);
+}
+
+// Writes `blocks` 16-byte ADPCM blocks at byte address `addr`: shift 0, filter 0, every nibble 3, so
+// each decoded sample is 0x3000 no matter what came before. `flags` goes on every block.
+void spu_write_dc_blocks(psx::Spu &spu, std::uint32_t addr, int blocks, std::uint8_t flags) {
+    spu.write_reg(0x1F801DA6u, static_cast<std::uint16_t>(addr >> 3));
+    for (int b = 0; b < blocks; ++b) {
+        spu.write_dma16(static_cast<std::uint16_t>(flags) << 8);
+        for (int i = 0; i < 7; ++i) spu.write_dma16(0x3333u);
+    }
+}
+
+void spu_setup_voice(psx::Spu &spu, int v, std::uint16_t vol, std::uint16_t pitch, std::uint32_t addr) {
+    const std::uint32_t base = 0x1F801C00u + static_cast<std::uint32_t>(v) * 0x10u;
+    spu.write_reg(base + 0x0u, vol);
+    spu.write_reg(base + 0x2u, vol);
+    spu.write_reg(base + 0x4u, pitch);
+    spu.write_reg(base + 0x6u, static_cast<std::uint16_t>(addr >> 3));
+    spu.write_reg(base + 0x8u, 0x00FFu);  // instant attack, sustain level max
+    spu.write_reg(base + 0xAu, 0x0000u);
+}
+
+std::vector<std::int16_t> spu_run(psx::Spu &spu, std::uint32_t core_samples) {
+    std::vector<std::int16_t> out;
+    spu.set_audio_callback([&](const std::int16_t *lr, std::size_t frames) { out.insert(out.end(), lr, lr + frames * 2u); });
+    spu.tick(768u * core_samples);
+    return out;
+}
+
+void test_spu_hardware_paths() {
+    // Gaussian (psx-spx "4-Point Gaussian Interpolation"): a DC input at pitch 0x1000 keeps the
+    // interpolation index at 0, so the level is the sum of entries 0FFh, 1FFh, 100h and 000h.
+    {
+        psx::Spu spu;
+        spu_write_dc_blocks(spu, 0x1000u, 1, 0x07u);  // loop start + end + repeat: endless DC
+        spu_setup_voice(spu, 0, 0x3FFFu, 0x1000u, 0x1000u);
+        spu.write_reg(0x1F801DAAu, 0xC000u);
+        spu.write_reg(0x1F801D88u, 0x0001u);
+        const auto out = spu_run(spu, 2000u);
+        const std::int32_t x = 0x3000;
+        const std::int32_t g = ((0x12C7 * x) >> 15) + ((0x59B3 * x) >> 15) + ((0x1307 * x) >> 15) + ((-1 * x) >> 15);
+        const std::int32_t s = (g * 0x7FFF) >> 15;       // envelope at max
+        const std::int32_t vl = (s * 0x7FFE) >> 15;      // voice volume 0x3FFF -> 0x7FFE
+        const std::int32_t expect = (vl * 0x7FFF) >> 15;  // main volume after reset
+        check_eq("SPU Gaussian DC level", static_cast<std::uint32_t>(out.empty() ? 0 : out[out.size() - 2]),
+                 static_cast<std::uint32_t>(expect));
+    }
+
+    // Pitch modulation (psx-spx "Pitch Counter"): voice 1 is modulated by voice 0's output, voice 2 is not.
+    {
+        psx::Spu spu;
+        spu_write_dc_blocks(spu, 0x1000u, 1, 0x07u);
+        spu_write_dc_blocks(spu, 0x2000u, 256, 0x00u);
+        spu_write_dc_blocks(spu, 0x4000u, 256, 0x00u);
+        spu_setup_voice(spu, 0, 0x0000u, 0x1000u, 0x1000u);  // silent modulator, still drives VxOUTX
+        spu_setup_voice(spu, 1, 0x3FFFu, 0x1000u, 0x2000u);
+        spu_setup_voice(spu, 2, 0x3FFFu, 0x1000u, 0x4000u);
+        spu.write_reg(0x1F801D90u, 0x0002u);  // PMON voice 1
+        spu.write_reg(0x1F801DAAu, 0xC000u);
+        spu.write_reg(0x1F801D88u, 0x0007u);
+        spu_run(spu, 2205u);
+        const double plain = static_cast<double>(spu.voices[2].cur_addr - 0x4000u);
+        const double moded = static_cast<double>(spu.voices[1].cur_addr - 0x2000u);
+        // Factor = (output + 8000h) / 8000h with output ~0x2FCD here, so about 1.37x.
+        const double ratio = plain > 0.0 ? moded / plain : 0.0;
+        check_eq("SPU PMON speeds up the modulated voice", (ratio > 1.30 && ratio < 1.45) ? 1u : 0u, 1u);
+    }
+
+    // Noise (psx-spx "SPU Noise Generator"): a NON voice plays the LFSR, not its (silent) ADPCM.
+    {
+        auto run_noise = [](bool non) {
+            psx::Spu spu;
+            spu.write_reg(0x1F801DA6u, 0x0200u);
+            spu.write_dma16(0x0700u);  // silent looping block
+            for (int i = 0; i < 7; ++i) spu.write_dma16(0x0000u);
+            spu_setup_voice(spu, 3, 0x3FFFu, 0x1000u, 0x1000u);
+            if (non) spu.write_reg(0x1F801D94u, 0x0008u);
+            spu.write_reg(0x1F801DAAu, 0xFC00u);  // enable, unmute, noise shift 0Fh step 4
+            spu.write_reg(0x1F801D88u, 0x0008u);
+            const auto out = spu_run(spu, 2000u);
+            std::uint32_t changes = 0;
+            for (std::size_t i = 2; i < out.size(); i += 2) changes += (out[i] != out[i - 2]) ? 1u : 0u;
+            return changes;
+        };
+        check_eq("SPU NON voice outputs changing noise", run_noise(true) > 500u ? 1u : 0u, 1u);
+        check_eq("SPU voice without NON stays silent", run_noise(false), 0u);
+    }
+
+    // Reverb (psx-spx "SPU Reverb Formula"): a short burst on an EON voice comes back as an echo,
+    // writes stay inside ESA..7FFFEh, and with the master enable clear nothing is written.
+    {
+        auto run_reverb = [](bool master, std::uint32_t &outside_changes, std::uint32_t &inside_changes, std::int32_t &echo_peak) {
+            psx::Spu spu;
+            spu_write_dc_blocks(spu, 0x1000u, 1, 0x01u);  // one block, then the voice ends
+            spu_setup_voice(spu, 0, 0x3FFFu, 0x1000u, 0x1000u);
+            spu.write_reg(0x1F801DA2u, 0xF000u);  // ESA: work area 0x78000..0x7FFFE
+            spu.write_reg(0x1F801DC4u, 0x7FFFu);  // vIIR
+            spu.write_reg(0x1F801DC6u, 0x7FFFu);  // vCOMB1
+            spu.write_reg(0x1F801DD4u, 0x0100u);  // mLSAME
+            spu.write_reg(0x1F801DD6u, 0x0200u);  // mRSAME
+            spu.write_reg(0x1F801DD8u, 0x0080u);  // mLCOMB1: reads what mLSAME wrote 512 steps ago
+            spu.write_reg(0x1F801DDAu, 0x0180u);  // mRCOMB1
+            spu.write_reg(0x1F801DC0u, 0x0001u);  // dAPF1
+            spu.write_reg(0x1F801DC2u, 0x0001u);  // dAPF2
+            spu.write_reg(0x1F801DF4u, 0x0300u);  // mLAPF1
+            spu.write_reg(0x1F801DF6u, 0x0340u);  // mRAPF1
+            spu.write_reg(0x1F801DF8u, 0x0380u);  // mLAPF2
+            spu.write_reg(0x1F801DFAu, 0x03C0u);  // mRAPF2
+            spu.write_reg(0x1F801DFCu, 0x7FFFu);  // vLIN
+            spu.write_reg(0x1F801DFEu, 0x7FFFu);  // vRIN
+            spu.write_reg(0x1F801D84u, 0x7FFFu);  // EVOLL
+            spu.write_reg(0x1F801D86u, 0x7FFFu);  // EVOLR
+            spu.write_reg(0x1F801D98u, 0x0001u);  // EON voice 0
+            spu.write_reg(0x1F801DAAu, master ? 0xC080u : 0xC000u);
+            const std::vector<std::uint8_t> before = spu.ram;
+            spu.write_reg(0x1F801D88u, 0x0001u);
+            const auto out = spu_run(spu, 2400u);
+            outside_changes = 0;
+            inside_changes = 0;
+            for (std::uint32_t a = 0; a < psx::Spu::kSpuRamSize; ++a) {
+                if (spu.ram[a] != before[a]) ++(a >= 0x78000u ? inside_changes : outside_changes);
+            }
+            // Burst is ~30 samples at the start; the echo lands ~1024 core samples (~1115 output frames) later.
+            echo_peak = 0;
+            for (std::size_t f = 600; f < out.size() / 2u; ++f) echo_peak = std::max<std::int32_t>(echo_peak, std::abs(out[f * 2u]));
+        };
+        std::uint32_t out_c = 0, in_c = 0;
+        std::int32_t peak = 0;
+        run_reverb(true, out_c, in_c, peak);
+        check_eq("SPU reverb writes stay inside the work area", out_c, 0u);
+        check_eq("SPU reverb writes the work area", in_c > 0u ? 1u : 0u, 1u);
+        check_eq("SPU reverb echo comes back", peak > 2000 ? 1u : 0u, 1u);
+        run_reverb(false, out_c, in_c, peak);
+        check_eq("SPU reverb master off writes nothing", out_c + in_c, 0u);
+        check_eq("SPU reverb master off, empty buffer, no echo", static_cast<std::uint32_t>(peak), 0u);
+    }
 }
 
 void test_spu_voice_and_savestate() {
@@ -762,6 +900,7 @@ int main() {
     test_gpu_polygon_edge_rule();
     test_mdec_decode();
     test_spu_voice_and_savestate();
+    test_spu_hardware_paths();
     test_pgxp_and_d3d11_hw_renderer();
     test_hdr_swap_policy();
     test_hdr_levels();

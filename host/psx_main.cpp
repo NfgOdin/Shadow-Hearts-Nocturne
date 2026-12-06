@@ -297,6 +297,7 @@ int main(int argc, char **argv) {
     std::string load_state_arg;
     std::string load_slot_arg;
     std::string save_state_arg;
+    std::string dump_audio_path;
     std::string input_script_arg;
     std::string cli_ui_lang;
 
@@ -376,6 +377,8 @@ int main(int argc, char **argv) {
             load_slot_arg = argv[++i];
         } else if (std::strcmp(argv[i], "--save-state") == 0 && i + 1 < argc) {
             save_state_arg = argv[++i];
+        } else if (std::strcmp(argv[i], "--dump-audio") == 0 && i + 1 < argc) {
+            dump_audio_path = argv[++i];
         }
     }
     {
@@ -723,7 +726,11 @@ int main(int argc, char **argv) {
 
         double audio_sum_sq = 0.0;
         std::uint64_t audio_samples = 0;
+        // --dump-audio: raw 48 kHz stereo PCM of the whole headless run, written as a WAV at the end
+        // so SPU changes can be compared by measurement (spectrum, reverb tail) instead of by ear.
+        std::vector<std::int16_t> audio_dump;
         spu.set_audio_callback([&](const std::int16_t *lr, std::size_t frames) {
+            if (!dump_audio_path.empty()) audio_dump.insert(audio_dump.end(), lr, lr + frames * 2u);
             for (std::size_t i = 0; i < frames * 2u; ++i) {
                 const double v = static_cast<double>(lr[i]) / 32768.0;
                 audio_sum_sq += v * v;
@@ -843,8 +850,26 @@ int main(int argc, char **argv) {
         if (!save_state_arg.empty()) {
             psx::save_state_file(save_state_arg, sys, gpu, mdec, spu);
         }
+        if (!dump_audio_path.empty()) {
+            std::FILE *wf = std::fopen(dump_audio_path.c_str(), "wb");
+            if (wf) {
+                const std::uint32_t data_bytes = static_cast<std::uint32_t>(audio_dump.size() * sizeof(std::int16_t));
+                const std::uint32_t rate = psx::Spu::kOutputRate;
+                auto put32 = [&](std::uint32_t v) { std::fwrite(&v, 4, 1, wf); };
+                auto put16 = [&](std::uint16_t v) { std::fwrite(&v, 2, 1, wf); };
+                std::fwrite("RIFF", 1, 4, wf); put32(36u + data_bytes);
+                std::fwrite("WAVEfmt ", 1, 8, wf); put32(16u); put16(1u); put16(2u);
+                put32(rate); put32(rate * 4u); put16(4u); put16(16u);
+                std::fwrite("data", 1, 4, wf); put32(data_bytes);
+                std::fwrite(audio_dump.data(), 1, data_bytes, wf);
+                std::fclose(wf);
+                std::printf("[koudelka-headless] audio: %zu frames -> %s\n", audio_dump.size() / 2u, dump_audio_path.c_str());
+            } else {
+                std::fprintf(stderr, "[koudelka-headless] could not write audio dump %s\n", dump_audio_path.c_str());
+            }
+        }
         const double total_ms = (steady_seconds() - t0) * 1000.0;
-        std::printf("[koudelka-headless] ran %llu frames in %.1f ms (%.1f fps) (pc=0x%08X ra=0x%08X sp=0x%08X aot=%llu interp=%llu gpu_prims=%llu mask_set=%llu mask_check=%llu pgxp=%llu/%llu rnd=%s vram_uploads=%llu mdec_blks=%llu xa=%llu disc=%d frame=%dx%d)\n",
+        std::printf("[koudelka-headless] ran %llu frames in %.1f ms (%.1f fps) (pc=0x%08X ra=0x%08X sp=0x%08X aot=%llu interp=%llu gpu_prims=%llu mask_set=%llu mask_check=%llu spu_rev=%llu/%d pgxp=%llu/%llu rnd=%s vram_uploads=%llu mdec_blks=%llu xa=%llu disc=%d frame=%dx%d)\n",
                     static_cast<unsigned long long>(sys.frame_count), total_ms,
                     total_ms > 0.1 ? (1000.0 * sys.frame_count / total_ms) : 0.0,
                     sys.cpu.pc, sys.cpu.r[31], sys.cpu.r[29],
@@ -853,6 +878,7 @@ int main(int argc, char **argv) {
                     static_cast<unsigned long long>(gpu.primitives_drawn),
                     static_cast<unsigned long long>(gpu.mask_set_draws),
                     static_cast<unsigned long long>(gpu.mask_check_draws),
+                    static_cast<unsigned long long>(spu.reverb_steps), spu.reverb_peak,
                     static_cast<unsigned long long>(gpu.pgxp_hits),
                     static_cast<unsigned long long>(gpu.pgxp_hits + gpu.pgxp_misses),
                     gpu.is_hw_renderer_active() ? "D3D11" : "SW",
