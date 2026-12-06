@@ -10,6 +10,7 @@
 /tools/*
 !/tools/nfg_disc_toolkit/
 !/tools/nfg_coop_relay/
+!/tools/save-editors/
 !/tools/nfg_texconv.cpp
 !/tools/mod_studio/
 /build/
