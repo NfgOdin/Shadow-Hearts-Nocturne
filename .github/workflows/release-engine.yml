@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # full history, so the release notes can list the commits since the last build
 
       - name: Cache portable toolchain & SDKs
         uses: actions/cache@v6
@@ -128,9 +130,25 @@ jobs:
           $channel = "${{ github.ref_name }}"
           $tag = "engine-$channel"
           $shortSha = "${{ github.sha }}".Substring(0, 7)
+          # Changes since the commit the previous build of this feed was made from (its release target).
+          # Falls back to the last 10 commits when there is no previous build or its commit is not an ancestor.
+          $prevSha = ""
+          $prevTarget = gh release view $tag --json targetCommitish --jq '.targetCommitish' 2>$null
+          if ($LASTEXITCODE -eq 0 -and $prevTarget) {
+            git merge-base --is-ancestor $prevTarget "${{ github.sha }}" 2>$null
+            if ($LASTEXITCODE -eq 0) { $prevSha = $prevTarget }
+          }
+          $range = if ($prevSha) { "$prevSha..${{ github.sha }}" } else { "-10" }
+          $changes = @(git log --no-merges --format="- %s (%h)" $range "${{ github.sha }}" | Select-Object -First 40)
+          if ($prevSha -and $changes.Count -eq 0) { $changes = @("- No code changes since the last build (rebuild only).") }
+          $changeHdr = if ($prevSha) { "### Changes Since the Last Build" } else { "### Recent Changes" }
+          $global:LASTEXITCODE = 0
           $title = "Nocturne Portable ($channel - $shortSha) [Pre-Release]"
           $notes = @(
             "## Shadow Hearts: Nocturne - Portable Windows x64 ($channel · ``$shortSha``)",
+            "",
+            $changeHdr,
+            ($changes -join "`n"),
             "",
             "> **Created by The NFG Bros (NfgOdin & NfgAnarchy)**",
             "> **100% Portable & Bring Your Own Discs (BYOD):** Contains zero copyrighted game code, BIOS files, or disc images. All saves, states, screenshots, mods, and configs stay strictly inside the extracted folder (compatible with **Quiver** and other recompilation launchers).",
