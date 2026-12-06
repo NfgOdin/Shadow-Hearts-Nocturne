@@ -4,6 +4,16 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Hardware GS fixes for Covenant and SH1, real Koudelka SPU, live resolution
+
+- **Hardware GS (Beta):** Covenant's main character no longer flickers in one of the forest maps, and Johnny's knife shows up in an FTNW battle where it was missing. With MSAA on, Covenant no longer draws a dark block over the ground under the characters, FTNW loses a thin dark line along the top of the picture, and Judgment Ring Assist works in Shadow Hearts again. Battles no longer freeze for a few seconds the first time after an update, because the pipelines a game used are built in the background at start.
+- **Shadow Hearts:** menu and dialogue text no longer drops lines from letters, at 1x or above. No more black lines between pre-rendered background tiles with the Hardware GS, and no black outlines around the bridge pillars and the shore with HD Crisp-AA. Turning on the Hardware Rasterizer no longer makes the train and water scenes crawl above 1x.
+- **Koudelka:** the SPU now runs at its native 44.1 kHz with the hardware's Gaussian interpolation, pitch modulation, noise, and the reverb unit driven by the game's own preset, instead of a made-up echo. Old save states still load. The software renderer draws polygon edges like the original hardware, without one-pixel overlaps on characters and menus.
+- **Live resolution:** changing the PS2 internal resolution in `F1` applies right away, up or down, instead of on the next start.
+- **Arachnophobia Mode (Beta):** blurs spider enemies into a soft dark blob while everything else stays sharp. Covers the early Shadow Hearts spider so far. In **F1 -> Settings -> Graphics** and the launcher's PS2 settings.
+- **Updates:** the Updates page says how many changes an update brings, with a "What's new" list when the window has room. Hover a change to read a short note on what it means for you. The pre-release notes on GitHub now list the commits since the last build. A pre-release zip no longer offers itself as an update, and the in-game build tag no longer shows a false MISMATCH warning.
+- Some mice no longer make the launcher act like Up is held on a controller. The GitHub bug and playtest forms list every game again.
+
 ### Koudelka fixes, automatic HDR levels, texture dumping
 
 - PGXP no longer opens holes in small meshes, like the background showing through Koudelka's face. Each screen corner now gets one position per frame, and polygons of 6 native pixels or less keep whole-pixel corners.

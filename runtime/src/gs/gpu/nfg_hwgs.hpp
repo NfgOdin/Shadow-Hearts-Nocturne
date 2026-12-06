@@ -99,11 +99,14 @@ Classification classify_batch(const std::uint32_t *prims,
 
 // Pure CPU vertex unpacker: expands packed 28-word gpu.cpp prim records (triangles + sprites)
 // into 48-byte HwgsVertex lists. Appends to `out` and returns the number of vertices appended.
+// `sprite_shift` moves sprites (and their texture coordinates) by that many GS pixels; the renderer passes
+// -0.5/scale with MSAA on so sprite edges fall between output pixels, and 0 otherwise.
 std::size_t unpack_batch_vertices(const std::uint32_t *prims,
                                   std::uint32_t prim_count,
                                   const std::uint32_t *setups,
                                   std::uint32_t setup_words,
-                                  std::vector<HwgsVertex> &out);
+                                  std::vector<HwgsVertex> &out,
+                                  float sprite_shift = 0.0f);
 
 void record_batch(const Classification &cls, std::uint32_t prim_count) noexcept;
 Stats stats() noexcept;

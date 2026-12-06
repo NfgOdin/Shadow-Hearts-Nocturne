@@ -1118,7 +1118,8 @@ std::size_t unpack_batch_vertices(const std::uint32_t *prims,
                                   std::uint32_t prim_count,
                                   const std::uint32_t *setups,
                                   std::uint32_t setup_words,
-                                  std::vector<HwgsVertex> &out) {
+                                  std::vector<HwgsVertex> &out,
+                                  float sprite_shift) {
     if (!prims || !setups || prim_count == 0u || setup_words < 24u) return 0u;
     const std::size_t start_size = out.size();
     out.reserve(start_size + static_cast<std::size_t>(prim_count) * 3u);
@@ -1169,8 +1170,9 @@ std::size_t unpack_batch_vertices(const std::uint32_t *prims,
             // sprite moves back half an output pixel so its edges fall between pixels, and its texture coordinates
             // move with it so every pixel centre still reads what it did. A sprite is flat with linear coordinates,
             // so this is exact. A sprite that starts inside a GS pixel still gets a partly covered edge.
-            if (g_gpu.msaa > 1u && g_gpu.scale > 0u) {
-                const float d = -0.5f / static_cast<float>(g_gpu.scale);
+            // The caller passes the shift (-0.5/scale with MSAA, else 0) so this unpacker stays pure CPU.
+            if (sprite_shift != 0.0f) {
+                const float d = sprite_shift;
                 if (x1 != x0) { const float du = (u1 - u0) / (x1 - x0) * d; u0 += du; u1 += du; }
                 if (y1 != y0) { const float dv = (v1 - v0) / (y1 - y0) * d; v0 += dv; v1 += dv; }
                 x0 += d; x1 += d; y0 += d; y1 += d;
@@ -1829,7 +1831,8 @@ bool enqueue_batch(const Classification &cls,
             run_end - run_start,
             setups,
             setup_words,
-            g_gpu.staged_verts);
+            g_gpu.staged_verts,
+            (g_gpu.msaa > 1u && g_gpu.scale > 0u) ? -0.5f / static_cast<float>(g_gpu.scale) : 0.0f);
         if (added_v == 0u) {
             run_start = run_end;
             continue;
