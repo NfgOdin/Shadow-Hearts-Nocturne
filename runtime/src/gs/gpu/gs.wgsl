@@ -933,11 +933,25 @@ fn sharpen(f: f32) -> f32 {
 // Diagonal-aware 2x2 anti-aliased upscaler for 2D UI & bitmap fonts (SHARP == 3: "HD Crisp-AA").
 // Keeps horizontal/vertical strokes razor-sharp while reconstructing smooth 45-degree diagonals
 // on curved serif letters and UI frames — zero atlas bleed (taps clamped to sprite texel bounds).
-fn blend4_crisp_aa(c00: u32, c10: u32, c01: u32, c11: u32, fx: f32, fy: f32) -> u32 {
-    let a = vec4<f32>(vec4<u32>(c00 & 0xFFu, (c00 >> 8u) & 0xFFu, (c00 >> 16u) & 0xFFu, c00 >> 24u));
-    let b = vec4<f32>(vec4<u32>(c10 & 0xFFu, (c10 >> 8u) & 0xFFu, (c10 >> 16u) & 0xFFu, c10 >> 24u));
-    let c = vec4<f32>(vec4<u32>(c01 & 0xFFu, (c01 >> 8u) & 0xFFu, (c01 >> 16u) & 0xFFu, c01 >> 24u));
-    let d = vec4<f32>(vec4<u32>(c11 & 0xFFu, (c11 >> 8u) & 0xFFu, (c11 >> 16u) & 0xFFu, c11 >> 24u));
+// coverage 1: the texture's alpha is coverage (a blend by As), so colour is filtered weighted by alpha. A cut-out's holes
+// are usually black at alpha 0, and mixed in plainly they darkened every edge pixel. coverage 2 (alpha test on) also keeps
+// the nearest texel's alpha, so a pixel passes or fails the test as point sampling would: SH1's background tiles write depth
+// with the test on and the water is drawn after, behind them, so a smoothed edge pixel that passed was blended with the
+// still empty frame and kept the water out. The bridge pillars and the shore over the water got a black outline (#20).
+fn blend4_crisp_aa(c00: u32, c10: u32, c01: u32, c11: u32, fx: f32, fy: f32, coverage: u32) -> u32 {
+    let premul = coverage != 0u;
+    var a = vec4<f32>(vec4<u32>(c00 & 0xFFu, (c00 >> 8u) & 0xFFu, (c00 >> 16u) & 0xFFu, c00 >> 24u));
+    var b = vec4<f32>(vec4<u32>(c10 & 0xFFu, (c10 >> 8u) & 0xFFu, (c10 >> 16u) & 0xFFu, c10 >> 24u));
+    var c = vec4<f32>(vec4<u32>(c01 & 0xFFu, (c01 >> 8u) & 0xFFu, (c01 >> 16u) & 0xFFu, c01 >> 24u));
+    var d = vec4<f32>(vec4<u32>(c11 & 0xFFu, (c11 >> 8u) & 0xFFu, (c11 >> 16u) & 0xFFu, c11 >> 24u));
+    let near = select(select(a, b, fx >= 0.5), select(c, d, fx >= 0.5), fy >= 0.5);
+    if (premul) {
+        // PS2 alpha 0x80 is 1.0, so an opaque texel stays as it is and the edge test below sees the same values
+        a = vec4<f32>(a.xyz * (a.w / 128.0), a.w);
+        b = vec4<f32>(b.xyz * (b.w / 128.0), b.w);
+        c = vec4<f32>(c.xyz * (c.w / 128.0), c.w);
+        d = vec4<f32>(d.xyz * (d.w / 128.0), d.w);
+    }
     let gain = max(f32(SCALE) * 1.20, 2.0);
     let sx = clamp((fx - 0.5) * gain + 0.5, 0.0, 1.0);
     let sy = clamp((fy - 0.5) * gain + 0.5, 0.0, 1.0);
@@ -969,6 +983,13 @@ fn blend4_crisp_aa(c00: u32, c10: u32, c01: u32, c11: u32, fx: f32, fy: f32) -> 
             diag_col = lerp4(mid, select(a, d, diag > 0.0), se);
         }
         res = lerp4(axis_col, diag_col, conf);
+    }
+    if (premul) {
+        // (the diagonal pass can leave no weight on any covered texel: the nearest texel stands in)
+        res = vec4<f32>(select(near.xyz, res.xyz * (128.0 / res.w), res.w > 0.5), res.w);
+    }
+    if (coverage == 2u) {
+        res.w = near.w;
     }
     let o = vec4<u32>(clamp(res + vec4<f32>(0.5), vec4<f32>(0.0), vec4<f32>(255.0)));
     return o.x | (o.y << 8u) | (o.z << 16u) | (o.w << 24u);
@@ -1006,6 +1027,19 @@ fn field_mix(s: Setup, c1: u32, c2: u32) -> u32 {
     }
     let o = vec4<u32>(clamp(floor(m + vec4<f32>(0.5)), vec4<f32>(0.0), vec4<f32>(255.0)));
     return o.x | (o.y << 8u) | (o.z << 16u) | (o.w << 24u);
+}
+
+// HD Crisp-AA's coverage mode (blend4_crisp_aa): 2 with the alpha test on, 1 for a blend by the texture's own alpha (C = As), else 0.
+// Only for art the game draws point sampled, where the smoothing is ours: a texture the game filters itself keeps the console's
+// own bilinear, which mixes colour without weighting it by alpha (FTNW's text shadows keep their light edge that way).
+fn crisp_coverage(s: Setup) -> u32 {
+    if (!has(s, F_TCC) || has(s, F_BILINEAR)) {
+        return 0u;
+    }
+    if (has(s, F_ATE)) {
+        return 2u;
+    }
+    return select(0u, 1u, has(s, F_ABE) && mode(s, 16u, 2u) == 0u);
 }
 
 fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
@@ -1102,7 +1136,7 @@ fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
         let c01 = tap32(s, pxa + pyb, nxa | nyb, k);
         let c11 = tap32(s, pxb + pyb, nxb | nyb, k);
         if (crisp_aa_sprite) {
-            return blend4_crisp_aa(c00, c10, c01, c11, fx, fy);
+            return blend4_crisp_aa(c00, c10, c01, c11, fx, fy, crisp_coverage(s));
         }
         return blend4(c00, c10, c01, c11, fx, fy);
     }
@@ -1111,7 +1145,7 @@ fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
     let c01 = fetch_at(s, xa, yb, k);
     let c11 = fetch_at(s, xb, yb, k);
     if (crisp_aa_sprite) {
-        return blend4_crisp_aa(c00, c10, c01, c11, fx, fy);
+        return blend4_crisp_aa(c00, c10, c01, c11, fx, fy, crisp_coverage(s));
     }
     return blend4(c00, c10, c01, c11, fx, fy);
 }
