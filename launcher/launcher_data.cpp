@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -593,6 +594,85 @@ ModCatalogResult parse_mod_catalog_json(const std::string &json_text) {
     return r;
 }
 
+namespace {
+
+void append_utf8(std::string &out, std::uint32_t cp) {
+    if (cp < 0x80) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
+bool read_hex4(const std::string &s, std::size_t at, std::uint32_t &v) {
+    if (at + 4 > s.size()) return false;
+    v = 0;
+    for (std::size_t k = at; k < at + 4; ++k) {
+        const char c = s[k];
+        v <<= 4;
+        if (c >= '0' && c <= '9') v |= static_cast<std::uint32_t>(c - '0');
+        else if (c >= 'a' && c <= 'f') v |= static_cast<std::uint32_t>(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') v |= static_cast<std::uint32_t>(c - 'A' + 10);
+        else return false;
+    }
+    return true;
+}
+
+// Reads the JSON string whose opening quote is at `q1`; returns the index just past the closing quote (or npos).
+// Escapes are decoded, \uXXXX (with surrogate pairs) to UTF-8, since Python's json.dumps writes non-ASCII that way.
+// A newline becomes a space when `newline_as_space` (single-line fields).
+std::size_t read_json_string(const std::string &json, std::size_t q1, std::string &out, bool newline_as_space) {
+    out.clear();
+    for (std::size_t i = q1 + 1; i < json.size(); ++i) {
+        const char c = json[i];
+        if (c == '"') return i + 1;
+        if (c != '\\' || i + 1 >= json.size()) {
+            out.push_back(c);
+            continue;
+        }
+        const char nx = json[++i];
+        switch (nx) {
+        case 'n': out.push_back(newline_as_space ? ' ' : '\n'); break;
+        case 't': out.push_back(' '); break;
+        case 'r': break;
+        case 'b': case 'f': break;
+        case 'u': {
+            std::uint32_t cp = 0;
+            if (!read_hex4(json, i + 1, cp)) break;
+            i += 4;
+            if (cp >= 0xD800 && cp <= 0xDBFF) {
+                std::uint32_t lo = 0;
+                if (i + 2 < json.size() && json[i + 1] == '\\' && json[i + 2] == 'u' && read_hex4(json, i + 3, lo) &&
+                    lo >= 0xDC00 && lo <= 0xDFFF) {
+                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                    i += 6;
+                } else {
+                    cp = 0xFFFD;
+                }
+            } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                cp = 0xFFFD;
+            }
+            append_utf8(out, cp);
+            break;
+        }
+        default: out.push_back(nx); break;  // \" \\ \/
+        }
+    }
+    return std::string::npos;
+}
+
+}  // namespace
+
 UpdateCheckResult parse_update_check_json(const std::string &json) {
     UpdateCheckResult r;
     r.checked = true;
@@ -618,18 +698,39 @@ UpdateCheckResult parse_update_check_json(const std::string &json) {
         const std::size_t q1 = json.find('"', col + 1);
         if (q1 == std::string::npos) return {};
         std::string out;
-        for (std::size_t i = q1 + 1; i < json.size(); ++i) {
-            if (json[i] == '\\' && i + 1 < json.size()) {
-                const char nx = json[++i];
-                if (nx == 'n') out.push_back(' ');
-                else out.push_back(nx);
-            } else if (json[i] == '"') {
-                break;
-            } else {
-                out.push_back(json[i]);
-            }
+        read_json_string(json, q1, out, true);
+        return out;
+    };
+    // "key": ["...", "..."] (strings only; anything else ends the list).
+    auto find_str_array = [&](const char *key) -> std::vector<std::string> {
+        std::vector<std::string> out;
+        const std::string needle = std::string("\"") + key + "\"";
+        const std::size_t pos = json.find(needle);
+        if (pos == std::string::npos) return out;
+        std::size_t i = json.find(':', pos + needle.size());
+        if (i == std::string::npos) return out;
+        ++i;
+        while (i < json.size() && std::isspace(static_cast<unsigned char>(json[i]))) ++i;
+        if (i >= json.size() || json[i] != '[') return out;
+        ++i;
+        while (i < json.size()) {
+            while (i < json.size() && (std::isspace(static_cast<unsigned char>(json[i])) || json[i] == ',')) ++i;
+            if (i >= json.size() || json[i] != '"') break;
+            std::string item;
+            const std::size_t next = read_json_string(json, i, item, true);
+            if (next == std::string::npos) break;
+            if (!item.empty()) out.push_back(std::move(item));
+            i = next;
         }
         return out;
+    };
+    auto find_int = [&](const char *key) -> int {
+        const std::string needle = std::string("\"") + key + "\"";
+        const std::size_t pos = json.find(needle);
+        if (pos == std::string::npos) return 0;
+        const std::size_t col = json.find(':', pos + needle.size());
+        if (col == std::string::npos) return 0;
+        return std::max(0, std::atoi(json.c_str() + col + 1));
     };
     r.ok = find_bool("ok", false);
     r.update_available = find_bool("update_available", false);
@@ -640,6 +741,9 @@ UpdateCheckResult parse_update_check_json(const std::string &json) {
     r.remote_short = find_str("remote_short");
     r.remote_date = find_str("remote_date");
     r.remote_subject = find_str("remote_subject");
+    r.changes = find_str_array("changes");
+    if (r.changes.size() > 30) r.changes.resize(30);
+    r.changes_total = std::max(find_int("changes_total"), static_cast<int>(r.changes.size()));
     r.error = find_str("error");
     if (!r.ok && r.error.empty()) r.error = "Could not parse updater response.";
     return r;

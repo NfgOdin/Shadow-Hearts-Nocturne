@@ -603,6 +603,65 @@ def test_zip_install_knows_its_commit() -> None:
     print("PASS: zip installs use the launcher build stamp, no false update, recorded commit and git still win")
 
 
+def test_fetch_changes_lists_whats_new() -> None:
+    from unittest import mock
+
+    class _FakeResp:
+        def __init__(self, payload: dict) -> None:
+            self._raw = json.dumps(payload).encode("utf-8")
+
+        def read(self) -> bytes:
+            return self._raw
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def commit(sha: str, msg: str, parents: int = 1) -> dict:
+        return {"sha": sha * 40 if len(sha) == 1 else sha, "commit": {"message": msg}, "parents": [{}] * parents}
+
+    payload = {
+        "status": "ahead",
+        "total_commits": 4,
+        "commits": [
+            commit("a", "Oldest fix\n\nbody text"),
+            commit("b", "Merge branch 'x' into nightly", parents=2),
+            commit("c", "Middle change"),
+            commit("d", "Newest feature"),
+        ],
+    }
+    with mock.patch.object(upd.urllib.request, "urlopen", return_value=_FakeResp(payload)) as op:
+        lines, total = upd.fetch_changes("19ec45d", "b519dc2")
+        assert "/compare/19ec45d...b519dc2" in op.call_args[0][0].full_url
+    assert lines == ["Newest feature (ddddddd)", "Middle change (ccccccc)", "Oldest fix (aaaaaaa)"], lines
+    assert total == 3, total
+
+    # More than the cap: only the newest _MAX_CHANGES come back, the total still counts all (and the ones past 250).
+    many = {"status": "ahead", "total_commits": 300, "commits": [commit(f"{i:07x}", f"change {i}") for i in range(250)]}
+    with mock.patch.object(upd.urllib.request, "urlopen", return_value=_FakeResp(many)):
+        lines, total = upd.fetch_changes("19ec45d", "b519dc2")
+    assert len(lines) == upd._MAX_CHANGES and lines[0].startswith("change 249 ") and total == 300, (len(lines), lines[0], total)
+
+    # Diverged (channel switch) still lists what the other branch brings.
+    with mock.patch.object(upd.urllib.request, "urlopen", return_value=_FakeResp({**payload, "status": "diverged"})):
+        assert upd.fetch_changes("19ec45d", "b519dc2")[1] == 3
+
+    # Behind / identical, offline, junk, unknown or equal local ids: no list, and no network for bad ids.
+    with mock.patch.object(upd.urllib.request, "urlopen", return_value=_FakeResp({**payload, "status": "behind"})):
+        assert upd.fetch_changes("19ec45d", "b519dc2") == ([], 0)
+    with mock.patch.object(upd.urllib.request, "urlopen", side_effect=OSError("offline")):
+        assert upd.fetch_changes("19ec45d", "b519dc2") == ([], 0)
+    with mock.patch.object(upd.urllib.request, "urlopen", return_value=_FakeResp({"status": "ahead", "commits": "junk"})):
+        assert upd.fetch_changes("19ec45d", "b519dc2") == ([], 0)
+    with mock.patch.object(upd.urllib.request, "urlopen", side_effect=AssertionError("should not call network")):
+        assert upd.fetch_changes("unknown", "b519dc2") == ([], 0)
+        assert upd.fetch_changes("", "b519dc2") == ([], 0)
+        assert upd.fetch_changes("b519dc2", "b519dc2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == ([], 0)
+    print("PASS: fetch_changes lists the commits an update brings, newest first, and fails quietly")
+
+
 if __name__ == "__main__":
     test_parse_semver()
     test_sync_bundled_mods_uses_slugs()
@@ -615,4 +674,5 @@ if __name__ == "__main__":
     test_game_dll_sync_match_message_only_for_checked_modules()
     test_builders_reset_build_dirs_from_other_checkouts()
     test_zip_install_knows_its_commit()
+    test_fetch_changes_lists_whats_new()
     print("ALL NOCTURNE UPDATER TESTS PASSED!")

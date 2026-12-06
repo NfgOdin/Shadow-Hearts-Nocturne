@@ -312,6 +312,18 @@ void test_slots_backup_and_launch_cmd() {
                   parsed.local_short == "78421ca" && parsed.remote_short == "d53129e" &&
                   parsed.remote_subject == "Add standalone installer",
               "parse_update_check_json parses GitHub check payload cleanly");
+        check(parsed.changes.empty() && parsed.changes_total == 0,
+              "parse_update_check_json: an older updater without a change list gives none");
+
+        const auto withlist = launcher::parse_update_check_json(
+            R"J({"ok": true, "channel": "nightly", "remote_subject": "\u00c9migr\u00e9 \ud83d\udd77 fix", "update_available": true, )J"
+            R"J("changes": ["Newest \"quoted\" change (b519dc2)", "docs: \u00c9migr\u00e9 Collection (cfba580)", "a\\b \ud83d\udd77 (c035a19)"], "changes_total": 13})J");
+        check(withlist.ok && withlist.remote_subject == "\xC3\x89migr\xC3\xA9 \xF0\x9F\x95\xB7 fix",
+              "parse_update_check_json decodes \\u escapes and surrogate pairs to UTF-8");
+        check(withlist.changes.size() == 3 && withlist.changes[0] == "Newest \"quoted\" change (b519dc2)" &&
+                  withlist.changes[1] == "docs: \xC3\x89migr\xC3\xA9 Collection (cfba580)" &&
+                  withlist.changes[2] == "a\\b \xF0\x9F\x95\xB7 (c035a19)" && withlist.changes_total == 13,
+              "parse_update_check_json reads the change list and its total");
 
         // Verify standalone install folder resolves scripts_root & build_cmd from launcher.ini source_repo
         const std::filesystem::path fake_repo = tmp_root / "fake_source_repo";

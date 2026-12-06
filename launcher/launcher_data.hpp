@@ -82,6 +82,8 @@ struct UpdateCheckResult {
     std::string remote_short;
     std::string remote_date;
     std::string remote_subject;
+    std::vector<std::string> changes;  // what the update brings: commit subjects, newest first (at most 30)
+    int changes_total = 0;             // how many there are in all (can be more than changes.size())
     std::string error;
 };
 

@@ -1664,9 +1664,74 @@ void LauncherApp::render_updates_view(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
             {uinfo.remote_short + (uinfo.remote_date.empty() ? "" : ("  (" + uinfo.remote_date + ")"))});
     draw_text(rt, loc_str, fmt_body_, D2D1::RectF(sbox.left + 14, sbox.top + 54, sbox.right - 14, sbox.top + 76), pal.text);
     draw_text(rt, rem_str, fmt_body_, D2D1::RectF(sbox.left + 14, sbox.top + 80, sbox.right - 14, sbox.top + 102), pal.text);
-    if (!uinfo.remote_subject.empty()) {
+    // What the update brings: every commit between the installed build and the latest (nocturne_update.py --check).
+    // A box under the status card lists them when the window has room; the status card's last line always names how many
+    // there are, with the newest few on hover, so a small window still shows them.
+    const bool has_news = uinfo.checked && uinfo.ok && uinfo.update_available && !uinfo.changes.empty();
+    const int news_total = std::max(uinfo.changes_total, static_cast<int>(uinfo.changes.size()));
+    const float news_top = sbox.bottom + 12.0f;
+    const float news_bottom = uc.bottom - 14.0f;
+    const D2D1_RECT_F last_line{sbox.left + 14, sbox.top + 110, sbox.right - 14, sbox.top + 144};
+    if (has_news) {
+        const std::string line = (news_total == 1)
+            ? nocturne::i18n::tr("launcher.updates.whats_new_one", "What's new: 1 change since your build (hover to read)")
+            : nocturne::i18n::tr_fmt("launcher.updates.whats_new_many", "What's new: {0} changes since your build (hover to read)",
+                                     {std::to_string(news_total)});
+        draw_text(rt, line, fmt_small_, last_line, pal.accent);
+        // The tooltip box is at most ~240 tall and 360 wide: the newest 6, each cut to one or two lines.
+        constexpr std::size_t kTipItems = 6;
+        constexpr std::size_t kTipChars = 90;
+        std::string tip;
+        const std::size_t n = std::min(kTipItems, uinfo.changes.size());
+        for (std::size_t i = 0; i < n; ++i) {
+            std::string item = uinfo.changes[i];
+            if (item.size() > kTipChars) {
+                std::size_t cut = kTipChars;
+                while (cut > 0 && (static_cast<unsigned char>(item[cut]) & 0xC0) == 0x80) --cut;  // not inside a UTF-8 character
+                item = item.substr(0, cut) + "...";
+            }
+            if (!tip.empty()) tip += "\n";
+            tip += "\xE2\x80\xA2 " + item;
+        }
+        if (news_total > static_cast<int>(n)) {
+            tip += "\n" + nocturne::i18n::tr_fmt("launcher.updates.more_changes", "+{0} more, see Releases on GitHub",
+                                                 {std::to_string(news_total - static_cast<int>(n))});
+        }
+        register_tooltip(last_line, tip);
+    } else if (!uinfo.remote_subject.empty()) {
         draw_text(rt, nocturne::i18n::tr_fmt("launcher.updates.latest_change", "Latest change: {0}", {uinfo.remote_subject}), fmt_small_,
-                  D2D1::RectF(sbox.left + 14, sbox.top + 110, sbox.right - 14, sbox.top + 144), pal.text_dim);
+                  last_line, pal.text_dim);
+    }
+
+    if (has_news && news_bottom - news_top >= 84.0f) {
+        const D2D1_RECT_F nbox{uc.left + 16, news_top, uc.right - 16, news_bottom};
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.card_hover, 0.50f))) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(nbox, 9, 9), b);
+        }
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.border, 0.6f))) {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(nbox, 9, 9), b, 1.0f);
+        }
+        draw_text(rt, nocturne::i18n::tr("launcher.updates.whats_new", "WHAT'S NEW IN THIS UPDATE"),
+                  fmt_pill_, D2D1::RectF(nbox.left + 14, nbox.top + 12, nbox.right - 14, nbox.top + 28), pal.accent);
+        constexpr float kLineH = 21.0f;
+        const int total = news_total;
+        const float list_top = nbox.top + 36.0f;
+        const float list_h = nbox.bottom - 10.0f - list_top;
+        int fit = static_cast<int>(list_h / kLineH);
+        int shown = std::min(fit, static_cast<int>(uinfo.changes.size()));
+        if (shown < total && shown == fit) shown = std::max(0, fit - 1);  // keep a line for "+N more"
+        float ly = list_top;
+        for (int i = 0; i < shown; ++i) {
+            const D2D1_RECT_F lr{nbox.left + 14, ly, nbox.right - 14, ly + kLineH};
+            draw_text(rt, "\xE2\x80\xA2  " + uinfo.changes[static_cast<std::size_t>(i)], fmt_small_, lr, pal.text);
+            register_tooltip(lr, uinfo.changes[static_cast<std::size_t>(i)]);
+            ly += kLineH;
+        }
+        if (shown < total) {
+            draw_text(rt, nocturne::i18n::tr_fmt("launcher.updates.more_changes", "+{0} more, see Releases on GitHub",
+                                                 {std::to_string(total - shown)}),
+                      fmt_small_, D2D1::RectF(nbox.left + 14, ly, nbox.right - 14, ly + kLineH), pal.text_dim);
+        }
     }
 
     const D2D1_RECT_F ac{right_x, y, right_x + right_w, y + panel_h};

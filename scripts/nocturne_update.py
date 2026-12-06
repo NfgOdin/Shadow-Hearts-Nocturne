@@ -196,6 +196,63 @@ def compare_versions(local: dict, remote: dict) -> dict:
     }
 
 
+_MAX_CHANGES = 30
+
+
+def fetch_changes(local_sha: str, remote_sha: str, timeout: float = 6.0) -> tuple[list[str], int]:
+    """What an update brings: the commit subjects between the installed build and the latest, newest first.
+
+    Uses GitHub's Compare API, so it covers every build a player skipped, not just the last one.
+    Merge commits are left out. Returns (up to _MAX_CHANGES lines as "subject (abc1234)", total count).
+    Any failure (offline, rate limit, unknown local commit, local build newer than the remote) gives
+    ([], 0): the update check itself never depends on this.
+    """
+    lsha = _hex_sha(local_sha)
+    rsha = _hex_sha(remote_sha)
+    if len(lsha) < 7 or len(rsha) < 7 or rsha.startswith(lsha) or lsha.startswith(rsha):
+        return [], 0
+    url = f"https://api.github.com/repos/{REPO_SLUG}/compare/{lsha}...{rsha}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "ShadowHeartsNocturne-Updater/1.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception:
+        return [], 0
+    if not isinstance(data, dict) or str(data.get("status") or "").lower() not in ("ahead", "diverged"):
+        return [], 0
+    commits = data.get("commits")
+    if not isinstance(commits, list):
+        return [], 0
+    lines: list[str] = []
+    for c in reversed(commits):  # the API lists oldest first
+        if not isinstance(c, dict):
+            continue
+        parents = c.get("parents")
+        if isinstance(parents, list) and len(parents) > 1:
+            continue
+        msg = str((c.get("commit") or {}).get("message") or "").strip()
+        subject = msg.splitlines()[0].strip() if msg else ""
+        if not subject:
+            continue
+        if len(subject) > 160:
+            subject = subject[:157].rstrip() + "..."
+        sha = str(c.get("sha") or "")[:7]
+        lines.append(f"{subject} ({sha})" if sha else subject)
+    # The API returns at most 250 commits; total_commits counts all of them (merges included).
+    try:
+        missing = max(0, int(data.get("total_commits") or 0) - len(commits))
+    except (TypeError, ValueError):
+        missing = 0
+    total = len(lines) + missing
+    return lines[:_MAX_CHANGES], total
+
+
 def detect_installed_games(install_dir: str) -> list[str]:
     """Return game IDs currently installed under install_dir/games/ (game.dll OR legacy per-game EXE)."""
     installed: list[str] = []
@@ -903,6 +960,14 @@ def print_status_card(cmp: dict) -> None:
     else:
         tag = "CHANNEL SWITCH / UPDATE AVAILABLE" if cmp["channel_switch"] else "UPDATE AVAILABLE"
         print(f"  Status           : {ui.paint(tag, ui.Style.BOLD, ui.Style.GOLD)}")
+        changes = cmp.get("changes") or []
+        if changes:
+            print("  What's new       :")
+            for line in changes[:10]:
+                print(f"    - {line}")
+            more = int(cmp.get("changes_total") or 0) - min(len(changes), 10)
+            if more > 0:
+                print(f"    (+{more} more)")
 
 
 def run_interactive_updater(
@@ -1274,6 +1339,10 @@ def main(argv: list[str] | None = None) -> int:
             remote = fetch_github_latest(channel)
             cmp = compare_versions(local, remote)
             cmp["ok"] = True
+            if cmp["update_available"]:
+                changes, total = fetch_changes(cmp["local_sha"], cmp["remote_sha"])
+                cmp["changes"] = changes
+                cmp["changes_total"] = total
             if args.json:
                 print(json.dumps(cmp))
             else:
