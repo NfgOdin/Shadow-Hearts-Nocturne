@@ -1847,7 +1847,13 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             if (point && !crisp_aa_sprite && abs(du) >= abs(dx) * 0.999) {
                 ux = f32(x);
             }
-            if (point && !crisp_aa_sprite && abs(dv) >= abs(dy) * 0.999) {
+            // Full-height 2D art squeezed about 2:1 into a field (480i menus and text: SH1 draws the 18 texel rows of a glyph
+            // over 9.5 lines of each 224-line field) shows every other row per field, and the TV weaves the two fields into the
+            // whole glyph. Snapped to the console's lines, every scale showed one field's rows only: "Please Select" read
+            // "Plcasc Sclcct" (#20). Left on the inner grid, the extra lines land on the rows in between, as the woven picture
+            // shows them. Only for art drawn 1:1 across and 1.7 to 2.3 times down; any other shrunk sprite keeps the snap.
+            let field_squash = SCALE > 1u && near_x && abs(abs(dv) - 2.0 * abs(dy)) <= abs(dy) * 0.3;
+            if (point && !crisp_aa_sprite && !field_squash && abs(dv) >= abs(dy) * 0.999) {
                 uy = f32(y);
             }
             let cx = f32(x);
