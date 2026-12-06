@@ -84,6 +84,8 @@ public:
     std::uint64_t vram_uploads = 0;
     std::uint64_t pgxp_hits = 0;
     std::uint64_t pgxp_misses = 0;
+    std::uint64_t mask_set_draws = 0;    // draws/copies issued with GP0(E6) bit 0 (force mask bit)
+    std::uint64_t mask_check_draws = 0;  // draws/copies issued with GP0(E6) bit 1 (skip masked pixels)
 
     Gpu();
     ~Gpu() override;

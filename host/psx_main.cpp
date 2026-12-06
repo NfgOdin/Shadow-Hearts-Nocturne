@@ -844,13 +844,15 @@ int main(int argc, char **argv) {
             psx::save_state_file(save_state_arg, sys, gpu, mdec, spu);
         }
         const double total_ms = (steady_seconds() - t0) * 1000.0;
-        std::printf("[koudelka-headless] ran %llu frames in %.1f ms (%.1f fps) (pc=0x%08X ra=0x%08X sp=0x%08X aot=%llu interp=%llu gpu_prims=%llu pgxp=%llu/%llu rnd=%s vram_uploads=%llu mdec_blks=%llu xa=%llu disc=%d frame=%dx%d)\n",
+        std::printf("[koudelka-headless] ran %llu frames in %.1f ms (%.1f fps) (pc=0x%08X ra=0x%08X sp=0x%08X aot=%llu interp=%llu gpu_prims=%llu mask_set=%llu mask_check=%llu pgxp=%llu/%llu rnd=%s vram_uploads=%llu mdec_blks=%llu xa=%llu disc=%d frame=%dx%d)\n",
                     static_cast<unsigned long long>(sys.frame_count), total_ms,
                     total_ms > 0.1 ? (1000.0 * sys.frame_count / total_ms) : 0.0,
                     sys.cpu.pc, sys.cpu.r[31], sys.cpu.r[29],
                     static_cast<unsigned long long>(sys.aot_hits),
                     static_cast<unsigned long long>(sys.interp_fallbacks),
                     static_cast<unsigned long long>(gpu.primitives_drawn),
+                    static_cast<unsigned long long>(gpu.mask_set_draws),
+                    static_cast<unsigned long long>(gpu.mask_check_draws),
                     static_cast<unsigned long long>(gpu.pgxp_hits),
                     static_cast<unsigned long long>(gpu.pgxp_hits + gpu.pgxp_misses),
                     gpu.is_hw_renderer_active() ? "D3D11" : "SW",

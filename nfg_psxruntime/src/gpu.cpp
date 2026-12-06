@@ -397,10 +397,20 @@ bool Gpu::is_koudelka_clut(int clut_x, int clut_y, int tex_depth) const noexcept
     return false;
 }
 
+// psx-spx GPU, "Polygons are displayed up to <excluding> their lower-right coordinates": a pixel that sits exactly on an
+// edge is drawn only when the edge is a top or left one, so a quad split into two triangles fills w x h pixels and the
+// shared diagonal is drawn once. With the edge function oriented to grow into the triangle, an edge is left when it
+// grows to the right (dx > 0) and top when it is flat and grows downward (dx == 0, dy > 0).
+static inline bool psx_edge_owns_boundary(float dx, float dy) noexcept {
+    return dx > 0.0f || (dx == 0.0f && dy > 0.0f);
+}
+
 void Gpu::draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2,
                         bool shaded, bool textured, bool semi_trans, bool raw_tex,
                         int texpage_x, int texpage_y, int tex_depth, int semi_mode,
                         int clut_x, int clut_y) {
+    if (force_set_mask) ++mask_set_draws;
+    if (check_mask_before_draw) ++mask_check_draws;
     // Reject triangles exceeding PS1 hardware max span (1023 x 511)
     const int min_vx = std::min({v0.x, v1.x, v2.x});
     const int max_vx = std::max({v0.x, v1.x, v2.x});
@@ -726,6 +736,9 @@ void Gpu::draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2,
         const float sign = (area > 0.0f) ? 1.0f : -1.0f;
         const float dw0_dx = (y1 - y2) * sign;
         const float dw1_dx = (y2 - y0) * sign;
+        const bool own0 = psx_edge_owns_boundary(dw0_dx, (x2 - x1) * sign);
+        const bool own1 = psx_edge_owns_boundary(dw1_dx, (x0 - x2) * sign);
+        const bool own2 = psx_edge_owns_boundary((y0 - y1) * sign, (x1 - x0) * sign);
         const float s_area = area * sign;
         const float s_inv_area = 1.0f / s_area;
 
@@ -746,6 +759,7 @@ void Gpu::draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2,
             for (int px = bx0; px <= bx1; ++px, w0 += dw0_dx, w1 += dw1_dx) {
                 const float w2 = s_area - w0 - w1;
                 if (w0 < 0.0f || w1 < 0.0f || w2 < 0.0f) continue;
+                if ((w0 == 0.0f && !own0) || (w1 == 0.0f && !own1) || (w2 == 0.0f && !own2)) continue;
 
                 const std::uint16_t old_vram = dst_row[px];
                 if (check_mask_before_draw && (old_vram & 0x8000u)) continue;
@@ -848,6 +862,10 @@ void Gpu::draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2,
     const float inv_z0 = use_persp ? (1.0f / std::max(1.0f, v0.fz)) : 1.0f;
     const float inv_z1 = use_persp ? (1.0f / std::max(1.0f, v1.fz)) : 1.0f;
     const float inv_z2 = use_persp ? (1.0f / std::max(1.0f, v2.fz)) : 1.0f;
+    const float orient = (area > 0.0f) ? 1.0f : -1.0f;
+    const bool own0 = psx_edge_owns_boundary((y1 - y2) * orient, (x2 - x1) * orient);
+    const bool own1 = psx_edge_owns_boundary((y2 - y0) * orient, (x0 - x2) * orient);
+    const bool own2 = psx_edge_owns_boundary((y0 - y1) * orient, (x1 - x0) * orient);
     const int eff_filter = use_hw ? 0 : ((filter_3d > 0) ? filter_3d : (sharp_3d ? 2 : 0));
 
     for (int py = by0; py <= by1; ++py) {
@@ -864,6 +882,7 @@ void Gpu::draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2,
             } else {
                 if (w0 > 0.0f || w1 > 0.0f || w2 > 0.0f) continue;
             }
+            if ((w0 == 0.0f && !own0) || (w1 == 0.0f && !own1) || (w2 == 0.0f && !own2)) continue;
 
             const int vx = px / s;
             const std::uint16_t old_vram = vram[vy * kVramWidth + vx];
@@ -946,6 +965,8 @@ void Gpu::draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2,
 }
 
 void Gpu::draw_line_segment(const Vertex &v0, const Vertex &v1, bool shaded, bool semi_trans, int semi_mode) {
+    if (force_set_mask) ++mask_set_draws;
+    if (check_mask_before_draw) ++mask_check_draws;
     if (std::abs(v1.x - v0.x) >= 1024 || std::abs(v1.y - v0.y) >= 512) return;
     const bool use_hw = is_hw_renderer_active();
     const int s = use_hw ? 1 : std::clamp(scale, 1, 4);
@@ -1016,6 +1037,8 @@ void Gpu::draw_line_segment(const Vertex &v0, const Vertex &v1, bool shaded, boo
 
 void Gpu::draw_rectangle(const Vertex &v0, int w, int h, bool textured, bool semi_trans, bool raw_tex,
                          int clut_x, int clut_y) {
+    if (force_set_mask) ++mask_set_draws;
+    if (check_mask_before_draw) ++mask_check_draws;
     if (w <= 0 || h <= 0) return;
     if (photo_mode && photo_hide_hud && (w < 300 || h < 200)) return;
     const int texpage_x = static_cast<int>((draw_mode & 0xFu) * 64u);
@@ -1613,6 +1636,8 @@ void Gpu::execute_gp0_packet() {
         int w = static_cast<int>(((cmd_buf_[3] - 1u) & 0x3FFu) + 1u);
         int h = static_cast<int>((((cmd_buf_[3] >> 16) - 1u) & 0x1FFu) + 1u);
         const std::uint16_t mask_or = force_set_mask ? 0x8000u : 0u;
+        if (force_set_mask) ++mask_set_draws;
+        if (check_mask_before_draw) ++mask_check_draws;
         if (tex_dumper_) tex_dumper_->on_vram_write(dx, dy, w, h);
 
         if (is_hw_renderer_active() &&

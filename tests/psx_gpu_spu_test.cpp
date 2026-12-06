@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <string>
 #include <vector>
 
 namespace {
@@ -64,6 +65,41 @@ void test_gpu_vram_primitives_and_scaling() {
     check_eq("2x scaled width == 640", static_cast<std::uint32_t>(w), 640u);
     check_eq("2x scaled height == 480", static_cast<std::uint32_t>(h), 480u);
     check_eq("2x scaled green pixel at (28,28)", frame[28 * 640 + 28], 0xFF00F800u);
+}
+
+// psx-spx GPU: "Polygons are displayed up to <excluding> their lower-right coordinates". A 10x10 quad drawn as two
+// additive semi-transparent triangles must fill exactly 10x10 pixels, each once (a pixel drawn twice would read 16).
+void test_gpu_polygon_edge_rule() {
+    for (int scale = 1; scale <= 2; ++scale) {
+        psx::Gpu gpu;
+        gpu.set_scale(scale);
+        gpu.write_gp1(0x03000000u);
+        gpu.write_gp1(0x08000001u);
+        gpu.write_gp0(0xE1000020u);  // semi-transparency mode 1: B + F
+        const auto tri = [&](std::uint32_t ax, std::uint32_t ay, std::uint32_t bx, std::uint32_t by,
+                             std::uint32_t cx, std::uint32_t cy) {
+            gpu.write_gp0(0x22000040u);  // flat semi-transparent triangle, R=0x40 -> 5-bit 8
+            gpu.write_gp0((ay << 16) | ax);
+            gpu.write_gp0((by << 16) | bx);
+            gpu.write_gp0((cy << 16) | cx);
+        };
+        tri(10, 10, 20, 10, 10, 20);
+        tri(20, 10, 20, 20, 10, 20);
+        int inside_once = 0, outside_touched = 0, doubled = 0;
+        for (int y = 5; y < 25; ++y) {
+            for (int x = 5; x < 25; ++x) {
+                const std::uint16_t px = gpu.vram[y * 1024 + x];
+                const bool in = x >= 10 && x < 20 && y >= 10 && y < 20;
+                if (in && px == 8u) ++inside_once;
+                if (in && px == 16u) ++doubled;
+                if (!in && px != 0u) ++outside_touched;
+            }
+        }
+        const std::string tag = "scale " + std::to_string(scale) + ": ";
+        check_eq((tag + "quad covers exactly 10x10 pixels once").c_str(), static_cast<std::uint32_t>(inside_once), 100u);
+        check_eq((tag + "shared diagonal is not drawn twice").c_str(), static_cast<std::uint32_t>(doubled), 0u);
+        check_eq((tag + "right and bottom edges are excluded").c_str(), static_cast<std::uint32_t>(outside_touched), 0u);
+    }
 }
 
 void test_mdec_decode() {
@@ -723,6 +759,7 @@ void test_seam_fill_expand() {
 
 int main() {
     test_gpu_vram_primitives_and_scaling();
+    test_gpu_polygon_edge_rule();
     test_mdec_decode();
     test_spu_voice_and_savestate();
     test_pgxp_and_d3d11_hw_renderer();
