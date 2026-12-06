@@ -36,9 +36,12 @@ struct VsIn {
     @location(4) dec   : u32,
 };
 
+// stq is read at the centroid of the covered samples: with MSAA a pixel only partly inside a shape is otherwise shaded at
+// its centre, outside the shape, and the extrapolated coordinate read past the shape's own texels (SH1's train background
+// tiles drew a dark line where each tile meets the next, #20). Without MSAA the centroid is the centre, so nothing changes.
 struct VsOut {
     @builtin(position) pos             : vec4<f32>,
-    @location(0) stq                   : vec3<f32>,
+    @location(0) @interpolate(perspective, centroid) stq : vec3<f32>,
     @location(1) color                 : vec4<f32>,
     @location(2) fog                   : f32,
     @location(3) @interpolate(flat) dec : u32,
@@ -363,8 +366,14 @@ fn sample_filtered(u_px : f32, v_px : f32, linear : bool, dec : u32, upscaled : 
     let scale_i = i32(round(sqrt(max(params.vp_scale.z, 1.0))));
     let sf = f32(scale_i);
     let shift = select(0.0, 0.5 - 0.5 / sf, fst && linear && scale_i > 1);
-    let su = u_px - shift;
-    let sv = v_px - shift;
+    // Point sampling: the GS reads the texel its coordinate lands on, and a pixel on a texel edge lands exactly on it. The
+    // GPU's interpolation can come out a hair under (7.99999 for 8), and floor() then read the texel before. SH1 streams its
+    // backgrounds as 16x8 tiles through one 16x16 texture, so the top line of every tile that starts at row 8 read row 7
+    // (another tile, or transparent) and the train showed a black line every 16 lines (#20). 1/512 texel is far below
+    // the GS's own 1/16 texel steps, so no sample that is really before an edge moves across it.
+    let snap = select(0.0, 1.0 / 512.0, !linear);
+    let su = u_px - shift + snap;
+    let sv = v_px - shift + snap;
     if (self_read) {
         return sample_self_tex(su, sv, linear, scale_i);
     }
