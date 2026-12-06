@@ -919,6 +919,9 @@ var<private> sprite_u_hi: i32 = 0;
 var<private> sprite_v_lo: i32 = 0;
 var<private> sprite_v_hi: i32 = 0;
 var<private> upscaled_source: bool = false;
+// Texels from the row a point-sampled sprite reads to the row the other field reads (0 = off). Set for field-squashed 2D art at
+// 1x only, where one line has to stand for both fields: see the rect case in shade_at.
+var<private> field_pair: f32 = 0.0;
 var<private> tri_aniso_on: bool = false;
 var<private> tri_duv_dx: vec2<f32> = vec2<f32>(0.0, 0.0);
 var<private> tri_duv_dy: vec2<f32> = vec2<f32>(0.0, 0.0);
@@ -990,6 +993,21 @@ fn sample_upscaled(s: Setup, uin: f32, vin: f32) -> u32 {
     return blend4(tap_upscaled(s, x0, y0), tap_upscaled(s, x0 + 1, y0), tap_upscaled(s, x0, y0 + 1), tap_upscaled(s, x0 + 1, y0 + 1), u - f32(x0), v - f32(y0));
 }
 
+// The two fields' texels of one line, as the TV's woven picture averages them. When the texture's alpha is the blend factor
+// (ABE with C = As, TCC on) each field's colour counts by its alpha, so (Cs - Cd) * As + Cd over the mix equals the mean of the
+// two fields blended on their own; a transparent texel adds no colour. Otherwise the plain mean.
+fn field_mix(s: Setup, c1: u32, c2: u32) -> u32 {
+    let a = vec4<f32>(vec4<u32>(c1 & 0xFFu, (c1 >> 8u) & 0xFFu, (c1 >> 16u) & 0xFFu, c1 >> 24u));
+    let b = vec4<f32>(vec4<u32>(c2 & 0xFFu, (c2 >> 8u) & 0xFFu, (c2 >> 16u) & 0xFFu, c2 >> 24u));
+    var m = (a + b) * 0.5;
+    let wsum = a.w + b.w;
+    if (has(s, F_ABE) && has(s, F_TCC) && mode(s, 16u, 2u) == 0u && wsum > 0.0) {
+        m = vec4<f32>((a.xyz * a.w + b.xyz * b.w) / wsum, m.w);
+    }
+    let o = vec4<u32>(clamp(floor(m + vec4<f32>(0.5)), vec4<f32>(0.0), vec4<f32>(255.0)));
+    return o.x | (o.y << 8u) | (o.z << 16u) | (o.w << 24u);
+}
+
 fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
     if (rt_copy) {
         return sample_scaled(s, uin, vin);
@@ -1017,11 +1035,16 @@ fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
     if (!has(s, F_BILINEAR) && !crisp_aa_sprite) {
         var ix = i32(floor(uin));
         var iy = i32(floor(vin));
+        var iy2 = i32(floor(vin + field_pair));
         if (sprite_clamp_u) {
             ix = clamp(ix, sprite_u_lo, sprite_u_hi);
         }
         if (sprite_clamp_v) {
             iy = clamp(iy, sprite_v_lo, sprite_v_hi);
+            iy2 = clamp(iy2, sprite_v_lo, sprite_v_hi);
+        }
+        if (field_pair != 0.0 && iy2 != iy) {
+            return field_mix(s, fetch(s, ix, iy, k), fetch(s, ix, iy2, k));
         }
         return fetch(s, ix, iy, k);
     }
@@ -1622,6 +1645,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
     crisp_aa_sprite = false;
     sprite_clamp_u = false;
     sprite_clamp_v = false;
+    field_pair = 0.0;
     tri_aniso_on = false;
     switch kind {
         case 0u {
@@ -1855,6 +1879,12 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let field_squash = SCALE > 1u && near_x && abs(abs(dv) - 2.0 * abs(dy)) <= abs(dy) * 0.3;
             if (point && !crisp_aa_sprite && !field_squash && abs(dv) >= abs(dy) * 0.999) {
                 uy = f32(y);
+            }
+            // At 1x there are no lines in between, so each line shows its own row mixed with the row the other field shows (half a
+            // line further down the texture), as the woven picture looks at this size: "Alicc" and "Croveyord" read "Alice" and
+            // "Graveyard". Not with the alpha test on, where the mix could pass or fail it differently than either field.
+            if (SCALE == 1u && point && near_x && dy != 0.0 && abs(abs(dv) - 2.0 * abs(dy)) <= abs(dy) * 0.3 && !has(s, F_ATE)) {
+                field_pair = 0.5 * dv / dy;
             }
             let cx = f32(x);
             let cy = f32(y);

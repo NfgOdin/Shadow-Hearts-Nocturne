@@ -460,7 +460,25 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
     var b = i32(clamp(round(in.color.b * 255.0), 0.0, 255.0));
     var a = i32(clamp(round(in.color.a * 128.0), 0.0, 255.0));
     if (tme) {
-        let tex = sample_filtered(u_px, v_px, linear, in.dec, upscaled, fst, sharp_2d, sharp_3d, aniso_max, self_read, duv_dx, duv_dy);
+        var tex = sample_filtered(u_px, v_px, linear, in.dec, upscaled, fst, sharp_2d, sharp_3d, aniso_max, self_read, duv_dx, duv_dy);
+        // 2D art squeezed about 2:1 into a field (SH1's text: 18 texel rows over 9.5 lines) shows every other row per field and
+        // the TV weaves the fields into the whole glyph. At 1x one line stands for both, so mix in the row the other field
+        // reads, half a line further down, as gs.wgsl's rect case does: "Alicc" reads "Alice" (#20). With the texture's alpha
+        // as the blend factor each row counts by its alpha, so the blend equals the mean of the two fields blended on their
+        // own. Only point-sampled FST art drawn 1:1 across and 1.7 to 2.3 times down, and not with an alpha test.
+        let scale_1x = i32(round(sqrt(max(params.vp_scale.z, 1.0)))) == 1;
+        if (scale_1x && fst && !linear && !upscaled && !self_read && params.cfg0.y == 1u &&
+            abs(abs(duv_dx.x) - 1.0) <= 0.05 && abs(duv_dx.y) < 0.01 && abs(duv_dy.x) < 0.01 &&
+            abs(abs(duv_dy.y) - 2.0) <= 0.3) {
+            let other = sample_filtered(u_px, v_px + 0.5 * duv_dy.y, linear, in.dec, upscaled, fst, sharp_2d, sharp_3d,
+                                        aniso_max, self_read, duv_dx, duv_dy);
+            var mixed = (tex + other) * 0.5;
+            let wsum = tex.a + other.a;
+            if (((flags0 >> 16u) & 7u) != 0u && (flags0 & 16u) == 0u && tcc && wsum > 0.0) {
+                mixed = vec4<f32>((tex.rgb * tex.a + other.rgb * other.a) / wsum, mixed.a);
+            }
+            tex = mixed;
+        }
         let tr = i32(clamp(round(tex.r * 255.0), 0.0, 255.0));
         let tg = i32(clamp(round(tex.g * 255.0), 0.0, 255.0));
         let tb = i32(clamp(round(tex.b * 255.0), 0.0, 255.0));
