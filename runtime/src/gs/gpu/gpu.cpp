@@ -2550,7 +2550,9 @@ void flush_batch() {
                 const int tex_w = std::max(1 << tw, static_cast<int>((st[18] >> 16u) & 0x3FFu) + 1);
                 const int tex_h = std::max(1 << th, static_cast<int>((st[19] >> 16u) & 0x3FFu) + 1);
                 const Range tr = region(st[12], st[13], st[14], 0, 0, tex_w - 1, tex_h - 1);
-                if (tr.overlaps(fb.lo, fb.hi)) {
+                // Covenant's motion trail draws the other buffer, 448 lines read as a 512-line texture, over this one:
+                // only that tail reaches this one, and enqueue_batch stores this buffer first (nfg_hwgs::reads_other_target).
+                if (tr.overlaps(fb.lo, fb.hi) && !nfg_hwgs::reads_other_target(st[12], st[13], st[14], b.fbp)) {
                     setup_overlaps[s] = 1u;
                     any_overlap = true;
                 }
