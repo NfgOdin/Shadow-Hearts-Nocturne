@@ -1141,12 +1141,27 @@ std::size_t unpack_batch_vertices(const std::uint32_t *prims,
                 out.push_back(v);
             }
         } else if (kind == 1u) {
-            const float x0 = u2f(rec[4]);
-            const float y0 = u2f(rec[5]);
-            const float x1 = x0 + u2f(rec[6]);
-            const float y1 = y0 + u2f(rec[7]);
-            const float u0 = u2f(rec[15]), v0 = u2f(rec[16]);
-            const float u1 = u2f(rec[18]), v1 = u2f(rec[19]), q1 = u2f(rec[20]);
+            float x0 = u2f(rec[4]);
+            float y0 = u2f(rec[5]);
+            float x1 = x0 + u2f(rec[6]);
+            float y1 = y0 + u2f(rec[7]);
+            float u0 = u2f(rec[15]), v0 = u2f(rec[16]);
+            float u1 = u2f(rec[18]), v1 = u2f(rec[19]);
+            const float q1 = u2f(rec[20]);
+            // vs_main moves everything half an output pixel so pixel centres sit on the GS's, which puts a sprite edge
+            // on a whole GS pixel right through the centre of the first output pixel. One sample counts that pixel as
+            // covered; with MSAA only half its samples are, and the other half keep what was there before. Covenant
+            // clears its 128x128 shadow map with such a sprite, the stale half left a line along the map's top and left
+            // edge, and the ground under it came out with a dark block. With MSAA on, the
+            // sprite moves back half an output pixel so its edges fall between pixels, and its texture coordinates
+            // move with it so every pixel centre still reads what it did. A sprite is flat with linear coordinates,
+            // so this is exact. A sprite that starts inside a GS pixel still gets a partly covered edge.
+            if (g_gpu.msaa > 1u && g_gpu.scale > 0u) {
+                const float d = -0.5f / static_cast<float>(g_gpu.scale);
+                if (x1 != x0) { const float du = (u1 - u0) / (x1 - x0) * d; u0 += du; u1 += du; }
+                if (y1 != y0) { const float dv = (v1 - v0) / (y1 - y0) * d; v0 += dv; v1 += dv; }
+                x0 += d; x1 += d; y0 += d; y1 += d;
+            }
             const float z = static_cast<float>(static_cast<double>(rec[24]) * inv_zmax);
             const float fog = static_cast<float>((rec[11] >> 8) & 0xFFu) / 255.0f;
             float r = 0.0f, g = 0.0f, b = 0.0f, a = 0.0f;
