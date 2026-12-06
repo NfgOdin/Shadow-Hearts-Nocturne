@@ -5366,7 +5366,11 @@ void draw(const State &st, const Vertex *v, int count) {
     int cached_rect[4] = {};
     int cached_rect_state = 0;  // 0 = uncomputed, 1 = valid, -1 = invalid
     std::uint32_t stream_dec_offset = 0xFFFFFFFFu;
-    if ((flags & 2u) && !g_live && !hw::enabled() && !g_bench.capturing && !g_profile_out && !cache.mip_top &&
+    // Streamed tiles stay off only while the card path runs (hw-live) or the bench is set up to compare it. The launcher's
+    // Hardware Rasterizer toggle (PS2_GPU_HW=1) alone used to switch them off too, at 2x and up where hw-live never starts:
+    // SH1's backgrounds, one 16x8 tile at a time through one small texture, then broke into about 1,240 batches a frame
+    // (8.6 FPS instead of 131 at 3x with the Hardware GS on the train and water scenes, #20).
+    if ((flags & 2u) && !g_live && !(hw::enabled() && g_bench.configured) && !g_bench.capturing && !g_profile_out && !cache.mip_top &&
         setup[14] == PSMCT32 && (!g_tex_pack.overrides_active() || g_dbp_churn_count[setup[12] & 0x3FFFu] > 3u)) {
         const std::uint32_t tw = setup[15] & 0xFFu, th = setup[15] >> 8;
         const std::uint32_t mu = (setup[7] >> 24) & 3u, mv = (setup[7] >> 26) & 3u;
