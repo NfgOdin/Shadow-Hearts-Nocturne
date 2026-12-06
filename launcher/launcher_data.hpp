@@ -83,6 +83,7 @@ struct UpdateCheckResult {
     std::string remote_date;
     std::string remote_subject;
     std::vector<std::string> changes;  // what the update brings: commit subjects, newest first (at most 30)
+    std::vector<std::string> change_notes;  // the Player-Notes sentence of each change, "" for none (same length)
     int changes_total = 0;             // how many there are in all (can be more than changes.size())
     std::string error;
 };

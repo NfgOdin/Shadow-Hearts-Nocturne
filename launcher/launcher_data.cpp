@@ -701,8 +701,9 @@ UpdateCheckResult parse_update_check_json(const std::string &json) {
         read_json_string(json, q1, out, true);
         return out;
     };
-    // "key": ["...", "..."] (strings only; anything else ends the list).
-    auto find_str_array = [&](const char *key) -> std::vector<std::string> {
+    // "key": ["...", "..."] (strings only; anything else ends the list). Empty strings are dropped unless `keep_empty`
+    // (a list that runs parallel to another one).
+    auto find_str_array = [&](const char *key, bool keep_empty = false) -> std::vector<std::string> {
         std::vector<std::string> out;
         const std::string needle = std::string("\"") + key + "\"";
         const std::size_t pos = json.find(needle);
@@ -719,7 +720,7 @@ UpdateCheckResult parse_update_check_json(const std::string &json) {
             std::string item;
             const std::size_t next = read_json_string(json, i, item, true);
             if (next == std::string::npos) break;
-            if (!item.empty()) out.push_back(std::move(item));
+            if (keep_empty || !item.empty()) out.push_back(std::move(item));
             i = next;
         }
         return out;
@@ -743,6 +744,8 @@ UpdateCheckResult parse_update_check_json(const std::string &json) {
     r.remote_subject = find_str("remote_subject");
     r.changes = find_str_array("changes");
     if (r.changes.size() > 30) r.changes.resize(30);
+    r.change_notes = find_str_array("change_notes", true);
+    r.change_notes.resize(r.changes.size());  // an older updater has none: all ""
     r.changes_total = std::max(find_int("changes_total"), static_cast<int>(r.changes.size()));
     r.error = find_str("error");
     if (!r.ok && r.error.empty()) r.error = "Could not parse updater response.";

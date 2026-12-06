@@ -629,37 +629,46 @@ def test_fetch_changes_lists_whats_new() -> None:
             commit("a", "Oldest fix\n\nbody text"),
             commit("b", "Merge branch 'x' into nightly", parents=2),
             commit("c", "Middle change"),
-            commit("d", "Newest feature"),
+            commit("d", "Newest feature"+"\n\nDev details."+"\n\nPlayer-Notes: You can now do the thing."+"\nCo-Authored-By: X <x@y>"),
         ],
     }
     with mock.patch.object(upd.urllib.request, "urlopen", return_value=_FakeResp(payload)) as op:
-        lines, total = upd.fetch_changes("19ec45d", "b519dc2")
+        lines, notes, total = upd.fetch_changes("19ec45d", "b519dc2")
         assert "/compare/19ec45d...b519dc2" in op.call_args[0][0].full_url
     assert lines == ["Newest feature (ddddddd)", "Middle change (ccccccc)", "Oldest fix (aaaaaaa)"], lines
     assert total == 3, total
+    assert notes == ["You can now do the thing.", "", ""], notes
 
     # More than the cap: only the newest _MAX_CHANGES come back, the total still counts all (and the ones past 250).
     many = {"status": "ahead", "total_commits": 300, "commits": [commit(f"{i:07x}", f"change {i}") for i in range(250)]}
     with mock.patch.object(upd.urllib.request, "urlopen", return_value=_FakeResp(many)):
-        lines, total = upd.fetch_changes("19ec45d", "b519dc2")
-    assert len(lines) == upd._MAX_CHANGES and lines[0].startswith("change 249 ") and total == 300, (len(lines), lines[0], total)
+        lines, notes, total = upd.fetch_changes("19ec45d", "b519dc2")
+    assert len(notes) == len(lines) == upd._MAX_CHANGES and lines[0].startswith("change 249 ") and total == 300, (len(lines), lines[0], total)
 
     # Diverged (channel switch) still lists what the other branch brings.
     with mock.patch.object(upd.urllib.request, "urlopen", return_value=_FakeResp({**payload, "status": "diverged"})):
-        assert upd.fetch_changes("19ec45d", "b519dc2")[1] == 3
+        assert upd.fetch_changes("19ec45d", "b519dc2")[2] == 3
 
     # Behind / identical, offline, junk, unknown or equal local ids: no list, and no network for bad ids.
     with mock.patch.object(upd.urllib.request, "urlopen", return_value=_FakeResp({**payload, "status": "behind"})):
-        assert upd.fetch_changes("19ec45d", "b519dc2") == ([], 0)
+        assert upd.fetch_changes("19ec45d", "b519dc2") == ([], [], 0)
     with mock.patch.object(upd.urllib.request, "urlopen", side_effect=OSError("offline")):
-        assert upd.fetch_changes("19ec45d", "b519dc2") == ([], 0)
+        assert upd.fetch_changes("19ec45d", "b519dc2") == ([], [], 0)
     with mock.patch.object(upd.urllib.request, "urlopen", return_value=_FakeResp({"status": "ahead", "commits": "junk"})):
-        assert upd.fetch_changes("19ec45d", "b519dc2") == ([], 0)
+        assert upd.fetch_changes("19ec45d", "b519dc2") == ([], [], 0)
     with mock.patch.object(upd.urllib.request, "urlopen", side_effect=AssertionError("should not call network")):
-        assert upd.fetch_changes("unknown", "b519dc2") == ([], 0)
-        assert upd.fetch_changes("", "b519dc2") == ([], 0)
-        assert upd.fetch_changes("b519dc2", "b519dc2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == ([], 0)
-    print("PASS: fetch_changes lists the commits an update brings, newest first, and fails quietly")
+        assert upd.fetch_changes("unknown", "b519dc2") == ([], [], 0)
+        assert upd.fetch_changes("", "b519dc2") == ([], [], 0)
+        assert upd.fetch_changes("b519dc2", "b519dc2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == ([], [], 0)
+
+    # player_note: the Player-Notes line, folded continuation lines, any case, cut at a word, none gives "".
+    assert upd.player_note("Title\n\nbody\n\nplayer-notes:  Short one.") == "Short one."
+    assert upd.player_note("T\n\nPlayer-Notes: First part\n  and the rest.\nCo-Authored-By: X") == "First part and the rest."
+    assert upd.player_note("Title only") == ""
+    assert upd.player_note("T\nPlayer-Notes:") == ""
+    long_note = upd.player_note("T\nPlayer-Notes: " + "word " * 100)
+    assert len(long_note) <= upd._MAX_NOTE_CHARS and long_note.endswith("...") and not long_note.endswith(" ..."), long_note
+    print("PASS: fetch_changes lists the commits an update brings, newest first, with player notes, and fails quietly")
 
 
 if __name__ == "__main__":

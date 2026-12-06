@@ -139,7 +139,15 @@ jobs:
             if ($LASTEXITCODE -eq 0) { $prevSha = $prevTarget }
           }
           $range = if ($prevSha) { "$prevSha..${{ github.sha }}" } else { "-10" }
-          $changes = @(git log --no-merges --format="- %s (%h)" $range "${{ github.sha }}" | Select-Object -First 40)
+          # One line per commit: subject, short id and the Player-Notes trailer (docs/COMMITS.md), split on 0x1F.
+          # A note goes on its own line under the title (two trailing spaces = Markdown line break).
+          $changes = @(git log --no-merges --format="%s (%h)%x1f%(trailers:key=Player-Notes,valueonly,separator=%x20,unfold)" $range "${{ github.sha }}" |
+            Select-Object -First 40 | ForEach-Object {
+              $parts = $_ -split [char]0x1f, 2
+              $line = "- " + $parts[0]
+              if ($parts.Count -gt 1 -and $parts[1].Trim()) { $line += "  `n  " + $parts[1].Trim() }
+              $line
+            })
           if ($prevSha -and $changes.Count -eq 0) { $changes = @("- No code changes since the last build (rebuild only).") }
           $changeHdr = if ($prevSha) { "### Changes Since the Last Build" } else { "### Recent Changes" }
           $global:LASTEXITCODE = 0

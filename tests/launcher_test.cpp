@@ -324,6 +324,15 @@ void test_slots_backup_and_launch_cmd() {
                   withlist.changes[1] == "docs: \xC3\x89migr\xC3\xA9 Collection (cfba580)" &&
                   withlist.changes[2] == "a\\b \xF0\x9F\x95\xB7 (c035a19)" && withlist.changes_total == 13,
               "parse_update_check_json reads the change list and its total");
+        check(withlist.change_notes.size() == 3 && withlist.change_notes[0].empty() && withlist.change_notes[2].empty(),
+              "parse_update_check_json: no change_notes (older updater) gives one empty note per change");
+
+        const auto withnotes = launcher::parse_update_check_json(
+            R"J({"ok": true, "update_available": true, "changes": ["A (1111111)", "B (2222222)", "C (3333333)"], )J"
+            R"J("change_notes": ["", "Changing resolution now applies right away.", ""], "changes_total": 3})J");
+        check(withnotes.changes.size() == 3 && withnotes.change_notes.size() == 3 && withnotes.change_notes[0].empty() &&
+                  withnotes.change_notes[1] == "Changing resolution now applies right away." && withnotes.change_notes[2].empty(),
+              "parse_update_check_json keeps change_notes lined up with changes, empty ones included");
 
         // Verify standalone install folder resolves scripts_root & build_cmd from launcher.ini source_repo
         const std::filesystem::path fake_repo = tmp_root / "fake_source_repo";

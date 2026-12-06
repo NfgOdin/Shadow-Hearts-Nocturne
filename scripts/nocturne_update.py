@@ -197,20 +197,49 @@ def compare_versions(local: dict, remote: dict) -> dict:
 
 
 _MAX_CHANGES = 30
+_MAX_NOTE_CHARS = 280
+_NOTE_KEY = "player-notes:"
 
 
-def fetch_changes(local_sha: str, remote_sha: str, timeout: float = 6.0) -> tuple[list[str], int]:
+def player_note(message: str) -> str:
+    """The `Player-Notes:` line of a commit message: a few plain sentences for players (docs/COMMITS.md).
+
+    Case doesn't matter, and indented lines right after it continue it (git's trailer folding).
+    Cut at a word to _MAX_NOTE_CHARS. Empty when the commit has none.
+    """
+    out: list[str] = []
+    taking = False
+    for raw in str(message or "").splitlines():
+        if taking:
+            if raw[:1] in (" ", "\t") and raw.strip():
+                out.append(raw.strip())
+                continue
+            break
+        if raw.strip().lower().startswith(_NOTE_KEY):
+            first = raw.strip()[len(_NOTE_KEY):].strip()
+            if first:
+                out.append(first)
+            taking = True
+    note = " ".join(out).strip()
+    if len(note) > _MAX_NOTE_CHARS:
+        cut = note[: _MAX_NOTE_CHARS - 3]
+        sp = cut.rfind(" ")
+        note = (cut[:sp] if sp > _MAX_NOTE_CHARS // 2 else cut).rstrip(" ,.;:") + "..."
+    return note
+
+
+def fetch_changes(local_sha: str, remote_sha: str, timeout: float = 6.0) -> tuple[list[str], list[str], int]:
     """What an update brings: the commit subjects between the installed build and the latest, newest first.
 
     Uses GitHub's Compare API, so it covers every build a player skipped, not just the last one.
-    Merge commits are left out. Returns (up to _MAX_CHANGES lines as "subject (abc1234)", total count).
-    Any failure (offline, rate limit, unknown local commit, local build newer than the remote) gives
-    ([], 0): the update check itself never depends on this.
+    Merge commits are left out. Returns (up to _MAX_CHANGES lines as "subject (abc1234)", the player note of
+    each line or "" (same length), total count). Any failure (offline, rate limit, unknown local commit, local
+    build newer than the remote) gives ([], [], 0): the update check itself never depends on this.
     """
     lsha = _hex_sha(local_sha)
     rsha = _hex_sha(remote_sha)
     if len(lsha) < 7 or len(rsha) < 7 or rsha.startswith(lsha) or lsha.startswith(rsha):
-        return [], 0
+        return [], [], 0
     url = f"https://api.github.com/repos/{REPO_SLUG}/compare/{lsha}...{rsha}"
     req = urllib.request.Request(
         url,
@@ -223,13 +252,14 @@ def fetch_changes(local_sha: str, remote_sha: str, timeout: float = 6.0) -> tupl
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
     except Exception:
-        return [], 0
+        return [], [], 0
     if not isinstance(data, dict) or str(data.get("status") or "").lower() not in ("ahead", "diverged"):
-        return [], 0
+        return [], [], 0
     commits = data.get("commits")
     if not isinstance(commits, list):
-        return [], 0
+        return [], [], 0
     lines: list[str] = []
+    notes: list[str] = []
     for c in reversed(commits):  # the API lists oldest first
         if not isinstance(c, dict):
             continue
@@ -244,13 +274,14 @@ def fetch_changes(local_sha: str, remote_sha: str, timeout: float = 6.0) -> tupl
             subject = subject[:157].rstrip() + "..."
         sha = str(c.get("sha") or "")[:7]
         lines.append(f"{subject} ({sha})" if sha else subject)
+        notes.append(player_note(msg))
     # The API returns at most 250 commits; total_commits counts all of them (merges included).
     try:
         missing = max(0, int(data.get("total_commits") or 0) - len(commits))
     except (TypeError, ValueError):
         missing = 0
     total = len(lines) + missing
-    return lines[:_MAX_CHANGES], total
+    return lines[:_MAX_CHANGES], notes[:_MAX_CHANGES], total
 
 
 def detect_installed_games(install_dir: str) -> list[str]:
@@ -1340,8 +1371,9 @@ def main(argv: list[str] | None = None) -> int:
             cmp = compare_versions(local, remote)
             cmp["ok"] = True
             if cmp["update_available"]:
-                changes, total = fetch_changes(cmp["local_sha"], cmp["remote_sha"])
+                changes, notes, total = fetch_changes(cmp["local_sha"], cmp["remote_sha"])
                 cmp["changes"] = changes
+                cmp["change_notes"] = notes
                 cmp["changes_total"] = total
             if args.json:
                 print(json.dumps(cmp))

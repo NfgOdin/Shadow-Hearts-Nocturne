@@ -1724,7 +1724,9 @@ void LauncherApp::render_updates_view(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
         for (int i = 0; i < shown; ++i) {
             const D2D1_RECT_F lr{nbox.left + 14, ly, nbox.right - 14, ly + kLineH};
             draw_text(rt, "\xE2\x80\xA2  " + uinfo.changes[static_cast<std::size_t>(i)], fmt_small_, lr, pal.text);
-            register_tooltip(lr, uinfo.changes[static_cast<std::size_t>(i)]);
+            const std::size_t ci = static_cast<std::size_t>(i);
+            const std::string note = ci < uinfo.change_notes.size() ? uinfo.change_notes[ci] : std::string();
+            register_tooltip(lr, note.empty() ? uinfo.changes[ci] : uinfo.changes[ci] + "\n\n" + note);
             ly += kLineH;
         }
         if (shown < total) {
