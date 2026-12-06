@@ -3248,7 +3248,8 @@ void apply_graphics_preset(int idx) {
         {"Nocturne Turbo", "auto", "Immediate", 4, 1, true,  5, 2, false, 20,  0, 0, false,  0, 110, true,  true},
         {"Balanced 1080p", "auto", "Mailbox",   3, 1, true,  5, 2, false,  0,  0, 0, false,  0, 100, true,  false},
         {"Authentic PS2",  "auto", "Mailbox",   1, 0, false, 2, 0, false,  0,  0, 0, false,  0, 100, false, false},
-        {"4K Ultra",       "auto", "Mailbox",   6, 1, true,  5, 2, true,  30, 20, 0, true,  15, 105, true,  false},
+        // sharp_3d stays off on every preset: it snaps the games' own bilinear textures to hard texel blocks (#21)
+        {"4K Ultra",       "auto", "Mailbox",   6, 1, true,  5, 2, false, 30, 20, 0, true,  15, 105, true,  false},
     };
     const PresetDef &p = kPresets[idx];
     const bool beta_on = g_experimental_beta.load(std::memory_order_relaxed);
@@ -3567,9 +3568,10 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         {
             char gflags[256]{};
             std::snprintf(gflags, sizeof(gflags),
-                          "AF %dx | 3D Bilinear %s | LOD %+.1f | SSAA %s | 60FPS %s | FMV Enh %d | Adaptive Scale %s",
+                          "AF %dx | 3D Bilinear %s | Sharp 3D %s | LOD %+.1f | SSAA %s | 60FPS %s | FMV Enh %d | Adaptive Scale %s",
                           g_anisotropy,
                           g_force_bilinear_3d ? "ON" : "OFF",
+                          g_sharp_3d_now ? "ON" : "OFF",
                           static_cast<double>(g_lod_bias) * 0.1,
                           (snap.experimental_beta && g_ssaa_downsample) ? "ON" : "OFF",
                           g_gameplay_60fps.load(std::memory_order_relaxed) ? "ON" : "OFF",

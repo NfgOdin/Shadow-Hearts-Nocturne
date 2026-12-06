@@ -4,6 +4,11 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### 4K Ultra no longer makes PS2 textures blocky
+
+- The **4K Ultra** preset no longer turns on **Sharp-Bilinear 3D Textures**. That option snaps the games' own smooth textures to hard square texels, which is why characters, walls and floors looked pixelated with 4K Ultra. If you used 4K Ultra before, turn **Sharp-Bilinear 3D Textures** off on the launcher's **Post-FX & Upscaling** settings tab (or apply the preset again) and restart the game.
+- **Capture Bug Snapshot** now lists Sharp 3D next to the other texture filter settings.
+
 ### Hardware GS fixes for Covenant and SH1, real Koudelka SPU, live resolution
 
 - **Hardware GS (Beta):** Covenant's main character no longer flickers in one of the forest maps, and Johnny's knife shows up in an FTNW battle where it was missing. With MSAA on, Covenant no longer draws a dark block over the ground under the characters, FTNW loses a thin dark line along the top of the picture, and Judgment Ring Assist works in Shadow Hearts again. Battles no longer freeze for a few seconds the first time after an update, because the pipelines a game used are built in the background at start.

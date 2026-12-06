@@ -247,7 +247,8 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                     persist_settings("Applied preset: Authentic PS2");
                 } else {
                     s.present_mode = "Mailbox"; s.scale = 6; s.aspect = 1; s.true_widescreen = true;
-                    s.look = "sharp_edges"; s.sharp_2d = "sharpest"; s.sharp_3d = true;
+                    // Sharp-Bilinear 3D stays off: it snaps the games' own bilinear textures to hard texel blocks (#21).
+                    s.look = "sharp_edges"; s.sharp_2d = "sharpest"; s.sharp_3d = false;
                     s.fsr_upscale = 2; s.cas_sharpen = 40; s.aa_mode = 2; s.lod_bias = -8;
                     s.ssao = beta ? 30 : 0; s.bloom = 20; s.filmic = beta; s.vignette = 15; s.saturation = 105;
                     s.adaptive_scale = true; s.perf_hud = false;
