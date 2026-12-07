@@ -123,7 +123,8 @@ try {
         "nocturne_mods_test",
         "setup_installer_test",
         "sync_credits_test",
-        "psx_disc_unpack_test"
+        "psx_disc_unpack_test",
+        "ra_hash_test"
     )) {
         if (Test-Path "tests/$pt.py") {
             Invoke-Step "Python test: tests/$pt.py" {

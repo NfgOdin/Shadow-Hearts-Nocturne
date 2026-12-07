@@ -79,7 +79,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $PY tests/chd_check.py --chdunpack build/ci/chdunpack.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($pt in @("nocturne_update_test","sh2_dc_test","fan_translation_test","mod_studio_test","nocturne_mods_test","setup_installer_test","sync_credits_test","psx_disc_unpack_test")) {
+          foreach ($pt in @("nocturne_update_test","sh2_dc_test","fan_translation_test","mod_studio_test","nocturne_mods_test","setup_installer_test","sync_credits_test","psx_disc_unpack_test","ra_hash_test")) {
             if (Test-Path "tests/$pt.py") {
               & $PY "tests/$pt.py"
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
