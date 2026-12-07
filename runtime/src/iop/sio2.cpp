@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <cwctype>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -82,6 +83,7 @@ struct Card {
     std::uint64_t reads = 0, writes = 0, erases = 0, reported = 0;  // pages read, pages written, blocks erased (one line at the end of the run)
     ps2::MemcardAlertKind pending_alert = ps2::MemcardAlertKind::none;
     std::string pending_alert_detail;
+    std::uint64_t written_gen = 0;  // the newest snapshot written to `file` (guarded by g_card_io_lock)
 };
 
 std::uint32_t g_send3[16];
@@ -93,8 +95,14 @@ Pad g_pads[2];
 // which ports the host has a controller in; kept out of save states so loading one does not unplug a pad
 bool g_plugged[2] = {true, false};
 Feel g_feel[2];
-Card g_card;
+// The two memory card slots of the console. SIO2 port 2 is slot 1 and port 3 is slot 2 (SEND3 bits 0-1 select the port, ps2tek
+// "SIO2 Registers"; the ps2sdk multitap README lists port 2 as memory card port 0 and port 3 as memory card port 1). Slot 1 uses
+// --memcard, slot 2 --memcard2; a slot without a file has no card in it, as before slot 2 existed.
+constexpr int kCardSlots = 2;
+Card g_cards[kCardSlots];
 Dma g_dma[2];
+
+const std::string &card_option(int slot) { return slot == 0 ? g_options.memcard_path : g_options.memcard2_path; }
 
 void no_device() { g_stat |= 0xC000u | (0x10000u << (g_index & 15u)); }
 
@@ -430,7 +438,7 @@ std::vector<std::filesystem::path> list_backups(const std::string &card) {
 // about to be written fails the check, so the file there may be the last whole card). Called with the card lock held, before the
 // file is replaced; a copy that cannot be made is said once and does not stop the card write.
 // Serializes disk I/O (backup + atomic .tmp replace) between AsyncMcWriter and flush_cards_now(hurry=true)
-// without holding g_card.lock across disk flushes.
+// without holding a card's lock across disk flushes.
 std::mutex g_card_io_lock;
 
 void back_up(const std::string &card_file, Card &c, bool must) {
@@ -514,20 +522,35 @@ bool restore_backup(const std::string &named, bool empty, std::vector<std::uint8
 // ended loses one save, not the card; mcman reports that page to the game), after a copy of it was put aside. Anything else that
 // cannot be used is left exactly as it is, and the run uses a fresh card beside it ("<name>.fresh.ps2", loaded if an earlier run
 // made it), so the game can still save. A second run with the same --memcard gets no card at all: two runs would each write their
-// own card over the other's saves.
-void load_card() {
-    Card &c = g_card;
-    if (c.present || c.looked || g_options.memcard_path.empty()) return;
+// own card over the other's saves. The same file given for both slots goes in slot 1 only.
+bool same_card_file(const std::string &a, const std::string &b) {
+    std::error_code error;
+    const std::filesystem::path pa = std::filesystem::weakly_canonical(std::filesystem::absolute(os::path(a), error), error);
+    const std::filesystem::path pb = std::filesystem::weakly_canonical(std::filesystem::absolute(os::path(b), error), error);
+    if (error) return a == b;
+    std::wstring wa = pa.wstring(), wb = pb.wstring();
+    for (auto *w : {&wa, &wb})
+        for (wchar_t &ch : *w) ch = static_cast<wchar_t>(std::towlower(ch));
+    return wa == wb;
+}
+
+void load_card(int slot) {
+    Card &c = g_cards[slot];
+    const std::string &named = card_option(slot);
+    if (c.present || c.looked || named.empty()) return;
     std::lock_guard<std::mutex> hold(c.lock);
     c.looked = true;
-    const std::string &named = g_options.memcard_path;
+    if (slot == 1 && !g_options.memcard_path.empty() && same_card_file(named, g_options.memcard_path)) {
+        std::fprintf(stderr, "[mc] warning: %s is the card in slot 1 too, so slot 2 stays empty.\n", named.c_str());
+        return;
+    }
     const std::string fresh = beside(named, "fresh");
     bool busy = false;
     std::string why;
     if (!c.owner.take(named + ".lock", busy, why)) {
         if (busy) {
             std::fprintf(stderr, "[mc] warning: another copy of the game is running with the memory card %s.\n", named.c_str());
-            std::fprintf(stderr, "[mc]          Two runs would write their saves over each other's, so this run has no card in slot 1.\n");
+            std::fprintf(stderr, "[mc]          Two runs would write their saves over each other's, so this run has no card in slot %d.\n", slot + 1);
             c.pending_alert = ps2::MemcardAlertKind::locked_busy;
             c.pending_alert_detail = named;
             return;
@@ -566,7 +589,7 @@ void load_card() {
         c.file = fresh;
         got = read_card_file(fresh, data, why);
         if (got == CardFile::unusable || got == CardFile::damaged) {
-            std::fprintf(stderr, "[mc] warning: %s cannot be used either: %s. No card is in slot 1; nothing is written.\n", fresh.c_str(), why.c_str());
+            std::fprintf(stderr, "[mc] warning: %s cannot be used either: %s. No card is in slot %d; nothing is written.\n", fresh.c_str(), why.c_str(), slot + 1);
             c.pending_alert = ps2::MemcardAlertKind::unusable_none;
             c.pending_alert_detail = named;
             return;
@@ -584,11 +607,11 @@ void load_card() {
     if (got == CardFile::good) c.data.swap(data);
     else c.data.assign(kCardBytes, 0xFF);
     c.present = true;
-    std::fprintf(stderr, "[mc] card in slot 1: %s%s\n", c.file.c_str(), got == CardFile::good ? "" : " (new, unformatted)");
+    std::fprintf(stderr, "[mc] card in slot %d: %s%s\n", slot + 1, c.file.c_str(), got == CardFile::good ? "" : " (new, unformatted)");
 }
 
-void memory_card(std::size_t at, std::uint32_t out_size) {
-    Card &c = g_card;
+void memory_card(int slot, std::size_t at, std::uint32_t out_size) {
+    Card &c = g_cards[slot];
     std::lock_guard<std::mutex> hold(c.lock);
     const std::vector<std::uint8_t> in(g_in.begin(), g_in.end());
     if (!c.present || in.size() < 2 || in[0] != 0x81) {
@@ -606,7 +629,7 @@ void memory_card(std::size_t at, std::uint32_t out_size) {
     };
     const std::uint8_t cmd = in[1];
     static const bool trace = std::getenv("PS2_TRACE_MC") != nullptr;
-    if (trace) std::fprintf(stderr, "[mc] cmd %02X in %zu out %zu page %zu packet %u\n", cmd, in.size(), n, c.address / kPageBytes, g_index);
+    if (trace) std::fprintf(stderr, "[mc] slot %d cmd %02X in %zu out %zu page %zu packet %u\n", slot + 1, cmd, in.size(), n, c.address / kPageBytes, g_index);
     switch (cmd) {
     case 0x21: case 0x22: case 0x23: {
         const std::uint32_t page = in.size() > 5 ? static_cast<std::uint32_t>(in[2] | (in[3] << 8) | (in[4] << 16) | (in[5] << 24)) : 0u;
@@ -691,7 +714,7 @@ void process() {
     for (std::uint32_t i = 0; i < out_size; ++i) g_out.push_back(0xFF);
     if (g_index == 0) g_stat = 0x1100u;
     const std::uint32_t device = g_ctrl2[port];
-    if (port == 2) memory_card(at, out_size);
+    if (port == 2 || port == 3) memory_card(port - 2, at, out_size);
     else if (device == 0x5FFFFu || device == 0x00030064u || port >= 2) no_device();
     else controller(port, at, out_size);
     g_in.clear();
@@ -746,7 +769,7 @@ void reset() {
         f.rumble.store(0);
     }
     g_dma[0] = g_dma[1] = Dma{};
-    load_card();
+    for (int slot = 0; slot < kCardSlots; ++slot) load_card(slot);
 }
 
 namespace {
@@ -759,12 +782,11 @@ namespace {
 // but only after the file it replaces was copied, whatever the time since the last copy: so a whole card is never replaced by a
 // broken one without a copy, and the next run finds the file damaged and goes back to that copy.
 std::atomic<std::uint64_t> g_card_next_gen{1};
-std::uint64_t g_card_written_gen = 0;  // guarded by g_card_io_lock
 
 bool write_card_snapshot(const std::string &file, const std::vector<std::uint8_t> &bytes, Card &c, bool hurry,
                          std::uint64_t gen = 0) {
     std::lock_guard<std::mutex> io_lk(g_card_io_lock);
-    if (gen != 0 && gen < g_card_written_gen) {
+    if (gen != 0 && gen < c.written_gen) {
         return true;  // A newer snapshot (e.g. hurried shutdown flush) already superseded this queued write
     }
     const std::string problem = card_problem(bytes.data(), bytes.size());
@@ -774,7 +796,7 @@ bool write_card_snapshot(const std::string &file, const std::vector<std::uint8_t
     }
     if (!hurry || !problem.empty()) back_up(file, c, !problem.empty());
     const bool ok = os::replace_file(file, bytes.data(), bytes.size());
-    if (ok && gen > g_card_written_gen) g_card_written_gen = gen;
+    if (ok && gen > c.written_gen) c.written_gen = gen;
     return ok;
 }
 
@@ -785,7 +807,9 @@ bool write_card_file(Card &c, bool hurry) {
 
 #ifndef __EMSCRIPTEN__
 // Dedicated background memory-card writer so 8.4 MiB backup + FlushFileBuffers disk I/O never stalls vblank() on the EE thread.
+// One per slot: a queued write of one card never replaces the other card's.
 struct AsyncMcWriter {
+    int slot = 0;
     std::mutex mtx;
     std::condition_variable cv;
     std::condition_variable done_cv;
@@ -815,7 +839,8 @@ struct AsyncMcWriter {
                     has_job = false;
                     writing = true;
                 }
-                const bool ok = write_card_snapshot(f, snap, g_card, false, job_gen);
+                Card &card = g_cards[slot];
+                const bool ok = write_card_snapshot(f, snap, card, false, job_gen);
                 if (ok) {
                     std::fprintf(stderr, "[mc] card file written (async): %s\n", f.c_str());
                     if (g_options.on_memcard_saved) g_options.on_memcard_saved();
@@ -823,13 +848,13 @@ struct AsyncMcWriter {
                     static bool complained = false;
                     if (!complained) std::fprintf(stderr, "[mc] cannot write %s (the card stays in memory and is tried again)\n", f.c_str());
                     complained = true;
-                    g_card.dirty = true;
+                    card.dirty = true;
                 }
                 {
                     std::lock_guard<std::mutex> lk(mtx);
                     writing = false;
                     if (pending_count.fetch_sub(1, std::memory_order_acq_rel) <= 1 && !has_job) {
-                        g_card.in_flight.store(false, std::memory_order_release);
+                        card.in_flight.store(false, std::memory_order_release);
                         done_cv.notify_all();
                     }
                 }
@@ -848,7 +873,7 @@ struct AsyncMcWriter {
         data = std::move(snap);
         gen = job_gen;
         has_job = true;
-        g_card.in_flight.store(true, std::memory_order_release);
+        g_cards[slot].in_flight.store(true, std::memory_order_release);
         cv.notify_one();
     }
 
@@ -867,9 +892,10 @@ struct AsyncMcWriter {
     }
 };
 
-AsyncMcWriter &async_mc_writer() {
-    static AsyncMcWriter w;
-    return w;
+AsyncMcWriter &async_mc_writer(int slot) {
+    static AsyncMcWriter w[kCardSlots];
+    w[slot].slot = slot;
+    return w[slot];
 }
 #endif
 
@@ -907,8 +933,8 @@ void test_hook(Card &c) {
 // Writes the card file if the game changed the card since the last write. In a hurry (Ctrl+C, the console or terminal closing)
 // the card lock is waited for only a moment; a card command that still holds it is in the middle of changing a page, so then
 // the file is not written at all and keeps the last whole card.
-void write_card(bool hurry) {
-    Card &c = g_card;
+void write_card(int slot, bool hurry) {
+    Card &c = g_cards[slot];
     if (!c.present || !c.dirty || c.file.empty()) return;
     std::unique_lock<std::mutex> hold(c.lock, std::defer_lock);
     if (!hurry) hold.lock();
@@ -934,9 +960,9 @@ void write_card(bool hurry) {
 }
 
 // every frame: the file is written 50 frames after the card was last changed (a game writes it in many small steps)
-void flush_cards() {
-    Card &c = g_card;
-    test_hook(c);
+void flush_card(int slot) {
+    Card &c = g_cards[slot];
+    if (slot == 0) test_hook(c);
     if (!c.dirty || c.quiet.fetch_add(1) + 1 < 50) return;
 #ifndef __EMSCRIPTEN__
     if (!c.present || c.file.empty()) return;
@@ -948,31 +974,38 @@ void flush_cards() {
         if (!hold.owns_lock()) return;  // try again next frame if card command is mid-page
         if (!c.dirty.exchange(false)) return;
         job_gen = g_card_next_gen.fetch_add(1, std::memory_order_acq_rel);
-        async_mc_writer().pending_count.fetch_add(1, std::memory_order_acq_rel);
+        async_mc_writer(slot).pending_count.fetch_add(1, std::memory_order_acq_rel);
         c.in_flight.store(true, std::memory_order_release);
         c.quiet = 0;
         snap = c.data;
         target_file = c.file;
     }
-    async_mc_writer().enqueue(target_file, std::move(snap), job_gen);
+    async_mc_writer(slot).enqueue(target_file, std::move(snap), job_gen);
 #else
-    write_card(false);
+    write_card(slot, false);
 #endif
+}
+
+void flush_cards() {
+    for (int slot = 0; slot < kCardSlots; ++slot) flush_card(slot);
 }
 
 // the end of the run (the window was closed, the frame limit was reached, the game stopped, Ctrl+C): the card file is written now
 // if the card changed after the last write
 void flush_cards_now(bool hurry) {
+    for (int slot = 0; slot < kCardSlots; ++slot) {
 #ifndef __EMSCRIPTEN__
-    if (!hurry) async_mc_writer().wait_idle();
+        if (!hurry) async_mc_writer(slot).wait_idle();
 #endif
-    write_card(hurry);
-    Card &c = g_card;
-    const std::uint64_t used = c.reads + c.writes + c.erases;
-    if (!hurry && used != c.reported) {  // what the game did with the card, so a log tells at a glance whether it ever saved
-        c.reported = used;
-        std::fprintf(stderr, "[mc] card use so far: %llu page reads, %llu page writes, %llu block erases\n", static_cast<unsigned long long>(c.reads),
-                     static_cast<unsigned long long>(c.writes), static_cast<unsigned long long>(c.erases));
+        write_card(slot, hurry);
+        Card &c = g_cards[slot];
+        const std::uint64_t used = c.reads + c.writes + c.erases;
+        if (!hurry && used != c.reported) {  // what the game did with the card, so a log tells at a glance whether it ever saved
+            c.reported = used;
+            std::fprintf(stderr, "[mc] slot %d card use so far: %llu page reads, %llu page writes, %llu block erases\n", slot + 1,
+                         static_cast<unsigned long long>(c.reads), static_cast<unsigned long long>(c.writes),
+                         static_cast<unsigned long long>(c.erases));
+        }
     }
 }
 
@@ -983,8 +1016,9 @@ void flush_cards_now(bool hurry) {
 // middle of a page), and nothing is written without it. Nothing is printed here (the crashed thread may hold the lock of stderr):
 // returns 0 when the card had not changed, 1 when the copy was written (`where` is its name), 2 when the card was busy, 3 when
 // the copy could not be written.
-int save_card_after_crash(const char **where) {
-    Card &c = g_card;
+int save_card_after_crash(int slot, const char **where) {
+    if (slot < 0 || slot >= kCardSlots) return 0;
+    Card &c = g_cards[slot];
     if (!c.present || (!c.dirty.load(std::memory_order_acquire) && !c.in_flight.load(std::memory_order_acquire)) || c.crash_file.empty()) return 0;
     std::unique_lock<std::mutex> hold(c.lock, std::defer_lock);
     for (int i = 0; i < 100 && !hold.try_lock(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -996,8 +1030,9 @@ int save_card_after_crash(const char **where) {
 
 // A copy of the card as the game sees it now: the file is written 50 frames after a change, so it can be behind. With wait false the
 // card is given up after a moment when a card command holds it (the report of a hanging game must not hang too).
-bool card_image(std::vector<std::uint8_t> &out, bool wait) {
-    Card &c = g_card;
+bool card_image(int slot, std::vector<std::uint8_t> &out, bool wait) {
+    if (slot < 0 || slot >= kCardSlots) return false;
+    Card &c = g_cards[slot];
     if (!c.present) return false;
     std::unique_lock<std::mutex> hold(c.lock, std::defer_lock);
     if (wait) hold.lock();
@@ -1104,9 +1139,13 @@ void state(ps2::state::Stream &s) {
         }
     }
     s.pod(g_dma);
-    s.size(g_card.address);
-    if (s.loading() && g_card.address > kCardBytes) g_card.address = kCardBytes;
-    s.pod(g_card.term);
+    // version 13 adds slot 2; an older state leaves slot 2 where it is (every card command sets the page it works on)
+    for (int slot = 0; slot < kCardSlots && (slot == 0 || s.version() >= 13); ++slot) {
+        Card &c = g_cards[slot];
+        s.size(c.address);
+        if (s.loading() && c.address > kCardBytes) c.address = kCardBytes;
+        s.pod(c.term);
+    }
 }
 
 }
@@ -1117,23 +1156,27 @@ namespace ps2 {
 // (after the emulation returns, when the window is closed, on Ctrl+C or a crash with hurry set) so that a save is never lost.
 void flush_memory_card(bool hurry) { iop::sio2::flush_cards_now(hurry); }
 
-bool memory_card_image(std::vector<std::uint8_t> &out, bool wait) { return iop::sio2::card_image(out, wait); }
+bool memory_card_image(std::vector<std::uint8_t> &out, bool wait, int slot) { return iop::sio2::card_image(slot, out, wait); }
 
 // The crash path of the host (host/main.cpp declares it; see save_card_after_crash above for what it does and returns).
-int save_memory_card_after_crash(const char **where) { return iop::sio2::save_card_after_crash(where); }
+int save_memory_card_after_crash(const char **where, int slot) { return iop::sio2::save_card_after_crash(slot, where); }
 
-bool take_memory_card_alert(MemcardAlertKind &kind_out, std::string &detail_out) {
-    std::lock_guard<std::mutex> hold(iop::sio2::g_card.lock);
-    if (iop::sio2::g_card.pending_alert == MemcardAlertKind::none) {
-        kind_out = MemcardAlertKind::none;
-        detail_out.clear();
-        return false;
+bool take_memory_card_alert(MemcardAlertKind &kind_out, std::string &detail_out, int *slot_out) {
+    for (int slot = 0; slot < iop::sio2::kCardSlots; ++slot) {
+        iop::sio2::Card &c = iop::sio2::g_cards[slot];
+        std::lock_guard<std::mutex> hold(c.lock);
+        if (c.pending_alert == MemcardAlertKind::none) continue;
+        kind_out = c.pending_alert;
+        detail_out = std::move(c.pending_alert_detail);
+        if (slot_out) *slot_out = slot;
+        c.pending_alert = MemcardAlertKind::none;
+        c.pending_alert_detail.clear();
+        return true;
     }
-    kind_out = iop::sio2::g_card.pending_alert;
-    detail_out = std::move(iop::sio2::g_card.pending_alert_detail);
-    iop::sio2::g_card.pending_alert = MemcardAlertKind::none;
-    iop::sio2::g_card.pending_alert_detail.clear();
-    return true;
+    kind_out = MemcardAlertKind::none;
+    detail_out.clear();
+    if (slot_out) *slot_out = 0;
+    return false;
 }
 
 }

@@ -1019,6 +1019,40 @@ void test_memcard_unopenable_kept() {
 #endif
 }
 
+// Memory card slot 2 (memcard2.mcr): empty on a bare machine, a card once the host gave it a file, and still a card after a reset.
+void test_memcard_slot2() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "nfg_psx_mc_slot2_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    psx::System sys;
+    sys.reset();
+    check_eq("memcard slot 2: empty on a bare machine", sys.hw.memcards[1].present ? 1u : 0u, 0u);
+    const fs::path card2 = dir / "memcard2.mcr";
+    check_eq("memcard slot 2: first run reports no card read", sys.hw.memcards[1].load(card2.string()) ? 1u : 0u, 0u);
+    sys.hw.memcards[1].present = true;
+    check_eq("memcard slot 2: a formatted card file is made", fs::file_size(card2, ec) == psx::kMemcardSize ? 1u : 0u, 1u);
+    sys.reset();
+    check_eq("memcard slot 2: still in its slot after a reset", sys.hw.memcards[1].present ? 1u : 0u, 1u);
+    check_eq("memcard slot 2: card data kept over a reset", sys.hw.memcards[1].data[0] == 'M' && sys.hw.memcards[1].data[1] == 'C' ? 1u : 0u, 1u);
+    // a damaged slot 2 card is backed up under its own name, not memcard_corrupt_*
+    {
+        std::FILE *f = std::fopen(card2.string().c_str(), "wb");
+        if (f) {
+            std::fwrite("junk", 1, 4, f);
+            std::fclose(f);
+        }
+    }
+    psx::Memcard mc;
+    mc.load(card2.string());
+    bool named = false;
+    for (fs::directory_iterator it(dir / "backups", ec), end; !ec && it != end; it.increment(ec))
+        named = named || it->path().filename().string().rfind("memcard2_corrupt_", 0) == 0;
+    check_eq("memcard slot 2: damaged card backed up as memcard2_corrupt_*", named ? 1u : 0u, 1u);
+    fs::remove_all(dir, ec);
+}
+
 int main() {
     test_gpu_vram_primitives_and_scaling();
     test_gpu_polygon_edge_rule();
@@ -1032,6 +1066,7 @@ int main() {
     test_seam_fill_expand();
     test_state_load_rollback();
     test_memcard_unopenable_kept();
+    test_memcard_slot2();
 
     if (g_failures != 0) {
         std::fprintf(stderr, "nfg_psxgpuspu_test FAILED (%d failure(s))\n", g_failures);

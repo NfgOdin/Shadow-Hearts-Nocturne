@@ -1078,6 +1078,7 @@ std::string report_info(bool emergency, const fs::path &dir, bool has_state, boo
     add("program:", g_options.program_path);
     add("command line:", g_options.command_line);
     add("memory card:", g_options.memcard_path.empty() ? "none" : g_options.memcard_path);
+    add("memory card 2:", g_options.memcard2_path.empty() ? "none" : g_options.memcard2_path);
     add("report folder:", os::utf8(dir));
     t += "\nfiles:\n";
     t += has_state ? "    report.state       the machine at that moment (ps2run <program> --load-state report.state)\n" : "    (no save state)\n";

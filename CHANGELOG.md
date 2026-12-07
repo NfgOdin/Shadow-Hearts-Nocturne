@@ -4,6 +4,12 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Memory card slot 2 works, and you can make your own cards
+
+- Saving to memory card slot 2 no longer fails. Every game now has a second card in slot 2 (`memcard2.mcr` for Koudelka, `memcard2.ps2` for the PS2 games), with the same protections as the first: a backup before a damaged card is replaced, a fresh card beside one that can't be opened, and a lock so two windows can't write over each other's saves. Co-op still uses slot 1 only.
+- Koudelka now locks its memory cards too, like the PS2 games already did. A second Koudelka window on the same card gets an empty slot instead of overwriting your saves.
+- **Memory Card Suite (Beta):** a card bar at the top of **Launcher -> Saves -> NFG Memory Card Suite**. Make as many cards as you want and name them, copy a card before trying something risky, rename or delete your own cards (deleted cards go to the Recycle Bin), and pick which card goes in slot 1 and slot 2. The change applies the next time the game starts. Import, export and delete on that page work on the card shown in the bar.
+
 ### Koudelka keeps your saves safe when a file can't be read
 
 - If `memcard.mcr` is there but can't be opened (another program has it open, a cloud folder hasn't downloaded it, or the permissions are wrong), Koudelka no longer writes a blank card over it. The card is left exactly as it is, the game saves to `memcard.fresh.mcr` next to it for that session, and a message at start says so. This is how the PS2 games already handled it.

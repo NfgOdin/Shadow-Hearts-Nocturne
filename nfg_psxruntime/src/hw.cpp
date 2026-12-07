@@ -103,7 +103,8 @@ bool Memcard::load(const std::string &mcr_path) {
         std::filesystem::create_directories(bak_dir, ec);
         const auto now = std::chrono::system_clock::now().time_since_epoch();
         const auto secs = std::chrono::duration_cast<std::chrono::seconds>(now).count();
-        const std::filesystem::path bak_p = bak_dir / ("memcard_corrupt_" + std::to_string(secs) + ".mcr");
+        // memcard.mcr -> backups/memcard_corrupt_<time>.mcr, memcard2.mcr -> backups/memcard2_corrupt_<time>.mcr
+        const std::filesystem::path bak_p = bak_dir / (src_p.stem().string() + "_corrupt_" + std::to_string(secs) + ".mcr");
         std::filesystem::copy_file(src_p, bak_p, std::filesystem::copy_options::overwrite_existing, ec);
         format_empty();
         if (!ec) {
@@ -154,7 +155,8 @@ void Hardware::reset() {
             memcards[i].format_empty();
         }
     }
-    memcards[1].present = false;
+    // Slot 2 holds a card only when the host gave it a file (memcard2.mcr); a bare machine (tests) keeps it empty.
+    memcards[1].present = !memcards[1].path.empty();
     std::memset(mem_ctrl, 0, sizeof(mem_ctrl));
     ram_size_reg = 0x00000B88u;
     post_reg = 0;

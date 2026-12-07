@@ -1,3 +1,4 @@
+#include "nfg_memcard_slots.hpp"
 #include "nfg_memcard_suite.hpp"
 
 #include <cstdio>
@@ -6,6 +7,13 @@
 #include <fstream>
 #include <string>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -194,6 +202,87 @@ void test_ps2_suite(const fs::path &tmp) {
           "PS2 delete reclaims 100% of save clusters cleanly");
 }
 
+// The cards in the two slots and the cards a player makes (nfg_memcard_slots.hpp).
+void test_card_slots(const fs::path &tmp) {
+    namespace sl = nfg::memcard_slots;
+    const fs::path game = tmp / "slots_game";
+    fs::create_directories(game);
+    const bool ps1 = true;
+
+    check(sl::slot_card(game, ps1, 1) == game / "memcard.mcr", "slots: slot 1 defaults to memcard.mcr");
+    check(sl::slot_card(game, ps1, 2) == game / "memcard2.mcr", "slots: slot 2 defaults to memcard2.mcr");
+    check(sl::list_cards(game, ps1).size() == 2, "slots: Memory Card 1 and 2 are listed before the game made them");
+
+    check(sl::clean_name("  My:Run?. ") == "MyRun", "slots: names lose characters Windows does not allow and trailing dots");
+    check(sl::clean_name("CON").empty() && sl::clean_name("lpt3.txt").empty(), "slots: device names are refused");
+    check(sl::clean_name("...").empty() && sl::clean_name("").empty(), "slots: an empty name is refused");
+    check(sl::clean_name("\xE3\x83\xAD\xE3\x83\xBC\xE3\x83\x89") == "\xE3\x83\xAD\xE3\x83\xBC\xE3\x83\x89", "slots: UTF-8 names are kept");
+    check(sl::clean_name(std::string(50, 'a')).size() == 40, "slots: names stop at 40 characters");
+
+    fs::path run;
+    check(sl::create_card(game, ps1, "Main run", &run) == sl::Result::ok && run == game / "cards" / "Main run.mcr", "slots: a new card is made in cards/");
+    const auto made = mc::inspect_ps1_card(run);
+    check(made.exists && made.valid && made.used_blocks == 0, "slots: the new PS1 card is formatted and empty");
+    check(sl::create_card(game, ps1, "Main run") == sl::Result::exists, "slots: a second card with the same name is refused");
+    check(sl::create_card(game, ps1, "<>") == sl::Result::bad_name, "slots: a name with nothing usable is refused");
+    check(sl::list_cards(game, ps1).size() == 3, "slots: the new card is listed");
+    check(sl::next_free_name(game, ps1, "Card") == "Card 3", "slots: the suggested name for a new card");
+
+    check(sl::set_slot_card(game, ps1, 1, run) == sl::Result::ok, "slots: a card goes in slot 1");
+    check(sl::slot_card(game, ps1, 1) == run && sl::slot_card(game, ps1, 2) == game / "memcard2.mcr", "slots: slot 1 has it, slot 2 is unchanged");
+    check(sl::set_slot_card(game, ps1, 2, run) == sl::Result::ok, "slots: the same card goes in slot 2");
+    check(sl::slot_card(game, ps1, 2) == run && sl::slot_card(game, ps1, 1) == game / "memcard2.mcr", "slots: the two slots swapped");
+
+    fs::path story;
+    check(sl::rename_card(game, ps1, run, "Story", &story) == sl::Result::ok && fs::exists(story) && !fs::exists(run), "slots: a card is renamed");
+    check(sl::slot_card(game, ps1, 2) == story, "slots: the renamed card stays in its slot");
+    check(sl::rename_card(game, ps1, game / "memcard.mcr", "Other") == sl::Result::builtin, "slots: Memory Card 1 keeps its name");
+
+    fs::path copy;
+    check(sl::duplicate_card(game, ps1, game / "memcard.mcr", "Copy of one", &copy) == sl::Result::ok && mc::inspect_ps1_card(copy).valid,
+          "slots: copying Memory Card 1 before the game made it gives a blank card");
+    write_file(story, std::vector<std::uint8_t>(read_file(copy)));
+    std::vector<std::uint8_t> marked = read_file(story);
+    marked[200] = 0x5A;
+    write_file(story, marked);
+    fs::path copy2;
+    check(sl::duplicate_card(game, ps1, story, "Story (2)", &copy2) == sl::Result::ok && read_file(copy2) == marked, "slots: a copy has the same bytes");
+
+#ifdef _WIN32
+    {
+        fs::path lock = story;
+        lock += ".lock";
+        const HANDLE h = CreateFileW(lock.wstring().c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                                     FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+        check(h != INVALID_HANDLE_VALUE && sl::card_in_use(story), "slots: a card whose lock a game holds is in use");
+        check(sl::rename_card(game, ps1, story, "Later") == sl::Result::in_use, "slots: a card in use is not renamed");
+        check(sl::delete_card(game, ps1, story) == sl::Result::in_use, "slots: a card in use is not deleted");
+        check(sl::set_slot_card(game, ps1, 2, copy) == sl::Result::in_use, "slots: the card in a running game's slot is not swapped out");
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        check(!sl::card_in_use(story), "slots: once the game is closed the card is free");
+    }
+#endif
+
+    check(sl::delete_card(game, ps1, story) == sl::Result::ok && !fs::exists(story), "slots: a card is deleted");
+    check(sl::slot_card(game, ps1, 2) == game / "memcard2.mcr" || sl::slot_card(game, ps1, 2) == game / "memcard.mcr",
+          "slots: the slot that had the deleted card gets a default card back");
+    check(sl::slot_card(game, ps1, 1) != sl::slot_card(game, ps1, 2), "slots: the two slots never get the same card");
+    check(sl::delete_card(game, ps1, game / "memcard2.mcr") == sl::Result::builtin, "slots: Memory Card 2 cannot be deleted");
+
+    {
+        std::ofstream ini(sl::slots_ini(game), std::ios::binary | std::ios::trunc);
+        ini << "slot1=cards/Gone.mcr\r\nslot2=memcard.mcr\r\n";
+    }
+    check(sl::slot_card(game, ps1, 1) == game / "memcard.mcr" && sl::slot_card(game, ps1, 2) == game / "memcard2.mcr",
+          "slots: a card file that is gone falls back to the default, and slot 2 then takes the other default");
+
+    const fs::path game2 = tmp / "slots_game_ps2";
+    fs::path ps2card;
+    check(sl::create_card(game2, false, "New Game+", &ps2card) == sl::Result::ok && ps2card.extension() == ".ps2", "slots: a PS2 card is a .ps2 file");
+    const auto ps2made = mc::inspect_ps2_card(ps2card);
+    check(ps2made.exists && ps2made.valid, "slots: the new PS2 card is formatted with valid ECC");
+}
+
 }  // namespace
 
 int main() {
@@ -204,6 +293,7 @@ int main() {
 
     test_ps1_suite(tmp);
     test_ps2_suite(tmp);
+    test_card_slots(tmp);
 
     fs::remove_all(tmp, ec);
     if (g_fails != 0) {

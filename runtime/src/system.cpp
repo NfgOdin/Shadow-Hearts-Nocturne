@@ -734,7 +734,7 @@ bool fmv_dump_enabled() { return ipu::fmv_dump_enabled(); }
 namespace {
 
 constexpr char kStateMagic[8] = {'P', 'S', '2', 'S', 'T', 'A', 'T', 'E'};
-constexpr std::uint32_t kStateVersion = 12;
+constexpr std::uint32_t kStateVersion = 13;
 
 std::function<void()> event_action(int id, std::uint64_t at) {
     if (id == hw::kEventVblank) return vblank;
@@ -766,6 +766,7 @@ void machine_state(state::Stream &s) {
     // 9 adds the count of GS FINISH events that wait until the game has cleared CSR.FINISH;
     // 10 adds the picture pace's last picture and a hold that is due (kernel.cpp, ps2/pace.hpp);
     // 11 adds GS CLUT cache (cbp0/cbp1), SPU2 last_echo, multi-disc active index, and per-endpoint held SIF call queues.
+    // 13 adds the page and terminator of the card in memory card slot 2 (sio2.cpp).
     if (version != kStateVersion && !(s.loading() && (version >= 4 && version < kStateVersion))) throw std::runtime_error("state file from another version");
     s.set_version(version);
     s.tag("ee");

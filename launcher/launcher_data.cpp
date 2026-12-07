@@ -2,6 +2,7 @@
 #include "../host/build_stamp.hpp"
 #include "../nfg_psxruntime/include/psx/hdr_levels.hpp"
 #include "launcher_data_internal.hpp"
+#include "nfg_memcard_slots.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -325,7 +326,8 @@ LauncherPaths resolve_paths(const std::filesystem::path &root_dir, GameId game) 
     p.keys_ini = p.game_dir / "keys.ini";
     p.achievements_json = p.game_dir / "achievements.json";
     p.playtime_json = p.game_dir / "playtime.json";
-    p.memcard_path = p.game_dir / ((game == GameId::Koudelka) ? "memcard.mcr" : "memcard.ps2");
+    p.memcard_path = nfg::memcard_slots::slot_card(p.game_dir, game == GameId::Koudelka, 1);
+    p.memcard2_path = nfg::memcard_slots::slot_card(p.game_dir, game == GameId::Koudelka, 2);
     p.states_dir = p.game_dir / "states";
     p.logs_dir = p.game_dir / "logs";
     p.backups_dir = p.game_dir / "backups";
@@ -2035,7 +2037,15 @@ bool export_save_bundle(const LauncherPaths &paths, std::filesystem::path *out_b
         entries.push_back(std::move(e));
     };
 
-    add_file_if_exists(paths.memcard_path, paths.memcard_path.filename().string());
+    // The cards in both slots, under their place in the game folder (memcard.ps2, memcard2.ps2 or cards/<name>.ps2), so
+    // import_save_bundle puts each back where it was. memcard_slots.ini says which card is in which slot.
+    for (const std::filesystem::path *card : {&paths.memcard_path, &paths.memcard2_path}) {
+        std::filesystem::path rel = std::filesystem::relative(*card, paths.game_dir, ec);
+        if (ec || rel.empty() || *rel.begin() == "..") rel = card->filename();
+        const std::u8string name = rel.generic_u8string();  // UTF-8, so a card named in any language keeps its name
+        add_file_if_exists(*card, std::string(name.begin(), name.end()));
+    }
+    add_file_if_exists(nfg::memcard_slots::slots_ini(paths.game_dir), "memcard_slots.ini");
     add_file_if_exists(paths.achievements_json, "achievements.json");
     add_file_if_exists(paths.playtime_json, "playtime.json");
     add_file_if_exists(paths.keys_ini, "keys.ini");
@@ -2163,7 +2173,7 @@ bool import_save_bundle(const LauncherPaths &paths, const std::filesystem::path 
                 if (out_msg) *out_msg = "CRC mismatch in save bundle entry: " + rel;
                 return false;
             }
-            const std::filesystem::path dst = paths.game_dir / rel;
+            const std::filesystem::path dst = paths.game_dir / std::filesystem::path(std::u8string(rel.begin(), rel.end()));
             if (dst.has_parent_path()) std::filesystem::create_directories(dst.parent_path(), ec);
             std::ofstream ofs(dst, std::ios::binary | std::ios::trunc);
             if (ofs) {
@@ -2565,6 +2575,8 @@ std::wstring build_launch_command(const LauncherPaths &paths, bool fullscreen, i
     if (!paths.disc2_path.empty()) cmd += L" --disc2 " + quote_arg(paths.disc2_path.wstring());
     cmd += L" --game-dir " + quote_arg(paths.game_dir.wstring());
     cmd += L" --memcard " + quote_arg(paths.memcard_path.wstring());
+    // the shared engines know --memcard2; an old per-game program would refuse an argument it does not know
+    if (paths.uses_shared_engine && !paths.memcard2_path.empty()) cmd += L" --memcard2 " + quote_arg(paths.memcard2_path.wstring());
     cmd += fullscreen ? L" --fullscreen" : L" --window";
     if (load_slot == 10) cmd += L" --load-slot auto";
     else if (load_slot >= 0 && load_slot <= 9) cmd += L" --load-slot " + std::to_wstring(load_slot);

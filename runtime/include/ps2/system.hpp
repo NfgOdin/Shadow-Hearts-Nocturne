@@ -65,6 +65,7 @@ struct Options {
     std::function<void()> keep_alive;
     std::function<void(const std::string &name, const std::uint8_t *code, std::size_t size)> on_vu_program;
     std::string memcard_path;
+    std::string memcard2_path;  // the card in memory card slot 2 (--memcard2); empty: slot 2 has no card
     std::function<void()> on_memcard_saved;
     std::string save_state_path;
     std::uint64_t save_state_frame = 0;
@@ -182,12 +183,12 @@ void set_audio_sink(std::function<void(const std::int16_t *samples, std::size_t 
 // long for the card (Ctrl+C, a crash).
 void flush_memory_card(bool hurry = false);
 // A copy of the memory card as the game sees it now (the file may be up to 50 frames behind). false when no card is in use. With
-// wait false the card is given up after a moment if a card command holds it.
-bool memory_card_image(std::vector<std::uint8_t> &out, bool wait);
+// wait false the card is given up after a moment if a card command holds it. slot 0 is memory card slot 1, slot 1 is slot 2.
+bool memory_card_image(std::vector<std::uint8_t> &out, bool wait, int slot = 0);
 // For a crash handler (runtime/src/iop/sio2.cpp): the newest card goes to "<card>.crash.ps2" beside the card file, never over it.
 // Returns 0 when the card had not changed since it was last written, 1 when the copy was written (`where`, if not null, names it),
 // 2 when the card was busy, 3 when the copy could not be written. It prints nothing.
-int save_memory_card_after_crash(const char **where);
+int save_memory_card_after_crash(const char **where, int slot = 0);
 
 // One-shot startup recovery alert from the PS2 memory card loader (runtime/src/iop/sio2.cpp).
 // Populated only when load_card() hits a lock conflict, auto-restores a backup, copies aside a
@@ -200,7 +201,8 @@ enum class MemcardAlertKind : int {
     fallback_fresh = 4,
     unusable_none = 5,
 };
-bool take_memory_card_alert(MemcardAlertKind &kind_out, std::string &detail_out);
+// slot_out (if not null): 0 for memory card slot 1, 1 for slot 2. Call until it returns false to take the alerts of both slots.
+bool take_memory_card_alert(MemcardAlertKind &kind_out, std::string &detail_out, int *slot_out = nullptr);
 
 // --- Keys of a window run (docs/play-keys.md): F5 quick save, F8 quick load, F9 problem report ---
 enum class QuickKey { save, load, report };

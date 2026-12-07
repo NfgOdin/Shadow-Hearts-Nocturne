@@ -342,7 +342,8 @@ struct LauncherPaths {
     std::filesystem::path keys_ini;
     std::filesystem::path achievements_json;
     std::filesystem::path playtime_json;
-    std::filesystem::path memcard_path;
+    std::filesystem::path memcard_path;   // the card in memory card slot 1 (nfg_memcard_slots.hpp)
+    std::filesystem::path memcard2_path;  // the card in memory card slot 2
     std::filesystem::path states_dir;
     std::filesystem::path logs_dir;
     std::filesystem::path backups_dir;

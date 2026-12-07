@@ -1,8 +1,10 @@
 #include "launcher_internal.hpp"
+#include "nfg_memcard_slots.hpp"
 #include "nfg_memcard_suite.hpp"
 
 #ifdef _WIN32
 #include <commdlg.h>
+#include <cwctype>
 #include <shlobj.h>
 
 namespace launcher {
@@ -64,16 +66,282 @@ std::wstring utf8_to_wide_mc(const std::string &s) {
     return w;
 }
 
+namespace slots = nfg::memcard_slots;
+
+std::string card_label(const slots::Card &c) {
+    if (c.builtin_slot == 1) return nocturne::i18n::tr("launcher.mc.card1", "Memory Card 1");
+    if (c.builtin_slot == 2) return nocturne::i18n::tr("launcher.mc.card2", "Memory Card 2");
+    return c.name;
+}
+
+std::string result_text(slots::Result r) {
+    switch (r) {
+    case slots::Result::bad_name: return nocturne::i18n::tr("launcher.mc.r_bad_name", "That name can't be used for a file. Try letters and numbers.");
+    case slots::Result::exists: return nocturne::i18n::tr("launcher.mc.r_exists", "There is already a card with that name.");
+    case slots::Result::in_use: return nocturne::i18n::tr("launcher.mc.r_in_use", "The game is using this card. Close the game first.");
+    case slots::Result::builtin: return nocturne::i18n::tr("launcher.mc.r_builtin", "Memory Card 1 and 2 can't be renamed or deleted.");
+    case slots::Result::missing: return nocturne::i18n::tr("launcher.mc.r_missing", "That card file is gone.");
+    case slots::Result::io_error: return nocturne::i18n::tr("launcher.mc.r_io", "Windows refused the change. Check that the game folder can be written.");
+    case slots::Result::ok: break;
+    }
+    return {};
+}
+
+bool same_path(const std::filesystem::path &a, const std::filesystem::path &b) {
+    std::wstring wa = a.lexically_normal().wstring(), wb = b.lexically_normal().wstring();
+    for (auto *w : {&wa, &wb})
+        for (wchar_t &ch : *w) ch = static_cast<wchar_t>(std::towlower(ch));
+    return wa == wb;
+}
+
+std::string path_utf8(const std::filesystem::path &p) {
+    const std::u8string u = p.stem().u8string();
+    return std::string(u.begin(), u.end());
+}
+
 }  // namespace
+
+std::filesystem::path LauncherApp::mc_view_path() const {
+    return mc_view_card_.empty() ? state_.paths.memcard_path : mc_view_card_;
+}
 
 void LauncherApp::refresh_memcard_cache() {
     mc_cached_game_ = active_game_;
+    mc_cached_card_ = mc_view_path();
     mc_cache_dirty_ = false;
     if (active_game_ == GameId::Koudelka) {
-        mc_ps1_summary_ = nfg::memcard::inspect_ps1_card(state_.paths.memcard_path);
+        mc_ps1_summary_ = nfg::memcard::inspect_ps1_card(mc_view_path());
     } else {
-        mc_ps2_summary_ = nfg::memcard::inspect_ps2_card(state_.paths.memcard_path);
+        mc_ps2_summary_ = nfg::memcard::inspect_ps2_card(mc_view_path());
     }
+}
+
+// The launch command and the Saves page follow the cards in the slots (launcher_data.cpp resolve_paths reads memcard_slots.ini).
+void LauncherApp::after_memcard_card_change() {
+    const bool ps1 = active_game_ == GameId::Koudelka;
+    state_.paths.memcard_path = slots::slot_card(state_.paths.game_dir, ps1, 1);
+    state_.paths.memcard2_path = slots::slot_card(state_.paths.game_dir, ps1, 2);
+    mc_cache_dirty_ = true;
+    mc_armed_delete_idx_ = -1;
+    mc_card_delete_armed_ = false;
+}
+
+bool LauncherApp::handle_memcard_name_char(wchar_t ch) {
+    if (mc_name_edit_ == 0) return false;
+    if (ch == L'\b') {
+        // one whole character, however many UTF-8 bytes it took
+        while (!mc_name_input_.empty() && (static_cast<unsigned char>(mc_name_input_.back()) & 0xC0) == 0x80) mc_name_input_.pop_back();
+        if (!mc_name_input_.empty()) mc_name_input_.pop_back();
+    } else if (ch == L'\r') {
+        commit_memcard_name();
+    } else if (ch == 27) {
+        mc_name_edit_ = 0;
+    } else if (ch >= 32 && ch != 127 && !(ch >= 0xD800 && ch <= 0xDFFF)) {
+        std::size_t chars = 0;
+        for (unsigned char c : mc_name_input_) chars += (c & 0xC0) != 0x80;
+        if (chars < 40) {
+            const unsigned v = static_cast<unsigned>(ch);
+            if (v < 0x80) mc_name_input_.push_back(static_cast<char>(v));
+            else if (v < 0x800) {
+                mc_name_input_.push_back(static_cast<char>(0xC0 | (v >> 6)));
+                mc_name_input_.push_back(static_cast<char>(0x80 | (v & 0x3F)));
+            } else {
+                mc_name_input_.push_back(static_cast<char>(0xE0 | (v >> 12)));
+                mc_name_input_.push_back(static_cast<char>(0x80 | ((v >> 6) & 0x3F)));
+                mc_name_input_.push_back(static_cast<char>(0x80 | (v & 0x3F)));
+            }
+        }
+    }
+    return true;
+}
+
+void LauncherApp::commit_memcard_name() {
+    const bool ps1 = active_game_ == GameId::Koudelka;
+    const std::filesystem::path &game_dir = state_.paths.game_dir;
+    std::filesystem::path made;
+    slots::Result r = slots::Result::ok;
+    std::string done;
+    if (mc_name_edit_ == 1) {
+        r = slots::create_card(game_dir, ps1, mc_name_input_, &made);
+        done = "launcher.mc.created";
+    } else if (mc_name_edit_ == 2) {
+        r = slots::rename_card(game_dir, ps1, mc_view_path(), mc_name_input_, &made);
+        done = "launcher.mc.renamed";
+    } else if (mc_name_edit_ == 3) {
+        r = slots::duplicate_card(game_dir, ps1, mc_view_path(), mc_name_input_, &made);
+        done = "launcher.mc.copied";
+    }
+    if (r != slots::Result::ok) {
+        show_toast(result_text(r));
+        return;  // the box stays open, so the name can be fixed
+    }
+    mc_name_edit_ = 0;
+    mc_view_card_ = made;
+    after_memcard_card_change();
+    const std::string name = path_utf8(made);
+    if (done == "launcher.mc.created") show_toast(nocturne::i18n::tr_fmt(done, "Made the card {0}", {name}));
+    else if (done == "launcher.mc.renamed") show_toast(nocturne::i18n::tr_fmt(done, "Renamed the card to {0}", {name}));
+    else show_toast(nocturne::i18n::tr_fmt(done, "Copied the card to {0}", {name}));
+}
+
+// The card bar at the top of the Memory Card Suite: which card the page shows, which card is in each slot, and making,
+// copying, renaming and deleting cards (nfg_memcard_slots.hpp). Returns its height.
+float LauncherApp::render_memcard_card_bar(ID2D1RenderTarget *rt, float x, float y, float w, const Palette &pal, bool busy) {
+    const bool ps1 = active_game_ == GameId::Koudelka;
+    const std::filesystem::path &game_dir = state_.paths.game_dir;
+    const std::vector<slots::Card> cards = slots::list_cards(game_dir, ps1);
+    int shown = 0;
+    for (std::size_t i = 0; i < cards.size(); ++i)
+        if (same_path(cards[i].file, mc_view_path())) shown = static_cast<int>(i);
+    if (!same_path(cards[static_cast<std::size_t>(shown)].file, mc_view_path())) {
+        // the card shown was deleted or renamed outside the launcher: back to the card in slot 1
+        mc_view_card_.clear();
+        mc_cache_dirty_ = true;
+        for (std::size_t i = 0; i < cards.size(); ++i)
+            if (same_path(cards[i].file, state_.paths.memcard_path)) shown = static_cast<int>(i);
+    }
+    const slots::Card &card = cards[static_cast<std::size_t>(shown)];
+    const int in_slot = same_path(card.file, state_.paths.memcard_path) ? 1 : same_path(card.file, state_.paths.memcard2_path) ? 2 : 0;
+
+    const float h = 34.0f;
+    const float gap = 8.0f;
+    const float sel_w = std::min(360.0f, w * 0.38f);
+    const D2D1_RECT_F b_prev{x, y, x + 34.0f, y + h};
+    const D2D1_RECT_F pill{b_prev.right + 6.0f, y, x + sel_w - 40.0f, y + h};
+    const D2D1_RECT_F b_next{pill.right + 6.0f, y, x + sel_w, y + h};
+    auto step = [this, cards, shown](int dir) {
+        const int n = static_cast<int>(cards.size());
+        const int next = (shown + dir + n) % n;
+        mc_view_card_ = cards[static_cast<std::size_t>(next)].file;
+        mc_name_edit_ = 0;
+        mc_card_delete_armed_ = false;
+        mc_armed_delete_idx_ = -1;
+        mc_cache_dirty_ = true;
+        media_scroll_ = 0.0f;
+    };
+    draw_button(rt, "mc_card_prev", b_prev, "<", pal.card_bg, pal.border, pal.text, false, [step, busy]() { if (!busy) step(-1); });
+    register_tooltip(b_prev, nocturne::i18n::tr("launcher.tooltip.mc_prev_card", "Show the previous memory card."));
+    draw_button(rt, "mc_card_next", b_next, ">", pal.card_bg, pal.border, pal.text, false, [step, busy]() { if (!busy) step(1); });
+    register_tooltip(b_next, nocturne::i18n::tr("launcher.tooltip.mc_next_card", "Show the next memory card."));
+
+    if (ID2D1SolidColorBrush *bg = solid_brush(rt, with_a(pal.card_bg, 0.96f))) rt->FillRoundedRectangle(D2D1::RoundedRect(pill, 6, 6), bg);
+    if (ID2D1SolidColorBrush *bd = solid_brush(rt, in_slot ? pal.accent : pal.border)) rt->DrawRoundedRectangle(D2D1::RoundedRect(pill, 6, 6), bd, in_slot ? 1.5f : 1.0f);
+    const std::string badge = in_slot ? nocturne::i18n::tr_fmt("launcher.mc.in_slot_badge", "Slot {0}", {std::to_string(in_slot)})
+                                      : nocturne::i18n::tr("launcher.mc.not_inserted", "Not in a slot");
+    draw_text(rt, card_label(card), fmt_body_, D2D1::RectF(pill.left + 10, pill.top, pill.right - 96, pill.bottom), pal.text,
+              DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+    draw_text(rt, badge, fmt_small_, D2D1::RectF(pill.right - 94, pill.top, pill.right - 10, pill.bottom), in_slot ? pal.accent : pal.text_dim,
+              DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+    register_tooltip(pill, nocturne::i18n::tr_fmt("launcher.tooltip.mc_card_pill",
+        "This page shows {0} ({1} of {2} cards). The game sees the cards in Slot 1 and Slot 2.",
+        {card_label(card), std::to_string(shown + 1), std::to_string(cards.size())}));
+
+    const float rx = b_next.right + gap * 1.5f;
+    const float rw = x + w - rx;
+    if (mc_name_edit_ != 0) {
+        // the name box: Enter or OK makes the change, Esc or Cancel closes it
+        const float bw = 96.0f;
+        const D2D1_RECT_F box{rx, y, x + w - (bw + gap) * 2.0f, y + h};
+        const D2D1_RECT_F b_ok{box.right + gap, y, box.right + gap + bw, y + h};
+        const D2D1_RECT_F b_cancel{b_ok.right + gap, y, x + w, y + h};
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(32, 24, 48, 0.96f))) rt->FillRoundedRectangle(D2D1::RoundedRect(box, 5, 5), br);
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, pal.accent)) rt->DrawRoundedRectangle(D2D1::RoundedRect(box, 5, 5), br, 1.5f);
+        const bool empty = mc_name_input_.empty();
+        draw_text(rt, empty ? nocturne::i18n::tr("launcher.mc.name_ph", "Type a name, then press Enter") : mc_name_input_ + "|",
+                  fmt_body_, D2D1::RectF(box.left + 10, box.top, box.right - 10, box.bottom), empty ? pal.text_dim : pal.text,
+                  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+        hits_.push_back({"mc_name_box", box, []() {}, nullptr, false});  // a click in the box keeps it open
+        draw_button(rt, "mc_name_ok", b_ok, nocturne::i18n::tr("launcher.mc.name_ok", "OK"), with_a(pal.accent, 0.30f), pal.border_hi, pal.text, false,
+                    [this]() { commit_memcard_name(); });
+        draw_button(rt, "mc_name_cancel", b_cancel, nocturne::i18n::tr("launcher.mc.name_cancel", "Cancel"), pal.card_bg, pal.border, pal.text_dim, false,
+                    [this]() { mc_name_edit_ = 0; });
+        return h + 12.0f;
+    }
+
+    const float bw = (rw - gap * 5.0f) / 6.0f;
+    D2D1_RECT_F r{rx, y, rx + bw, y + h};
+    auto next_rect = [&]() { r.left = r.right + gap; r.right = r.left + bw; };
+    const std::filesystem::path file = card.file;
+    for (int slot = 1; slot <= 2; ++slot) {
+        const bool here = in_slot == slot;
+        const std::string id = slot == 1 ? "mc_put_slot1" : "mc_put_slot2";
+        draw_button(rt, id, r,
+                    slot == 1 ? nocturne::i18n::tr("launcher.mc.put_slot1", "Put in Slot 1") : nocturne::i18n::tr("launcher.mc.put_slot2", "Put in Slot 2"),
+                    here ? with_a(pal.accent, 0.30f) : pal.card_bg, here ? pal.accent : pal.border, here ? pal.text : pal.text_dim, false,
+                    [this, slot, file, here, busy]() {
+                        if (busy || here) return;
+                        const slots::Result res = slots::set_slot_card(state_.paths.game_dir, active_game_ == GameId::Koudelka, slot, file);
+                        if (res != slots::Result::ok) {
+                            show_toast(result_text(res));
+                            return;
+                        }
+                        after_memcard_card_change();
+                        show_toast(nocturne::i18n::tr_fmt("launcher.mc.now_in_slot", "{0} is in Slot {1} the next time the game starts",
+                                                          {path_utf8(file), std::to_string(slot)}));
+                    });
+        register_tooltip(r, nocturne::i18n::tr("launcher.tooltip.mc_put_slot",
+            "Puts this card in that slot the next time the game starts. If the card is in the other slot, the two cards swap."));
+        next_rect();
+    }
+    auto open_name_box = [this, busy](int mode, std::string start) {
+        if (busy) return;
+        mc_name_edit_ = mode;
+        mc_name_input_ = std::move(start);
+        mc_card_delete_armed_ = false;
+    };
+    const std::string word = nocturne::i18n::tr("launcher.mc.card_word", "Card");
+    draw_button(rt, "mc_card_new", r, nocturne::i18n::tr("launcher.mc.new_card", "New Card"), with_a(pal.accent, 0.20f), pal.border_hi, pal.text, false,
+                [open_name_box, game_dir, ps1, word]() { open_name_box(1, slots::next_free_name(game_dir, ps1, word)); });
+    register_tooltip(r, nocturne::i18n::tr("launcher.tooltip.mc_new_card",
+        "Makes a new blank card with a name you choose. Put it in a slot to use it in the game."));
+    next_rect();
+    const std::string label = card_label(card);
+    draw_button(rt, "mc_card_copy", r, nocturne::i18n::tr("launcher.mc.copy_card", "Copy"), pal.card_bg, pal.border, pal.text, false,
+                [open_name_box, label]() { open_name_box(3, label + " (2)"); });
+    register_tooltip(r, nocturne::i18n::tr("launcher.tooltip.mc_copy_card",
+        "Makes a copy of this card, with all its saves, under a new name. Good before trying something risky."));
+    next_rect();
+    const bool own = card.builtin_slot == 0;
+    draw_button(rt, "mc_card_rename", r, nocturne::i18n::tr("launcher.mc.rename_card", "Rename"), pal.card_bg, pal.border,
+                own ? pal.text : pal.text_dim, false, [this, open_name_box, own, label]() {
+                    if (!own) {
+                        show_toast(result_text(slots::Result::builtin));
+                        return;
+                    }
+                    open_name_box(2, label);
+                });
+    register_tooltip(r, nocturne::i18n::tr("launcher.tooltip.mc_rename_card", "Renames this card. Memory Card 1 and 2 keep their names."));
+    next_rect();
+    r.right = x + w;
+    const bool armed = mc_card_delete_armed_ && own;
+    draw_button(rt, "mc_card_delete", r,
+                armed ? nocturne::i18n::tr("launcher.mc.confirm_del", "Confirm?") : nocturne::i18n::tr("launcher.mc.delete_card", "Delete Card"),
+                armed ? col_rgba(170, 32, 46, 0.90f) : pal.card_bg, armed ? pal.border_hi : pal.border,
+                armed ? col_rgba(255, 250, 240) : (own ? pal.warn : pal.text_dim), false, [this, own, file, label, busy]() {
+                    if (busy) return;
+                    if (!own) {
+                        show_toast(result_text(slots::Result::builtin));
+                        return;
+                    }
+                    if (!mc_card_delete_armed_) {
+                        mc_card_delete_armed_ = true;
+                        show_toast(nocturne::i18n::tr("launcher.mc.delete_card_confirm",
+                                                      "Click Confirm? to move this card to the Recycle Bin."));
+                        return;
+                    }
+                    mc_card_delete_armed_ = false;
+                    const slots::Result res = slots::delete_card(state_.paths.game_dir, active_game_ == GameId::Koudelka, file);
+                    if (res != slots::Result::ok) {
+                        show_toast(result_text(res));
+                        return;
+                    }
+                    mc_view_card_.clear();
+                    after_memcard_card_change();
+                    show_toast(nocturne::i18n::tr_fmt("launcher.mc.deleted", "{0} went to the Recycle Bin", {label}));
+                });
+    register_tooltip(r, nocturne::i18n::tr("launcher.tooltip.mc_delete_card",
+        "Click twice to move this card to the Recycle Bin. A slot that had it gets Memory Card 1 or 2 back. Memory Card 1 and 2 can't be deleted."));
+    return h + 12.0f;
 }
 
 void LauncherApp::run_memcard_async(std::function<bool(const nfg::memcard::ProgressFn &, std::string *)> task) {
@@ -117,7 +385,13 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
             if (mc_result_ok_) load_save_slots(state_);
         }
     }
-    if (mc_cache_dirty_ || mc_cached_game_ != active_game_) {
+    if (mc_cached_game_ != active_game_) {
+        // another game: its own cards
+        mc_view_card_.clear();
+        mc_name_edit_ = 0;
+        mc_card_delete_armed_ = false;
+    }
+    if (mc_cache_dirty_ || mc_cached_game_ != active_game_ || !same_path(mc_cached_card_, mc_view_path())) {
         refresh_memcard_cache();
     }
 
@@ -151,6 +425,9 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
         prog_now = mc_progress_;
         stage_now = mc_stage_;
     }
+
+    // 0. Card bar: which card this page shows, and which cards are in the two slots
+    cy += render_memcard_card_bar(rt, x, cy, w, pal, busy_now);
 
     // 1. Summary & Free Space Header Card
     const float hdr_h = busy_now ? 116.0f : 86.0f;
@@ -238,7 +515,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                             L"PS1 Memory Cards (*.mcr;*.mcd;*.srm;*.gme)\0*.mcr;*.mcd;*.srm;*.gme\0All Files (*.*)\0*.*\0",
                             L"Import PS1 Memory Card");
                         if (src.empty()) return;
-                        const auto dst = state_.paths.memcard_path;
+                        const auto dst = mc_view_path();
                         const auto bak = state_.paths.backups_dir;
                         run_memcard_async([src, dst, bak](const nfg::memcard::ProgressFn &p, std::string *m) {
                             return nfg::memcard::import_ps1_full_card(src, dst, bak, p, m);
@@ -255,7 +532,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                             L"Raw PS1 Card (*.mcr)\0*.mcr\0DuckStation Card (*.mcd)\0*.mcd\0RetroArch Save (*.srm)\0*.srm\0DexDrive Card (*.gme)\0*.gme\0",
                             L"mcr", L"koudelka_memcard.mcr", L"Export PS1 Memory Card");
                         if (dst.empty()) return;
-                        const auto src = state_.paths.memcard_path;
+                        const auto src = mc_view_path();
                         run_memcard_async([src, dst](const nfg::memcard::ProgressFn &p, std::string *m) {
                             return nfg::memcard::export_ps1_full_card(src, dst, p, m);
                         });
@@ -271,7 +548,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                             L"PS1 Single Save (*.mcs)\0*.mcs\0All Files (*.*)\0*.*\0",
                             L"Import PS1 .mcs Single Save");
                         if (src.empty()) return;
-                        const auto dst = state_.paths.memcard_path;
+                        const auto dst = mc_view_path();
                         const auto bak = state_.paths.backups_dir;
                         run_memcard_async([src, dst, bak](const nfg::memcard::ProgressFn &p, std::string *m) {
                             return nfg::memcard::import_ps1_mcs(src, dst, bak, p, m);
@@ -294,7 +571,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                             L"PCSX2 8MB Memory Card (*.ps2)\0*.ps2\0All Files (*.*)\0*.*\0",
                             L"Import 8 MB PS2 Memory Card");
                         if (src.empty()) return;
-                        const auto dst = state_.paths.memcard_path;
+                        const auto dst = mc_view_path();
                         const auto bak = state_.paths.backups_dir;
                         run_memcard_async([src, dst, bak](const nfg::memcard::ProgressFn &p, std::string *m) {
                             return nfg::memcard::import_ps2_full_card(src, dst, bak, p, m);
@@ -312,7 +589,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                             L"PCSX2 8MB Memory Card (*.ps2)\0*.ps2\0All Files (*.*)\0*.*\0",
                             L"ps2", def_name, L"Export 8 MB PS2 Memory Card");
                         if (dst.empty()) return;
-                        const auto src = state_.paths.memcard_path;
+                        const auto src = mc_view_path();
                         run_memcard_async([src, dst](const nfg::memcard::ProgressFn &p, std::string *m) {
                             return nfg::memcard::export_ps2_full_card(src, dst, p, m);
                         });
@@ -328,7 +605,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                             L"PS2 Single Save (*.psu)\0*.psu\0All Files (*.*)\0*.*\0",
                             L"Import PS2 .psu Save Archive");
                         if (src.empty()) return;
-                        const auto dst = state_.paths.memcard_path;
+                        const auto dst = mc_view_path();
                         const auto bak = state_.paths.backups_dir;
                         run_memcard_async([src, dst, bak](const nfg::memcard::ProgressFn &p, std::string *m) {
                             return nfg::memcard::import_ps2_psu(src, dst, bak, p, m);
@@ -343,7 +620,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                         if (busy_now) return;
                         const auto src = pick_folder_dialog(hwnd_, L"Select a PCSX2 Folder Memory Card (Mcd001) or Save Folder (BASLUS-...)");
                         if (src.empty()) return;
-                        const auto dst = state_.paths.memcard_path;
+                        const auto dst = mc_view_path();
                         const auto bak = state_.paths.backups_dir;
                         run_memcard_async([src, dst, bak](const nfg::memcard::ProgressFn &p, std::string *m) {
                             return nfg::memcard::import_ps2_folder(src, dst, bak, p, m);
@@ -403,7 +680,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                             const auto dst = pick_save_file(hwnd_, L"PS1 Single Save (*.mcs)\0*.mcs\0", L"mcs",
                                                             utf8_to_wide_mc(fn_copy + ".mcs"), L"Export PS1 .mcs Save");
                             if (dst.empty()) return;
-                            const auto src = state_.paths.memcard_path;
+                            const auto src = mc_view_path();
                             run_memcard_async([src, blk, dst](const nfg::memcard::ProgressFn &p, std::string *m) {
                                 return nfg::memcard::export_ps1_mcs(src, blk, dst, p, m);
                             });
@@ -426,7 +703,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                             }
                             mc_armed_delete_idx_ = -1;
                             std::string msg;
-                            nfg::memcard::delete_ps1_slot(state_.paths.memcard_path, blk, state_.paths.backups_dir, &msg);
+                            nfg::memcard::delete_ps1_slot(mc_view_path(), blk, state_.paths.backups_dir, &msg);
                             mc_cache_dirty_ = true;
                             show_toast(msg);
                         });
@@ -464,7 +741,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                             const auto dst = pick_save_file(hwnd_, L"PS2 Save Archive (*.psu)\0*.psu\0", L"psu",
                                                             utf8_to_wide_mc(dname + ".psu"), L"Export PS2 .psu Save");
                             if (dst.empty()) return;
-                            const auto src = state_.paths.memcard_path;
+                            const auto src = mc_view_path();
                             run_memcard_async([src, dname, dst](const nfg::memcard::ProgressFn &p, std::string *m) {
                                 return nfg::memcard::export_ps2_psu(src, dname, dst, p, m);
                             });
@@ -478,7 +755,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                             if (busy_now) return;
                             const auto dst = pick_folder_dialog(hwnd_, L"Select Destination Folder (e.g. PCSX2 Mcd001 folder)");
                             if (dst.empty()) return;
-                            const auto src = state_.paths.memcard_path;
+                            const auto src = mc_view_path();
                             run_memcard_async([src, dname, dst](const nfg::memcard::ProgressFn &p, std::string *m) {
                                 return nfg::memcard::export_ps2_folder(src, dname, dst, p, m);
                             });
@@ -501,7 +778,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                             }
                             mc_armed_delete_idx_ = -1;
                             std::string msg;
-                            nfg::memcard::delete_ps2_save(state_.paths.memcard_path, dname, state_.paths.backups_dir, &msg);
+                            nfg::memcard::delete_ps2_save(mc_view_path(), dname, state_.paths.backups_dir, &msg);
                             mc_cache_dirty_ = true;
                             show_toast(msg);
                         });

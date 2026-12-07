@@ -171,6 +171,12 @@ private:
     void render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view, const Palette &pal);
     void refresh_memcard_cache();
     void run_memcard_async(std::function<bool(const nfg::memcard::ProgressFn &, std::string *)> task);
+    // The card the Memory Card Suite shows and works on (launcher_memcard_ui.cpp): the one picked in the card bar, else slot 1's.
+    std::filesystem::path mc_view_path() const;
+    float render_memcard_card_bar(ID2D1RenderTarget *rt, float x, float y, float w, const Palette &pal, bool busy);
+    bool handle_memcard_name_char(wchar_t ch);  // true when the card name box took the key
+    void commit_memcard_name();
+    void after_memcard_card_change();
     void render_screenshots_gallery(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_archives(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_updates_view(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
@@ -389,6 +395,11 @@ private:
     nfg::memcard::Ps1CardSummary mc_ps1_summary_;
     nfg::memcard::Ps2CardSummary mc_ps2_summary_;
     int mc_armed_delete_idx_ = -1;
+    std::filesystem::path mc_view_card_;   // empty: the card in slot 1
+    std::filesystem::path mc_cached_card_;
+    int mc_name_edit_ = 0;                  // 0 no name box, 1 new card, 2 rename, 3 copy
+    std::string mc_name_input_;
+    bool mc_card_delete_armed_ = false;
     int tools_subtab_ = 0;       // 0 = System Health, 1 = HD Packs & Mods, 2 = Updates
     int packs_view_mode_ = 0;    // 0 = Texture Packs, 1 = Video Packs, 2 = Gameplay Mods
     int fmv_upscale_scale_ = 2;  // 2, 3, or 4 (realesr-animevideov3)

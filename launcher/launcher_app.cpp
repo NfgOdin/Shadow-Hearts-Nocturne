@@ -2234,6 +2234,10 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_CHAR: {
+        if (page_ == Page::SavesMedia && mc_name_edit_ != 0 && handle_memcard_name_char(static_cast<wchar_t>(wp))) {
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
         if (card_packs_modal_open_ && card_packs_edit_field_ != 0) {
             std::string *target = nullptr;
             std::size_t max_len = 48;
@@ -2563,6 +2567,13 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_KEYDOWN:
+        if (page_ == Page::SavesMedia && mc_name_edit_ != 0) {
+            if (wp == VK_ESCAPE) {
+                mc_name_edit_ = 0;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;  // the card name box takes the keys (WM_CHAR)
+        }
         if (card_packs_modal_open_ && card_packs_edit_field_ != 0) {
             if (wp == VK_ESCAPE) {
                 card_packs_edit_field_ = 0;

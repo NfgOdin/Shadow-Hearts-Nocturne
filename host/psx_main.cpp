@@ -56,6 +56,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -275,6 +276,7 @@ int main(int argc, char **argv) {
 #endif
     fs::path game_dll_arg;
     fs::path memcard_arg;
+    fs::path memcard2_arg;
     int start_disc = 1;
     int cli_scale = 0;
     int cli_fullscreen = -1;  // -1 = keys.ini default, 0 = windowed, 1 = fullscreen
@@ -310,6 +312,8 @@ int main(int argc, char **argv) {
             game_dll_arg = argv[++i];
         } else if (std::strcmp(argv[i], "--memcard") == 0 && i + 1 < argc) {
             memcard_arg = argv[++i];
+        } else if (std::strcmp(argv[i], "--memcard2") == 0 && i + 1 < argc) {
+            memcard2_arg = argv[++i];
         } else if (std::strcmp(argv[i], "--disc") == 0 && i + 1 < argc) {
             const char *val = argv[++i];
             if (val[0] >= '1' && val[0] <= '4' && val[1] == '\0') {
@@ -512,17 +516,86 @@ int main(int argc, char **argv) {
     // Load 128 KB PS1 memory card (memcard.mcr) — isolated under coop_saves/<campaign>/ when in Co-op
     const fs::path memcard_path = coop_cfg.enabled ? (coop_dir / "memcard.mcr")
                                                    : (memcard_arg.empty() ? (game_dir / "memcard.mcr") : memcard_arg);
+    // Slot 2 (memcard2.mcr). Co-op mirrors only the slot 1 card between players, so a co-op run has no card in slot 2.
+    const fs::path memcard2_path = coop_cfg.enabled ? fs::path()
+                                                    : (memcard2_arg.empty() ? (game_dir / "memcard2.mcr") : memcard2_arg);
+    // "<card>.lock" is held for the whole run, the same rule as the PS2 card (runtime/src/os.cpp FileLock): a second window
+    // with the same card gets no card in that slot instead of writing its saves over the first one's.
+    struct PsxCardLock {
+#ifdef _WIN32
+        HANDLE h = INVALID_HANDLE_VALUE;
+        ~PsxCardLock() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
+#endif
+        // false only when another run holds the lock; a lock file that cannot be made is not a reason to refuse the card
+        bool take(const fs::path &card) {
+#ifdef _WIN32
+            fs::path lock = card;
+            lock += ".lock";
+            h = CreateFileW(lock.wstring().c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+            if (h == INVALID_HANDLE_VALUE) {
+                const DWORD code = GetLastError();
+                if (code == ERROR_SHARING_VIOLATION) return false;
+                std::fprintf(stderr, "[psx-mc] note: cannot make the lock file %s (error %lu); the card is used without it.\n",
+                             lock.string().c_str(), static_cast<unsigned long>(code));
+            }
+#else
+            (void)card;
+#endif
+            return true;
+        }
+    };
+    static PsxCardLock mc_locks[2];
+    auto same_card_file = [](const fs::path &a, const fs::path &b) {
+        std::error_code ec;
+        const fs::path ca = fs::weakly_canonical(fs::absolute(a, ec), ec);
+        const fs::path cb = fs::weakly_canonical(fs::absolute(b, ec), ec);
+        if (ec) return a == b;
+        std::wstring wa = ca.wstring(), wb = cb.wstring();
+        for (auto *w : {&wa, &wb})
+            for (wchar_t &ch : *w) ch = static_cast<wchar_t>(std::towlower(ch));
+        return wa == wb;
+    };
     std::error_code mc_ec;
     const bool mc_existed_before = fs::exists(memcard_path, mc_ec) && !mc_ec;
-    const bool mc_loaded_ok = sys.hw.memcards[0].load(memcard_path.string());
+    const bool mc_locked_busy = !mc_locks[0].take(memcard_path);
+    bool mc_loaded_ok = false;
+    if (mc_locked_busy) {
+        // The card stays untouched and the slot is empty: nothing is read from it or written to it this run.
+        sys.hw.memcards[0].path.clear();
+        sys.hw.memcards[0].present = false;
+        std::fprintf(stderr, "[psx-mc] warning: another copy of the game is running with the memory card %s; this run has no card in slot 1.\n",
+                     memcard_path.string().c_str());
+    } else {
+        mc_loaded_ok = sys.hw.memcards[0].load(memcard_path.string());
+    }
     // A card that exists but would not open is left untouched and the run saves to memcard.fresh.mcr instead.
-    const bool mc_fallback_fresh = sys.hw.memcards[0].path != memcard_path.string();
-    const bool mc_corrupt_backed_up = mc_existed_before && !mc_loaded_ok && !mc_fallback_fresh;
+    const bool mc_fallback_fresh = !mc_locked_busy && sys.hw.memcards[0].path != memcard_path.string();
+    const bool mc_corrupt_backed_up = !mc_locked_busy && mc_existed_before && !mc_loaded_ok && !mc_fallback_fresh;
     // The file this run actually reads and writes (memcard.fresh.mcr after a fallback); co-op mirrors this one.
     const fs::path active_card_path = fs::path(sys.hw.memcards[0].path);
     if (mc_corrupt_backed_up) {
         std::fprintf(stderr, "[psx-mc] warning: %s was unreadable/corrupt — backed up to backups/memcard_corrupt_*.mcr and initialized fresh card\n",
                      memcard_path.string().c_str());
+    }
+    // Slot 2: the same protections as slot 1 (lock, fresh card beside one that will not open, a backup before a damaged one is replaced).
+    bool mc2_locked_busy = false, mc2_fallback_fresh = false, mc2_corrupt_backed_up = false;
+    if (!memcard2_path.empty() && same_card_file(memcard2_path, memcard_path)) {
+        std::fprintf(stderr, "[psx-mc] warning: %s is the card in slot 1 too, so slot 2 stays empty.\n", memcard2_path.string().c_str());
+    } else if (!memcard2_path.empty()) {
+        std::error_code mc2_ec;
+        const bool mc2_existed_before = fs::exists(memcard2_path, mc2_ec) && !mc2_ec;
+        mc2_locked_busy = !mc_locks[1].take(memcard2_path);
+        if (mc2_locked_busy) {
+            std::fprintf(stderr, "[psx-mc] warning: another copy of the game is running with the memory card %s; this run has no card in slot 2.\n",
+                         memcard2_path.string().c_str());
+        } else {
+            const bool mc2_loaded_ok = sys.hw.memcards[1].load(memcard2_path.string());
+            sys.hw.memcards[1].present = true;
+            mc2_fallback_fresh = sys.hw.memcards[1].path != memcard2_path.string();
+            mc2_corrupt_backed_up = mc2_existed_before && !mc2_loaded_ok && !mc2_fallback_fresh;
+            std::fprintf(stderr, "[psx-mc] card in slot 2: %s\n", sys.hw.memcards[1].path.c_str());
+        }
     }
 
     bool kdl_mod_dev_cli = false;
@@ -1260,6 +1333,10 @@ int main(int argc, char **argv) {
     if (aot_dll_mismatch) {
         toast_msg = "game.dll out of date: running SLOW interpreter. Run the Updater to rebuild Koudelka.";
         toast_until = steady_seconds() + 10.0;
+    } else if (mc_locked_busy) {
+        toast_msg = nocturne::i18n::tr("mc.alert.locked_busy",
+            "Memory Card in use by another window — Slot 1 disabled this run");
+        toast_until = steady_seconds() + 7.0;
     } else if (mc_fallback_fresh) {
         toast_msg = nocturne::i18n::tr("mc.alert.ps1_fallback_fresh",
             "PS1 Memory Card could not be opened. The original is left as it is; this run saves to memcard.fresh.mcr");
@@ -1267,6 +1344,18 @@ int main(int argc, char **argv) {
     } else if (mc_corrupt_backed_up) {
         toast_msg = nocturne::i18n::tr("mc.alert.ps1_corrupt_backup",
             "PS1 Memory Card unreadable — backed up to backups/memcard_corrupt_*.mcr");
+        toast_until = steady_seconds() + 7.0;
+    } else if (mc2_locked_busy) {
+        toast_msg = nocturne::i18n::tr("mc.alert.slot2.locked_busy",
+            "Memory Card 2 is in use by another window, so Slot 2 is empty this run");
+        toast_until = steady_seconds() + 7.0;
+    } else if (mc2_fallback_fresh) {
+        toast_msg = nocturne::i18n::tr("mc.alert.slot2.fallback_fresh",
+            "Memory Card 2 can't be read. It is left as it is, and this run saves to a fresh card beside it");
+        toast_until = steady_seconds() + 7.0;
+    } else if (mc2_corrupt_backed_up) {
+        toast_msg = nocturne::i18n::tr("mc.alert.slot2.ps1_corrupt_backup",
+            "Memory Card 2 was unreadable. A copy went to backups/memcard2_corrupt_*.mcr and a blank card is in Slot 2");
         toast_until = steady_seconds() + 7.0;
     } else if (!startup_toast.empty()) {
         show_toast(startup_toast);
@@ -1804,6 +1893,7 @@ int main(int argc, char **argv) {
             } else if (row == 4) {
                 take_clean_screenshot();
             } else if (row == 5) {
+                if (sys.hw.memcards[1].present) sys.hw.memcards[1].save();
                 if (sys.hw.memcards[0].save()) show_toast("Saved PS1 Memory Card (memcard.mcr)");
                 else show_toast("Memory Card Save Failed");
             } else if (row == 6) {
@@ -1895,6 +1985,7 @@ int main(int argc, char **argv) {
                 set_menu_open(false);
             } else if (row == quit_row) {
                 sys.hw.memcards[0].save();
+                if (sys.hw.memcards[1].present) sys.hw.memcards[1].save();
                 running = false;
             }
         } else if (tab == 6) {  // GAMEPLAY MODS (LIVE TOGGLE + DRILL-IN SETTINGS)
@@ -4181,6 +4272,7 @@ int main(int argc, char **argv) {
     }
 
     sys.hw.memcards[0].save();
+    if (sys.hw.memcards[1].present) sys.hw.memcards[1].save();
     if (coop_session.active()) {
         coop_session.mirror_memcard_file(active_card_path.string());
         coop_session.drain_memcard_mirror(2500);

@@ -4996,8 +4996,38 @@ void show_notice() {
     }
     ps2::MemcardAlertKind mc_alert = ps2::MemcardAlertKind::none;
     std::string mc_detail;
-    if (ps2::take_memory_card_alert(mc_alert, mc_detail)) {
+    int mc_slot = 0;
+    std::string mc_all;  // both slots can have an alert at start; they are shown together
+    while (ps2::take_memory_card_alert(mc_alert, mc_detail, &mc_slot)) {
         std::string msg;
+        if (mc_slot == 1) {
+            // The card in slot 2 (--memcard2); the slot 1 texts below name slot 1 and memcard.fresh.ps2.
+            switch (mc_alert) {
+            case ps2::MemcardAlertKind::locked_busy:
+                msg = nocturne::i18n::tr("mc.alert.slot2.locked_busy",
+                    "Memory Card 2 is in use by another window, so Slot 2 is empty this run");
+                break;
+            case ps2::MemcardAlertKind::restored_backup:
+                msg = nocturne::i18n::tr("mc.alert.slot2.restored_backup",
+                    "Memory Card 2 was damaged and has been restored from its backups (the damaged copy is kept)");
+                break;
+            case ps2::MemcardAlertKind::damaged_kept:
+                msg = nocturne::i18n::tr("mc.alert.slot2.damaged_kept",
+                    "Memory Card 2 has damaged pages; a copy was saved as *.damaged-*.ps2");
+                break;
+            case ps2::MemcardAlertKind::fallback_fresh:
+                msg = nocturne::i18n::tr("mc.alert.slot2.fallback_fresh",
+                    "Memory Card 2 can't be read. It is left as it is, and this run saves to a fresh card beside it");
+                break;
+            case ps2::MemcardAlertKind::unusable_none:
+                msg = nocturne::i18n::tr("mc.alert.slot2.unusable_none",
+                    "Memory Card 2 can't be read, so Slot 2 is empty this run to protect your files");
+                break;
+            default:
+                break;
+            }
+            mc_alert = ps2::MemcardAlertKind::none;
+        }
         switch (mc_alert) {
         case ps2::MemcardAlertKind::locked_busy:
             msg = nocturne::i18n::tr("mc.alert.locked_busy",
@@ -5022,14 +5052,15 @@ void show_notice() {
         default:
             break;
         }
-        if (!msg.empty()) {
-            g_notice_text = msg;
-            g_notice_until = SDL_GetTicks() + 7000u;
-            g_note_text = msg;
-            g_note_until = SDL_GetTicks() + 7000u;
-            if (!g_menu.is_open()) menu_paint(false);
-            refresh_title();
-        }
+        if (!msg.empty()) mc_all += (mc_all.empty() ? "" : "  |  ") + msg;
+    }
+    if (!mc_all.empty()) {
+        g_notice_text = mc_all;
+        g_notice_until = SDL_GetTicks() + 7000u;
+        g_note_text = mc_all;
+        g_note_until = SDL_GetTicks() + 7000u;
+        if (!g_menu.is_open()) menu_paint(false);
+        refresh_title();
     }
 }
 

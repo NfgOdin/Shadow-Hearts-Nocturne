@@ -761,6 +761,7 @@ if(PS2_GENERATED)
                 launcher/launcher_settings.cpp
                 launcher/launcher_pages.cpp
                 launcher/nfg_memcard_suite.cpp
+                launcher/nfg_memcard_slots.cpp
                 launcher/launcher_memcard_ui.cpp
                 launcher/launcher_setup_wizard.cpp
                 launcher/launcher_bugreport.cpp
@@ -883,6 +884,7 @@ if(PSX_GENERATED AND NOT EMSCRIPTEN)
                     launcher/launcher_settings.cpp
                     launcher/launcher_pages.cpp
                     launcher/nfg_memcard_suite.cpp
+                    launcher/nfg_memcard_slots.cpp
                     launcher/launcher_memcard_ui.cpp
                     launcher/launcher_setup_wizard.cpp
                     launcher/launcher_bugreport.cpp
@@ -953,6 +955,7 @@ if(NOT EMSCRIPTEN)
             launcher/launcher_settings.cpp
             launcher/launcher_pages.cpp
             launcher/nfg_memcard_suite.cpp
+            launcher/nfg_memcard_slots.cpp
             launcher/launcher_memcard_ui.cpp
             launcher/launcher_setup_wizard.cpp
             launcher/launcher_bugreport.cpp
@@ -1131,9 +1134,13 @@ if(NOT EMSCRIPTEN)
         endif()
         add_executable(nfg_memcard_test EXCLUDE_FROM_ALL
             tests/memcard_suite_test.cpp
-            launcher/nfg_memcard_suite.cpp)
+            launcher/nfg_memcard_suite.cpp
+            launcher/nfg_memcard_slots.cpp)
         target_include_directories(nfg_memcard_test PRIVATE launcher)
         target_compile_options(nfg_memcard_test PRIVATE -Wall -Wextra)
+        if(WIN32)
+            target_link_libraries(nfg_memcard_test PRIVATE shell32)
+        endif()
         add_test(NAME nfg_memcard_test COMMAND nfg_memcard_test)
 
         add_executable(nfg_hwgs_test EXCLUDE_FROM_ALL
