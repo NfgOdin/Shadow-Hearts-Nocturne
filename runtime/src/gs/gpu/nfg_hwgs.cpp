@@ -540,8 +540,16 @@ TargetEntry *get_or_create_target(std::uint32_t fbp, std::uint32_t fbw, std::uin
     return &g_gpu.targets.back();
 }
 
-bool ensure_buffer(WGPUBuffer &buf, std::uint64_t &cap, std::uint64_t needed, WGPUBufferUsage usage, const char *label) {
+// `recreated` says a new buffer was made. Callers must drop every bind group that holds the old one then: comparing
+// handles is not enough, because the old buffer is released right before the new one is made and the new handle can
+// come back at the same address. A draw bind group kept that way still bound the old, smaller parameter buffer, and
+// the first draw past its end failed validation, which ends the program (SH3, 2026-12-07: offset 73728 into a
+// 73728-byte buffer, 288 slots of 256 bytes).
+bool ensure_buffer(WGPUBuffer &buf, std::uint64_t &cap, std::uint64_t needed, WGPUBufferUsage usage, const char *label,
+                   bool *recreated = nullptr) {
+    if (recreated) *recreated = false;
     if (buf && cap >= needed) return true;
+    if (recreated) *recreated = true;
     std::uint64_t next = std::max<std::uint64_t>(cap ? cap : 65536u, needed);
     next = (next + 4095u) & ~4095ull;
     if (buf) {
@@ -555,6 +563,22 @@ bool ensure_buffer(WGPUBuffer &buf, std::uint64_t &cap, std::uint64_t needed, WG
     buf = wgpuDeviceCreateBuffer(g_gpu.device, &bd);
     cap = buf ? next : 0u;
     return buf != nullptr;
+}
+
+void drop_draw_bind_group() {
+    if (g_gpu.bg) wgpuBindGroupRelease(g_gpu.bg);
+    g_gpu.bg = nullptr;
+    g_gpu.bg_ubo = nullptr;
+    g_gpu.bg_decoded = nullptr;
+}
+
+void drop_sync_bind_groups() {
+    if (g_gpu.load_bg0) wgpuBindGroupRelease(g_gpu.load_bg0);
+    if (g_gpu.sync_bg0) wgpuBindGroupRelease(g_gpu.sync_bg0);
+    g_gpu.load_bg0 = nullptr;
+    g_gpu.load_bg0_ubo = nullptr;
+    g_gpu.sync_bg0 = nullptr;
+    g_gpu.sync_bg0_ubo = nullptr;
 }
 
 bool ensure_draw_bind_group() {
@@ -1718,13 +1742,10 @@ std::uint32_t compiled_pipeline_count() noexcept {
 }
 
 void set_decoded_buffer(WGPUBuffer decoded) {
+    // Called after gpu.cpp made the decoded buffer again; the new handle can equal the released old one, so the draw
+    // bind group is dropped every time rather than when the handle differs (see ensure_buffer).
     g_gpu.decoded = decoded;
-    if (g_gpu.bg && g_gpu.bg_decoded != decoded) {
-        wgpuBindGroupRelease(g_gpu.bg);
-        g_gpu.bg = nullptr;
-        g_gpu.bg_ubo = nullptr;
-        g_gpu.bg_decoded = nullptr;
-    }
+    drop_draw_bind_group();
 }
 
 bool has_staged() noexcept {
@@ -2122,7 +2143,12 @@ void prepare_submit() {
     }
     if (!g_gpu.active_draws.empty()) {
         const std::uint64_t ubytes = g_gpu.active_draws.size() * kUboStride;
-        if (ensure_buffer(g_gpu.ubo, g_gpu.ubo_cap, ubytes, WGPUBufferUsage_Uniform, "nfg_hwgs_ubo")) {
+        bool ubo_new = false;
+        if (ensure_buffer(g_gpu.ubo, g_gpu.ubo_cap, ubytes, WGPUBufferUsage_Uniform, "nfg_hwgs_ubo", &ubo_new)) {
+            if (ubo_new) {
+                drop_draw_bind_group();
+                std::fprintf(stderr, "[nfg-hwgs] draw parameter buffer made for %llu draws\n", static_cast<unsigned long long>(g_gpu.ubo_cap / kUboStride));
+            }
             std::vector<std::uint8_t> ubo_cpu(ubytes, 0u);
             for (std::size_t i = 0; i < g_gpu.active_draws.size(); ++i) {
                 std::memcpy(ubo_cpu.data() + i * kUboStride, &g_gpu.active_draws[i].params, sizeof(HwgsParams));
@@ -2132,7 +2158,9 @@ void prepare_submit() {
     }
     if (!g_gpu.active_syncs.empty()) {
         const std::uint64_t sbytes = g_gpu.active_syncs.size() * kUboStride;
-        if (ensure_buffer(g_gpu.sync_ubo, g_gpu.sync_ubo_cap, sbytes, WGPUBufferUsage_Uniform, "nfg_hwgs_sync_ubo")) {
+        bool sync_new = false;
+        if (ensure_buffer(g_gpu.sync_ubo, g_gpu.sync_ubo_cap, sbytes, WGPUBufferUsage_Uniform, "nfg_hwgs_sync_ubo", &sync_new)) {
+            if (sync_new) drop_sync_bind_groups();
             std::vector<std::uint8_t> subo_cpu(sbytes, 0u);
             for (std::size_t i = 0; i < g_gpu.active_syncs.size(); ++i) {
                 std::memcpy(subo_cpu.data() + i * kUboStride, &g_gpu.active_syncs[i], sizeof(SyncParams));
