@@ -53,10 +53,41 @@ void Memcard::format_empty() {
     dirty = false;
 }
 
+// "<dir>/memcard.mcr" -> "<dir>/memcard.fresh.mcr", the same naming the PS2 card uses (runtime/src/iop/sio2.cpp beside()).
+std::string Memcard::fresh_path_for(const std::string &mcr_path) {
+    const std::filesystem::path p(mcr_path);
+    std::filesystem::path name = p.stem();
+    name += ".fresh";
+    name += p.extension();
+    return (p.parent_path() / name).string();
+}
+
 bool Memcard::load(const std::string &mcr_path) {
     path = mcr_path;
     std::ifstream ifs(mcr_path, std::ios::binary);
     if (!ifs.is_open()) {
+        std::error_code ec;
+        const bool there = std::filesystem::exists(std::filesystem::path(mcr_path), ec);
+        if (there || ec) {
+            // The card is there (or we cannot tell) but will not open: another program holds it, a cloud folder has not
+            // brought it down, or the permissions are wrong. Writing here would put a blank card over the player's saves,
+            // so the file is left exactly as it is and this run uses a card beside it, as the PS2 engine does.
+            path = fresh_path_for(mcr_path);
+            std::fprintf(stderr, "[psx-mc] warning: cannot open %s; it is left as it is. This run saves to %s.\n",
+                         mcr_path.c_str(), path.c_str());
+            std::ifstream fresh(path, std::ios::binary);
+            if (fresh.is_open()) {
+                fresh.read(reinterpret_cast<char *>(data.data()), kMemcardSize);
+                if (fresh.gcount() == static_cast<std::streamsize>(kMemcardSize) && data[0] == 'M' && data[1] == 'C') {
+                    flag_fresh = false;
+                    dirty = false;
+                    return false;
+                }
+            }
+            format_empty();
+            save();
+            return false;
+        }
         format_empty();
         // Activate and write a freshly formatted 128 KB PS1 memory card on first run
         save();

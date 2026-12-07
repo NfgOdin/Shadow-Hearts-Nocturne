@@ -53,8 +53,11 @@ struct Memcard {
     int dirty_countdown = 0;
 
     void format_empty();
+    // True only when the card at mcr_path was read. A card that exists but will not open is left alone and `path`
+    // moves to fresh_path_for(mcr_path), so later saves go there.
     bool load(const std::string &mcr_path);
     bool save() const;
+    static std::string fresh_path_for(const std::string &mcr_path);
 };
 
 // PS1 Core Hardware: IRQ controller, DMA channels 0..6, Root Counters 0..2, SIO0 (Pads + Memcards).

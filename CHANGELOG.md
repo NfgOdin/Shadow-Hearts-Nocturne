@@ -4,6 +4,11 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Koudelka keeps your saves safe when a file can't be read
+
+- If `memcard.mcr` is there but can't be opened (another program has it open, a cloud folder hasn't downloaded it, or the permissions are wrong), Koudelka no longer writes a blank card over it. The card is left exactly as it is, the game saves to `memcard.fresh.mcr` next to it for that session, and a message at start says so. This is how the PS2 games already handled it.
+- A save state that can't be loaded (cut short or from an incompatible build) no longer leaves the game half loaded. The game goes on where it was, and the message says the load failed instead of calling the slot empty.
+
 ### 4K Ultra no longer makes PS2 textures blocky
 
 - The **4K Ultra** preset no longer turns on **Sharp-Bilinear 3D Textures**. That option snaps the games' own smooth textures to hard square texels, which is why characters, walls and floors looked pixelated with 4K Ultra. If you used 4K Ultra before, turn **Sharp-Bilinear 3D Textures** off on the launcher's **Post-FX & Upscaling** settings tab (or apply the preset again) and restart the game.

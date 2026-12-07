@@ -16,6 +16,13 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#undef near  // windows.h defines near and far; the seam fill test uses near as a name
+#undef far
+#endif
 
 namespace {
 
@@ -895,6 +902,123 @@ void test_seam_fill_expand() {
     check_eq("Seam fill: degenerate triangle unchanged", near(d1.x, 7.0f) & near(d1.y, 5.0f), 1u);
 }
 
+// A state that stops short must leave the running game exactly as it was (audit A2, 2026-12-06).
+void test_state_load_rollback() {
+    namespace fs = std::filesystem;
+    psx::System sys;
+    psx::Gpu gpu;
+    psx::Mdec mdec;
+    psx::Spu spu;
+    sys.gpu = &gpu;
+    sys.mdec = &mdec;
+    sys.spu = &spu;
+
+    sys.cpu.r[16] = 0x11111111u;
+    sys.mem.ram[0x1000] = 0xAAu;
+    gpu.vram[42] = 0x1111u;
+    std::vector<std::uint8_t> good;
+    check_eq("rollback: save to memory", psx::save_state_to_memory(good, sys, gpu, mdec, spu) ? 1u : 0u, 1u);
+
+    // The running game moves on.
+    sys.cpu.r[16] = 0x22222222u;
+    sys.mem.ram[0x1000] = 0xBBu;
+    gpu.vram[42] = 0x2222u;
+
+    // Cut the state inside VRAM: CPU and RAM are read before the cut, so without a rollback they would be the old ones.
+    const std::size_t cut = 8u + sizeof(sys.cpu) + sizeof(sys.gte) + psx::kRamSize + psx::kScratchpadSize + 4096u;
+    check_eq("rollback: cut point inside the state", cut < good.size() ? 1u : 0u, 1u);
+    const fs::path path = fs::temp_directory_path() / "psx_test_truncated.state";
+    {
+        std::FILE *f = std::fopen(path.string().c_str(), "wb");
+        check_eq("rollback: temp state written", f ? 1u : 0u, 1u);
+        if (f) {
+            std::fwrite(good.data(), 1, cut, f);
+            std::fclose(f);
+        }
+    }
+    check_eq("rollback: truncated file does not load",
+             psx::load_state_file(path.string(), sys, gpu, mdec, spu) ? 1u : 0u, 0u);
+    check_eq("rollback: CPU kept after failed file load", sys.cpu.r[16], 0x22222222u);
+    check_eq("rollback: RAM kept after failed file load", sys.mem.ram[0x1000], 0xBBu);
+    check_eq("rollback: VRAM kept after failed file load", gpu.vram[42], 0x2222u);
+    std::error_code ec;
+    fs::remove(path, ec);
+
+    check_eq("rollback: truncated memory state does not load",
+             psx::load_state_from_memory(good.data(), cut, sys, gpu, mdec, spu) ? 1u : 0u, 0u);
+    check_eq("rollback: CPU kept after failed memory load", sys.cpu.r[16], 0x22222222u);
+    check_eq("rollback: RAM kept after failed memory load", sys.mem.ram[0x1000], 0xBBu);
+
+    const std::uint8_t junk[16] = {'N', 'O', 'T', 'A', 'S', 'T', 'A', 'T', 1, 2, 3, 4, 5, 6, 7, 8};
+    check_eq("rollback: non-state bytes rejected", psx::load_state_from_memory(junk, sizeof(junk), sys, gpu, mdec, spu) ? 1u : 0u, 0u);
+    check_eq("rollback: CPU kept after junk", sys.cpu.r[16], 0x22222222u);
+
+    // And a whole state still loads.
+    check_eq("rollback: full state loads", psx::load_state_from_memory(good.data(), good.size(), sys, gpu, mdec, spu) ? 1u : 0u, 1u);
+    check_eq("rollback: CPU from full state", sys.cpu.r[16], 0x11111111u);
+    check_eq("rollback: RAM from full state", sys.mem.ram[0x1000], 0xAAu);
+    check_eq("rollback: VRAM from full state", gpu.vram[42], 0x1111u);
+}
+
+// A memcard.mcr that exists but will not open must not be replaced by a blank card (audit A1, 2026-12-06).
+void test_memcard_unopenable_kept() {
+#ifdef _WIN32
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "nfg_psx_mc_lock_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    const fs::path card = dir / "memcard.mcr";
+    const fs::path fresh = dir / "memcard.fresh.mcr";
+    check_eq("memcard: fresh path name", psx::Memcard::fresh_path_for(card.string()) == fresh.string() ? 1u : 0u, 1u);
+
+    std::vector<std::uint8_t> saves(psx::kMemcardSize, 0x5Au);
+    saves[0] = 'M';
+    saves[1] = 'C';
+    {
+        std::FILE *f = std::fopen(card.string().c_str(), "wb");
+        if (f) {
+            std::fwrite(saves.data(), 1, saves.size(), f);
+            std::fclose(f);
+        }
+    }
+    // Another program holds the card with no sharing, as a sync tool or scanner can.
+    HANDLE held = CreateFileW(card.wstring().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    check_eq("memcard: card held exclusively", held != INVALID_HANDLE_VALUE ? 1u : 0u, 1u);
+
+    psx::Memcard mc;
+    check_eq("memcard: held card reports not loaded", mc.load(card.string()) ? 1u : 0u, 0u);
+    check_eq("memcard: run moves to the fresh card", mc.path == fresh.string() ? 1u : 0u, 1u);
+    check_eq("memcard: fresh card made", fs::exists(fresh, ec) ? 1u : 0u, 1u);
+    if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
+
+    std::vector<std::uint8_t> after(psx::kMemcardSize, 0);
+    if (std::FILE *f = std::fopen(card.string().c_str(), "rb")) {
+        const std::size_t got = std::fread(after.data(), 1, after.size(), f);
+        std::fclose(f);
+        check_eq("memcard: original size kept", static_cast<std::uint32_t>(got), psx::kMemcardSize);
+    }
+    check_eq("memcard: original saves untouched", after == saves ? 1u : 0u, 1u);
+
+    // A save in this run goes to the fresh card, never the original.
+    mc.data[200] = 0x77u;
+    check_eq("memcard: save to fresh card", mc.save() ? 1u : 0u, 1u);
+    std::vector<std::uint8_t> again(psx::kMemcardSize, 0);
+    if (std::FILE *f = std::fopen(card.string().c_str(), "rb")) {
+        std::fread(again.data(), 1, again.size(), f);
+        std::fclose(f);
+    }
+    check_eq("memcard: original still untouched after save", again == saves ? 1u : 0u, 1u);
+
+    // Once the card opens again, it is the one used.
+    psx::Memcard mc2;
+    check_eq("memcard: readable card loads", mc2.load(card.string()) ? 1u : 0u, 1u);
+    check_eq("memcard: readable card keeps its path", mc2.path == card.string() ? 1u : 0u, 1u);
+    check_eq("memcard: readable card data", mc2.data[300], 0x5Au);
+    fs::remove_all(dir, ec);
+#endif
+}
+
 int main() {
     test_gpu_vram_primitives_and_scaling();
     test_gpu_polygon_edge_rule();
@@ -906,6 +1030,8 @@ int main() {
     test_hdr_levels();
     test_pgxp_watertight_snap();
     test_seam_fill_expand();
+    test_state_load_rollback();
+    test_memcard_unopenable_kept();
 
     if (g_failures != 0) {
         std::fprintf(stderr, "nfg_psxgpuspu_test FAILED (%d failure(s))\n", g_failures);

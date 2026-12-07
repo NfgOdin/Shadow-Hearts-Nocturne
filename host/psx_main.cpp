@@ -515,7 +515,11 @@ int main(int argc, char **argv) {
     std::error_code mc_ec;
     const bool mc_existed_before = fs::exists(memcard_path, mc_ec) && !mc_ec;
     const bool mc_loaded_ok = sys.hw.memcards[0].load(memcard_path.string());
-    const bool mc_corrupt_backed_up = mc_existed_before && !mc_loaded_ok;
+    // A card that exists but would not open is left untouched and the run saves to memcard.fresh.mcr instead.
+    const bool mc_fallback_fresh = sys.hw.memcards[0].path != memcard_path.string();
+    const bool mc_corrupt_backed_up = mc_existed_before && !mc_loaded_ok && !mc_fallback_fresh;
+    // The file this run actually reads and writes (memcard.fresh.mcr after a fallback); co-op mirrors this one.
+    const fs::path active_card_path = fs::path(sys.hw.memcards[0].path);
     if (mc_corrupt_backed_up) {
         std::fprintf(stderr, "[psx-mc] warning: %s was unreadable/corrupt — backed up to backups/memcard_corrupt_*.mcr and initialized fresh card\n",
                      memcard_path.string().c_str());
@@ -1198,7 +1202,7 @@ int main(int argc, char **argv) {
         };
         coop_session.set_local_mod_manifest(kdl_mod_engine.coop_gameplay_hash(), kdl_mod_engine.coop_gameplay_summary());
         coop_session.start(coop_cfg, game_dir.string(), std::move(hooks));
-        if (!memcard_path.empty()) coop_session.set_memcard_path(memcard_path.string());
+        if (!active_card_path.empty()) coop_session.set_memcard_path(active_card_path.string());
         coop_session.set_debug_telemetry(cfg.perf_hud != 0);
     }
 
@@ -1256,6 +1260,10 @@ int main(int argc, char **argv) {
     if (aot_dll_mismatch) {
         toast_msg = "game.dll out of date: running SLOW interpreter. Run the Updater to rebuild Koudelka.";
         toast_until = steady_seconds() + 10.0;
+    } else if (mc_fallback_fresh) {
+        toast_msg = nocturne::i18n::tr("mc.alert.ps1_fallback_fresh",
+            "PS1 Memory Card could not be opened. The original is left as it is; this run saves to memcard.fresh.mcr");
+        toast_until = steady_seconds() + 7.0;
     } else if (mc_corrupt_backed_up) {
         toast_msg = nocturne::i18n::tr("mc.alert.ps1_corrupt_backup",
             "PS1 Memory Card unreadable — backed up to backups/memcard_corrupt_*.mcr");
@@ -1281,6 +1289,18 @@ int main(int argc, char **argv) {
 
     auto slot_path = [&](int slot) -> std::string {
         return (states_dir / ("slot_" + std::to_string(std::clamp(slot, 0, 9)) + ".state")).string();
+    };
+
+    // What a quick load says when it does not load: an empty slot, or a file that could not be used. In the second case
+    // psx::load_state_file has already put the game back as it was.
+    auto slot_load_failed_text = [&](int slot) -> std::string {
+        const std::string n = std::to_string(std::clamp(slot, 0, 9));
+        std::error_code ec;
+        if (fs::exists(fs::path(slot_path(slot)), ec)) {
+            return nocturne::i18n::tr_fmt("qm.ps1.state_load_failed",
+                                          "Could not load Slot {0}. The game goes on where it was.", {n});
+        }
+        return nocturne::i18n::tr_fmt("qm.ps1.state_slot_empty", "Slot {0} is Empty", {n});
     };
 
     auto persist_keys = [&]() {
@@ -1777,7 +1797,7 @@ int main(int argc, char **argv) {
                     show_toast("Loaded State from Slot " + std::to_string(cfg.save_slot));
                     set_menu_open(false);
                 } else {
-                    show_toast("Slot " + std::to_string(cfg.save_slot) + " is Empty");
+                    show_toast(slot_load_failed_text(cfg.save_slot));
                 }
             } else if (row == 3) {
                 set_photo_mode(true);
@@ -2141,7 +2161,7 @@ int main(int argc, char **argv) {
                 kdl_chimes.trigger(ui_chimes::Kind::Loaded);
             } else {
                 kdl_chimes.trigger(ui_chimes::Kind::Trouble);
-                show_toast("Slot " + std::to_string(cfg.save_slot) + " is Empty");
+                show_toast(slot_load_failed_text(cfg.save_slot));
             }
             break;
         case C::slot_save: {
@@ -2181,7 +2201,7 @@ int main(int argc, char **argv) {
                 kdl_chimes.trigger(ui_chimes::Kind::Loaded);
             } else {
                 kdl_chimes.trigger(ui_chimes::Kind::Trouble);
-                show_toast("Slot " + std::to_string(s) + " is Empty");
+                show_toast(slot_load_failed_text(s));
             }
             break;
         }
@@ -2942,7 +2962,7 @@ int main(int argc, char **argv) {
                         show_toast("Loaded State from Slot " + std::to_string(cfg.save_slot));
                     } else {
                         kdl_chimes.trigger(ui_chimes::Kind::Trouble);
-                        show_toast("Slot " + std::to_string(cfg.save_slot) + " is Empty");
+                        show_toast(slot_load_failed_text(cfg.save_slot));
                     }
                 } else if (sym == SDLK_F11 || (alt && sym == SDLK_RETURN)) {
                     cfg.fullscreen = !cfg.fullscreen;
@@ -3103,7 +3123,7 @@ int main(int argc, char **argv) {
                                 show_toast("Loaded State from Slot " + std::to_string(kp_slot));
                             } else {
                                 kdl_chimes.trigger(ui_chimes::Kind::Trouble);
-                                show_toast("Slot " + std::to_string(kp_slot) + " is Empty");
+                                show_toast(slot_load_failed_text(kp_slot));
                             }
                         } else {
                             if (save_koudelka_slot(states_dir, kp_slot, sys, gpu, mdec, spu)) {
@@ -3269,7 +3289,7 @@ int main(int argc, char **argv) {
                 }
                 show_toast("Loaded State from Slot " + std::to_string(cfg.save_slot));
             } else {
-                show_toast("Slot " + std::to_string(cfg.save_slot) + " is Empty");
+                show_toast(slot_load_failed_text(cfg.save_slot));
             }
         }
         prev_pad_ql = pad_ql_now;
@@ -3508,9 +3528,9 @@ int main(int argc, char **argv) {
                 static std::uint64_t kdl_last_mc_hash = 0u;
                 static bool kdl_have_mc_mtime = false;
                 std::error_code mce;
-                const auto mt = fs::last_write_time(memcard_path, mce);
+                const auto mt = fs::last_write_time(active_card_path, mce);
                 if (!mce && (!kdl_have_mc_mtime || mt != kdl_last_mc_mtime)) {
-                    std::ifstream mc_in(memcard_path, std::ios::binary);
+                    std::ifstream mc_in(active_card_path, std::ios::binary);
                     if (mc_in.is_open()) {
                         std::vector<std::uint8_t> mc_bytes((std::istreambuf_iterator<char>(mc_in)),
                                                            std::istreambuf_iterator<char>());
@@ -3518,7 +3538,7 @@ int main(int argc, char **argv) {
                                                     ? 0u
                                                     : coop::fnv1a_64(mc_bytes.data(), mc_bytes.size());
                         if (kdl_have_mc_mtime && h != 0u && h != kdl_last_mc_hash) {
-                            coop_session.mirror_memcard_file(memcard_path.string());
+                            coop_session.mirror_memcard_file(active_card_path.string());
                         }
                         kdl_last_mc_hash = h;
                     }
@@ -4162,7 +4182,7 @@ int main(int argc, char **argv) {
 
     sys.hw.memcards[0].save();
     if (coop_session.active()) {
-        coop_session.mirror_memcard_file(memcard_path.string());
+        coop_session.mirror_memcard_file(active_card_path.string());
         coop_session.drain_memcard_mirror(2500);
         coop_session.stop();
     }
