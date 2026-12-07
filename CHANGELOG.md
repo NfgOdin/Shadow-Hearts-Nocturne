@@ -4,6 +4,11 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Stutter Log: find out what each frame drop was
+
+- **Stutter Log (Beta, PS2 games):** turn it on in the launcher's **Graphics** page (under the F10 HUD) or in **F1 -> Settings -> Graphics**, then just play. Every frame that comes late is written down with what held it up: the graphics card still busy, a Hardware GS shader being built, the game's drawing commands, the emulation itself, frame pacing, or a disc read. When you turn it off or close the game, a summary lands in the `stutter` folder next to your logs: average and 1% low frame rates, how even the frame pacing was (in play and in movies), the slow frames by cause and the worst 25. A CSV with every frame sits beside it. The newest 10 recordings are kept.
+- Time with the quick menu open, fast forward, Turbo Load Screens or the Power-Save throttle (window in the background) is counted apart and never called a stutter.
+
 ### Memory card slot 2 works, and you can make your own cards
 
 - Saving to memory card slot 2 no longer fails. Every game now has a second card in slot 2 (`memcard2.mcr` for Koudelka, `memcard2.ps2` for the PS2 games), with the same protections as the first: a backup before a damaged card is replaced, a fresh card beside one that can't be opened, and a lock so two windows can't write over each other's saves. Co-op still uses slot 1 only.

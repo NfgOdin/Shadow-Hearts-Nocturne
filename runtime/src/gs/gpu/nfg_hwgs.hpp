@@ -64,6 +64,8 @@ struct Stats {
     std::uint64_t sync_loads = 0;
     std::uint64_t sync_stores = 0;
     std::uint64_t hw_displays = 0;
+    std::uint64_t pipelines_waited = 0;   // pipelines the drawing had to wait for (built on the spot or still building in the background)
+    std::uint64_t pipeline_wait_us = 0;   // how long those waits took in all, microseconds
 };
 
 bool enabled();

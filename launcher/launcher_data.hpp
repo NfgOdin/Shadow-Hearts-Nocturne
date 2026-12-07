@@ -177,6 +177,7 @@ struct Settings {
     bool autosave = true;           // rolling area-transition autosave (autosave.state)
     int turbo_speed = 3;            // 2, 3, 4, or 0 = Max (Hold Tab / F3 / Select+R2)
     bool turbo_loads = false;       // [BETA] Auto-uncap frame pacing during pure disc loading bursts
+    bool stutter_log = false;       // [BETA] PS2: record a stutter log every run (host/stutter_log.hpp)
     bool low_latency = false;       // [BETA] Low-Latency / Ring Pro mode
     bool turbo_ring_pause = false;  // Issue #13: auto-suspend F3/L3 fast-forward during Judgment Rings
     int toast_theme = 0;            // 0..3 (achievements::ToastTheme)

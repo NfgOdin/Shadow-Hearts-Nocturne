@@ -34,14 +34,14 @@ constexpr Command kMainCmds[kMainEntries] = {
 };
 constexpr const char *kMainKeys[kMainEntries] = {"F1", "Ctrl+Num", "Shift+Num", "", "F4", "F12", "", "", "", "", "", "", ""};
 
-// Settings > Graphics Tab (Beta toggle, Display, Resolution, Widescreen, FMV, 60 FPS, GPU Backend, NFG-HWGS, Arachnophobia, HUD + Back = 29)
-constexpr int kGfxEntries = 29;
+// Settings > Graphics Tab (Beta toggle, Display, Resolution, Widescreen, FMV, 60 FPS, GPU Backend, NFG-HWGS, Arachnophobia, HUD, Stutter Log + Back = 30)
+constexpr int kGfxEntries = 30;
 constexpr Command kGfxCmds[kGfxEntries] = {
     Command::experimental_beta,
     Command::gfx_preset, Command::scale_pow2, Command::scale_custom_begin, Command::adaptive_scale, Command::present_mode,
     Command::aspect, Command::true_widescreen, Command::fmv_keep_43, Command::fmv_upscale, Command::fmv_deblock, Command::fmv_sharpness, Command::fmv_split_preview, Command::gameplay_60fps, Command::hud_anchor, Command::arachnophobia, Command::fullscreen,
     Command::gpu_adapter, Command::gpu_api, Command::gpu_submit, Command::gpu_binning, Command::nfg_hwgs, Command::nfg_hwgs_msaa,
-    Command::perf_hud, Command::ring_hud, Command::strict_ring, Command::title_perf, Command::reset_graphics, Command::none
+    Command::perf_hud, Command::stutter_log, Command::ring_hud, Command::strict_ring, Command::title_perf, Command::reset_graphics, Command::none
 };
 
 // Settings > Post-FX Tab (Upscaling, AA, Filtering, Color Grading, Lighting, CRT + Back = 26)
@@ -132,6 +132,7 @@ bool is_beta_command(Command c) {
     case Command::ssaa_downsample:
     case Command::nfg_hwgs:
     case Command::nfg_hwgs_msaa:
+    case Command::stutter_log:
     case Command::scanlines:
     case Command::crt_mask:
     case Command::film_grain:
@@ -434,7 +435,7 @@ bool is_side_command(Command c) {
     case Command::filmic: case Command::vignette: case Command::toast_theme:
     case Command::gpu_adapter: case Command::gpu_api: case Command::gpu_submit: case Command::gpu_binning:
     case Command::hd_textures: case Command::hd_fmv: case Command::tex_dump: case Command::fmv_dump:
-    case Command::fullscreen: case Command::perf_hud: case Command::ring_hud: case Command::strict_ring: case Command::title_perf:
+    case Command::fullscreen: case Command::perf_hud: case Command::stutter_log: case Command::ring_hud: case Command::strict_ring: case Command::title_perf:
     case Command::master_volume: case Command::volume_boost: case Command::mute: case Command::audio_device: case Command::audio_stretch:
     case Command::chime_volume: case Command::bgm_volume: case Command::sfx_volume:
     case Command::fast_disc: case Command::switch_disc: case Command::autosave: case Command::turbo_speed: case Command::turbo_loads: case Command::low_latency: case Command::turbo_ring_pause:
@@ -940,6 +941,13 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             r.help = nocturne::i18n::tr("qm.graphics.debug_hud_help", "Cycles Off -> Compact FPS Pill -> Full F3-style Debug Overlay with frame-time graph and live telemetry.");
             return r;
         }
+        case Command::stutter_log:
+            r.label = "[BETA] " + nocturne::i18n::tr("qm.graphics.stutter_log", "Stutter Log");
+            r.kind = WidgetKind::toggle;
+            r.toggle_on = v.stutter_log;
+            r.help = nocturne::i18n::tr("qm.graphics.stutter_log_help",
+                                        "Records every frame that comes late and what held it up. Turn it off (or close the game) to write the summary into the stutter folder next to your logs.");
+            return r;
         case Command::ring_hud:
             r.label = "Battle Judgment Ring Streak HUD";
             r.kind = WidgetKind::toggle;

@@ -77,6 +77,7 @@ struct Config {
     int strict_ring_challenge = 0; // Wave F: 0 = off, 1 = live no-miss Strict Ring Challenge badge
     int turbo_speed = 3;       // Turbo / Fast-Forward speed multiplier (15 = 1.5x, 2 = 2x, 3 = 3x, 4 = 4x, or 0 = Max/Uncapped)
     int turbo_loads = 0;       // [BETA] 1 = auto-uncap frame pacing during pure disc loading bursts, 0 = off
+    int stutter_log = 0;       // [BETA] 1 = record a stutter log from the start of the run (host/stutter_log.hpp), 0 = off
     int low_latency = 0;       // [BETA] 1 = Low-Latency / Ring Pro mode (latency 1, tight audio, fast pad poll), 0 = off
     int turbo_ring_pause = 0;  // Issue #13: 1 = auto-suspend toggled Fast-Forward (F3/L3) during Judgment Rings, 0 = off
     int brightness = 0;        // -50 .. +50 (percent offset)

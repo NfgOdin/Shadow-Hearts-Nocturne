@@ -287,7 +287,7 @@ std::string summarize_keys_ini(const std::filesystem::path &keys_path) {
         "sharp_2d", "sharp_3d", "anisotropy", "force_bilinear_3d", "ssaa_downsample",
         "fmv_keep_43", "arachnophobia", "gameplay_60fps", "fmv_upscale", "fmv_deblock", "fmv_sharpness", "adaptive_scale", "present_mode", "gpu_api",
         "experimental_beta", "hd_textures", "hd_fmv", "pgxp", "seam_fill", "hdr_mode", "kdl_pad_modern",
-        "ssao", "ssgi", "bloom", "fsr_upscale", "aa_mode", "turbo_loads", "low_latency", "turbo_ring_pause", "mods_enabled", "active_mods", "active_cheats",
+        "ssao", "ssgi", "bloom", "fsr_upscale", "aa_mode", "turbo_loads", "stutter_log", "low_latency", "turbo_ring_pause", "mods_enabled", "active_mods", "active_cheats",
     };
     std::ostringstream oss;
     std::istringstream iss(raw);

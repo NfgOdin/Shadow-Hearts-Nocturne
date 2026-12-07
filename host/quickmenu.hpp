@@ -51,7 +51,9 @@ enum class Command {
     // [BETA] Real-Time FMV Enhancer fine-tuning sliders & split-screen preview
     fmv_deblock, fmv_sharpness, fmv_split_preview,
     // [BETA] Standalone NFG-HWGS hardware PS2 GS rasterizer takeover + MSAA (next start)
-    nfg_hwgs, nfg_hwgs_msaa
+    nfg_hwgs, nfg_hwgs_msaa,
+    // [BETA] Stutter Log (host/stutter_log.hpp)
+    stutter_log
 };
 
 struct Values {
@@ -125,6 +127,7 @@ struct Values {
     bool fmv_dump_on = false;
     bool fullscreen = false;
     int perf_hud = 0;  // 0 = Off, 1 = Compact Pill, 2 = Full Debug Overlay
+    bool stutter_log = false;  // [BETA] a stutter log is recording
     bool ring_hud = false;
     bool strict_ring = false;
     bool title_perf = false;

@@ -1794,7 +1794,8 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
     static double busy[16] = {};
     static std::uint32_t messages[16] = {}, last_frame = 0;
     static double cpu_at_start = 0;
-    const bool hitch_on = hitch::on();
+    const bool hitch_print = hitch::on();
+    const bool hitch_on = hitch_print || hitch::picture_hook_set();  // the stutter log times the same steps and prints nothing
     trip::serve_all();
     for (std::uint32_t n = 1; queue::render().peek(h, payload); ++n) {
         trip::serve_all();  // a thread that touched a depth download's memory waits for its bytes
@@ -1804,8 +1805,10 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         double step_cpu = 0;
         if (hitch_on) {
             step_start = hitch::Clock::now();
-            step_cpu = hitch::thread_cpu_ms();
-            if (!cpu_at_start) cpu_at_start = step_cpu;
+            if (hitch_print) {
+                step_cpu = hitch::thread_cpu_ms();
+                if (!cpu_at_start) cpu_at_start = step_cpu;
+            }
         }
         switch (h.type) {
         case queue::kGif: gif::render(static_cast<int>(h.arg0), payload, h.arg1); break;
@@ -1861,12 +1864,25 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             busy[kind] += ms;
             ++messages[kind];
             if (h.type == queue::kVblank) last_frame = h.arg0;
-            if (ms > hitch::threshold_ms())
+            if (hitch_print && ms > hitch::threshold_ms())
                 std::fprintf(stderr, "[hitch] window thread: one message of kind %u (arg %u, %u bytes) took %.1f ms (its CPU time %.1f ms), around frame %u\n", h.type, h.arg0, h.arg1, ms,
                              hitch::thread_cpu_ms() - step_cpu, last_frame);
             if (presented) {
                 double total = 0;
                 for (const double b : busy) total += b;
+                static hitch::Clock::time_point last_report{};
+                const auto report_now = hitch::Clock::now();
+                if (const hitch::PictureHook hook = hitch::picture_hook().load(std::memory_order_acquire)) {
+                    hitch::PictureReport r;
+                    r.frame = last_frame;
+                    r.gap_ms = last_report == hitch::Clock::time_point{} ? 0.0 : std::chrono::duration<double, std::milli>(report_now - last_report).count();
+                    r.gif_ms = busy[queue::kGif];
+                    r.gif_msgs = messages[queue::kGif];
+                    r.other_ms = total - busy[queue::kGif] - busy[queue::kPresent];
+                    r.hand_over = hitch::picture_times();
+                    hook(r);
+                }
+                last_report = report_now;
                 static std::FILE *const table = [] {  // PS2_HITCH_PICTURES=<file>: one line per picture
                     const std::string path = os::env("PS2_HITCH_PICTURES");
                     std::FILE *f = path.empty() ? nullptr : os::open(path.c_str(), "w");
@@ -1881,7 +1897,7 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
                                  busy[queue::kGif], total - busy[queue::kGif] - busy[queue::kPresent], pt.flush, pt.acquire, pt.submit, pt.present);
                     last_picture = now;
                 }
-                if (total > hitch::threshold_ms()) {
+                if (hitch_print && total > hitch::threshold_ms()) {
                     std::fprintf(stderr, "[hitch] window thread, picture after frame %u: %.1f ms busy (CPU %.1f ms):", last_frame, total, hitch::thread_cpu_ms() - cpu_at_start);
                     static const char *const names[] = {"wrap", "gif", "gif-reset", "reset", "soft-reset", "vblank", "present", "download", "vif1", "vif1-write", "vu-reset", "state", "vu-fence", "download-async", "path3-idle"};
                     for (unsigned k = 0; k < 16; ++k)

@@ -106,4 +106,15 @@ struct HwgsHudStats {
 };
 HwgsHudStats hwgs_hud_stats();
 
+// Running totals the stutter log (host/stutter_log.*) reads once a picture; it keeps the differences.
+struct StutterCounters {
+    bool hwgs_active = false;
+    std::uint64_t hwgs_batches_hw = 0;
+    std::uint64_t hwgs_batches_fallback = 0;
+    std::uint64_t hwgs_shapes_fallback = 0;
+    std::uint64_t pipelines_waited = 0;
+    std::uint64_t pipeline_wait_us = 0;
+};
+StutterCounters stutter_counters();
+
 }  // namespace ps2::gs::gpu

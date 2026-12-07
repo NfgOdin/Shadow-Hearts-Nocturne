@@ -41,6 +41,24 @@ inline PictureTimes &picture_times() {
     return times;
 }
 
+// One picture handed to the screen, as the window thread saw it (render_pending in gs/gs.cpp). The host's stutter log
+// (host/stutter_log.*) sets the hook; while it is set the window thread times its steps the way PS2_HITCH_LOG does, but
+// prints nothing. The hook runs on the window thread, once per picture.
+struct PictureReport {
+    std::uint32_t frame = 0;     // the emulated frame of the last vblank before the picture
+    double gap_ms = 0;           // wall clock since the previous picture
+    double gif_ms = 0;           // drawing commands (gif messages) since the previous picture
+    std::uint32_t gif_msgs = 0;
+    double other_ms = 0;         // every other message except the hand-over itself
+    PictureTimes hand_over;      // flush, acquire, submit, present of this picture (GPU builds only)
+};
+using PictureHook = void (*)(const PictureReport &);
+inline std::atomic<PictureHook> &picture_hook() {
+    static std::atomic<PictureHook> hook{nullptr};
+    return hook;
+}
+inline bool picture_hook_set() { return picture_hook().load(std::memory_order_acquire) != nullptr; }
+
 // Where the window thread is while it hands a picture to the screen ("waiting for the next swap chain picture", "presenting") and since
 // when (steady clock, nanoseconds); a null name means it is somewhere else. Always on: two stores per step. The Linux watchdog
 // (host/window.cpp) prints it when no new frame comes, so a freeze in the driver leaves the step in the log.

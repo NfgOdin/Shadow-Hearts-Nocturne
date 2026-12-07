@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
@@ -875,6 +876,14 @@ WGPURenderPipeline get_or_create_pipeline(std::uint32_t pipe_idx) {
     record_pipeline(pipe_idx);
     drain_warmup();
     if (g_gpu.pipelines[pipe_idx]) return g_gpu.pipelines[pipe_idx];
+    // From here the drawing waits for the pipeline: for the background build of it, or for its own build. The stutter log reads the time.
+    const auto wait_start = std::chrono::steady_clock::now();
+    const auto count_wait = [&] {
+        const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - wait_start).count();
+        std::lock_guard<std::mutex> slk(g_stats_mutex);
+        ++g_stats.pipelines_waited;
+        g_stats.pipeline_wait_us += static_cast<std::uint64_t>(us);
+    };
     {
         std::unique_lock<std::mutex> lk(g_warm.m);
         const auto it = std::find(g_warm.jobs.begin(), g_warm.jobs.end(), pipe_idx);
@@ -884,11 +893,15 @@ WGPURenderPipeline get_or_create_pipeline(std::uint32_t pipe_idx) {
             g_warm.cv.wait(lk, [&] { return g_warm.building != pipe_idx; });
             lk.unlock();
             drain_warmup();
-            if (g_gpu.pipelines[pipe_idx]) return g_gpu.pipelines[pipe_idx];
+            if (g_gpu.pipelines[pipe_idx]) {
+                count_wait();
+                return g_gpu.pipelines[pipe_idx];
+            }
         }
     }
     WGPURenderPipeline p = build_pipeline_idx(g_gpu.device, g_gpu.pl, g_gpu.shader, g_gpu.msaa, pipe_idx);
     g_gpu.pipelines[pipe_idx] = p;
+    count_wait();
     return p;
 }
 

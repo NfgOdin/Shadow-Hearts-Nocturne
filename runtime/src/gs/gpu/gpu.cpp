@@ -6650,6 +6650,7 @@ void sync_live_present_and_sampler_prefs(const ps2::VideoParams &vp) {
 bool present(const DisplaySource &src) {
     if (!g_surface) return false;
     static PresentLog log;
+    log.on = log.report || ps2::hitch::on() || ps2::hitch::picture_hook_set();  // the stutter log can start and stop during a run
     const double flush0 = log.flush, acquire0 = log.acquire, submit0 = log.submit, present0 = log.present;
     if (log.on) log.mark = PresentLog::Clock::now();
     flush_all();
@@ -6850,6 +6851,9 @@ bool present(const DisplaySource &src) {
         wgpuTextureRelease(st.texture);
     }
     ps2::hitch::enter_present_stage(nullptr);
+    if (log.on && !ps2::hitch::on()) {  // the stutter log alone: the steps of this picture, nothing printed
+        ps2::hitch::picture_times() = {log.flush - flush0, log.acquire - acquire0, log.submit - submit0, log.present - present0};
+    }
     if (ps2::hitch::on()) {  // PS2_HITCH_LOG=<ms>: a picture whose hand-over took long, with the steps of it (docs/hitches.md)
         const double f = log.flush - flush0, a = log.acquire - acquire0, s = log.submit - submit0, p = log.present - present0;
         ps2::hitch::picture_times() = {f, a, s, p};
@@ -7553,6 +7557,18 @@ HwgsHudStats hwgs_hud_stats() {
     out.target_vram_mb = s.target_vram_mb;
     out.top_fallback_reason = s.top_fallback_reason;
     out.top_fallback_count = s.top_fallback_count;
+    return out;
+}
+
+StutterCounters stutter_counters() {
+    const nfg_hwgs::Stats s = nfg_hwgs::stats();
+    StutterCounters out{};
+    out.hwgs_active = nfg_hwgs::active();
+    out.hwgs_batches_hw = s.batches_hw;
+    out.hwgs_batches_fallback = s.batches_fallback;
+    out.hwgs_shapes_fallback = s.shapes_fallback;
+    out.pipelines_waited = s.pipelines_waited;
+    out.pipeline_wait_us = s.pipeline_wait_us;
     return out;
 }
 

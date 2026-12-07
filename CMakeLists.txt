@@ -698,7 +698,7 @@ if(PS2_GENERATED)
         else()
             set(PS2_FMV_PLAYER_SRC host/fmv_player_stub.cpp)
         endif()
-        target_sources(ps2run PRIVATE host/window.cpp host/window_pad_script.cpp host/mod_engine.cpp host/mod_runtime.cpp host/coop_net.cpp host/coop_session.cpp host/keymap.cpp host/quickmenu.cpp host/stretch.cpp host/screenshot.cpp host/achievements.cpp host/ui_draw.cpp host/debug_hud.cpp ${PS2_FMV_PLAYER_SRC})
+        target_sources(ps2run PRIVATE host/window.cpp host/window_pad_script.cpp host/mod_engine.cpp host/mod_runtime.cpp host/coop_net.cpp host/coop_session.cpp host/keymap.cpp host/quickmenu.cpp host/stretch.cpp host/stutter_log.cpp host/screenshot.cpp host/achievements.cpp host/ui_draw.cpp host/debug_hud.cpp ${PS2_FMV_PLAYER_SRC})
         set(PS2_GAME_ID "sh2" CACHE STRING "Active game profile id (sh1, sh2, sh3)")
         target_compile_definitions(ps2run PRIVATE PS2_WINDOW)
         if(PS2_GAME_ID STREQUAL "sh1")
@@ -730,7 +730,7 @@ if(PS2_GENERATED)
             set_target_properties(ps2run PROPERTIES WIN32_EXECUTABLE ON)
         endif()
         # the game controller path tested with SDL's virtual controllers, no game needed: ninja -C build/native-<game> ps2padtest
-        add_executable(ps2padtest EXCLUDE_FROM_ALL host/pad_test.cpp host/window.cpp host/window_pad_script.cpp host/mod_engine.cpp host/mod_runtime.cpp host/coop_net.cpp host/coop_session.cpp host/keymap.cpp host/quickmenu.cpp host/stretch.cpp host/screenshot.cpp host/achievements.cpp host/ui_draw.cpp host/debug_hud.cpp ${PS2_FMV_PLAYER_SRC})
+        add_executable(ps2padtest EXCLUDE_FROM_ALL host/pad_test.cpp host/window.cpp host/window_pad_script.cpp host/mod_engine.cpp host/mod_runtime.cpp host/coop_net.cpp host/coop_session.cpp host/keymap.cpp host/quickmenu.cpp host/stretch.cpp host/stutter_log.cpp host/screenshot.cpp host/achievements.cpp host/ui_draw.cpp host/debug_hud.cpp ${PS2_FMV_PLAYER_SRC})
         target_include_directories(ps2padtest PRIVATE runtime/src)
         target_link_libraries(ps2padtest PRIVATE ps2runtime SDL2::SDL2)
         if(WIN32)
@@ -1016,6 +1016,7 @@ if(NOT EMSCRIPTEN)
             host/keymap.cpp
             host/quickmenu.cpp
             host/stretch.cpp
+            host/stutter_log.cpp
             host/screenshot.cpp
             host/achievements.cpp
             host/ui_draw.cpp
@@ -1090,6 +1091,11 @@ if(NOT EMSCRIPTEN)
         target_include_directories(nocturne_hotkeys_test PRIVATE host)
         target_compile_options(nocturne_hotkeys_test PRIVATE -Wall -Wextra)
 
+        # Stutter log analysis and files (host/stutter_log.*): ninja nocturne_stutter_test
+        add_executable(nocturne_stutter_test EXCLUDE_FROM_ALL tests/stutter_log_test.cpp host/stutter_log.cpp)
+        target_include_directories(nocturne_stutter_test PRIVATE host)
+        target_compile_options(nocturne_stutter_test PRIVATE -Wall -Wextra)
+
         add_executable(nocturne_i18n_test EXCLUDE_FROM_ALL tests/i18n_test.cpp)
         target_include_directories(nocturne_i18n_test PRIVATE host)
         target_compile_options(nocturne_i18n_test PRIVATE -Wall -Wextra)
@@ -1126,6 +1132,7 @@ if(NOT EMSCRIPTEN)
         add_test(NAME nocturne_widescreen_test COMMAND nocturne_widescreen_test)
         add_test(NAME mod_engine_test COMMAND mod_engine_test)
         add_test(NAME nocturne_hotkeys_test COMMAND nocturne_hotkeys_test)
+        add_test(NAME nocturne_stutter_test COMMAND nocturne_stutter_test)
         add_test(NAME nocturne_i18n_test COMMAND nocturne_i18n_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
         add_test(NAME nocturne_debug_hud_test COMMAND nocturne_debug_hud_test)
         add_test(NAME nocturne_gamedll_test COMMAND nocturne_gamedll_test)

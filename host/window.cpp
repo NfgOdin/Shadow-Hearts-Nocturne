@@ -83,6 +83,7 @@
 #include "ps2/os.hpp"
 #include "ps2/video.hpp"
 #include "stretch.hpp"
+#include "stutter_log.hpp"
 #include "ui_chimes.hpp"
 #ifdef PS2_GPU
 #include "../runtime/src/gs/gpu/overlay.hpp"  // the quick menu's panel in the WebGPU present pass
@@ -388,6 +389,11 @@ std::atomic<bool> g_ring_reset_pending{false};
 std::atomic<bool> g_mod_reload_pending{false};
 
 void set_notice(const std::string &text);
+
+// [BETA] Stutter Log (host/stutter_log.hpp); defined next to FrameLog.
+std::atomic<bool> g_stutter_recording{false};
+bool stutter_start();
+std::filesystem::path stutter_stop();
 
 void queue_emu_notice(std::string text) {
     std::lock_guard<std::mutex> lk(g_emu_notice_mutex);
@@ -2242,6 +2248,7 @@ void menu_paint(bool show_again) {
         v.autosave = g_autosave_on.load(std::memory_order_relaxed);
         v.turbo_speed = g_turbo_speed.load(std::memory_order_relaxed);
         v.turbo_loads = g_turbo_loads.load(std::memory_order_relaxed);
+        v.stutter_log = g_stutter_recording.load(std::memory_order_relaxed);
         v.low_latency = g_low_latency.load(std::memory_order_relaxed);
         v.turbo_ring_pause = g_turbo_ring_pause.load(std::memory_order_relaxed);
         if (g_menu.on_save_states_page()) {
@@ -3706,6 +3713,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         const bool new_low_lat = next && (g_keys.low_latency != 0);
         g_turbo_loads.store(next && (g_keys.turbo_loads != 0), std::memory_order_relaxed);
         if (!next) g_load_turbo_active.store(false, std::memory_order_relaxed);
+        if (!next && g_stutter_recording.load(std::memory_order_relaxed)) stutter_stop();  // Beta off: the recording ends with its summary
         g_low_latency.store(new_low_lat, std::memory_order_relaxed);
         g_turbo_ring_pause.store(next && (g_keys.turbo_ring_pause != 0), std::memory_order_relaxed);
 #ifdef PS2_GPU
@@ -4249,6 +4257,21 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         set_notice(std::string("[BETA] Turbo Load Screens: ") + (next ? "ON" : "OFF"));
         break;
     }
+    case Command::stutter_log: {
+        const bool next = !g_stutter_recording.load(std::memory_order_relaxed);
+        g_keys.stutter_log = next ? 1 : 0;
+        save_setting("stutter_log", next ? "on" : "off", "stutter log");
+        if (next) {
+            set_notice(stutter_start() ? nocturne::i18n::tr("qm.stutter.started", "Stutter Log is recording. Turn it off here or close the game to write the summary.")
+                                       : nocturne::i18n::tr("qm.stutter.failed", "Stutter Log could not create its file in the stutter folder."));
+        } else {
+            const std::filesystem::path txt = stutter_stop();
+            set_notice(txt.empty() ? nocturne::i18n::tr("qm.stutter.failed", "Stutter Log could not create its file in the stutter folder.")
+                                   : nocturne::i18n::tr_fmt("qm.stutter.saved", "Stutter Log saved: {0} (in the stutter folder next to your logs)",
+                                                            {ps2::os::utf8(txt.filename())}));
+        }
+        break;
+    }
     case Command::low_latency: {
         const bool next = !g_low_latency.load(std::memory_order_relaxed);
         g_low_latency.store(next, std::memory_order_relaxed);
@@ -4307,6 +4330,8 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_turbo_loads.store(false, std::memory_order_relaxed);
         g_load_turbo_active.store(false, std::memory_order_relaxed);
         g_keys.turbo_loads = 0;
+        if (g_stutter_recording.load(std::memory_order_relaxed)) stutter_stop();
+        g_keys.stutter_log = 0;
         const bool was_low_lat = g_low_latency.exchange(false, std::memory_order_relaxed);
         g_keys.low_latency = 0;
         g_turbo_ring_pause.store(false, std::memory_order_relaxed);
@@ -4400,6 +4425,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
             s = keymap::with_setting(s, "hd_fmv", "off");
             s = keymap::with_setting(s, "gameplay_60fps", "off");
             s = keymap::with_setting(s, "turbo_loads", "off");
+            s = keymap::with_setting(s, "stutter_log", "off");
             s = keymap::with_setting(s, "low_latency", "off");
             s = keymap::with_setting(s, "turbo_ring_pause", "off");
             s = keymap::with_setting(s, "force_bilinear_3d", "on");
@@ -6030,6 +6056,116 @@ struct FrameLog {
 };
 FrameLog g_frame_log;
 
+// [BETA] Stutter Log (host/stutter_log.hpp). The window thread reports each picture through ps2::hitch::picture_hook; the emulation
+// thread reports how long each emulated frame's own work took (from the end of one vblank's host work to the start of the next).
+nocturne::stutter::Recorder g_stutter;
+std::chrono::steady_clock::time_point g_stutter_emu_end{}, g_stutter_emu_begin{};  // emulation thread only
+
+void stutter_picture(const ps2::hitch::PictureReport &r) {
+    nocturne::stutter::PictureIn in;
+    in.frame = r.frame;
+    in.gap_ms = r.gap_ms;
+    in.gif_ms = r.gif_ms;
+    in.gif_msgs = r.gif_msgs;
+    in.other_ms = r.other_ms;
+    in.flush_ms = r.hand_over.flush;
+    in.acquire_ms = r.hand_over.acquire;
+    in.submit_ms = r.hand_over.submit;
+    in.present_ms = r.hand_over.present;
+    in.totals.disc_bytes = ps2::disc::read_bytes_total();
+#ifdef PS2_GPU
+    if (g_gpu_present) {
+        const ps2::gs::gpu::StutterCounters c = ps2::gs::gpu::stutter_counters();
+        in.totals.hwgs_batches_hw = c.hwgs_batches_hw;
+        in.totals.hwgs_batches_fallback = c.hwgs_batches_fallback;
+        in.totals.pipelines_waited = c.pipelines_waited;
+        in.totals.pipeline_wait_us = c.pipeline_wait_us;
+        if (c.hwgs_active) in.flags |= nocturne::stutter::kHwgs;
+    }
+#endif
+    if (g_menu.is_open() || (g_photo_mode && g_photo_frozen)) in.flags |= nocturne::stutter::kMenu;
+    if (turbo_active_now()) in.flags |= nocturne::stutter::kFastForward;
+    if (g_load_turbo_active.load(std::memory_order_relaxed)) in.flags |= nocturne::stutter::kTurboLoad;
+    // the same test pace() makes: Power-Save holds an unfocused window at 15 FPS and a minimized one still
+    if (g_power_save.load(std::memory_order_relaxed) && !g_coop.active() &&
+        (!g_win_focused.load(std::memory_order_relaxed) || g_win_minimized.load(std::memory_order_relaxed)))
+        in.flags |= nocturne::stutter::kThrottled;
+    if (ps2::gameplay_60fps_active()) in.flags |= nocturne::stutter::kFps60;
+    if (ps2::fmv_active() || fmvplayer::stats().playing) in.flags |= nocturne::stutter::kFmv;
+    g_stutter.picture(in);
+}
+
+std::string stutter_header() {
+    std::string h;
+    char line[320];
+    const std::string title = ps2::os::env("PS2_WINDOW_TITLE");
+    h += "Game: " + (title.empty() ? std::string("unknown") : title) + "\n";
+    h += "Build: " + nocturne::build_stamp::current_branch() + " @ " + nocturne::build_stamp::short_sha(nocturne::build_stamp::current_commit()) + "\n";
+    std::string adapter = "Software", backend = g_gpu_api_now, pmode = g_present_mode;
+    unsigned msaa = 1;
+    bool hwgs = false;
+#ifdef PS2_GPU
+    if (g_gpu_present) {
+        if (!ps2::gs::gpu::active_adapter().empty()) adapter = ps2::gs::gpu::active_adapter();
+        if (!ps2::gs::gpu::active_backend().empty()) backend = ps2::gs::gpu::active_backend();
+        if (!ps2::gs::gpu::active_present_mode().empty()) pmode = ps2::gs::gpu::active_present_mode();
+        const auto hw = ps2::gs::gpu::hwgs_hud_stats();
+        hwgs = hw.enabled && hw.takeover;
+        msaa = hw.msaa;
+    }
+#endif
+    h += "GPU: " + adapter + ", " + backend + ", present mode " + pmode + "\n";
+    int win_w = 0, win_h = 0;
+    if (g_window) SDL_GetWindowSize(g_window, &win_w, &win_h);
+    std::snprintf(line, sizeof line, "Internal resolution: %dx%s, window %dx%d\n", g_scale_now, g_adaptive_scale ? " (adaptive)" : "", win_w, win_h);
+    h += line;
+    std::snprintf(line, sizeof line, "Hardware GS: %s (MSAA %ux); 60 FPS Gameplay: %s; Low-Latency: %s; Turbo Load Screens: %s\n", hwgs ? "on" : "off", msaa,
+                  g_gameplay_60fps.load(std::memory_order_relaxed) ? "on" : "off", g_low_latency.load(std::memory_order_relaxed) ? "on" : "off",
+                  g_turbo_loads.load(std::memory_order_relaxed) ? "on" : "off");
+    h += line;
+    std::snprintf(line, sizeof line, "Started at emulated frame %llu (%s)\n", static_cast<unsigned long long>(ps2::frames_run()), nocturne::stutter::stamp_name().c_str() + 8);
+    h += line;
+    return h;
+}
+
+bool stutter_start() {
+    if (g_stutter_recording.load(std::memory_order_relaxed)) return true;
+    if (!g_stutter.start(ps2::os::path(ps2::quick_folder("stutter")), stutter_header())) return false;
+    g_stutter_recording.store(true, std::memory_order_release);
+    ps2::hitch::picture_hook().store(&stutter_picture, std::memory_order_release);
+    std::fprintf(stderr, "[stutter] recording into %s\n", ps2::os::utf8(g_stutter.folder()).c_str());
+    return true;
+}
+
+std::filesystem::path stutter_stop() {
+    ps2::hitch::picture_hook().store(nullptr, std::memory_order_release);
+    g_stutter_recording.store(false, std::memory_order_release);
+    const std::filesystem::path txt = g_stutter.stop();
+    if (!txt.empty()) std::fprintf(stderr, "[stutter] summary written to %s\n", ps2::os::utf8(txt).c_str());
+    return txt;
+}
+
+// Emulation thread, at the start and at the end of the host's work for one vblank. The emulated frame's own work is the time
+// from the end of one vblank's host work to the start of the next; "held" is the host work itself after the hand-over of the
+// picture (frame pacing, the menu hold), so a frame that comes late because the pacer held it is told from a slow one.
+void stutter_emu_begin() {
+    if (!g_stutter_recording.load(std::memory_order_relaxed)) {
+        g_stutter_emu_end = {};
+        return;
+    }
+    g_stutter_emu_begin = std::chrono::steady_clock::now();
+}
+void stutter_emu_end(double hand_over_ms) {
+    if (!g_stutter_recording.load(std::memory_order_relaxed)) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (g_stutter_emu_end != std::chrono::steady_clock::time_point{} && g_stutter_emu_begin != std::chrono::steady_clock::time_point{}) {
+        const double work = std::chrono::duration<double, std::milli>(g_stutter_emu_begin - g_stutter_emu_end).count();
+        const double held = std::chrono::duration<double, std::milli>(now - g_stutter_emu_begin).count() - hand_over_ms;
+        g_stutter.emu_frame(work > 0 ? work : 0, held > 0 ? held : 0);
+    }
+    g_stutter_emu_end = now;
+}
+
 bool should_skip_turbo_present(std::uint64_t frame) {
     if (g_menu.is_open() || g_photo_mode) return false;
     if (!turbo_active_now()) {
@@ -6721,6 +6857,8 @@ int run_window(const std::function<int()> &emulate) {
 #endif
     std::fprintf(stderr, "[window] %s\n", g_gpu_present ? "presenting through WebGPU" : "presenting through SDL");
     if (!g_gpu_present && !create_renderer()) return 1;
+    if (g_experimental_beta.load(std::memory_order_relaxed) && g_keys.stutter_log != 0 && !stutter_start())
+        std::fprintf(stderr, "[stutter] could not open a file in the stutter folder\n");
     const bool threads = !std::getenv("PS2_ONE_THREAD") && !std::getenv("PS2_TIME") && ps2::g_options.frames_dir.empty();
     g_emu_threaded.store(threads, std::memory_order_release);
     if (!threads) {
@@ -6729,6 +6867,7 @@ int run_window(const std::function<int()> &emulate) {
         // Windows marks the window "not responding" and ends the program when it is clicked (ee_live.cpp, while_pumping).
         ps2::g_options.keep_alive = [] { poll(); };
         const int result = emulate();
+        if (g_stutter_recording.load(std::memory_order_relaxed)) stutter_stop();
         fmvplayer::shutdown();
         g_achievements.flush();
         screenshot::wait_pending();
@@ -6739,6 +6878,7 @@ int run_window(const std::function<int()> &emulate) {
         return result;
     }
     ps2::g_options.on_vblank = [] {
+        stutter_emu_begin();
         g_emu_cpu_ms.store(ps2::hitch::thread_cpu_ms(), std::memory_order_relaxed);
         apply_gameplay_60fps_vblank();
         poll_achievements_emulation();
@@ -6769,6 +6909,7 @@ int run_window(const std::function<int()> &emulate) {
             g_waits.sound += WaitLog::ms(t1);
             g_waits.emulation_frame();
         }
+        stutter_emu_end(std::chrono::duration<double, std::milli>(t1 - t0).count());
     };
     ps2::start_render_thread();
     if (!std::getenv("PS2_NO_VU_THREAD")) {
@@ -6814,6 +6955,7 @@ int run_window(const std::function<int()> &emulate) {
         if (idle) g_waits.idle.store(g_waits.idle.load() + WaitLog::ms(t1));
     }
     emulation.join();
+    if (g_stutter_recording.load(std::memory_order_relaxed)) stutter_stop();
     fmvplayer::shutdown();
     g_achievements.flush();
     screenshot::wait_pending();

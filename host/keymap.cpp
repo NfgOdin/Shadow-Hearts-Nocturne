@@ -717,6 +717,11 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             }
             continue;
         }
+        if (name == "stutterlog") {
+            const std::string v = squash(value);
+            config.stutter_log = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
         if (name == "turboloads") {
             const std::string v = squash(value);
             config.turbo_loads = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;

@@ -268,7 +268,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
             by = top_y + 92.0f;
         }
 
-        panel(lx, by, cw, is_ps1 ? 242.0f : 470.0f, nocturne::i18n::tr("launcher.settings.display_hdr", "DISPLAY & RESOLUTION"));
+        panel(lx, by, cw, is_ps1 ? 242.0f : (beta_on ? 516.0f : 470.0f), nocturne::i18n::tr("launcher.settings.display_hdr", "DISPLAY & RESOLUTION"));
         float cy = by + 34.0f;
         const int max_scale = is_ps1 ? 8 : 12;
         const float scale_span = static_cast<float>(max_scale - 1);
@@ -356,6 +356,16 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                         nocturne::i18n::tr("launcher.settings.fps_hud", "Fullscreen Corner FPS HUD (F10)"),
                         nocturne::i18n::tr("launcher.settings.fps_hud_sub", "Compact FPS, frame-time, scale & Turbo pill in top-left"),
                         state_.settings.perf_hud, pal, [this](bool v) { state_.settings.perf_hud = v; persist_settings(); });
+        if (!is_ps1 && beta_on) {
+            cy += 46.0f;
+            draw_toggle_row(rt, "set_stutter_log", lx + 6, cy, cw - 12,
+                            "[BETA] " + nocturne::i18n::tr("launcher.settings.stutter_log", "Stutter Log"),
+                            nocturne::i18n::tr("launcher.settings.stutter_log_sub", "Records each late frame and its cause into the stutter folder"),
+                            state_.settings.stutter_log, pal, [this](bool v) { state_.settings.stutter_log = v; persist_settings(); });
+            register_tooltip(D2D1::RectF(lx + 6, cy, lx + cw - 6, cy + 44.0f),
+                             nocturne::i18n::tr("launcher.settings.stutter_log_tip",
+                                                "[BETA] Every run records which frames came late and what held them up (graphics card, shader builds, drawing, emulation, disc). When the game closes, a summary is written to the stutter folder beside your logs. The newest 10 are kept. Also in F1, Graphics."));
+        }
 
         // Right column: strictly PS1 or strictly PS2 GPU panel
         panel(rx, by, cw, is_ps1 ? (beta_on ? (fmv_sliders ? 518.0f : 418.0f) : 104.0f) : (beta_on ? (fmv_sliders ? 974.0f : 878.0f) : 574.0f),
