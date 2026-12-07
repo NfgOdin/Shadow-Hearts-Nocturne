@@ -122,6 +122,7 @@ void LauncherApp::render_saves_media(ID2D1RenderTarget *rt, D2D1_RECT_F area, co
                         ofn.nMaxFile = MAX_PATH;
                         ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
                         if (GetOpenFileNameW(&ofn) && file_buf[0] != L'\0') {
+                            if (mc_card_busy(state_.paths.memcard_path)) return;
                             std::string msg;
                             if (import_emulator_memcard(state_.paths, active_game_, std::filesystem::path(file_buf), nullptr, &msg)) {
                                 load_save_slots(state_);

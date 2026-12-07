@@ -173,6 +173,7 @@ private:
     void run_memcard_async(std::function<bool(const nfg::memcard::ProgressFn &, std::string *)> task);
     // The card the Memory Card Suite shows and works on (launcher_memcard_ui.cpp): the one picked in the card bar, else slot 1's.
     std::filesystem::path mc_view_path() const;
+    bool mc_card_busy(const std::filesystem::path &card);  // a running game holds it: says so, returns true
     float render_memcard_card_bar(ID2D1RenderTarget *rt, float x, float y, float w, const Palette &pal, bool busy);
     bool handle_memcard_name_char(wchar_t ch);  // true when the card name box took the key
     void commit_memcard_name();

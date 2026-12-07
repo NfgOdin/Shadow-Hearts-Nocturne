@@ -101,6 +101,14 @@ std::string path_utf8(const std::filesystem::path &p) {
 
 }  // namespace
 
+// A running game holds the cards in its slots ("<card>.lock"): it read the card when it started and writes the whole card
+// back on its next save, so a change made now would be lost and could cost a save. Says so and returns true.
+bool LauncherApp::mc_card_busy(const std::filesystem::path &card) {
+    if (!slots::card_in_use(card)) return false;
+    show_toast(result_text(slots::Result::in_use));
+    return true;
+}
+
 std::filesystem::path LauncherApp::mc_view_path() const {
     return mc_view_card_.empty() ? state_.paths.memcard_path : mc_view_card_;
 }
@@ -516,6 +524,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                             L"Import PS1 Memory Card");
                         if (src.empty()) return;
                         const auto dst = mc_view_path();
+                        if (mc_card_busy(dst)) return;
                         const auto bak = state_.paths.backups_dir;
                         run_memcard_async([src, dst, bak](const nfg::memcard::ProgressFn &p, std::string *m) {
                             return nfg::memcard::import_ps1_full_card(src, dst, bak, p, m);
@@ -549,6 +558,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                             L"Import PS1 .mcs Single Save");
                         if (src.empty()) return;
                         const auto dst = mc_view_path();
+                        if (mc_card_busy(dst)) return;
                         const auto bak = state_.paths.backups_dir;
                         run_memcard_async([src, dst, bak](const nfg::memcard::ProgressFn &p, std::string *m) {
                             return nfg::memcard::import_ps1_mcs(src, dst, bak, p, m);
@@ -572,6 +582,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                             L"Import 8 MB PS2 Memory Card");
                         if (src.empty()) return;
                         const auto dst = mc_view_path();
+                        if (mc_card_busy(dst)) return;
                         const auto bak = state_.paths.backups_dir;
                         run_memcard_async([src, dst, bak](const nfg::memcard::ProgressFn &p, std::string *m) {
                             return nfg::memcard::import_ps2_full_card(src, dst, bak, p, m);
@@ -606,6 +617,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                             L"Import PS2 .psu Save Archive");
                         if (src.empty()) return;
                         const auto dst = mc_view_path();
+                        if (mc_card_busy(dst)) return;
                         const auto bak = state_.paths.backups_dir;
                         run_memcard_async([src, dst, bak](const nfg::memcard::ProgressFn &p, std::string *m) {
                             return nfg::memcard::import_ps2_psu(src, dst, bak, p, m);
@@ -621,6 +633,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                         const auto src = pick_folder_dialog(hwnd_, L"Select a PCSX2 Folder Memory Card (Mcd001) or Save Folder (BASLUS-...)");
                         if (src.empty()) return;
                         const auto dst = mc_view_path();
+                        if (mc_card_busy(dst)) return;
                         const auto bak = state_.paths.backups_dir;
                         run_memcard_async([src, dst, bak](const nfg::memcard::ProgressFn &p, std::string *m) {
                             return nfg::memcard::import_ps2_folder(src, dst, bak, p, m);
@@ -701,6 +714,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                                 show_toast("Click Confirm? again to delete PS1 save (backup saved first).");
                                 return;
                             }
+                            if (mc_card_busy(mc_view_path())) return;
                             mc_armed_delete_idx_ = -1;
                             std::string msg;
                             nfg::memcard::delete_ps1_slot(mc_view_path(), blk, state_.paths.backups_dir, &msg);
@@ -776,6 +790,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                                 show_toast("Click Confirm? again to delete PS2 save (backup saved first).");
                                 return;
                             }
+                            if (mc_card_busy(mc_view_path())) return;
                             mc_armed_delete_idx_ = -1;
                             std::string msg;
                             nfg::memcard::delete_ps2_save(mc_view_path(), dname, state_.paths.backups_dir, &msg);
