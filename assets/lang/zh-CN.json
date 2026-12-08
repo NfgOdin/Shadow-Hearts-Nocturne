@@ -1159,6 +1159,7 @@
     "qm.graphics.debug_hud_help": "依次切换：关闭 -> 精简 FPS 浮窗 -> 完整 F3 风格调试浮层（含帧时间曲线与实时遥测）。",
     "qm.graphics.stutter_log": "卡顿日志",
     "qm.graphics.stutter_log_help": "记录每一个迟到的帧以及拖慢它的原因。关闭此项(或关闭游戏)后,摘要会写入日志旁的 stutter 文件夹。",
+    "qm.disc.inserted": "已放入光盘 {0}",
     "qm.stutter.started": "卡顿日志正在记录。在此关闭或关闭游戏即可写入摘要。",
     "qm.stutter.saved": "卡顿日志已保存:{0}(位于日志旁的 stutter 文件夹)",
     "qm.stutter.failed": "无法在 stutter 文件夹中创建卡顿日志文件。",

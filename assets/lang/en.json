@@ -1159,6 +1159,7 @@
     "qm.graphics.debug_hud_help": "Cycles Off -> Compact FPS Pill -> Full F3-style Debug Overlay with frame-time graph and live telemetry.",
     "qm.graphics.stutter_log": "Stutter Log",
     "qm.graphics.stutter_log_help": "Records every frame that comes late and what held it up. Turn it off (or close the game) to write the summary into the stutter folder next to your logs.",
+    "qm.disc.inserted": "Disc {0} inserted",
     "qm.stutter.started": "Stutter Log is recording. Turn it off here or close the game to write the summary.",
     "qm.stutter.saved": "Stutter Log saved: {0} (in the stutter folder next to your logs)",
     "qm.stutter.failed": "Stutter Log could not create its file in the stutter folder.",

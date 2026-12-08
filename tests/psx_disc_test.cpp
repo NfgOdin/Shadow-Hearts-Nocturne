@@ -199,6 +199,27 @@ void test_4disc_manifest_commands_and_autoswap() {
     sys.cdrom.tick(sys, 1500000u);
     check_eq("Auto-swapped to Disc 3 after reading DISK/DISK3.TX8", static_cast<std::uint32_t>(sys.cdrom.active_disc()), 3u);
 
+    // The US game ends that read with Stop, not Pause (measured 2026-12-08 at the disc 1 to 2 break): same swap.
+    sys.cdrom.set_active_disc_immediate(1);
+    sys.cdrom.write_reg(sys, 0, 0);
+    sys.cdrom.write_reg(sys, 2, m);
+    sys.cdrom.write_reg(sys, 2, s);
+    sys.cdrom.write_reg(sys, 2, f);
+    sys.cdrom.write_reg(sys, 1, 0x02u);   // Setloc(LBA 40)
+    sys.cdrom.tick(sys, 20000u);
+    sys.cdrom.write_reg(sys, 0, 1); sys.cdrom.write_reg(sys, 3, 0x1Fu);
+    sys.cdrom.write_reg(sys, 0, 0);
+    sys.cdrom.write_reg(sys, 1, 0x06u);   // ReadN
+    sys.cdrom.tick(sys, 20000u);
+    sys.cdrom.write_reg(sys, 0, 1); sys.cdrom.write_reg(sys, 3, 0x1Fu);
+    sys.cdrom.tick(sys, 500000u);         // Deliver LBA 40 (DISK/DISK3.TX8)
+    sys.cdrom.write_reg(sys, 0, 1); sys.cdrom.write_reg(sys, 3, 0x1Fu);
+    sys.cdrom.write_reg(sys, 0, 0);
+    sys.cdrom.write_reg(sys, 1, 0x08u);   // Stop -> the queued swap still happens
+    check_eq("Lid opens on Stop after DISK/DISK3.TX8", sys.cdrom.lid_open() ? 1u : 0u, 1u);
+    sys.cdrom.tick(sys, 1500000u);
+    check_eq("Auto-swapped to Disc 3 after DISK/DISK3.TX8 + Stop", static_cast<std::uint32_t>(sys.cdrom.active_disc()), 3u);
+
     fs::remove_all(tmp_dir, ec);
 }
 

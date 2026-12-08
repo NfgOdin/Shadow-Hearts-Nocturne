@@ -1159,6 +1159,7 @@
     "qm.graphics.debug_hud_help": "Bascule Désactivé -> Pastille FPS compacte -> Overlay debug complet style F3 avec graphe de frame-time et télémétrie en direct.",
     "qm.graphics.stutter_log": "Journal des saccades",
     "qm.graphics.stutter_log_help": "Enregistre chaque image en retard et ce qui l'a retenue. Désactivez-le (ou fermez le jeu) pour écrire le résumé dans le dossier stutter à côté de vos journaux.",
+    "qm.disc.inserted": "Disque {0} inséré",
     "qm.stutter.started": "Le journal des saccades enregistre. Désactivez-le ici ou fermez le jeu pour écrire le résumé.",
     "qm.stutter.saved": "Journal des saccades enregistré : {0} (dans le dossier stutter à côté de vos journaux)",
     "qm.stutter.failed": "Le journal des saccades n'a pas pu créer son fichier dans le dossier stutter.",

@@ -1159,6 +1159,7 @@
     "qm.graphics.debug_hud_help": "オフ → コンパクトFPS表示 → フレーム時間グラフとライブテレメトリ付きF3風フルデバッグオーバーレイを切り替えます。",
     "qm.graphics.stutter_log": "カクつきログ",
     "qm.graphics.stutter_log_help": "遅れたフレームと、その原因をすべて記録します。オフにする(またはゲームを閉じる)と、ログの隣の stutter フォルダーに概要が書き出されます。",
+    "qm.disc.inserted": "ディスク{0}を挿入しました",
     "qm.stutter.started": "カクつきログを記録中です。ここでオフにするか、ゲームを閉じると概要が書き出されます。",
     "qm.stutter.saved": "カクつきログを保存しました: {0}(ログの隣の stutter フォルダー)",
     "qm.stutter.failed": "stutter フォルダーにカクつきログのファイルを作成できませんでした。",

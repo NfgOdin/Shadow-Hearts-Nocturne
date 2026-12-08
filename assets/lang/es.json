@@ -1159,6 +1159,7 @@
     "qm.graphics.debug_hud_help": "Alterna entre Desactivado -> Barra compacta de FPS -> Superposición completa estilo F3 con gráfico de fotogramas y telemetría en vivo.",
     "qm.graphics.stutter_log": "Registro de tirones",
     "qm.graphics.stutter_log_help": "Registra cada fotograma que llega tarde y qué lo retrasó. Apágalo (o cierra el juego) para escribir el resumen en la carpeta stutter junto a tus registros.",
+    "qm.disc.inserted": "Disco {0} insertado",
     "qm.stutter.started": "El registro de tirones está grabando. Apágalo aquí o cierra el juego para escribir el resumen.",
     "qm.stutter.saved": "Registro de tirones guardado: {0} (en la carpeta stutter junto a tus registros)",
     "qm.stutter.failed": "El registro de tirones no pudo crear su archivo en la carpeta stutter.",

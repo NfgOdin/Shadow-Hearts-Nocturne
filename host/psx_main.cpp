@@ -3614,6 +3614,16 @@ int main(int argc, char **argv) {
                 sys.run_frame();
             }
             suppress_catchup_audio = false;
+            {
+                // A disc change (automatic at a disc break, or the F1 "Active Disc" row) shows which disc went in.
+                static bool lid_was_open = false;
+                const bool lid_open = sys.cdrom.lid_open();
+                if (lid_was_open && !lid_open) {
+                    show_toast(nocturne::i18n::tr_fmt("qm.disc.inserted", "Disc {0} inserted",
+                                                      {std::to_string(sys.cdrom.active_disc())}));
+                }
+                lid_was_open = lid_open;
+            }
             if (coop_session.active() && coop_session.is_host() && (sys.frame_count % 120u) == 0u) {
                 static fs::file_time_type kdl_last_mc_mtime{};
                 static std::uint64_t kdl_last_mc_hash = 0u;

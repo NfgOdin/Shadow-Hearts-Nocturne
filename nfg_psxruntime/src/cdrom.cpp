@@ -1053,6 +1053,12 @@ void Cdrom::execute_command(System &sys, std::uint8_t cmd) {
         queue_irq(3, {st}, kCmdAckDelay);
         motor_on_ = false;
         queue_irq(2, {status_byte()}, kSeekCompleteDelay);
+        // Koudelka (NTSC-U) ends the DISK/DISK<N>.TX8 read with Setmode + Stop, not Pause, then polls Getstat on its
+        // insert-disc screen until the lid opens and closes (measured 2026-12-08 at the disc 1 to 2 break). So the
+        // queued swap has to fire here too, or the player is left to swap by hand.
+        if (pending_swap_disc_ > 0 && pending_swap_disc_ != active_disc_ && shell_open_cycles_ == 0) {
+            swap_disc(pending_swap_disc_);
+        }
         break;
 
     case 0x09: { // Pause
@@ -1299,6 +1305,7 @@ void Cdrom::tick(System &sys, std::uint32_t cycles) {
             if (pending_swap_disc_ > 0) {
                 active_disc_ = pending_swap_disc_;
                 pending_swap_disc_ = 0;
+                std::fprintf(stderr, "[psx-cdrom] lid closed with disc %d in\n", active_disc_);
             }
             motor_on_ = true;
         } else {

@@ -1159,6 +1159,7 @@
     "qm.graphics.debug_hud_help": "Alterna Desligado -> Pílula compacta de FPS -> Overlay completo estilo F3 com gráfico de frame-time e telemetria ao vivo.",
     "qm.graphics.stutter_log": "Registro de travadas",
     "qm.graphics.stutter_log_help": "Registra cada quadro que chega atrasado e o que o segurou. Desligue (ou feche o jogo) para gravar o resumo na pasta stutter ao lado dos seus logs.",
+    "qm.disc.inserted": "Disco {0} inserido",
     "qm.stutter.started": "O registro de travadas está gravando. Desligue aqui ou feche o jogo para gravar o resumo.",
     "qm.stutter.saved": "Registro de travadas salvo: {0} (na pasta stutter ao lado dos seus logs)",
     "qm.stutter.failed": "O registro de travadas não conseguiu criar o arquivo na pasta stutter.",

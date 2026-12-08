@@ -1159,6 +1159,7 @@
     "qm.graphics.debug_hud_help": "Wechselt zwischen Aus -> Kompakte FPS-Anzeige -> Vollständiges F3-Debug-Overlay mit Frame-Time-Graph und Live-Telemetrie.",
     "qm.graphics.stutter_log": "Ruckel-Protokoll",
     "qm.graphics.stutter_log_help": "Zeichnet jedes verspätete Bild auf und was es aufgehalten hat. Ausschalten (oder das Spiel schließen) schreibt die Zusammenfassung in den Ordner stutter neben deinen Logs.",
+    "qm.disc.inserted": "Disc {0} eingelegt",
     "qm.stutter.started": "Das Ruckel-Protokoll zeichnet auf. Hier ausschalten oder das Spiel schließen, um die Zusammenfassung zu schreiben.",
     "qm.stutter.saved": "Ruckel-Protokoll gespeichert: {0} (im Ordner stutter neben deinen Logs)",
     "qm.stutter.failed": "Das Ruckel-Protokoll konnte seine Datei im Ordner stutter nicht anlegen.",
