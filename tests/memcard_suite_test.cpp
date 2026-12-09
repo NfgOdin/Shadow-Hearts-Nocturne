@@ -1,5 +1,6 @@
 #include "nfg_memcard_slots.hpp"
 #include "nfg_memcard_suite.hpp"
+#include "nfg_memcard_transfer.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -283,6 +284,207 @@ void test_card_slots(const fs::path &tmp) {
     check(ps2made.exists && ps2made.valid, "slots: the new PS2 card is formatted with valid ECC");
 }
 
+// A synthetic PS1 .mcs save: `blocks` 8 KB blocks named `fname`, filled from `seed`.
+std::vector<std::uint8_t> make_ps1_mcs(const char *fname, int blocks, unsigned seed) {
+    std::vector<std::uint8_t> mcs(128u + static_cast<std::size_t>(blocks) * mc::kPs1BlockBytes, 0x00u);
+    mcs[0] = 0x51u;
+    std::memcpy(mcs.data() + 10u, fname, std::strlen(fname));
+    mcs[128u] = 'S';
+    mcs[129u] = 'C';
+    for (std::size_t i = 68u; i < mcs.size() - 128u; ++i) mcs[128u + i] = static_cast<std::uint8_t>((i * seed + 7u) & 0xFFu);
+    return mcs;
+}
+
+int count_files(const fs::path &dir) {
+    int n = 0;
+    std::error_code ec;
+    for (const auto &e : fs::directory_iterator(dir, ec))
+        if (e.is_regular_file()) ++n;
+    return n;
+}
+
+int ps1_block_of(const fs::path &card, const std::string &fname) {
+    for (const auto &s : mc::inspect_ps1_card(card).slots)
+        if (s.filename == fname) return s.start_block;
+    return 0;
+}
+
+bool ps2_has(const fs::path &card, const std::string &dir) {
+    for (const auto &s : mc::inspect_ps2_card(card).saves)
+        if (s.dir_name == dir) return true;
+    return false;
+}
+
+// Card-to-card Copy and Move of one save (nfg_memcard_transfer.hpp), PS1 .mcr.
+void test_transfer_ps1(const fs::path &tmp) {
+    using mc::TransferResult;
+    const fs::path game = tmp / "xfer_ps1";
+    const fs::path a = game / "memcard.mcr";
+    const fs::path b = game / "memcard2.mcr";
+    const fs::path backups = game / "backups";
+    const std::string name = "BASLUS-01051KDL00001";
+    std::string msg;
+
+    std::vector<std::uint8_t> blank;
+    mc::format_ps1_card(blank);
+    write_file(a, blank);
+    write_file(b, blank);
+    write_file(game / "kdl.mcs", make_ps1_mcs(name.c_str(), 2, 13u));
+    check(mc::import_ps1_mcs(game / "kdl.mcs", a, backups, nullptr, &msg), "xfer ps1: source save made");
+    const int blk = ps1_block_of(a, name);
+    const auto a_before = read_file(a);
+
+    mc::TransferOptions copy;
+    copy.backups_dir = backups;
+    const int bak0 = count_files(backups);
+    int prog = 0;
+    check(mc::transfer_ps1_save(a, blk, b, copy, [&](float, const std::string &) { ++prog; }, &msg) == TransferResult::ok,
+          "xfer ps1: copy to another card succeeds");
+    check(ps1_block_of(b, name) > 0 && read_file(a) == a_before, "xfer ps1: the copy is on the other card and the first card is unchanged");
+    check(prog >= 3 && count_files(backups) == bak0 + 1, "xfer ps1: copy reports progress and backs up the other card first");
+    check(mc::export_ps1_mcs(a, blk, game / "a.mcs", nullptr, &msg) && mc::export_ps1_mcs(b, ps1_block_of(b, name), game / "b.mcs", nullptr, &msg) &&
+          read_file(game / "a.mcs") == read_file(game / "b.mcs"), "xfer ps1: the copy is byte for byte the same save");
+
+    const auto b_before = read_file(b);
+    check(mc::transfer_ps1_save(a, blk, b, copy, nullptr, &msg) == TransferResult::exists && read_file(b) == b_before,
+          "xfer ps1: a save already on the other card is refused and the card is untouched");
+    mc::TransferOptions over = copy;
+    over.overwrite = true;
+    check(mc::transfer_ps1_save(a, blk, b, over, nullptr, &msg) == TransferResult::ok && mc::inspect_ps1_card(b).slots.size() == 1,
+          "xfer ps1: overwrite replaces it instead of adding a second one");
+    check(mc::transfer_ps1_save(a, blk, game / "." / "memcard.mcr", copy, nullptr, &msg) == TransferResult::same_card,
+          "xfer ps1: copying onto the same card is refused");
+    check(mc::transfer_ps1_save(a, 9, b, copy, nullptr, &msg) == TransferResult::not_found, "xfer ps1: a save that is not there is refused");
+
+    // a card with 14 of its 15 blocks used has no room for a 2-block save
+    const fs::path full = game / "cards" / "Full.mcr";
+    write_file(full, blank);
+    for (int i = 0; i < 7; ++i) {
+        const std::string n = "BASLUS-01051FILL" + std::to_string(i);
+        write_file(game / "fill.mcs", make_ps1_mcs(n.c_str(), 2, 5u + static_cast<unsigned>(i)));
+        mc::import_ps1_mcs(game / "fill.mcs", full, backups, nullptr, &msg);
+    }
+    check(mc::inspect_ps1_card(full).free_blocks == 1, "xfer ps1: the full card has one free block");
+    const auto full_before = read_file(full);
+    mc::TransferOptions move = copy;
+    move.move = true;
+    check(mc::transfer_ps1_save(a, blk, full, move, nullptr, &msg) == TransferResult::no_space, "xfer ps1: a full card is refused");
+    check(read_file(full) == full_before && read_file(a) == a_before, "xfer ps1: a refused move leaves both cards as they were");
+
+    // the backup of the other card fails, so the copy fails, so nothing is removed from the first card
+    write_file(game / "not_a_folder", {1, 2, 3});
+    mc::TransferOptions bad = move;
+    bad.backups_dir = game / "not_a_folder";
+    const fs::path c = game / "cards" / "C.mcr";
+    write_file(c, blank);
+    check(mc::transfer_ps1_save(a, blk, c, bad, nullptr, &msg) == TransferResult::failed, "xfer ps1: a move whose backup fails is a failure");
+    check(read_file(a) == a_before && read_file(c) == blank, "xfer ps1: a failed move does not delete the source save or write the other card");
+
+#ifdef _WIN32
+    {
+        fs::path lock = c;
+        lock += ".lock";
+        const HANDLE h = CreateFileW(lock.wstring().c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                                     FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+        check(mc::transfer_ps1_save(a, blk, c, move, nullptr, &msg) == TransferResult::in_use && read_file(a) == a_before,
+              "xfer ps1: a card a running game holds is refused");
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    }
+#endif
+
+    // move to a card the game has not made yet
+    const fs::path d = game / "cards" / "D.mcr";
+    const int bak1 = count_files(backups);
+    check(mc::transfer_ps1_save(a, blk, d, move, nullptr, &msg) == TransferResult::ok, "xfer ps1: move succeeds");
+    check(ps1_block_of(d, name) > 0 && ps1_block_of(a, name) == 0, "xfer ps1: after a move the save is only on the other card");
+    check(count_files(backups) == bak1 + 1, "xfer ps1: move backs up the first card before removing the save");
+}
+
+// Card-to-card Copy and Move of one save, PS2 .ps2.
+void test_transfer_ps2(const fs::path &tmp) {
+    using mc::TransferResult;
+    const fs::path game = tmp / "xfer_ps2";
+    const fs::path a = game / "memcard.ps2";
+    const fs::path b = game / "memcard2.ps2";
+    const fs::path backups = game / "backups";
+    const std::string dir = "BASLUS-21041SH200001";
+    std::string msg;
+
+    std::vector<std::uint8_t> blank;
+    mc::format_ps2_card(blank);
+    write_file(a, blank);
+    write_file(b, blank);
+    const fs::path src_dir = game / "src" / dir;
+    std::vector<std::uint8_t> dat(6553u);
+    for (std::size_t i = 0; i < dat.size(); ++i) dat[i] = static_cast<std::uint8_t>((i * 29u + 3u) & 0xFFu);
+    write_file(src_dir / "icon.sys", std::vector<std::uint8_t>(964u, 0xA5u));
+    write_file(src_dir / "sh2_slot0.bin", dat);
+    write_file(src_dir / "icon.icn", std::vector<std::uint8_t>(2048u, 0x3Cu));
+    check(mc::import_ps2_folder(src_dir, a, backups, nullptr, &msg), "xfer ps2: source save made");
+    const auto a_before = read_file(a);
+
+    mc::TransferOptions copy;
+    copy.backups_dir = backups;
+    const int bak0 = count_files(backups);
+    int prog = 0;
+    check(mc::transfer_ps2_save(a, dir, b, copy, [&](float, const std::string &) { ++prog; }, &msg) == TransferResult::ok,
+          "xfer ps2: copy to another card succeeds");
+    check(ps2_has(b, dir) && read_file(a) == a_before, "xfer ps2: the copy is on the other card and the first card is unchanged");
+    check(prog >= 3 && count_files(backups) == bak0 + 1, "xfer ps2: copy reports progress and backs up the other card first");
+    check(mc::export_ps2_folder(b, dir, game / "out", nullptr, &msg) && read_file(game / "out" / dir / "sh2_slot0.bin") == dat,
+          "xfer ps2: the copied save's files are byte for byte the same");
+    const auto b_bytes = read_file(b);
+    std::string err;
+    check(mc::verify_ps2_card_ecc(b_bytes.data(), b_bytes.size(), &err), "xfer ps2: the other card passes ECC after the copy");
+
+    check(mc::transfer_ps2_save(a, dir, b, copy, nullptr, &msg) == TransferResult::exists && read_file(b) == b_bytes,
+          "xfer ps2: a save already on the other card is refused and the card is untouched");
+    mc::TransferOptions over = copy;
+    over.overwrite = true;
+    check(mc::transfer_ps2_save(a, dir, b, over, nullptr, &msg) == TransferResult::ok && mc::inspect_ps2_card(b).saves.size() == 1,
+          "xfer ps2: overwrite replaces it instead of adding a second one");
+    check(mc::transfer_ps2_save(a, dir, a, copy, nullptr, &msg) == TransferResult::same_card, "xfer ps2: copying onto the same card is refused");
+    check(mc::transfer_ps2_save(a, "BASLUS-NOPE", b, copy, nullptr, &msg) == TransferResult::not_found, "xfer ps2: a save that is not there is refused");
+
+    // a card with 11 KB free has no room for a 14 KB save
+    const fs::path full = game / "cards" / "Full.ps2";
+    write_file(full, blank);
+    write_file(game / "filler" / "BASLUS-21041FILL" / "big.bin", std::vector<std::uint8_t>(8120u * 1024u, 0x11u));
+    check(mc::import_ps2_folder(game / "filler" / "BASLUS-21041FILL", full, backups, nullptr, &msg) &&
+          mc::inspect_ps2_card(full).free_kb < 14u, "xfer ps2: the full card is nearly full");
+    const auto full_before = read_file(full);
+    mc::TransferOptions move = copy;
+    move.move = true;
+    check(mc::transfer_ps2_save(a, dir, full, move, nullptr, &msg) == TransferResult::no_space, "xfer ps2: a full card is refused");
+    check(read_file(full) == full_before && read_file(a) == a_before, "xfer ps2: a refused move leaves both cards as they were");
+
+    write_file(game / "not_a_folder", {1, 2, 3});
+    mc::TransferOptions bad = move;
+    bad.backups_dir = game / "not_a_folder";
+    const fs::path c = game / "cards" / "C.ps2";
+    write_file(c, blank);
+    check(mc::transfer_ps2_save(a, dir, c, bad, nullptr, &msg) == TransferResult::failed, "xfer ps2: a move whose backup fails is a failure");
+    check(read_file(a) == a_before && read_file(c) == blank, "xfer ps2: a failed move does not delete the source save or write the other card");
+
+#ifdef _WIN32
+    {
+        fs::path lock = a;
+        lock += ".lock";
+        const HANDLE h = CreateFileW(lock.wstring().c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                                     FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+        check(mc::transfer_ps2_save(a, dir, c, move, nullptr, &msg) == TransferResult::in_use && read_file(c) == blank,
+              "xfer ps2: moving off a card a running game holds is refused");
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    }
+#endif
+
+    const fs::path d = game / "cards" / "D.ps2";
+    const int bak1 = count_files(backups);
+    check(mc::transfer_ps2_save(a, dir, d, move, nullptr, &msg) == TransferResult::ok, "xfer ps2: move succeeds");
+    check(ps2_has(d, dir) && !ps2_has(a, dir), "xfer ps2: after a move the save is only on the other card");
+    check(count_files(backups) == bak1 + 1, "xfer ps2: move backs up the first card before removing the save");
+}
+
 }  // namespace
 
 int main() {
@@ -294,6 +496,8 @@ int main() {
     test_ps1_suite(tmp);
     test_ps2_suite(tmp);
     test_card_slots(tmp);
+    test_transfer_ps1(tmp);
+    test_transfer_ps2(tmp);
 
     fs::remove_all(tmp, ec);
     if (g_fails != 0) {

@@ -449,6 +449,12 @@ void LauncherApp::gamepad_back() {
         audio_.play(SoundCue::Back);
         return;
     }
+    if (mc_xfer_mode_ != 0) {
+        if (!mc_xfer_dup_.empty()) mc_xfer_dup_.clear();  // back to the card list
+        else mc_xfer_mode_ = 0;
+        audio_.play(SoundCue::Back);
+        return;
+    }
     if (card_packs_modal_open_) {
         card_packs_modal_open_ = false;
         card_packs_edit_field_ = 0;

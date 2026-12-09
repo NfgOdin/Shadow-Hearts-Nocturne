@@ -178,6 +178,12 @@ private:
     bool handle_memcard_name_char(wchar_t ch);  // true when the card name box took the key
     void commit_memcard_name();
     void after_memcard_card_change();
+    // Copy to... / Move to... for one save (launcher_memcard_transfer.cpp, nfg_memcard_transfer.hpp)
+    void open_memcard_transfer(bool move, const std::string &save, int ps1_block);
+    void start_memcard_transfer(const std::filesystem::path &dst, bool overwrite);
+    void render_memcard_transfer_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
+    void render_memcard_transfer_buttons(ID2D1RenderTarget *rt, const std::string &id, std::size_t row, D2D1_RECT_F copy_rect,
+                                         D2D1_RECT_F move_rect, const std::string &save, int ps1_block, bool busy, const Palette &pal);
     void render_screenshots_gallery(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_archives(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_updates_view(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
@@ -401,6 +407,14 @@ private:
     int mc_name_edit_ = 0;                  // 0 no name box, 1 new card, 2 rename, 3 copy
     std::string mc_name_input_;
     bool mc_card_delete_armed_ = false;
+    int mc_xfer_mode_ = 0;                  // 0 closed, 1 Copy to..., 2 Move to...
+    std::string mc_xfer_save_;              // PS2 save folder or PS1 save file name
+    int mc_xfer_block_ = 0;                 // PS1: the save's first block on the card it is on
+    std::filesystem::path mc_xfer_src_;
+    std::filesystem::path mc_xfer_dup_;     // the picked card has the save already: asking to overwrite or skip
+    GameId mc_xfer_game_ = GameId::Covenant;
+    float mc_xfer_scroll_ = 0.0f;
+    float mc_xfer_max_scroll_ = 0.0f;
     int tools_subtab_ = 0;       // 0 = System Health, 1 = HD Packs & Mods, 2 = Updates
     int packs_view_mode_ = 0;    // 0 = Texture Packs, 1 = Video Packs, 2 = Gameplay Mods
     int fmv_upscale_scale_ = 2;  // 2, 3, or 4 (realesr-animevideov3)

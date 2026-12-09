@@ -678,14 +678,17 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                 rt->DrawRoundedRectangle(D2D1::RoundedRect(rr, 8, 8), bd, 1.0f);
             }
             const std::string hdr = "Block " + std::to_string(sl.start_block) + " (" + std::to_string(sl.block_count) + " blk)  •  " + sl.filename;
-            draw_text(rt, hdr, fmt_card_title_, D2D1::RectF(rr.left + 14, rr.top + 8, rr.right - 250, rr.top + 30), pal.accent);
+            draw_text(rt, hdr, fmt_card_title_, D2D1::RectF(rr.left + 14, rr.top + 8, rr.right - 466, rr.top + 30), pal.accent);
             draw_text(rt, sl.title.empty() ? "(PS1 Save Data)" : sl.title, fmt_small_,
-                      D2D1::RectF(rr.left + 14, rr.top + 32, rr.right - 250, rr.bottom - 8), pal.text_dim);
+                      D2D1::RectF(rr.left + 14, rr.top + 32, rr.right - 466, rr.bottom - 8), pal.text_dim);
 
+            const D2D1_RECT_F b_copy{rr.right - 452, rr.top + 14, rr.right - 350, rr.bottom - 14};
+            const D2D1_RECT_F b_move{rr.right - 342, rr.top + 14, rr.right - 244, rr.bottom - 14};
             const D2D1_RECT_F b_exp{rr.right - 236, rr.top + 14, rr.right - 114, rr.bottom - 14};
             const D2D1_RECT_F b_del{rr.right - 104, rr.top + 14, rr.right - 12, rr.bottom - 14};
             const int blk = sl.start_block;
             const std::string fn_copy = sl.filename;
+            render_memcard_transfer_buttons(rt, "mc_ps1", i, b_copy, b_move, fn_copy, blk, busy_now, pal);
             draw_button(rt, "mc_ps1_exp_" + std::to_string(i), b_exp,
                         nocturne::i18n::tr("launcher.mc.export_mcs", "Export .mcs"),
                         pal.card_hover, pal.border, pal.text, false, [this, blk, fn_copy, busy_now]() {
@@ -737,16 +740,19 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
             if (ID2D1SolidColorBrush *bd = solid_brush(rt, with_a(pal.border, 0.65f))) {
                 rt->DrawRoundedRectangle(D2D1::RoundedRect(rr, 8, 8), bd, 1.0f);
             }
-            draw_text(rt, sv.dir_name, fmt_card_title_, D2D1::RectF(rr.left + 14, rr.top + 8, rr.right - 360, rr.top + 30), pal.accent);
+            draw_text(rt, sv.dir_name, fmt_card_title_, D2D1::RectF(rr.left + 14, rr.top + 8, rr.right - 576, rr.top + 30), pal.accent);
             const std::string sub = std::to_string(sv.file_count) + " files  •  " +
                                     std::to_string(sv.total_clusters) + " KB" +
                                     (sv.modified_str.empty() ? "" : ("  •  " + sv.modified_str));
-            draw_text(rt, sub, fmt_small_, D2D1::RectF(rr.left + 14, rr.top + 32, rr.right - 360, rr.bottom - 8), pal.text_dim);
+            draw_text(rt, sub, fmt_small_, D2D1::RectF(rr.left + 14, rr.top + 32, rr.right - 576, rr.bottom - 8), pal.text_dim);
 
+            const D2D1_RECT_F b_copy{rr.right - 562, rr.top + 14, rr.right - 460, rr.bottom - 14};
+            const D2D1_RECT_F b_move{rr.right - 452, rr.top + 14, rr.right - 358, rr.bottom - 14};
             const D2D1_RECT_F b_psu{rr.right - 350, rr.top + 14, rr.right - 236, rr.bottom - 14};
             const D2D1_RECT_F b_dir{rr.right - 228, rr.top + 14, rr.right - 106, rr.bottom - 14};
             const D2D1_RECT_F b_del{rr.right - 98, rr.top + 14, rr.right - 12, rr.bottom - 14};
             const std::string dname = sv.dir_name;
+            render_memcard_transfer_buttons(rt, "mc_ps2", i, b_copy, b_move, dname, 0, busy_now, pal);
 
             draw_button(rt, "mc_ps2_psu_" + std::to_string(i), b_psu,
                         nocturne::i18n::tr("launcher.mc.export_psu", "Export .psu"),

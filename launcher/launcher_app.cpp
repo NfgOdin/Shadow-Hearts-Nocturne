@@ -422,7 +422,7 @@ bool LauncherApp::any_modal_open() const {
     return !lightbox_image_.empty() || reader_open_ || launcher_settings_open_ ||
            dev_branch_modal_step_ > 0 || bug_modal_open_ || quick_upd_open_ ||
            card_rules_open_ || card_packs_modal_open_ || credits_rules_open_ ||
-           credit_proof_open_ || !card_inspect_id_.empty() || lang_popup_open_;
+           credit_proof_open_ || !card_inspect_id_.empty() || lang_popup_open_ || mc_xfer_mode_ != 0;
 }
 
 LauncherApp::Palette LauncherApp::palette_for_game(GameId id, int theme_override) const {
@@ -1807,6 +1807,7 @@ void LauncherApp::render_frame(ID2D1RenderTarget *rt, float w, float h) {
         render_card_inspector(rt, w, h, pal);
         render_card_rules_modal(rt, w, h, pal);
         render_card_packs_modal(rt, w, h, pal);
+        render_memcard_transfer_modal(rt, w, h, pal);
     }
     render_lightbox(rt, w, h, pal);
     render_reader_overlay(rt, w, h, pal);
@@ -2490,6 +2491,13 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (credit_proof_open_) {
             if (credit_proof_max_scroll_ > 1.0f) {
                 credit_proof_scroll_ = std::clamp(credit_proof_scroll_ - (delta > 0 ? 54.0f : -54.0f), 0.0f, credit_proof_max_scroll_);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        }
+        if (mc_xfer_mode_ != 0) {
+            if (mc_xfer_max_scroll_ > 1.0f) {
+                mc_xfer_scroll_ = std::clamp(mc_xfer_scroll_ - (delta > 0 ? 48.0f : -48.0f), 0.0f, mc_xfer_max_scroll_);
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
