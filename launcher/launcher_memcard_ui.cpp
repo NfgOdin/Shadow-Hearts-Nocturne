@@ -99,6 +99,13 @@ std::string path_utf8(const std::filesystem::path &p) {
     return std::string(u.begin(), u.end());
 }
 
+// The card bar's name for a card file: "Memory Card 1/2" for the defaults, the player's name for the others.
+std::string card_label_for(const std::filesystem::path &game_dir, bool ps1, const std::filesystem::path &file) {
+    for (const slots::Card &c : slots::list_cards(game_dir, ps1))
+        if (same_path(c.file, file)) return card_label(c);
+    return path_utf8(file);
+}
+
 }  // namespace
 
 // A running game holds the cards in its slots ("<card>.lock"): it read the card when it started and writes the whole card
@@ -186,10 +193,157 @@ void LauncherApp::commit_memcard_name() {
     mc_name_edit_ = 0;
     mc_view_card_ = made;
     after_memcard_card_change();
+    if (done == "launcher.mc.created") {
+        begin_memcard_placement(made);
+        return;
+    }
     const std::string name = path_utf8(made);
     if (done == "launcher.mc.created") show_toast(nocturne::i18n::tr_fmt(done, "Made the card {0}", {name}));
     else if (done == "launcher.mc.renamed") show_toast(nocturne::i18n::tr_fmt(done, "Renamed the card to {0}", {name}));
     else show_toast(nocturne::i18n::tr_fmt(done, "Copied the card to {0}", {name}));
+}
+
+// After New Card: an empty slot 1 takes the new card by itself; otherwise the player picks Slot 1, Slot 2 or the library.
+// A card pushed out of a slot goes back to the library (cards/ or memcard*.<ext>), never deleted.
+void LauncherApp::begin_memcard_placement(const std::filesystem::path &card) {
+    const bool ps1 = active_game_ == GameId::Koudelka;
+    const std::string name = path_utf8(card);
+    if (!slots::slot_has_card(state_.paths.game_dir, ps1, 1)) {
+        const slots::Result r = slots::place_card(state_.paths.game_dir, ps1, card, slots::Placement::slot1);
+        after_memcard_card_change();
+        if (r == slots::Result::ok) {
+            show_toast(nocturne::i18n::tr_fmt("launcher.mc.place_auto", "Made the card {0} and put it in Slot 1, which was empty.", {name}));
+        } else {
+            show_toast(nocturne::i18n::tr_fmt("launcher.mc.place_failed", "{0} stays in the library. {1}", {name, result_text(r)}));
+        }
+        return;
+    }
+    mc_place_card_ = card;
+    mc_place_game_ = active_game_;
+    mc_place_step_ = 1;
+}
+
+void LauncherApp::finish_memcard_placement(slots::Placement where) {
+    const bool ps1 = active_game_ == GameId::Koudelka;
+    const std::filesystem::path &game_dir = state_.paths.game_dir;
+    const std::string name = path_utf8(mc_place_card_);
+    const std::string old1 = card_label_for(game_dir, ps1, slots::slot_card(game_dir, ps1, 1));
+    const std::string old2 = card_label_for(game_dir, ps1, slots::slot_card(game_dir, ps1, 2));
+    const bool had2 = slots::slot_has_card(game_dir, ps1, 2);
+    mc_place_step_ = 0;
+    const slots::Result r = slots::place_card(game_dir, ps1, mc_place_card_, where);
+    after_memcard_card_change();
+    if (r != slots::Result::ok) {
+        show_toast(nocturne::i18n::tr_fmt("launcher.mc.place_failed", "{0} stays in the library. {1}", {name, result_text(r)}));
+        return;
+    }
+    switch (where) {
+    case slots::Placement::library:
+        show_toast(nocturne::i18n::tr_fmt("launcher.mc.place_library",
+            "{0} is in the library. Put it in a slot from the card bar when you want to play with it.", {name}));
+        break;
+    case slots::Placement::slot1:
+        show_toast(nocturne::i18n::tr_fmt("launcher.mc.place_slot1", "{0} is in Slot 1. {1} went back to the library.", {name, old1}));
+        break;
+    case slots::Placement::slot1_old_to_slot2:
+        show_toast(had2 ? nocturne::i18n::tr_fmt("launcher.mc.place_slot1_moved",
+                              "{0} is in Slot 1 and {1} moved to Slot 2. {2} went back to the library.", {name, old1, old2})
+                        : nocturne::i18n::tr_fmt("launcher.mc.place_slot1_moved_only", "{0} is in Slot 1 and {1} moved to Slot 2.",
+                                                 {name, old1}));
+        break;
+    case slots::Placement::slot2:
+        show_toast(had2 ? nocturne::i18n::tr_fmt("launcher.mc.place_slot2", "{0} is in Slot 2. {1} went back to the library.", {name, old2})
+                        : nocturne::i18n::tr_fmt("launcher.mc.place_slot2_only", "{0} is in Slot 2.", {name}));
+        break;
+    }
+}
+
+// Esc, B or a click outside: from the second question back to the first; from the first, the card stays in the library.
+void LauncherApp::memcard_placement_back() {
+    if (mc_place_step_ == 2) mc_place_step_ = 1;
+    else if (mc_place_step_ == 1) finish_memcard_placement(slots::Placement::library);
+}
+
+void LauncherApp::render_memcard_place_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal) {
+    if (!rt || mc_place_step_ == 0) return;
+    if (page_ != Page::SavesMedia || saves_subtab_ != 1 || active_game_ != mc_place_game_) {
+        mc_place_step_ = 0;  // the page or the game changed under it; the card stays in the library
+        return;
+    }
+    const bool ps1 = active_game_ == GameId::Koudelka;
+    const std::filesystem::path &game_dir = state_.paths.game_dir;
+    const std::string name = path_utf8(mc_place_card_);
+    const std::string old1 = card_label_for(game_dir, ps1, slots::slot_card(game_dir, ps1, 1));
+    const std::string old2 = card_label_for(game_dir, ps1, slots::slot_card(game_dir, ps1, 2));
+    const bool had2 = slots::slot_has_card(game_dir, ps1, 2);
+
+    if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(5, 4, 10, 0.86f))) rt->FillRectangle(D2D1::RectF(0, 0, w, h), br);
+    const float mw = std::min(600.0f, w - 48.0f);
+    const float mh = 250.0f;
+    const float mx = (w - mw) * 0.5f;
+    const float my = (h - mh) * 0.5f;
+    const D2D1_RECT_F modal{mx, my, mx + mw, my + mh};
+    const D2D1_ROUNDED_RECT mrr = D2D1::RoundedRect(modal, 12.0f, 12.0f);
+    fill_hgrad_rounded(rt, mrr, col_rgba(26, 18, 38, 0.99f), col_rgba(13, 10, 22, 0.99f));
+    if (ID2D1SolidColorBrush *br = solid_brush(rt, pal.border_hi)) rt->DrawRoundedRectangle(mrr, br, 1.6f);
+
+    hits_.clear();
+    hover_tooltip_text_.clear();
+    hover_credit_active_ = false;
+    has_clip_rect_ = false;
+    hits_.push_back({"mcp_bg", D2D1::RectF(0, 0, w, h), [this]() { memcard_placement_back(); }, nullptr, false});
+    hits_.push_back({"mcp_modal", modal, []() {}, nullptr, false});
+
+    const D2D1_RECT_F title_r{modal.left + 22, modal.top + 18, modal.right - 22, modal.top + 46};
+    const D2D1_RECT_F body_r{modal.left + 22, modal.top + 54, modal.right - 22, modal.top + 160};
+    const float gap = 10.0f;
+    const float bw = (mw - 44.0f - gap * 2.0f) / 3.0f;
+    const float by = modal.bottom - 62.0f;
+    const D2D1_RECT_F b1{modal.left + 22, by, modal.left + 22 + bw, by + 38};
+    const D2D1_RECT_F b2{b1.right + gap, by, b1.right + gap + bw, by + 38};
+    const D2D1_RECT_F b3{b2.right + gap, by, modal.right - 22, by + 38};
+
+    if (mc_place_step_ == 1) {
+        draw_text(rt, nocturne::i18n::tr_fmt("launcher.mc.place_title", "Where does {0} go?", {name}), fmt_card_title_, title_r, pal.accent,
+                  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+        std::string body = nocturne::i18n::tr_fmt("launcher.mc.place_slot_has", "Slot {0} has {1}.", {"1", old1}) + " ";
+        body += had2 ? nocturne::i18n::tr_fmt("launcher.mc.place_slot_has", "Slot {0} has {1}.", {"2", old2})
+                     : nocturne::i18n::tr_fmt("launcher.mc.place_slot_empty", "Slot {0} is empty.", {"2"});
+        body += " " + nocturne::i18n::tr("launcher.mc.place_note", "A card that leaves its slot goes back to the library. It is never deleted.");
+        draw_text(rt, body, fmt_body_, body_r, pal.text, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        draw_button(rt, "mcp_slot1", b1, nocturne::i18n::tr("launcher.mc.put_slot1", "Put in Slot 1"), with_a(pal.accent, 0.30f),
+                    pal.border_hi, pal.text, false, [this]() { mc_place_step_ = 2; });
+        register_tooltip(b1, nocturne::i18n::tr("launcher.tooltip.mc_place_slot1",
+            "Puts the new card in Slot 1. Next you choose what happens to the card there now."));
+        draw_button(rt, "mcp_slot2", b2, nocturne::i18n::tr("launcher.mc.put_slot2", "Put in Slot 2"), with_a(pal.accent, 0.20f),
+                    pal.border_hi, pal.text, false, [this]() { finish_memcard_placement(slots::Placement::slot2); });
+        register_tooltip(b2, nocturne::i18n::tr("launcher.tooltip.mc_place_slot2",
+            "Puts the new card in Slot 2. The card there now goes back to the library."));
+        draw_button(rt, "mcp_library", b3, nocturne::i18n::tr("launcher.mc.place_btn_library", "Leave in the library"), pal.card_bg,
+                    pal.border, pal.text, false, [this]() { finish_memcard_placement(slots::Placement::library); });
+        register_tooltip(b3, nocturne::i18n::tr("launcher.tooltip.mc_place_library",
+            "Leaves the new card out of both slots. You can put it in one later from the card bar."));
+        return;
+    }
+
+    draw_text(rt, nocturne::i18n::tr_fmt("launcher.mc.place_move_title", "Move {0} to Slot 2?", {old1}), fmt_card_title_, title_r, pal.accent,
+              DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+    std::string body = nocturne::i18n::tr_fmt("launcher.mc.place_move_sub",
+        "{1} goes in Slot 1. {0} is in Slot 1 now: Yes puts it in Slot 2, No sends it back to the library.", {old1, name});
+    if (had2)
+        body += " " + nocturne::i18n::tr_fmt("launcher.mc.place_move_sub2", "If you pick Yes, {0} in Slot 2 goes back to the library.", {old2});
+    draw_text(rt, body, fmt_body_, body_r, pal.text, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    draw_button(rt, "mcp_yes", b1, nocturne::i18n::tr("launcher.mc.place_yes", "Yes, to Slot 2"), with_a(pal.accent, 0.30f), pal.border_hi,
+                pal.text, false, [this]() { finish_memcard_placement(slots::Placement::slot1_old_to_slot2); });
+    register_tooltip(b1, nocturne::i18n::tr("launcher.tooltip.mc_place_yes",
+        "The new card goes in Slot 1 and the card that was there goes in Slot 2."));
+    draw_button(rt, "mcp_no", b2, nocturne::i18n::tr("launcher.mc.place_no", "No, to the library"), pal.card_bg, pal.border, pal.text, false,
+                [this]() { finish_memcard_placement(slots::Placement::slot1); });
+    register_tooltip(b2, nocturne::i18n::tr("launcher.tooltip.mc_place_no",
+        "The new card goes in Slot 1 and the card that was there goes back to the library, ready for later."));
+    draw_button(rt, "mcp_back", b3, nocturne::i18n::tr("launcher.mc.place_back", "Back"), pal.card_bg, pal.border, pal.text_dim, false,
+                [this]() { mc_place_step_ = 1; });
+    register_tooltip(b3, nocturne::i18n::tr("launcher.tooltip.mc_place_back", "Goes back to picking a slot."));
 }
 
 // The card bar at the top of the Memory Card Suite: which card the page shows, which card is in each slot, and making,

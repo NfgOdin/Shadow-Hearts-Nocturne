@@ -422,7 +422,7 @@ bool LauncherApp::any_modal_open() const {
     return !lightbox_image_.empty() || reader_open_ || launcher_settings_open_ ||
            dev_branch_modal_step_ > 0 || bug_modal_open_ || quick_upd_open_ ||
            card_rules_open_ || card_packs_modal_open_ || credits_rules_open_ ||
-           credit_proof_open_ || !card_inspect_id_.empty() || lang_popup_open_ || mc_xfer_mode_ != 0;
+           credit_proof_open_ || !card_inspect_id_.empty() || lang_popup_open_ || mc_xfer_mode_ != 0 || mc_place_step_ != 0;
 }
 
 LauncherApp::Palette LauncherApp::palette_for_game(GameId id, int theme_override) const {
@@ -1808,6 +1808,7 @@ void LauncherApp::render_frame(ID2D1RenderTarget *rt, float w, float h) {
         render_card_rules_modal(rt, w, h, pal);
         render_card_packs_modal(rt, w, h, pal);
         render_memcard_transfer_modal(rt, w, h, pal);
+        render_memcard_place_modal(rt, w, h, pal);
     }
     render_lightbox(rt, w, h, pal);
     render_reader_overlay(rt, w, h, pal);

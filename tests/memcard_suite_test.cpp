@@ -284,6 +284,59 @@ void test_card_slots(const fs::path &tmp) {
     check(ps2made.exists && ps2made.valid, "slots: the new PS2 card is formatted with valid ECC");
 }
 
+// Where a new card goes after New Card (nfg_memcard_slots.hpp place_card).
+void test_card_placement(const fs::path &tmp) {
+    namespace sl = nfg::memcard_slots;
+    const fs::path game = tmp / "place_game";
+    fs::create_directories(game);
+    const bool ps1 = false;
+
+    check(!sl::slot_has_card(game, ps1, 1) && !sl::slot_has_card(game, ps1, 2), "place: before the game saves, both slots are empty");
+    fs::path a, b, c, d, e;
+    sl::create_card(game, ps1, "A", &a);
+    check(sl::place_card(game, ps1, a, sl::Placement::slot1) == sl::Result::ok && sl::slot_card(game, ps1, 1) == a,
+          "place: a new card goes in an empty slot 1");
+    check(sl::slot_has_card(game, ps1, 1) && !sl::slot_has_card(game, ps1, 2), "place: slot 1 now has a card, slot 2 is still empty");
+
+    sl::create_card(game, ps1, "B", &b);
+    check(sl::place_card(game, ps1, b, sl::Placement::slot1_old_to_slot2) == sl::Result::ok &&
+          sl::slot_card(game, ps1, 1) == b && sl::slot_card(game, ps1, 2) == a,
+          "place: slot 1 with the old card moved to slot 2");
+
+    sl::create_card(game, ps1, "C", &c);
+    check(sl::place_card(game, ps1, c, sl::Placement::slot1) == sl::Result::ok &&
+          sl::slot_card(game, ps1, 1) == c && sl::slot_card(game, ps1, 2) == a,
+          "place: slot 1 with the old card back in the library leaves slot 2 alone");
+    check(fs::exists(b), "place: the card that went back to the library is still on disk");
+
+    sl::create_card(game, ps1, "D", &d);
+    check(sl::place_card(game, ps1, d, sl::Placement::slot2) == sl::Result::ok &&
+          sl::slot_card(game, ps1, 1) == c && sl::slot_card(game, ps1, 2) == d && fs::exists(a),
+          "place: slot 2 sends its old card back to the library without deleting it");
+
+    sl::create_card(game, ps1, "E", &e);
+    check(sl::place_card(game, ps1, e, sl::Placement::library) == sl::Result::ok &&
+          sl::slot_card(game, ps1, 1) == c && sl::slot_card(game, ps1, 2) == d,
+          "place: leaving it in the library changes no slot");
+    check(sl::list_cards(game, ps1).size() == 7, "place: every card is still listed");
+
+#ifdef _WIN32
+    {
+        fs::path lock = d;
+        lock += ".lock";
+        const HANDLE h = CreateFileW(lock.wstring().c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                                     FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+        check(sl::place_card(game, ps1, e, sl::Placement::slot1_old_to_slot2) == sl::Result::in_use &&
+              sl::slot_card(game, ps1, 1) == c && sl::slot_card(game, ps1, 2) == d,
+              "place: a card a running game holds in slot 2 is not pushed out");
+        check(sl::place_card(game, ps1, e, sl::Placement::slot2) == sl::Result::in_use, "place: nor replaced in slot 2");
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    }
+#endif
+    check(sl::place_card(game, ps1, game / "cards" / "Gone.ps2", sl::Placement::slot1) == sl::Result::missing,
+          "place: a card file that is not there is refused");
+}
+
 // A synthetic PS1 .mcs save: `blocks` 8 KB blocks named `fname`, filled from `seed`.
 std::vector<std::uint8_t> make_ps1_mcs(const char *fname, int blocks, unsigned seed) {
     std::vector<std::uint8_t> mcs(128u + static_cast<std::size_t>(blocks) * mc::kPs1BlockBytes, 0x00u);
@@ -496,6 +549,7 @@ int main() {
     test_ps1_suite(tmp);
     test_ps2_suite(tmp);
     test_card_slots(tmp);
+    test_card_placement(tmp);
     test_transfer_ps1(tmp);
     test_transfer_ps2(tmp);
 

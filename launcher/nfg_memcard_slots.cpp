@@ -245,6 +245,28 @@ Result set_slot_card(const fs::path &game_dir, bool ps1, int slot, const fs::pat
     return write_slots(game_dir, s) ? Result::ok : Result::io_error;
 }
 
+bool slot_has_card(const fs::path &game_dir, bool ps1, int slot) {
+    std::error_code ec;
+    return fs::is_regular_file(slot_card(game_dir, ps1, slot), ec);
+}
+
+Result place_card(const fs::path &game_dir, bool ps1, const fs::path &card, Placement where) {
+    if (where == Placement::library) return Result::ok;
+    if (where == Placement::slot1) return set_slot_card(game_dir, ps1, 1, card);
+    if (where == Placement::slot2) return set_slot_card(game_dir, ps1, 2, card);
+    std::error_code ec;
+    if (!is_builtin(game_dir, ps1, card) && !fs::is_regular_file(card, ec)) return Result::missing;
+    const fs::path one = slot_card(game_dir, ps1, 1), two = slot_card(game_dir, ps1, 2);
+    if (same_file(one, card)) return Result::ok;  // already in slot 1, nothing moves
+    if (same_file(two, card)) return set_slot_card(game_dir, ps1, 1, card);  // the two swap
+    // both slots change, so a game holding either card (or the new one) stops it
+    if (card_in_use(one) || card_in_use(two) || card_in_use(card)) return Result::in_use;
+    Slots s;
+    s.slot1 = relative_text(game_dir, card);
+    s.slot2 = relative_text(game_dir, one);
+    return write_slots(game_dir, s) ? Result::ok : Result::io_error;
+}
+
 std::string clean_name(const std::string &utf8) {
     std::string out;
     std::size_t chars = 0;

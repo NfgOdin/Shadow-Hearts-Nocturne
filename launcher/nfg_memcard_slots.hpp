@@ -47,6 +47,21 @@ std::filesystem::path slot_card(const std::filesystem::path &game_dir, bool ps1,
 // Puts `card` in `slot`. When it is in the other slot already, the two swap.
 Result set_slot_card(const std::filesystem::path &game_dir, bool ps1, int slot, const std::filesystem::path &card);
 
+// Where a card the player just made goes (the Memory Card Suite asks after New Card).
+enum class Placement {
+    library,             // in no slot: it stays in cards/ until the player puts it in one
+    slot1,               // slot 1; the card that was there goes back to the library
+    slot1_old_to_slot2,  // slot 1; the card that was there moves to slot 2, and slot 2's card goes back to the library
+    slot2,               // slot 2; the card that was there goes back to the library
+};
+
+// True when the card file the game would get in `slot` is on disk. Memory Card 1 and 2 are not until the game first saves.
+bool slot_has_card(const std::filesystem::path &game_dir, bool ps1, int slot);
+
+// Puts `card` where `where` says. A card that goes back to the library is only taken out of its slot, never deleted. Refuses
+// with in_use when a running game holds any card whose slot would change.
+Result place_card(const std::filesystem::path &game_dir, bool ps1, const std::filesystem::path &card, Placement where);
+
 // The name with the characters Windows does not allow in a file name taken out, trimmed, at most 40 characters (UTF-8).
 // Empty when nothing usable is left.
 std::string clean_name(const std::string &utf8);

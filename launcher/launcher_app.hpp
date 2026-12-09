@@ -7,6 +7,7 @@
 #include "launcher_bugreport.hpp"
 #include "launcher_credits.hpp"
 #include "launcher_data.hpp"
+#include "nfg_memcard_slots.hpp"
 #include "nfg_memcard_suite.hpp"
 #include "nfg_card_packs.hpp"
 #include "library_reader.hpp"
@@ -178,6 +179,11 @@ private:
     bool handle_memcard_name_char(wchar_t ch);  // true when the card name box took the key
     void commit_memcard_name();
     void after_memcard_card_change();
+    // after New Card: which slot the new card goes in (launcher_memcard_ui.cpp, nfg_memcard_slots.hpp place_card)
+    void begin_memcard_placement(const std::filesystem::path &card);
+    void finish_memcard_placement(nfg::memcard_slots::Placement where);
+    void memcard_placement_back();
+    void render_memcard_place_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
     // Copy to... / Move to... for one save (launcher_memcard_transfer.cpp, nfg_memcard_transfer.hpp)
     void open_memcard_transfer(bool move, const std::string &save, int ps1_block);
     void start_memcard_transfer(const std::filesystem::path &dst, bool overwrite);
@@ -407,6 +413,9 @@ private:
     int mc_name_edit_ = 0;                  // 0 no name box, 1 new card, 2 rename, 3 copy
     std::string mc_name_input_;
     bool mc_card_delete_armed_ = false;
+    int mc_place_step_ = 0;                 // 0 closed, 1 pick a slot, 2 move the old slot 1 card to slot 2?
+    std::filesystem::path mc_place_card_;
+    GameId mc_place_game_ = GameId::Covenant;
     int mc_xfer_mode_ = 0;                  // 0 closed, 1 Copy to..., 2 Move to...
     std::string mc_xfer_save_;              // PS2 save folder or PS1 save file name
     int mc_xfer_block_ = 0;                 // PS1: the save's first block on the card it is on
