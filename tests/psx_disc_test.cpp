@@ -506,6 +506,68 @@ void test_wave4_hot_cache_and_fast_load_div() {
     fs::remove_all(tmp_root, ec);
 }
 
+// A long seek costs head travel time before the first sector, even with Fast Disc on.
+// Koudelka's Charlotte battle crashed when BATTLE.BIN arrived the moment it was asked for.
+void test_long_seek_takes_head_travel_time() {
+    namespace fs = std::filesystem;
+    const fs::path tmp_root = fs::temp_directory_path() / "nfg_psxdisc_seek_test";
+    std::error_code ec;
+    fs::remove_all(tmp_root, ec);
+    fs::create_directories(tmp_root / "disc" / "shared", ec);
+    for (const char *name : {"near.bin", "far.bin"}) {
+        std::vector<std::uint8_t> data(2048, 0x11u);
+        std::ofstream ofs(tmp_root / "disc" / "shared" / name, std::ios::binary);
+        ofs.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
+    }
+    {
+        std::ofstream mf(tmp_root / "disc" / "disc_manifest.tsv");
+        mf << "DISC\t1\tSLUS_01051\tSLUS_010.51\t200000\t0\t\n";
+        mf << "FILE\t1\t20\t1\t2048\tF1\tDATA/NEAR.BIN\tshared/near.bin\t00\n";
+        mf << "FILE\t1\t100000\t1\t2048\tF1\tDATA/FAR.BIN\tshared/far.bin\t00\n";
+    }
+
+    auto read_at = [](psx::System &sys, std::uint32_t lba) {
+        std::uint8_t m = 0, s = 0, f = 0;
+        psx::Cdrom::lba_to_msf(lba, m, s, f);
+        sys.cdrom.write_reg(sys, 0, 0);
+        sys.cdrom.write_reg(sys, 2, m);
+        sys.cdrom.write_reg(sys, 2, s);
+        sys.cdrom.write_reg(sys, 2, f);
+        sys.cdrom.write_reg(sys, 1, 0x02u);  // Setloc
+        sys.cdrom.tick(sys, 5000u);
+        sys.cdrom.write_reg(sys, 0, 1); sys.cdrom.write_reg(sys, 3, 0x1Fu);
+        sys.cdrom.write_reg(sys, 0, 0);
+        sys.cdrom.write_reg(sys, 1, 0x06u);  // ReadN
+        sys.cdrom.tick(sys, 5000u);
+        sys.cdrom.write_reg(sys, 0, 1); sys.cdrom.write_reg(sys, 3, 0x1Fu);
+    };
+
+    for (const std::uint32_t target : {20u, 100000u}) {
+        psx::System sys;
+        std::string err;
+        if (!sys.cdrom.load_manifest((tmp_root / "disc").string(), &err)) {
+            std::fprintf(stderr, "[FAIL] seek test load_manifest failed: %s\n", err.c_str());
+            ++g_failures;
+            break;
+        }
+        sys.cdrom.set_fast_loading(true);
+        sys.cdrom.set_fast_load_divisor(24u);
+        const std::uint64_t before = sys.cdrom.form1_sectors_delivered();
+        read_at(sys, target);
+        sys.cdrom.tick(sys, 1000000u);  // well past a 24x sector, short of the 3 frame seek floor
+        const std::uint32_t early = static_cast<std::uint32_t>(sys.cdrom.form1_sectors_delivered() - before);
+        if (target == 20u) {
+            check_eq("Short seek delivers its first sector at Fast Disc speed", early >= 1u ? 1u : 0u, 1u);
+        } else {
+            check_eq("Long seek holds the first sector for head travel", early, 0u);
+            sys.cdrom.tick(sys, 800000u);
+            check_eq("Long seek delivers once the head arrives",
+                     static_cast<std::uint32_t>(sys.cdrom.form1_sectors_delivered() - before) >= 1u ? 1u : 0u, 1u);
+        }
+    }
+    fs::remove_all(tmp_root, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -514,6 +576,7 @@ int main() {
     test_getid_region_by_boot_exe();
     test_mod_override_raw2352_msf_restamp_and_str_tracking();
     test_wave4_hot_cache_and_fast_load_div();
+    test_long_seek_takes_head_travel_time();
 
     if (g_failures != 0) {
         std::fprintf(stderr, "nfg_psxdisc_test FAILED (%d failure(s))\n", g_failures);

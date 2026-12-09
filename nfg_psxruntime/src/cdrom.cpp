@@ -29,6 +29,16 @@ constexpr std::uint32_t kSectorCycles1x = 451584u;
 constexpr std::uint32_t kSectorCycles2x = 225792u;
 constexpr std::uint32_t kShellOpenDuration = 1200000u;  // ~2 frames of shell-open during disc swap
 
+// Drive head travel for a long seek. psx-spx "CDROM - Response Timings" says seek
+// time grows with distance and can pass a second, but gives no table, so this is a
+// plain linear model: 80 cycles per sector puts a full 74 minute stroke near 0.8 s.
+// Seeks inside one file stay free. Koudelka's Charlotte battle needs at least two
+// frames here: its loader streams BATTLE.BIN over a coroutine that has to finish first.
+constexpr std::uint32_t kSeekFreeSectors = 256u;
+constexpr std::uint32_t kSeekCyclesPerSector = 80u;
+constexpr std::uint32_t kSeekMaxCycles = 33868800u;      // 1 s
+constexpr std::uint32_t kFastSeekFloorCycles = 1693440u; // 3 frames, the floor Fast Disc keeps
+
 std::vector<std::string> split_tab(const std::string &line) {
     std::vector<std::string> out;
     std::size_t start = 0;
@@ -652,6 +662,16 @@ std::uint32_t Cdrom::seek_delay_cycles() const noexcept {
     return is_fast_data_lba(cur_lba_) ? std::max<std::uint32_t>(1u, kSeekCompleteDelay / fast_load_divisor_) : kSeekCompleteDelay;
 }
 
+std::uint32_t Cdrom::head_travel_cycles(std::uint32_t from_lba, std::uint32_t to_lba) const noexcept {
+    const std::uint32_t dist = (to_lba > from_lba) ? to_lba - from_lba : from_lba - to_lba;
+    if (dist <= kSeekFreeSectors) return 0u;
+    const std::uint64_t raw = static_cast<std::uint64_t>(dist) * kSeekCyclesPerSector;
+    const std::uint32_t travel = static_cast<std::uint32_t>(std::min<std::uint64_t>(raw, kSeekMaxCycles));
+    if (!is_fast_data_lba(to_lba)) return travel;
+    // Fast Disc shortens the seek too, but never below the floor games can rely on.
+    return std::max(travel / fast_load_divisor_, std::min(travel, kFastSeekFloorCycles));
+}
+
 std::uint32_t Cdrom::cmd_ack_delay() const noexcept {
     const std::uint32_t target_lba = setloc_pending_ ? setloc_lba_ : cur_lba_;
     if (fast_loading_ && !playing_cdda_ && !active_str_.active && !realtime_av_reading_ &&
@@ -1026,6 +1046,8 @@ void Cdrom::execute_command(System &sys, std::uint8_t cmd) {
 
     case 0x06:  // ReadN
     case 0x1B:  // ReadS
+    {
+        const std::uint32_t seek_from = cur_lba_;
         if (setloc_pending_) { cur_lba_ = setloc_lba_; setloc_pending_ = false; }
         read_start_lba_ = cur_lba_;
         pending_swap_disc_ = 0;
@@ -1034,9 +1056,10 @@ void Cdrom::execute_command(System &sys, std::uint8_t cmd) {
         reading_ = true;
         seeking_ = false;
         playing_cdda_ = false;
-        read_timer_ = sector_period_cycles(cur_lba_);
+        read_timer_ = sector_period_cycles(cur_lba_) + head_travel_cycles(seek_from, cur_lba_);
         queue_irq(3, {status_byte()}, cmd_ack_delay());
         break;
+    }
 
     case 0x07:  // MotorOn
         motor_on_ = true;
@@ -1155,14 +1178,17 @@ void Cdrom::execute_command(System &sys, std::uint8_t cmd) {
 
     case 0x15:  // SeekL
     case 0x16:  // SeekP
+    {
+        const std::uint32_t seek_from = cur_lba_;
         if (setloc_pending_) { cur_lba_ = setloc_lba_; setloc_pending_ = false; }
         reading_ = false;
         playing_cdda_ = false;
         seeking_ = true;
         queue_irq(3, {status_byte()}, cmd_ack_delay());
         seeking_ = false;
-        queue_irq(2, {status_byte()}, seek_delay_cycles());
+        queue_irq(2, {status_byte()}, seek_delay_cycles() + head_travel_cycles(seek_from, cur_lba_));
         break;
+    }
 
     case 0x19: {  // Test
         const std::uint8_t sub = pop_param();

@@ -154,6 +154,7 @@ private:
     bool is_fast_data_lba(std::uint32_t lba) const noexcept;
     std::uint32_t sector_period_cycles(std::uint32_t lba) const noexcept;
     std::uint32_t seek_delay_cycles() const noexcept;
+    std::uint32_t head_travel_cycles(std::uint32_t from_lba, std::uint32_t to_lba) const noexcept;
     std::uint32_t cmd_ack_delay() const noexcept;
     std::uint8_t status_byte() const noexcept;
     void queue_irq(std::uint8_t type, std::initializer_list<std::uint8_t> resp, std::uint32_t delay_cycles);
