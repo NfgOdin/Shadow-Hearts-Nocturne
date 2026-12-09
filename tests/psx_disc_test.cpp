@@ -568,6 +568,97 @@ void test_long_seek_takes_head_travel_time() {
     fs::remove_all(tmp_root, ec);
 }
 
+// A movie override longer than its slot (the prototype Ogden cut) must not run into the
+// next file: it is placed past the disc end, and a Setloc into the old slot lands there.
+void test_grown_override_is_moved_past_disc_end() {
+    namespace fs = std::filesystem;
+    const fs::path tmp_root = fs::temp_directory_path() / "nfg_psxdisc_grown_test";
+    std::error_code ec;
+    fs::remove_all(tmp_root, ec);
+    fs::create_directories(tmp_root / "disc" / "shared", ec);
+    fs::create_directories(tmp_root / "mods" / "LongCut" / "files" / "MOVIE", ec);
+    auto raw_file = [](const fs::path &p, int sectors, std::uint8_t tag) {
+        std::vector<std::uint8_t> raw(static_cast<std::size_t>(2352 * sectors), 0);
+        for (int s = 0; s < sectors; ++s) {
+            std::uint8_t *sec = raw.data() + s * 2352;
+            sec[15] = 0x02u;
+            sec[18] = 0x08u;
+            sec[24] = static_cast<std::uint8_t>(tag + s);
+        }
+        std::ofstream ofs(p, std::ios::binary);
+        ofs.write(reinterpret_cast<const char *>(raw.data()), static_cast<std::streamsize>(raw.size()));
+    };
+    raw_file(tmp_root / "disc" / "shared" / "movie.raw2352", 2, 0x10u);
+    raw_file(tmp_root / "mods" / "LongCut" / "files" / "MOVIE" / "LONG.STR", 4, 0xC0u);
+    {
+        std::vector<std::uint8_t> f1(2048, 0x5Au);
+        std::ofstream ofs(tmp_root / "disc" / "shared" / "next.bin", std::ios::binary);
+        ofs.write(reinterpret_cast<const char *>(f1.data()), 2048);
+    }
+    {
+        std::ofstream kf(tmp_root / "keys.ini");
+        kf << "active_mods = LongCut\n";
+    }
+    {
+        std::ofstream mf(tmp_root / "disc" / "disc_manifest.tsv");
+        mf << "DISC\t1\tSLUS_01051\tSLUS_010.51\t1000\t0\t\n";
+        mf << "FILE\t1\t30\t2\t4704\tRAW2352\tMOVIE/LONG.STR\tshared/movie.raw2352\t00\n";
+        mf << "FILE\t1\t32\t1\t2048\tF1\tDATA/NEXT.BIN\tshared/next.bin\t00\n";
+    }
+
+    psx::System sys;
+    std::string err;
+    if (!sys.cdrom.load_manifest((tmp_root / "disc").string(), &err)) {
+        std::fprintf(stderr, "[FAIL] grown override load_manifest failed: %s\n", err.c_str());
+        ++g_failures;
+        fs::remove_all(tmp_root, ec);
+        return;
+    }
+
+    std::uint8_t sector[2352] = {};
+    check_eq("Next file after a grown slot keeps its own data",
+             sys.cdrom.read_sector_user2048(1, 32u, sector) ? static_cast<std::uint32_t>(sector[0]) : 0u, 0x5Au);
+
+    std::uint8_t m = 0, s = 0, f = 0;
+    psx::Cdrom::lba_to_msf(31u, m, s, f);  // second sector of the old slot
+    sys.cdrom.write_reg(sys, 0, 0);
+    sys.cdrom.write_reg(sys, 2, m);
+    sys.cdrom.write_reg(sys, 2, s);
+    sys.cdrom.write_reg(sys, 2, f);
+    sys.cdrom.write_reg(sys, 1, 0x02u);  // Setloc
+    sys.cdrom.tick(sys, 20000u);
+    sys.cdrom.write_reg(sys, 0, 1); sys.cdrom.write_reg(sys, 3, 0x1Fu);
+    sys.cdrom.write_reg(sys, 0, 0);
+    sys.cdrom.write_reg(sys, 1, 0x1Bu);  // ReadS
+    sys.cdrom.tick(sys, 20000u);
+    sys.cdrom.write_reg(sys, 0, 1); sys.cdrom.write_reg(sys, 3, 0x1Fu);
+    sys.cdrom.tick(sys, 2000000u);
+    (void)sys.cdrom.read_reg(1);
+    sys.cdrom.write_reg(sys, 0, 1); sys.cdrom.write_reg(sys, 3, 0x1Fu);
+
+    sys.cdrom.write_reg(sys, 0, 0);
+    sys.cdrom.write_reg(sys, 1, 0x10u);  // GetlocL: header of the sector just read
+    sys.cdrom.tick(sys, 20000u);
+    const std::uint8_t gm = sys.cdrom.read_reg(1);
+    const std::uint8_t gs = sys.cdrom.read_reg(1);
+    const std::uint8_t gf = sys.cdrom.read_reg(1);
+    const std::uint32_t at = psx::Cdrom::msf_to_lba(gm, gs, gf);
+    check_eq("Setloc into a grown slot reads past the disc end", at >= 1000u ? 1u : 0u, 1u);
+    check_eq("Relocated stream starts at the same offset into the new cut",
+             sys.cdrom.read_sector_raw2352(1, at, sector) ? static_cast<std::uint32_t>(sector[24]) : 0u, 0xC1u);
+    std::uint32_t first = 0;
+    for (std::uint32_t lba = 1000u; lba < 1400u; ++lba) {
+        if (sys.cdrom.read_sector_raw2352(1, lba, sector) && sector[24] == 0xC0u) { first = lba; break; }
+    }
+    check_eq("Whole cut is served, tail included",
+             first != 0u && sys.cdrom.read_sector_raw2352(1, first + 3u, sector) ? static_cast<std::uint32_t>(sector[24]) : 0u,
+             0xC3u);
+    std::uint8_t em = 0, es = 0, ef = 0;
+    psx::Cdrom::lba_to_msf(first + 3u, em, es, ef);
+    check_eq("Relocated sector header carries its new address", sector[12] == em && sector[13] == es && sector[14] == ef ? 1u : 0u, 1u);
+    fs::remove_all(tmp_root, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -577,6 +668,7 @@ int main() {
     test_mod_override_raw2352_msf_restamp_and_str_tracking();
     test_wave4_hot_cache_and_fast_load_div();
     test_long_seek_takes_head_travel_time();
+    test_grown_override_is_moved_past_disc_end();
 
     if (g_failures != 0) {
         std::fprintf(stderr, "nfg_psxdisc_test FAILED (%d failure(s))\n", g_failures);

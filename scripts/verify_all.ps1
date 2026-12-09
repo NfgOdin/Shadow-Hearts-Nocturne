@@ -124,6 +124,7 @@ try {
         "setup_installer_test",
         "sync_credits_test",
         "psx_disc_unpack_test",
+        "koudelka_versions_test",
         "ra_hash_test"
     )) {
         if (Test-Path "tests/$pt.py") {

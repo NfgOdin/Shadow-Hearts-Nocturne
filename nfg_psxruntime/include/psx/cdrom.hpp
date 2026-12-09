@@ -50,6 +50,14 @@ public:
         std::string boot_exe;           // e.g. SLUS_010.51, SLES_028.99, SLPS_024.60
         std::uint32_t total_sectors = 0;
         std::vector<Entry> entries;     // sorted by start_lba
+        // A Layer 1a .STR/.XA override longer than its slot is placed past the disc end;
+        // a Setloc anywhere inside the old slot is sent to the same offset in the new one.
+        struct Redirect {
+            std::uint32_t from_start = 0;
+            std::uint32_t from_end = 0;  // exclusive
+            std::uint32_t to_start = 0;
+        };
+        std::vector<Redirect> redirects;
     };
 
     using XaAudioCallback = std::function<void(const std::uint8_t *raw2352, std::uint8_t file, std::uint8_t channel)>;
@@ -151,6 +159,7 @@ private:
     };
 
     const DiscImage *find_disc(int disc_num) const noexcept;
+    std::uint32_t redirect_lba(std::uint32_t lba) const noexcept;
     bool is_fast_data_lba(std::uint32_t lba) const noexcept;
     std::uint32_t sector_period_cycles(std::uint32_t lba) const noexcept;
     std::uint32_t seek_delay_cycles() const noexcept;

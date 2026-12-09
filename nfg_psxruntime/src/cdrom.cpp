@@ -435,6 +435,12 @@ bool Cdrom::load_manifest(const std::string &disc_files_root, std::string *err_o
     root_dir_ = disc_files_root;
     const std::vector<std::filesystem::path> mod_file_roots = discover_psx_mod_file_roots(disc_files_root);
     std::size_t mod_overridden_files = 0;
+    struct GrownOverride {
+        int disc_num = 0;
+        Entry slot;
+        std::uint32_t sectors = 0;
+    };
+    std::vector<GrownOverride> grown_overrides;
 
     std::string line;
     while (std::getline(ifs, line)) {
@@ -511,6 +517,14 @@ bool Cdrom::load_manifest(const std::string &disc_files_root, std::string *err_o
                     e.rel_path = ov;
                     e.is_mod_override = true;
                     ++mod_overridden_files;
+                    if (e.kind == StorageKind::Raw2352) {
+                        std::error_code fec;
+                        const std::uintmax_t ov_bytes = std::filesystem::file_size(ov, fec);
+                        const std::uintmax_t ov_secs = fec ? 0u : ov_bytes / 2352u;
+                        if (ov_secs > secs && ov_secs < 0x100000u) {
+                            grown_overrides.push_back({dnum, e, static_cast<std::uint32_t>(ov_secs)});
+                        }
+                    }
                 }
             }
             if (e.end_lba > img->total_sectors) img->total_sectors = e.end_lba;
@@ -591,6 +605,26 @@ bool Cdrom::load_manifest(const std::string &disc_files_root, std::string *err_o
         }
     }
 
+    // Longer replacement streams (a prototype cut of a movie, say) can't fit their old slot
+    // without running into the next file, so each gets its own space past the disc end.
+    for (const GrownOverride &g : grown_overrides) {
+        DiscImage *img = nullptr;
+        for (auto &d : discs_) {
+            if (d.disc_num == g.disc_num) { img = &d; break; }
+        }
+        if (!img) continue;
+        constexpr std::uint32_t kGapSectors = 150u;
+        Entry moved = g.slot;
+        moved.start_lba = img->total_sectors + kGapSectors;
+        moved.end_lba = moved.start_lba + g.sectors;
+        moved.size_bytes = g.sectors * 2352u;
+        img->redirects.push_back({g.slot.start_lba, g.slot.end_lba, moved.start_lba});
+        img->total_sectors = moved.end_lba;
+        std::fprintf(stderr, "[psx-cdrom] disc %d: %s override is %u sectors (slot holds %u), placed at LBA %u\n",
+                     g.disc_num, g.slot.iso_path.c_str(), g.sectors, g.slot.end_lba - g.slot.start_lba, moved.start_lba);
+        img->entries.push_back(std::move(moved));
+    }
+
     finalize_disc_entries();
 
     if (discs_.empty()) {
@@ -609,6 +643,15 @@ const Cdrom::DiscImage *Cdrom::find_disc(int disc_num) const noexcept {
         if (d.disc_num == disc_num) return &d;
     }
     return nullptr;
+}
+
+std::uint32_t Cdrom::redirect_lba(std::uint32_t lba) const noexcept {
+    const DiscImage *disc = find_disc(active_disc_);
+    if (!disc) return lba;
+    for (const auto &r : disc->redirects) {
+        if (lba >= r.from_start && lba < r.from_end) return r.to_start + (lba - r.from_start);
+    }
+    return lba;
 }
 
 std::string Cdrom::active_boot_exe() const {
@@ -1023,7 +1066,7 @@ void Cdrom::execute_command(System &sys, std::uint8_t cmd) {
         const std::uint8_t m = pop_param();
         const std::uint8_t s = pop_param();
         const std::uint8_t f = pop_param();
-        setloc_lba_ = msf_to_lba(m, s, f);
+        setloc_lba_ = redirect_lba(msf_to_lba(m, s, f));
         setloc_pending_ = true;
         pending_swap_disc_ = 0;
         queue_irq(3, {st}, cmd_ack_delay());
