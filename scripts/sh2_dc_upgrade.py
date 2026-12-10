@@ -56,6 +56,7 @@ DC_UPGRADE_VERSION = "2.0"
 
 sys.path.insert(0, SCRIPT_DIR)
 import nocturne_ui as ui  # noqa: E402
+import sh2_dc_graft  # noqa: E402
 import sh2_dc_msc  # noqa: E402
 import sh2_dc_sources  # noqa: E402
 import sh2_pcms  # noqa: E402
@@ -1203,6 +1204,19 @@ def apply_dc_upgrade_to_virtual_discs(
                 except Exception:
                     pass
 
+        # Director's Cut scenes on maps both versions share: find the Japanese lines they need first, so they are
+        # translated together with the rest.
+        scene_sources: Dict[str, Tuple[bytes, bytes]] = {}
+        for scene, maps in sh2_dc_graft.SCENES.items():
+            for path, steps in maps.items():
+                if path in scene_sources or path not in dc1.files or path not in us1.files:
+                    continue
+                scene_sources[path] = (dc1.read(path), us1.read(path))
+                try:
+                    all_sjis.extend(sh2_dc_graft.lines_needed(*scene_sources[path], steps))
+                except Exception:
+                    pass  # reported when the scene is built below
+
         cache_path = os.path.join(game_dir, "dc_en_cache.json")
         tr_map = sh2_dc_translate.build_translation_map(
             all_sjis,
@@ -1225,6 +1239,25 @@ def apply_dc_upgrade_to_virtual_discs(
             else:
                 raw_item = dc1.read(p)
             base_shared_items.append((p, raw_item))
+
+        dc_scenes_added: List[str] = []
+        for scene, maps in sh2_dc_graft.SCENES.items():
+            built: List[Tuple[str, bytes]] = []
+            try:
+                for path, steps in maps.items():
+                    if path not in scene_sources:
+                        raise sh2_dc_graft.GraftError(f"{path} is missing on one of the discs")
+                    raw, _log = sh2_dc_graft.graft_map(
+                        *scene_sources[path], steps, lambda jp: sh2_dc_msc.localize_line(jp, tr_map)
+                    )
+                    built.append((path, raw))
+            except Exception as exc:  # a scene is all or nothing: its maps hand over to each other
+                print(f"        [Warning] Skipped the Director's Cut scene {scene!r}: {exc}")
+                continue
+            base_shared_items.extend(built)
+            dc_scenes_added.append(scene)
+        print(f"        Director's Cut scenes on shared maps: {len(dc_scenes_added)} of {len(sh2_dc_graft.SCENES)} "
+              f"({', '.join(dc_scenes_added) or 'none'})")
 
         msc_hooks_applied: List[str] = []
         for path, fn in (
@@ -1467,6 +1500,7 @@ def apply_dc_upgrade_to_virtual_discs(
             "upgraded_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "dc_only_files_added": len(dc1_only),
             "msc_hooks_applied": msc_hooks_applied,
+            "dc_scenes_added": dc_scenes_added,
             "dc_msc_localized_files": dc_msc_localized_files,
             "dc_msc_localized_strings": dc_msc_localized_strings,
             "tailor_patches": tailor_stats,

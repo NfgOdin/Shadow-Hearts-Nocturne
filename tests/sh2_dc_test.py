@@ -537,6 +537,64 @@ def test_known_disc_hash_list() -> None:
         assert "bad dump" in str(exc)
 
 
+def test_graft_dc_block_into_us_script() -> None:
+    import sh2_dc_graft as gr
+
+    def script(code: bytes, data: bytes, events) -> bytes:
+        code += bytes(-len(code) % 16) + bytes(16)  # zero tail: static variables live here
+        data += bytes(-len(data) % 16)
+        hdr = bytearray(0x20)
+        hdr[1] = 2
+        struct.pack_into("<HHH", hdr, 6, 2, len(code) // 16, len(data) // 16)
+        struct.pack_into("<HHH", hdr, 0x0C, 0, 0, 0xFFFF)
+        evnt = bytearray(32)
+        struct.pack_into("<IHHHH", evnt, 0, 0x544E5645, 0x0C, 2, 0, len(events))
+        for i, (eid, fn) in enumerate(events):
+            struct.pack_into("<IHH", evnt, 0x0C + 8 * i, eid, 0, fn)
+        return bytes(hdr + evnt + code + data)
+
+    # US: setFlag 1; setFlag 2; ret.   DC: the same with "clrFlag 7; show line" between, and an extra event 9.
+    us_code = b"\x00\x00" + b"\x0a\x01\xa4\x01" + b"\x0a\x02\xa4\x01" + b"\x99"
+    dc_code = (b"\x00\x00" + b"\x0a\x01\xa4\x01" + b"\x0a\x07\xa5\x01" + b"\x15\x02\x00\xc2\x10\x01"
+               + b"\x0a\x02\xa4\x01" + b"\x99")
+    ev9 = len(dc_code)
+    dc_code += b"\x00\x00" + b"\x0a\x09\xa4\x01" + b"\x99"
+    jp = "\u30c6\u30b9\u30c8".encode("cp932")
+    us = script(us_code, b"A\x00", [])
+    dc_raw = script(dc_code, b"A\x00" + jp + b"\x00", [(9, ev9)])
+
+    out, log = gr.graft_map(dc_raw, us, [("block", 6), ("event", 0, 9)], lambda raw: b"Test line")
+    g = gr.Script(out)
+    gr.check_script(g)
+
+    def trace(s, ip):  # follow the start function through unconditional jumps
+        toks = []
+        while True:
+            op, ln = s.insns[ip]
+            if op == 0x90:
+                ip = struct.unpack_from("<H", s.code, ip + 1)[0]
+                continue
+            toks.append(s.cstr(struct.unpack_from("<H", s.code, ip + 1)[0]) if op == 0x15 else s.code[ip:ip + ln])
+            if op == 0x99:
+                return toks
+            ip += ln
+
+    got = trace(g, g.start + 2)
+    want = [b"\x0a\x01", b"\xa4\x01", b"\x0a\x07", b"\xa5\x01", b"Test line", b"\xc2\x10\x01", b"\x0a\x02", b"\xa4\x01", b"\x99"]
+    assert got == want, got
+    assert [(k, i) for k, i, _ in g.events] == [(0, 9)]
+    assert trace(g, g.events[0][2] + 2) == [b"\x0a\x09", b"\xa4\x01", b"\x99"]
+    us_s = gr.Script(us)
+    assert g.code[len(us_s.code) - 16 : len(us_s.code)] == bytes(16), "the US zero tail stays where it was"
+
+    # A block that is not there is refused, and nothing is written
+    try:
+        gr.graft_map(dc_raw, us, [("block", 0x7)], lambda raw: b"x")
+        raise AssertionError("expected GraftError")
+    except gr.GraftError:
+        pass
+
+
 if __name__ == "__main__":
     test_pkf_key_roundtrip()
     test_pkf_tree_insert_and_serialize()
@@ -551,4 +609,5 @@ if __name__ == "__main__":
     test_pcms_codec_and_resampled_swap()
     test_resampled_lsd_swap()
     test_known_disc_hash_list()
-    print("sh2_dc_test: ALL 13 TESTS PASSED")
+    test_graft_dc_block_into_us_script()
+    print("sh2_dc_test: ALL 14 TESTS PASSED")

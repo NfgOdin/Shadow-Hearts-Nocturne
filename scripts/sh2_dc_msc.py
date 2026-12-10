@@ -360,6 +360,16 @@ def collect_sjis_strings(dc_msc_bytes: bytes) -> List[bytes]:
     return out
 
 
+def localize_line(raw: bytes, translations: Optional[Dict[str, str]] = None) -> bytes:
+    """One Shift-JIS script line in the US font: its translation when there is one, else the offline ASCII fallback."""
+    h16 = hashlib.md5(raw).hexdigest()[:16]
+    if translations and h16 in translations:
+        out = translations[h16].encode("ascii", errors="ignore")
+    else:
+        out = _jp_to_us_ascii(raw.decode("cp932", errors="ignore")).encode("ascii", errors="ignore")
+    return out or b"..."
+
+
 def sanitize_dc_msc_for_us_font(
     dc_msc_bytes: bytes,
     translations: Optional[Dict[str, str]] = None,
