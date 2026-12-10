@@ -24,6 +24,9 @@ Key capabilities:
     and the `SH3_SP.LSD` preview movie), swaps in the DC opening movie
     (`OPENING/DEMO.LSD`), and upgrades Disc 2 `LSD/N125.LSD` ("The Promise") to
     the DC pre-rendered MPEG-2 movie with grafted US English `SBTD` subtitles.
+  - Makes the Sea of Woods reachable: Shintaro's scene in KT_03_U opens world map
+    location 45 (`sh2_dc_graft`), and the world map gets that location's name
+    (`sh2_dc_worldmap`).
   - Optional `--edition undub`: clean-room lossless UnDub swapping all 202
     Japanese battle voice banks (`BTLDATA/SOUND/SE/*.SSE`), 150 field story
     voice banks (`FIELD/SOUND/SE/*.SSE`), and 161 48 kHz cutscene `PCMS` tracks
@@ -63,6 +66,7 @@ import sh2_dc_msc  # noqa: E402
 import sh2_dc_sources  # noqa: E402
 import sh2_pcms  # noqa: E402
 import sh2_dc_translate  # noqa: E402
+import sh2_dc_worldmap  # noqa: E402
 import sh2_prepare_overlays  # noqa: E402
 
 FOOL_COSTUME_DESC = (
@@ -1323,6 +1327,23 @@ def apply_dc_upgrade_to_virtual_discs(
                 dc_map_files.append(mps)
         print(f"        DC map files for DC-only scripts: {len(dc_map_files)} ({', '.join(dc_map_files) or 'none'})")
 
+        # World map: the name of location 45 (JU_01_U, the Sea of Woods). FIELD.BIN already has the location, and the
+        # KT_03_U scene above opens it; without the name the map would show nothing for it.
+        dc_world_map_names: List[str] = []
+        try:
+            sh2_dc_worldmap.check_location_table(patched_fb)
+            wmaps = [
+                (p, sh2_dc_worldmap.add_location_names(us1.read(p), dc1.read(p)))
+                for p in sorted(x for x in us1.files if re.fullmatch(r"WORLDMAP/WMAP\d\.DAT", x))
+            ]
+            if not wmaps:
+                raise sh2_dc_worldmap.WorldMapError("the US disc has no WORLDMAP/WMAP*.DAT")
+            base_shared_items.extend(wmaps)
+            dc_world_map_names = list(sh2_dc_worldmap.NEW_NAMES)
+        except Exception as exc:
+            print(f"        [Warning] Skipped the world map names: {exc}")
+        print(f"        World map locations named: {', '.join(dc_world_map_names) or 'none'}")
+
         base_shared_items.append(("OPENING/DEMO.LSD", dc1.read("OPENING/DEMO.LSD")))
         base_shared_items.append(("SHOP/TAILOR.DAT", patched_tailor))
 
@@ -1553,6 +1574,7 @@ def apply_dc_upgrade_to_virtual_discs(
             "dc_scenes_added": dc_scenes_added,
             "dc_menu_fixes": dc_menu_fixes,
             "dc_map_files": dc_map_files,
+            "dc_world_map_names": dc_world_map_names,
             "dc_msc_localized_files": dc_msc_localized_files,
             "dc_msc_localized_strings": dc_msc_localized_strings,
             "tailor_patches": tailor_stats,

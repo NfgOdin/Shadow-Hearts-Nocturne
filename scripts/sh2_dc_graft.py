@@ -21,7 +21,8 @@ u16 directory/code/data units (16 bytes each) at +6/+8/+10, u16 bss/start/end at
 at +0x18. EVNT sections list (u32 id, u16, u16 function) per event. A function starts with 2 bytes of frame info.
 The VM evaluates pushes until a statement (0x90-0x9f) or op 0x01 and then empties its operand stack, so a detour may only
 jump back on such a boundary. The code segment's zero tail holds static variables (op 0x16 addresses into it), so code
-is only ever appended after the whole segment.
+is only ever appended after the whole segment. A copied DC function whose static lives in the DC's tail gets its own
+copy of that tail, as long as no DC function that runs as US code uses the same static.
 """
 from __future__ import annotations
 
@@ -32,6 +33,14 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 
 JUMPS = (0x90, 0x91, 0x92)
 EVNT = 0x544E5645  # "EVNT"
+
+# Pieces of a line that copied DC helpers build at run time, so a translator never sees the whole sentence. The
+# item-received helper puts the item's icon and name first, then one of these endings.
+FIXED_TEXT: Dict[bytes, bytes] = {
+    "を手に入れた。".encode("cp932"): b" obtained.",
+    "の紋章を手に入れた。".encode("cp932"): b" obtained.",
+    "のカードを手に入れた。".encode("cp932"): b" obtained.",
+}
 
 
 def _u16(b, o: int) -> int:
@@ -297,6 +306,16 @@ class Graft:
         self.static_map = {k: next(iter(v)) for k, v in statics.items() if len(v) == 1}
         self._map_functions_by_body()
         self.dc_bounds = d.call_targets()
+        # Static variables past the DC's last instruction, and the DC instructions that use each one.
+        self.dc_tail = max(
+            switch_entries(d.code, _u16(d.code, ip + 1))[1] if op == 0x94 else ip + ln for ip, (op, ln) in d.insns.items()
+        )
+        self.tail_users: Dict[int, Set[int]] = {}
+        for ip, (op, _) in d.insns.items():
+            t = _u16(d.code, ip + 1) if op == 0x16 else -1
+            if self.dc_tail <= t < len(d.code):
+                self.tail_users.setdefault(t, set()).add(ip)
+        self.tail_at: Optional[int] = None
         self.code = bytearray(u.code)
         self.data = bytearray(u.data)
         self.copied: Dict[int, int] = {}
@@ -327,14 +346,16 @@ class Graft:
         raw = self.d.cstr(dc_off)
         if raw not in self.strings:
             if any(c >= 0x80 for c in raw):
-                out = self.us_text.get(raw)
-                if out is None:
+                # Menu choices start with full-width spaces where the US font uses two spaces each; a translation
+                # comes back trimmed, so put the indent back. A line of only such spaces is not translated at all.
+                pad = 0
+                while raw[pad : pad + 2] == b"\x81\x40":
+                    pad += 2
+                out = self.us_text.get(raw, FIXED_TEXT.get(raw))
+                if out is None and pad == len(raw):
+                    out = b"  " * (pad // 2)
+                elif out is None:
                     out = self.text(raw)
-                    # Menu choices start with full-width spaces where the US font uses two spaces each; a
-                    # translation comes back trimmed, so put the indent back.
-                    pad = 0
-                    while raw[pad : pad + 2] == b"\x81\x40":
-                        pad += 2
                     if pad:
                         out = b"  " * (pad // 2) + out.lstrip(b" ")
             else:
@@ -354,7 +375,7 @@ class Graft:
 
     def _function_end(self, f: int) -> int:
         later = [b for b in self.dc_bounds if b > f]
-        return later[0] if later else len(self.d.code)
+        return later[0] if later else self.dc_tail
 
     def function(self, f: int) -> int:
         """US address to call for DC function `f`: its paired US function, or a copy of the DC one."""
@@ -374,6 +395,21 @@ class Graft:
         self.code[at : at + (hi - lo)] = self.d.code[lo:hi]
         self._relocate(lo, hi, at, outside)
         return at
+
+    def _static(self, t: int) -> int:
+        """US address for the DC static variable at `t` (in the DC code segment's tail). Only copied DC code may use
+        it: the first use appends a copy of the DC tail, start values included, at the same 16-byte alignment."""
+        shared = sorted(ip for ip in self.tail_users.get(t, ()) if ip in self.pair)
+        if shared:
+            raise GraftError("DC static %#x is also used at DC %#x, which runs as US code" % (t, shared[0]))
+        start = self.dc_tail & ~15
+        if self.tail_at is None:
+            self.tail_at = self._alloc(len(self.d.code) - start, 16)
+            self.code[self.tail_at + self.dc_tail - start : self.tail_at + len(self.d.code) - start] = (
+                self.d.code[self.dc_tail :]
+            )
+            self.log.append("copied the DC static variables %#x-%#x to %#x" % (start, len(self.d.code), self.tail_at))
+        return self.tail_at + t - start
 
     def _relocate(self, lo: int, hi: int, at: int, outside: Callable[[int], int]) -> None:
         """Copy DC instructions [lo, hi) to US code at `at` with every operand moved to the US script."""
@@ -398,6 +434,8 @@ class Graft:
                     v = self.func_map[t]
                 elif t in self.dc_bounds:
                     v = self.function(t)
+                elif self.dc_tail <= t < len(d.code):
+                    v = self._static(t)
                 elif lo <= t < hi:
                     v = target(t)
                 else:
@@ -638,6 +676,13 @@ SCENES: Dict[str, Dict[str, List[tuple]]] = {
     # the game has found a Shadow Hearts save (param 1024). The US helper it calls already has that round's boxes and
     # its prize, the Mr. Meiyuan card (item 2708, flag 3413), which Pierre trades for the Beautiful Fool dress.
     "The Mr. Meiyuan Card": {"FIELD/MPS/WI_13_U.MSC": [("replace_event", 0, 4)]},
+    # Japanese village outskirts: once flag 84 is set, Shintaro stands in KT_03_U (start block). Event 3, before the
+    # Sea of Woods is cleared (flag 106 clear, 8411 clear), tells of the red light and opens world map location 45
+    # (JU_01_U); it sets 8411. Event 4, after the Sea of Woods (106 set) and while 8412 is clear, gives Yuri the
+    # Panda/Kappa (item 595, weapon 83) and sets 8412. The US map has no dialogue, so the talk helpers are copied too.
+    "Shintaro and the Sea of Woods": {
+        "FIELD/MPS/KT_03_U.MSC": [("block", 0x27BA), ("event", 0, 3), ("event", 0, 4)],
+    },
 }
 
 

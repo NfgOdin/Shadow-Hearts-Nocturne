@@ -618,6 +618,34 @@ def test_graft_dc_block_into_us_script() -> None:
     assert [(k, i) for k, i, _ in g.events] == [(0, 4)] and g.events[0][2] != 0, log
     assert trace(g, g.events[0][2] + 2) == [b"    Play it", b"\xc2\x10\x01", b"\x0a\x01", b"\xa4\x01", b"\x99"]
 
+    # A new event that calls a DC-only helper: the helper is copied, its static in the DC's zero tail gets a fresh
+    # copy after the US code, an "obtained" ending gets fixed text and a line of full-width spaces stays spaces.
+    got_jp = "\u3092\u624b\u306b\u5165\u308c\u305f\u3002".encode("cp932")
+    data5 = b"A\x00" + got_jp + b"\x00" + b"\x81\x40\x00"
+    ev5 = 3
+    helper = ev5 + 2 + 4 + 3 * 6 + 1
+    dc5_code = b"\x00\x00\x99"  # start
+    dc5_code += (b"\x00\x00" + b"\x1b" + struct.pack("<H", helper) + b"\x00"
+                 + b"\x15\x00\x00\xc2\x10\x01"
+                 + b"\x15" + struct.pack("<H", 2) + b"\xc2\x10\x01"
+                 + b"\x15" + struct.pack("<H", 3 + len(got_jp)) + b"\xc2\x10\x01" + b"\x99")
+    assert len(dc5_code) == helper
+    tail = (helper + 9 + 15) & ~15  # the helper is 9 bytes; script() pads the code to 16 and adds the zero tail
+    dc5_code += b"\x00\x00" + b"\x16" + struct.pack("<H", tail + 4) + b"\x24\x01" + b"\x99"
+    dc5 = script(dc5_code, data5, [(5, ev5)])
+    us5 = script(b"\x00\x00\x99", b"A\x00", [])
+    out, log = gr.graft_map(dc5, us5, [("event", 0, 5)], lambda raw: b"NOT USED")
+    g = gr.Script(out)
+    gr.check_script(g)
+    assert any("static variables" in line for line in log), log
+    (_, _, f5), = g.events
+    new_helper = struct.unpack_from("<H", g.code, f5 + 3)[0]
+    static = struct.unpack_from("<H", g.code, new_helper + 3)[0]
+    us5_len = len(gr.Script(us5).code)
+    assert static >= us5_len and static % 16 == 4 and g.code[static : static + 4] == bytes(4), (hex(static), log)
+    assert trace(g, f5 + 6) == [b"A", b"\xc2\x10\x01", b" obtained.", b"\xc2\x10\x01", b"  ", b"\xc2\x10\x01",
+                                b"\x99"], trace(g, f5 + 6)
+
     # A block that is not there is refused, and nothing is written
     try:
         gr.graft_map(dc_raw, us, [("block", 0x7)], lambda raw: b"x")
@@ -676,6 +704,52 @@ def test_menu_data_editing() -> None:
         pass
 
 
+def test_world_map_names() -> None:
+    import sh2_dc_worldmap as wm
+
+    def names_sec(strings) -> bytes:
+        pool, starts = b"", []
+        for t in strings:
+            starts.append(len(pool))
+            pool += t + b"\x00"
+        out = struct.pack("<I", len(strings)) + struct.pack("<%dH" % (len(strings) - 1), *starts[1:]) + pool
+        return out + bytes(-len(out) % 16)
+
+    def wmap(strings) -> bytes:
+        secs = [bytes([i]) * 32 for i in range(11)] + [names_sec(strings), b"\xee" * 48]
+        tags = [b"tex\x00"] * 9 + [b"fnt\x00", b"msg\x00", b"msg\x00", b"tex\x00"]
+        head = bytearray(8 + 8 * len(secs))
+        head += bytes(-len(head) % 16)
+        body = b""
+        for i, sec in enumerate(secs):
+            struct.pack_into("<4sI", head, 8 + 8 * i, tags[i], len(head) + len(body))
+            body += sec
+        struct.pack_into("<II", head, 0, len(secs), len(head) + len(body))
+        return bytes(head + body)
+
+    us_names = [b"Place %d" % i if i % 2 == 0 else b"" for i in range(90)]
+    us = wmap(us_names)
+    dc = wmap([b"\x82\xa0"] * 92)
+    out = wm.add_location_names(us, dc)
+    assert wm.location_names(out) == wm.location_names(us) + [b"Sea of Woods"]
+    assert out.endswith(b"\xee" * 48) and struct.unpack_from("<I", out, 4)[0] == len(out)
+    assert wm.add_location_names(out, dc) == out, "running it again changes nothing"
+    for bad_us, bad_dc in ((wmap(us_names[:88]), dc), (us, wmap([b"x"] * 90))):
+        try:
+            wm.add_location_names(bad_us, bad_dc)
+            raise AssertionError("expected WorldMapError")
+        except wm.WorldMapError:
+            pass
+
+    entry = lambda name: name.ljust(8, b"\x00") + struct.pack("<HHH", 1, 2, 0)
+    wm.check_location_table(b"pad" + entry(b"IF_11_U") + entry(b"JU_01_U") + b"end")
+    try:
+        wm.check_location_table(b"pad" + entry(b"IF_11_U") + b"end")
+        raise AssertionError("expected WorldMapError")
+    except wm.WorldMapError:
+        pass
+
+
 if __name__ == "__main__":
     test_pkf_key_roundtrip()
     test_pkf_tree_insert_and_serialize()
@@ -692,4 +766,5 @@ if __name__ == "__main__":
     test_known_disc_hash_list()
     test_graft_dc_block_into_us_script()
     test_menu_data_editing()
-    print("sh2_dc_test: ALL 15 TESTS PASSED")
+    test_world_map_names()
+    print("sh2_dc_test: ALL 16 TESTS PASSED")
