@@ -414,6 +414,46 @@ def test_dc_pack_v2_non_destructive_and_dual_crc() -> None:
         assert len(ov_bins) == 3, f"Expected 3 distinct overlay blobs (dual-CRC FIELD), got: {ov_bins}"
 
 
+def test_verified_writes_and_hash_list() -> None:
+    import json
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = os.path.join(tmp, "dc_pack")
+        os.makedirs(os.path.join(root, "regular"))
+        items = [("A/ONE.DAT", b"\x11" * 5), ("A/TWO.DAT", b"\x22" * 2048), ("B/THREE.DAT", b"\x33" * 2049)]
+        pack = os.path.join(root, "regular", "dc_shared.bin")
+        layout, sectors, sha = dc.write_verified_pack(pack, items)
+        assert layout == [("A/ONE.DAT", 0, 5), ("A/TWO.DAT", 1, 2048), ("B/THREE.DAT", 2, 2049)], layout
+        assert sectors == 4 and os.path.getsize(pack) == 4 * dc.SECTOR
+        with open(pack, "rb") as f:
+            raw = f.read()
+        assert raw[2 * dc.SECTOR : 2 * dc.SECTOR + 2049] == b"\x33" * 2049
+        assert not os.path.exists(pack + ".tmp")
+
+        field = os.path.join(root, "FIELD_dc.bin")
+        field_sha = dc.write_verified_file(field, b"field")
+        dc.write_dc_hash_list(root, {
+            "FIELD_dc.bin": {"sha256": field_sha, "size": 5},
+            "regular/dc_shared.bin": {"sha256": sha, "size": len(raw)},
+        })
+        assert dc.verify_dc_pack_hashes(root) == []
+
+        # A later run that only rebuilds one file keeps the other entries, and drops files that are gone
+        dc.write_dc_hash_list(root, {"undub/dc_shared.bin": {"sha256": "0" * 64, "size": 1}})
+        with open(os.path.join(root, dc.DC_HASH_LIST), "r", encoding="utf-8") as f:
+            listed = json.load(f)["files"]
+        assert sorted(listed) == ["FIELD_dc.bin", "regular/dc_shared.bin"], listed
+
+        # One flipped byte, then a missing file, are both reported
+        with open(pack, "r+b") as f:
+            f.seek(dc.SECTOR)
+            f.write(b"\x00")
+        assert dc.verify_dc_pack_hashes(root) == ["regular/dc_shared.bin"]
+        os.remove(field)
+        assert dc.verify_dc_pack_hashes(root) == ["FIELD_dc.bin", "regular/dc_shared.bin"]
+
+
 if __name__ == "__main__":
     test_pkf_key_roundtrip()
     test_pkf_tree_insert_and_serialize()
@@ -424,4 +464,5 @@ if __name__ == "__main__":
     test_msc_hooks_and_us_font_sanitizer()
     test_field_bin_tailor_shifted_and_idempotent()
     test_dc_pack_v2_non_destructive_and_dual_crc()
-    print("sh2_dc_test: ALL 9 TESTS PASSED")
+    test_verified_writes_and_hash_list()
+    print("sh2_dc_test: ALL 10 TESTS PASSED")

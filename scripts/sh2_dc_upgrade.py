@@ -259,6 +259,96 @@ class PkfTable:
 # ---------------------------------------------------------------------------
 
 
+def write_verified_pack(path: str, items: List[Tuple[str, bytes]]) -> Tuple[List[Tuple[str, int, int]], int, str]:
+    """Write `items` back to back, each padded to a whole sector, then read the file back and check it.
+
+    Returns `(layout, sectors, sha256_of_file)` where layout holds `(path, start_sector, byte_len)`.
+    Every item is hashed as it is written and again from the file on disk after the atomic rename,
+    so a short write or a bad disk is caught here instead of as a crash in game.
+    """
+    tmp = path + ".tmp"
+    layout: List[Tuple[str, int, int]] = []
+    want: List[bytes] = []
+    cur = 0
+    with open(tmp, "wb") as f:
+        for name, data in items:
+            layout.append((name, cur, len(data)))
+            want.append(hashlib.sha256(data).digest())
+            f.write(data)
+            pad = (-len(data)) % SECTOR
+            if pad:
+                f.write(b"\x00" * pad)
+            cur += (len(data) + SECTOR - 1) // SECTOR
+    os.replace(tmp, path)
+    if os.path.getsize(path) != cur * SECTOR:
+        raise IOError(f"{os.path.basename(path)}: wrote {os.path.getsize(path)} bytes, expected {cur * SECTOR}")
+    whole = hashlib.sha256()
+    with open(path, "rb") as f:
+        for (name, start, size), digest in zip(layout, want):
+            f.seek(start * SECTOR)
+            got = f.read(size)
+            if len(got) != size or hashlib.sha256(got).digest() != digest:
+                raise IOError(f"{os.path.basename(path)}: {name} did not read back the same as it was written")
+        f.seek(0)
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            whole.update(chunk)
+    return layout, cur, whole.hexdigest()
+
+
+def write_verified_file(path: str, data: bytes) -> str:
+    """Atomically write `data`, read it back, and return its sha256."""
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+    digest = hashlib.sha256(data).hexdigest()
+    with open(path, "rb") as f:
+        if hashlib.sha256(f.read()).hexdigest() != digest:
+            raise IOError(f"{os.path.basename(path)} did not read back the same as it was written")
+    return digest
+
+
+DC_HASH_LIST = "dc_hashes.json"
+
+
+def write_dc_hash_list(dc_pack_root: str, fresh: Dict[str, Dict[str, object]]) -> None:
+    """Merge `fresh` into `dc_pack/dc_hashes.json`, keeping entries for editions this run did not rebuild."""
+    path = os.path.join(dc_pack_root, DC_HASH_LIST)
+    listed: Dict[str, Dict[str, object]] = {}
+    if os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                listed = dict(json.load(f).get("files", {}))
+        except (OSError, ValueError):
+            listed = {}
+    listed.update(fresh)
+    listed = {k: v for k, v in listed.items() if os.path.isfile(os.path.join(dc_pack_root, k))}
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        json.dump({"algorithm": "sha256", "files": dict(sorted(listed.items()))}, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def verify_dc_pack_hashes(dc_pack_root: str) -> List[str]:
+    """Check every file listed in `dc_pack/dc_hashes.json`. Returns the names that are missing or changed."""
+    with open(os.path.join(dc_pack_root, DC_HASH_LIST), "r", encoding="utf-8") as f:
+        listed = json.load(f).get("files", {})
+    bad: List[str] = []
+    for rel, info in sorted(listed.items()):
+        fp = os.path.join(dc_pack_root, rel)
+        if not os.path.isfile(fp) or os.path.getsize(fp) != info.get("size"):
+            bad.append(rel)
+            continue
+        h = hashlib.sha256()
+        with open(fp, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        if h.hexdigest() != info.get("sha256"):
+            bad.append(rel)
+    return bad
+
+
 class DiscReader:
     """Reads root files and PKFINFO-indexed files from an ISO or unpacked Nocturne folder."""
 
@@ -309,6 +399,13 @@ class DiscReader:
             if len(pvd) < SECTOR or pvd[1:6] != b"CD001":
                 raise ValueError(f"Not a valid ISO9660 image: {self.path}")
             self.total_sectors = file_sz // self._raw_sector_size
+            vol_sectors = struct.unpack_from("<I", pvd, 80)[0]
+            if 0 < self.total_sectors < vol_sectors:
+                print(
+                    f"  [Warning] {os.path.basename(self.path)} is shorter than its disc says "
+                    f"({self.total_sectors:,} of {vol_sectors:,} sectors). The dump may be cut off; "
+                    "any file past the end will stop the upgrade."
+                )
             root_lba = struct.unpack_from("<I", pvd, 158)[0]
             root_sz = struct.unpack_from("<I", pvd, 166)[0]
             raw_dir = self._read_iso_bytes(root_lba, 0, root_sz)
@@ -375,7 +472,10 @@ class DiscReader:
             with open(fp, "rb") as f:
                 return f.read()
         assert self._fp is not None
-        return self._read_iso_bytes(lba, 0, sz)
+        data = self._read_iso_bytes(lba, 0, sz)
+        if len(data) != sz:
+            raise IOError(f"Short read for {name} from {self.path}: {len(data)} != {sz}")
+        return data
 
     def read(self, path: str) -> bytes:
         rpkb, off16, sz = self.files[path.upper()]
@@ -1029,10 +1129,7 @@ def apply_dc_upgrade_to_virtual_discs(
         dc_pack_root = os.path.join(game_dir, "dc_pack")
         os.makedirs(dc_pack_root, exist_ok=True)
         dc_field_dst = os.path.join(dc_pack_root, "FIELD_dc.bin")
-        dc_field_tmp = dc_field_dst + ".tmp"
-        with open(dc_field_tmp, "wb") as fbf:
-            fbf.write(patched_fb)
-        os.replace(dc_field_tmp, dc_field_dst)
+        field_sha = write_verified_file(dc_field_dst, patched_fb)
 
         # 2. Collect SHARED base assets (identical across Regular and UnDub)
         print("  [3/5] Building non-destructive Director's Cut pack (dc_pack/) + English .MSC localization...")
@@ -1098,6 +1195,8 @@ def apply_dc_upgrade_to_virtual_discs(
         undub_lsd_skipped = 0
         discs_done = [1] if not has_d2 else [1, 2]
 
+        pack_hashes: Dict[str, Dict[str, object]] = {"FIELD_dc.bin": {"sha256": field_sha, "size": len(patched_fb)}}
+
         def build_edition_pack(ed: str) -> None:
             nonlocal undub_btl_count, undub_fld_count, undub_lsd_swapped, undub_lsd_skipped
             ed_dir = os.path.join(dc_pack_root, ed)
@@ -1117,19 +1216,8 @@ def apply_dc_upgrade_to_virtual_discs(
                 print(f"        UnDub voice banks queued: {undub_btl_count} battle SE + {undub_fld_count} field SE")
 
             shared_bin_path = os.path.join(ed_dir, "dc_shared.bin")
-            shared_tmp = shared_bin_path + ".tmp"
-            shared_layout: List[Tuple[str, int, int]] = []
-            cur_sec = 0
-            with open(shared_tmp, "wb") as sf:
-                for p, data in shared_items:
-                    shared_layout.append((p, cur_sec, len(data)))
-                    sf.write(data)
-                    pad = (-len(data)) % SECTOR
-                    if pad:
-                        sf.write(b"\x00" * pad)
-                    cur_sec += (len(data) + SECTOR - 1) // SECTOR
-            os.replace(shared_tmp, shared_bin_path)
-            shared_sectors = cur_sec
+            shared_layout, shared_sectors, sha = write_verified_pack(shared_bin_path, shared_items)
+            pack_hashes[f"{ed}/dc_shared.bin"] = {"sha256": sha, "size": shared_sectors * SECTOR}
             shared_bytes = shared_sectors * SECTOR
             print(
                 f"        [{ed}] Wrote dc_pack/{ed}/dc_shared.bin: {len(shared_items)} files "
@@ -1183,37 +1271,25 @@ def apply_dc_upgrade_to_virtual_discs(
 
                 disc_bin_name = f"{disc_tag}_extra.bin"
                 disc_bin_path = os.path.join(ed_dir, disc_bin_name)
-                disc_bin_tmp = disc_bin_path + ".tmp"
-                disc_layout: List[Tuple[str, int, int]] = []
-                dcur = 0
-                with open(disc_bin_tmp, "wb") as df:
-                    for p, data in disc_items:
-                        disc_layout.append((p, dcur, len(data)))
-                        df.write(data)
-                        pad = (-len(data)) % SECTOR
-                        if pad:
-                            df.write(b"\x00" * pad)
-                        dcur += (len(data) + SECTOR - 1) // SECTOR
-                os.replace(disc_bin_tmp, disc_bin_path)
-                disc_sectors = dcur
+                disc_layout, disc_sectors, sha = write_verified_pack(disc_bin_path, disc_items)
+                pack_hashes[f"{ed}/{disc_bin_name}"] = {"sha256": sha, "size": disc_sectors * SECTOR}
 
                 tbl = PkfTable(us_reader.pkf_raw)
-                for p, rel_sec, sz in shared_layout:
-                    rpkb = p.split("/", 1)[0] + ".PKB"
-                    abs_lba = shared_start_lba + rel_sec
-                    off16 = (abs_lba - us_reader.root_lba(rpkb)) << 7
-                    tbl.set_or_add_file(p, off16, sz)
-                for p, rel_sec, sz in disc_layout:
-                    rpkb = p.split("/", 1)[0] + ".PKB"
-                    abs_lba = disc_bin_start_lba + rel_sec
-                    off16 = (abs_lba - us_reader.root_lba(rpkb)) << 7
-                    tbl.set_or_add_file(p, off16, sz)
+                want_entries: Dict[str, Tuple[int, int]] = {}
+                for base_lba, layout in ((shared_start_lba, shared_layout), (disc_bin_start_lba, disc_layout)):
+                    for p, rel_sec, sz in layout:
+                        rpkb = p.split("/", 1)[0] + ".PKB"
+                        abs_lba = base_lba + rel_sec
+                        off16 = (abs_lba - us_reader.root_lba(rpkb)) << 7
+                        tbl.set_or_add_file(p, off16, sz)
+                        want_entries[p.upper()] = (off16, sz)
 
                 new_pkf_bytes = tbl.serialize()
                 verify_tbl = PkfTable(new_pkf_bytes)
                 verify_files = verify_tbl.list_files()
-                for p, _, sz in shared_layout + disc_layout:
-                    if p.upper() not in verify_files or verify_files[p.upper()][2] != sz:
+                for p, (off16, sz) in want_entries.items():
+                    got = verify_files.get(p)
+                    if got is None or got[1] != off16 or got[2] != sz:
                         raise RuntimeError(f"PKFINFO.TBL round-trip verification failed for {p}")
 
                 pkf_lba = disc_bin_start_lba + disc_sectors
@@ -1222,10 +1298,10 @@ def apply_dc_upgrade_to_virtual_discs(
 
                 pkf_name = f"{disc_tag}_pkfinfo.tbl"
                 pkf_path = os.path.join(ed_dir, pkf_name)
-                pkf_tmp = pkf_path + ".tmp"
-                with open(pkf_tmp, "wb") as pf:
-                    pf.write(new_pkf_bytes)
-                os.replace(pkf_tmp, pkf_path)
+                pack_hashes[f"{ed}/{pkf_name}"] = {
+                    "sha256": write_verified_file(pkf_path, new_pkf_bytes),
+                    "size": len(new_pkf_bytes),
+                }
 
                 old_tbl_lba, old_tbl_sz, _ = us_reader.roots["PKFINFO.TBL"]
                 with open(os.path.join(disc_dir, "disc_meta.bin"), "rb") as omf:
@@ -1240,10 +1316,10 @@ def apply_dc_upgrade_to_virtual_discs(
                     new_total_sectors,
                 )
                 meta_out = os.path.join(ed_dir, f"{disc_tag}_meta.bin")
-                meta_tmp = meta_out + ".tmp"
-                with open(meta_tmp, "wb") as mf:
-                    mf.write(new_meta)
-                os.replace(meta_tmp, meta_out)
+                pack_hashes[f"{ed}/{disc_tag}_meta.bin"] = {
+                    "sha256": write_verified_file(meta_out, new_meta),
+                    "size": len(new_meta),
+                }
 
                 with open(os.path.join(disc_dir, "disc_manifest.tsv"), "r", encoding="utf-8") as omnf:
                     orig_manifest_lines = omnf.readlines()
@@ -1279,10 +1355,11 @@ def apply_dc_upgrade_to_virtual_discs(
                 )
 
                 man_out = os.path.join(ed_dir, f"{disc_tag}_manifest.tsv")
-                man_tmp = man_out + ".tmp"
-                with open(man_tmp, "w", encoding="utf-8", newline="\n") as outf:
-                    outf.writelines(new_lines)
-                os.replace(man_tmp, man_out)
+                man_bytes = "".join(new_lines).encode("utf-8")
+                pack_hashes[f"{ed}/{disc_tag}_manifest.tsv"] = {
+                    "sha256": write_verified_file(man_out, man_bytes),
+                    "size": len(man_bytes),
+                }
                 return len(disc_items), new_total_sectors
 
             d1_extra, d1_secs = finalize_disc_pack(1, d1_dir, us1, dc1, dc1_iso)
@@ -1294,6 +1371,7 @@ def apply_dc_upgrade_to_virtual_discs(
         print("  [4/5] Writing non-destructive dc_pack/ overlays (base disc1_files/disc2_files stay untouched)...")
         for ed in editions_to_build:
             build_edition_pack(ed)
+        write_dc_hash_list(dc_pack_root, pack_hashes)
 
         available_editions = [
             cand
@@ -1413,6 +1491,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--jobs", type=int, default=rec_jobs, help=f"Parallel compile jobs (default: {rec_jobs})")
     ap.add_argument("--skip-dll-rebuild", action="store_true", help="Patch virtual discs only without recompiling game.dll")
     ap.add_argument("--no-translate", action="store_true", help="Skip online JP->EN translation (use curated packs/cache/sanitizer only)")
+    ap.add_argument("--verify", action="store_true", help="Check an existing Director's Cut install against its saved hashes, then exit")
     ap.add_argument("--skip-app-check", action="store_true", help="Skip running-app check")
     ap.add_argument("--non-interactive", action="store_true", help="Do not prompt interactively")
     ap.add_argument("--pause", action="store_true", help="Wait for keypress on exit (for standalone console windows)")
@@ -1423,6 +1502,21 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.wait_pid > 0:
         _wait_for_pid_exit(args.wait_pid, timeout_sec=8.0)
+
+    if args.verify:
+        dc_pack_root = os.path.join(ui.resolve_install_dir(args.install_dir), "games", "sh2-covenant", "dc_pack")
+        if not os.path.isfile(os.path.join(dc_pack_root, DC_HASH_LIST)):
+            print(f"  No hash list in {dc_pack_root}. Run the upgrade once to make one.")
+            return 1
+        bad = verify_dc_pack_hashes(dc_pack_root)
+        if bad:
+            print("  These Director's Cut files are missing or changed since the upgrade wrote them:")
+            for rel in bad:
+                print(f"    {rel}")
+            print("  Run the upgrade again to rebuild them.")
+            return 1
+        print("  Every Director's Cut file matches the hashes saved when it was written.")
+        return 0
 
     interactive = not args.non_interactive
     cfg = ui.load_install_config()
