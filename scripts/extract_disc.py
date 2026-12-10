@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Wrapper CLI around the independent NFG Disc Extraction Toolkit (tools/nfg_disc_toolkit).
+Wrapper CLI around the PS2 Disc Toolkit (tools/nfg_disc_toolkit), from upstream exoteric33/ps2-native-recomp.
 Supports inspect, extract, verify, and package across ISO-2048 (DVD-5/DVD-9),
 BIN/CUE-2352 (CD-ROM Mode 1 / Mode 2 XA), CSO and CHD (v5) compressed images.
 

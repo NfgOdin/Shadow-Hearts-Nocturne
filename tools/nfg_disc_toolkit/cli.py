@@ -113,7 +113,7 @@ def extract_disc(image_path, out_dir, profile_arg='auto', raw_threshold_mb=None,
         layer1_start = fs.layers[1].base_sector if len(fs.layers) > 1 else 0
 
         print(
-            f"[nfg-disc-toolkit] {image_path} [{dev.format_name}]: "
+            f"[ps2-disc-toolkit] {image_path} [{dev.format_name}]: "
             f"{len(files)} ISO files, {len(fs.layers)} layer(s), {total_sectors} sectors "
             f"(profile: {prof.name})"
         )
@@ -166,7 +166,7 @@ def extract_disc(image_path, out_dir, profile_arg='auto', raw_threshold_mb=None,
                     meta_offset += run_count * SECTOR_SIZE
 
         print(
-            f"[nfg-disc-toolkit] wrote {meta_offset / 1024:.1f} KiB of system/directory metadata "
+            f"[ps2-disc-toolkit] wrote {meta_offset / 1024:.1f} KiB of system/directory metadata "
             f"({len(meta_spans)} spans) and {len(unindexed_entries)} unindexed region(s)"
         )
 
@@ -197,7 +197,7 @@ def extract_disc(image_path, out_dir, profile_arg='auto', raw_threshold_mb=None,
                 mf.write(f'FILE\t{entry.layer}\t{entry.sector}\t{entry.size}\t{entry.path}\t{local_rel}\n')
                 if idx % 100 == 0 or idx == len(files):
                     elapsed = max(time.time() - t0, 0.001)
-                    print(f"[nfg-disc-toolkit] {idx}/{len(files)} files ({total_file_bytes / (1 << 30):.2f} GiB) in {elapsed:.1f}s")
+                    print(f"[ps2-disc-toolkit] {idx}/{len(files)} files ({total_file_bytes / (1 << 30):.2f} GiB) in {elapsed:.1f}s")
 
         disc_info = {
             'container_format': dev.format_name,
@@ -217,7 +217,7 @@ def extract_disc(image_path, out_dir, profile_arg='auto', raw_threshold_mb=None,
             json.dump(disc_info, jf, indent=2)
             jf.write('\n')
 
-        print(f"[nfg-disc-toolkit] complete: {extracted_count} extracted, {reused_count} reused -> {out_dir}")
+        print(f"[ps2-disc-toolkit] complete: {extracted_count} extracted, {reused_count} reused -> {out_dir}")
 
 
 def verify_disc(image_path, out_dir, full=False):
@@ -410,8 +410,8 @@ def detect_extracted_boot_elf(data_dir):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        prog='nfg-disc-toolkit',
-        description='NFG Disc Toolkit: Multi-format PS2 Disc Extraction & Virtual Disc Packaging.',
+        prog='ps2-disc-toolkit',
+        description='Independent, multi-format PS2 Disc Extraction & Virtual Disc Packaging Toolkit.',
     )
     sub = parser.add_subparsers(dest='cmd', required=True)
 

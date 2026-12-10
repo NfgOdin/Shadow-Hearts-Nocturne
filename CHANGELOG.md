@@ -74,7 +74,7 @@ HDR bloom now runs as a 5-pass blur at half, quarter and eighth resolution. SSAO
 
 ### NFG names, the new Director's Cut format, and the Japanese Director's Cut
 
-Our own components got NFG names (`NFG-PSXRecomp`, `NFG-PSXRuntime`, `engine\nfg_psx.exe`, `engine\nfg_ps2.exe`, `engine\nfg_texconv.exe`, NFG TexConv, NFG TurnSync, NFG Disc Toolkit, NFG Memory Card Suite). Quick Update renames the old `nocturne_*.exe` files for you.
+Our own components got NFG names (`NFG-PSXRecomp`, `NFG-PSXRuntime`, `engine\nfg_psx.exe`, `engine\nfg_ps2.exe`, `engine\nfg_texconv.exe`, NFG TexConv, NFG TurnSync, NFG Memory Card Suite). Quick Update renames the old `nocturne_*.exe` files for you.
 
 The Covenant Director's Cut moved to a new format (`dc_pack_v2`). The DC files live in `games\sh2-covenant\dc_pack\` and are mounted over your untouched install. `game.dll` knows both `FIELD.BIN` checksums, so switching between dub and UnDub takes one click and no rebuild. Setup builds both editions.
 
