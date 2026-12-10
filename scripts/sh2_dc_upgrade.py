@@ -1219,7 +1219,8 @@ def apply_dc_upgrade_to_virtual_discs(
                 except Exception:
                     pass  # reported when the scene is built below
 
-        # Menu and data fixes (Library, Profile, Help, attack names, Carla's gift): their Japanese lines too.
+        # Menu and data fixes (Library, Profile, Help, attack names, unnamed accessories, the Beautiful Fool costume):
+        # their Japanese lines too.
         menu_sources: Optional[sh2_dc_menudata.Sources] = None
         try:
             menu_sources = sh2_dc_menudata.Sources(

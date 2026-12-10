@@ -588,6 +588,18 @@ def test_graft_dc_block_into_us_script() -> None:
     us_s = gr.Script(us)
     assert g.code[len(us_s.code) - 16 : len(us_s.code)] == bytes(16), "the US zero tail stays where it was"
 
+    # replace_event runs the DC's version of an event; a translated menu choice keeps its indent (two spaces for
+    # every full-width one) while official US text is used as is
+    us4 = script(b"\x00\x00" + b"\x0a\x01\xa4\x01" + b"\x99", b"A\x00", [(4, 0)])
+    choice = b"\x81\x40\x81\x40" + jp
+    dc4 = script(b"\x00\x00" + b"\x15\x02\x00\xc2\x10\x01" + b"\x0a\x01\xa4\x01" + b"\x99", b"A\x00" + choice + b"\x00",
+                 [(4, 0)])
+    out, log = gr.graft_map(dc4, us4, [("replace_event", 0, 4)], lambda raw: b" Play it")
+    g = gr.Script(out)
+    gr.check_script(g)
+    assert [(k, i) for k, i, _ in g.events] == [(0, 4)] and g.events[0][2] != 0, log
+    assert trace(g, g.events[0][2] + 2) == [b"    Play it", b"\xc2\x10\x01", b"\x0a\x01", b"\xa4\x01", b"\x99"]
+
     # A block that is not there is refused, and nothing is written
     try:
         gr.graft_map(dc_raw, us, [("block", 0x7)], lambda raw: b"x")

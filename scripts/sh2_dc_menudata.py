@@ -10,6 +10,10 @@ The US release cut or left in Japanese a few things the Director's Cut content n
 - Help has no pages for Lenny's and Veronica's special abilities, so the Personal screen's heading for their skill
   page shows an unrelated Help title.
 - Accessory 34, Carla's thank-you gift in Florence, is named "Unknown" with no text (it has no effects in either version).
+- Accessory 53, a prize in Jimote's treasure-chest game, is also "Unknown" with no text, though it works (more Soul
+  Energy). The DC names it.
+- Costume 10, the Beautiful Fool, has no costume record, name, note or Change Dress page in the US. The DC's Mr. Meiyuan
+  card round (see sh2_dc_graft) makes the card, and so Pierre's dress, obtainable.
 
 Files touched: MENU/DAT/CMDMENU.MSD, COMMON/SSHMES.NA (names and notes) and COMMON/SSHDAT.NA (item and skill records).
 Every fix checks the bytes it expects first and is skipped on its own if they differ (another release, or already fixed).
@@ -262,7 +266,7 @@ def prose(raw: bytes) -> bytes:
 
 # ---------------------------------------------------------------------------- the fixes
 
-LIBRARY_CHUNK, NPC_CHUNK, HELP_CHUNK, PROFILE_CHUNK, ACCESSORY_CHUNK = 22, 21, 19, 63, 12
+LIBRARY_CHUNK, NPC_CHUNK, HELP_CHUNK, PROFILE_CHUNK, ACCESSORY_CHUNK, COSTUME_CHUNK = 22, 21, 19, 63, 12, 17
 DC_MONSTERS = range(214, 224)
 DC_ATTACKS = range(481, 524)
 UNKNOWN_SKILL_NAME = 37  # also used by other cut content: it stays "Unknown"
@@ -272,6 +276,17 @@ GIFT_NAME = "Carla's Keepsake"
 GIFT_NOTE = "Carla's thanks for the magnolia. No effect."
 GIFT_EXPLAIN = ("A small keepsake Carla gave you for bringing her the Adriatic Magnolia. It is nice to look at, "
                 "but it does nothing in battle.")
+EARRING_ACCESSORY = 53
+EARRING_NAME = "Yamabushi Earring"
+EARRING_NOTE = "Soul Energy earned increases 20%."
+EARRING_EXPLAIN = ("Mountain ascetics wear these when they drive out evil spirits. The rock salt inside soaks up a "
+                   "spirit's power, so the wearer earns more Soul Energy.")
+FOOL_COSTUME = 10
+FOOL_NAME = "Beautiful Fool"
+FOOL_NOTE = "Cornelia's dress. Non-class. Weakens all elements."
+FOOL_PAGE = ("Sometimes a designer gives up comfort to chase impact. Only a real dandy who accepts that risk "
+             "gets to wear this dress.")
+CLOTH_RECORD = 12  # {u16 id, u16 name, u16 model, u16, u16 note, u16}; a zero u32 ends the list
 PROFILES = ((12, 4), (13, 9))  # Personal > Profile record -> Library > People record (Lenny, Veronica)
 
 
@@ -415,21 +430,55 @@ def build(src: Sources, translate: Callable[[bytes], str]) -> Tuple[Dict[str, by
         for a in DC_ATTACKS:
             struct.pack_into("<H", sk, off + a * 0x20 + 2, pairs[a])
 
-    def gift() -> None:
+    def name_accessory(a: int, name: str, note: str, explain: str, effects: Optional[int]) -> None:
+        """Name an accessory the US left as "Unknown" with no note or explanation. `effects` is the effect count it
+        must have (None: any)."""
         acs = dat.sec(b"ACS_")
-        r = GIFT_ACCESSORY * 44
+        r = a * 44
         names = mes.sec(b"ACS_")
-        if (struct.unpack_from("<H", acs, r)[0] != GIFT_ACCESSORY or struct.unpack_from("<I", acs, r + 0xC)[0] != 0
+        if (struct.unpack_from("<H", acs, r)[0] != a
+                or (effects is not None and struct.unpack_from("<I", acs, r + 0xC)[0] != effects)
                 or struct.unpack_from("<h", acs, r + 0x28)[0] != -1
                 or name18(names, struct.unpack_from("<H", acs, r + 2)[0]) != b"Unknown"):
-            raise MenuDataError("accessory %d is not the unnamed gift" % GIFT_ACCESSORY)
-        struct.pack_into("<H", acs, r + 2, add_name18(names, GIFT_NAME))
-        struct.pack_into("<h", acs, r + 0x28, add_note(mes.sec(b"ACS_", 1), GIFT_NOTE))
-        count = cmd.chunk(ACCESSORY_CHUNK)[3]
-        if cmd.text(ACCESSORY_CHUNK, GIFT_ACCESSORY, 1):
-            raise MenuDataError("accessory %d already has an explanation" % GIFT_ACCESSORY)
-        cmd.rebuild(ACCESSORY_CHUNK, list(range(count)),
-                    overrides={GIFT_ACCESSORY: {1: fit(GIFT_EXPLAIN, 40, 4).encode()}})
+            raise MenuDataError("accessory %d is not unnamed" % a)
+        if cmd.text(ACCESSORY_CHUNK, a, 1):
+            raise MenuDataError("accessory %d already has an explanation" % a)
+        struct.pack_into("<H", acs, r + 2, add_name18(names, name))
+        struct.pack_into("<h", acs, r + 0x28, add_note(mes.sec(b"ACS_", 1), note))
+        cmd.rebuild(ACCESSORY_CHUNK, list(range(cmd.chunk(ACCESSORY_CHUNK)[3])),
+                    overrides={a: {1: fit(explain, 40, 4).encode()}})
+
+    def gift() -> None:
+        name_accessory(GIFT_ACCESSORY, GIFT_NAME, GIFT_NOTE, GIFT_EXPLAIN, 0)
+
+    def earring() -> None:
+        name_accessory(EARRING_ACCESSORY, EARRING_NAME, EARRING_NOTE, EARRING_EXPLAIN, None)
+
+    def fool_costume() -> None:
+        us_cl, dc_cl = dat.sec(b"CLOT"), src.dc_dat.sec(b"CLOT")
+        n = FOOL_COSTUME
+        end = n * CLOTH_RECORD
+        if bytes(us_cl[end:]) != bytes(4) or len(dc_cl) < end + CLOTH_RECORD + 4:
+            raise MenuDataError("the US costume list is not costumes 0-%d" % (n - 1))
+        if any(struct.unpack_from("<H", us_cl, i * CLOTH_RECORD)[0] != i for i in range(n)):
+            raise MenuDataError("the US costume list is out of order")
+        rec = bytearray(dc_cl[end : end + CLOTH_RECORD])
+        if struct.unpack_from("<H", rec, 0)[0] != n:
+            raise MenuDataError("the DC has no costume %d" % n)
+        names, notes = mes.sec(b"CLOT"), mes.sec(b"CLOT", 1)
+        if len(names) // 18 != n or struct.unpack_from("<I", notes, 0)[0] // 4 != n:
+            raise MenuDataError("the US costume names or notes are not 0-%d" % (n - 1))
+        page = cmd.record(COSTUME_CHUNK, n)[0]
+        if cmd.text(COSTUME_CHUNK, n, 1) or not page[4] or cmd.text(COSTUME_CHUNK, n, 4):
+            raise MenuDataError("costume %d already has a Change Dress page" % n)
+        face = src.dc_cmd.text(COSTUME_CHUNK, n, 4)
+        if not re.fullmatch(rb"[a-z0-9]{1,8}", face):
+            raise MenuDataError("the DC's costume %d page has no face tag" % n)
+        struct.pack_into("<H", rec, 2, add_name18(names, FOOL_NAME))
+        struct.pack_into("<H", rec, 8, add_note(notes, FOOL_NOTE))
+        us_cl[end:] = bytes(rec) + bytes(4)
+        cmd.rebuild(COSTUME_CHUNK, list(range(cmd.chunk(COSTUME_CHUNK)[3])),
+                    overrides={n: {1: fit(FOOL_PAGE, 24, 7).encode(), 4: face}})
 
     # Chunks grow in place; every pointer is chunk-relative, so the order only matters for readability.
     step("Library monsters 214-223", library)
@@ -437,6 +486,8 @@ def build(src: Sources, translate: Callable[[bytes], str]) -> Tuple[Dict[str, by
     step("Lenny and Veronica profiles", profiles)
     step("DC monster attack names", attack_names)
     step("Carla's gift (accessory 34)", gift)
+    step("Yamabushi Earring (accessory 53)", earring)
+    step("Beautiful Fool costume (costume 10)", fool_costume)
     files = {
         "MENU/DAT/CMDMENU.MSD": (cmd.build(), cmd.raw),
         "COMMON/SSHMES.NA": (mes.build(), src.us_mes_raw),

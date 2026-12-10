@@ -327,7 +327,16 @@ class Graft:
         raw = self.d.cstr(dc_off)
         if raw not in self.strings:
             if any(c >= 0x80 for c in raw):
-                out = self.us_text.get(raw) or self.text(raw)
+                out = self.us_text.get(raw)
+                if out is None:
+                    out = self.text(raw)
+                    # Menu choices start with full-width spaces where the US font uses two spaces each; a
+                    # translation comes back trimmed, so put the indent back.
+                    pad = 0
+                    while raw[pad : pad + 2] == b"\x81\x40":
+                        pad += 2
+                    if pad:
+                        out = b"  " * (pad // 2) + out.lstrip(b" ")
             else:
                 out = raw
             self.strings[raw] = len(self.data)
@@ -625,6 +634,10 @@ SCENES: Dict[str, Dict[str, List[tuple]]] = {
     "The Currymen": {"FIELD/MPS/RE_03_U.MSC": [("block", 0x4BB9), ("event", 0, 100)]},
     # Japanese village: the first talk with event 111 while flag 8413 is clear.
     "Joachim in Japan": {"FIELD/MPS/IN_00_U.MSC": [("block", 0x814E), ("block", 0x8177)]},
+    # Jimote's treasure-chest game: the DC's event 4 adds a fourth, 1000 Cash round once flag 84 is set and
+    # the game has found a Shadow Hearts save (param 1024). The US helper it calls already has that round's boxes and
+    # its prize, the Mr. Meiyuan card (item 2708, flag 3413), which Pierre trades for the Beautiful Fool dress.
+    "The Mr. Meiyuan Card": {"FIELD/MPS/WI_13_U.MSC": [("replace_event", 0, 4)]},
 }
 
 
