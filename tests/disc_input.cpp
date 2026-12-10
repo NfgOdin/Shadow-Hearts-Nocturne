@@ -9,9 +9,11 @@
 #include "iop/kernel.hpp"
 #include "ps2/disc.hpp"
 #include "ps2/disc_bundle.hpp"
+#include "ps2/disc_patches.hpp"
 #include "ps2/memory.hpp"
 #include "ps2/system.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -679,12 +681,38 @@ void disc_folder_hot_cache_and_gap_tests() {
 
 }
 
+// Guarded read patches: applied only when the whole guard is inside the read and matches, never otherwise.
+void read_patch_tests() {
+    const std::uint8_t guard[] = {1, 2, 3, 4, 5, 6, 7, 8};
+    const std::uint8_t repl[] = {0xAA, 0xBB};
+    const disc::ReadPatch p[] = {{"test", 4100, guard, sizeof guard, 3, repl, sizeof repl}};
+    std::vector<std::uint8_t> buf(2 * disc::kSector, 0);
+    std::memcpy(buf.data() + 4, guard, sizeof guard);  // read starts at byte 4096
+    auto copy = buf;
+    check(disc::apply_read_patches(p, 1, 4096, copy.data(), copy.size()) == 1, "read patch: applies on a match");
+    check(copy[4 + 3] == 0xAA && copy[4 + 4] == 0xBB && copy[4 + 2] == 3 && copy[4 + 5] == 6, "read patch: only the named bytes change");
+    check(disc::apply_read_patches(p, 1, 4096, copy.data(), copy.size()) == 0, "read patch: a patched read does not match again");
+    copy = buf;
+    copy[4 + 7] = 9;
+    check(disc::apply_read_patches(p, 1, 4096, copy.data(), copy.size()) == 0 && copy[4 + 3] == 4, "read patch: a different byte anywhere in the guard blocks it");
+    copy = buf;
+    check(disc::apply_read_patches(p, 1, 4096, copy.data(), 10) == 0 && copy[4 + 3] == 4, "read patch: a read that ends inside the guard is left alone");
+    check(disc::apply_read_patches(p, 1, 4101, copy.data() + 5, 100) == 0, "read patch: a read that starts inside the guard is left alone");
+    check(disc::apply_read_patches(p, 1, 0, buf.data(), 4096) == 0, "read patch: a read before the guard is left alone");
+    // The built-in list must leave ordinary data alone, including zeros at the Covenant patch's own place.
+    std::vector<std::uint8_t> zeros(disc::kSector, 0);
+    check(disc::apply_read_patches(static_cast<std::uint64_t>(89654) * disc::kSector, zeros.data(), zeros.size()) == 0 &&
+              std::all_of(zeros.begin(), zeros.end(), [](std::uint8_t b) { return b == 0; }),
+          "read patch: built-in list ignores a sector that does not hold the release's bytes");
+}
+
 int main() {
     disc_tests();
     disc_folder_tests();
     dc_pack_v2_mount_tests();
     disc_folder_hot_cache_and_gap_tests();
     disc_bundle_tests();
+    read_patch_tests();
     irx_tests();
     elf_tests();
     boot_disc_tests();

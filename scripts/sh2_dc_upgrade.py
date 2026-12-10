@@ -57,6 +57,8 @@ DC_UPGRADE_VERSION = "2.0"
 sys.path.insert(0, SCRIPT_DIR)
 import nocturne_ui as ui  # noqa: E402
 import sh2_dc_msc  # noqa: E402
+import sh2_dc_sources  # noqa: E402
+import sh2_pcms  # noqa: E402
 import sh2_dc_translate  # noqa: E402
 import sh2_prepare_overlays  # noqa: E402
 
@@ -349,11 +351,38 @@ def verify_dc_pack_hashes(dc_pack_root: str) -> List[str]:
     return bad
 
 
+def check_source_discs(readers: List[Tuple[str, Optional["DiscReader"]]]) -> None:
+    """Say which known disc each source is. A Director's Cut source that is not the expected disc stops the upgrade; a US
+    install that is not on the list only gets a warning (its files are still checked when they are on the list)."""
+    if sh2_dc_sources.load() is None:
+        print("  [Warning] No known-disc hash list found; source files are not checked.")
+        return
+    for want, reader in readers:
+        if reader is None:
+            continue
+        label = sh2_dc_sources.DISC_LABELS[want]
+        got = reader.known_disc
+        if got == want:
+            print(f"  [Check] {os.path.basename(reader.path)}: {label}, every file read is checked against its known hash.")
+            continue
+        found = f"it looks like {sh2_dc_sources.DISC_LABELS[got]}" if got else "its file table matches no known disc"
+        if want.startswith("dc"):
+            for r in readers:
+                if r[1] is not None:
+                    r[1].close()
+            raise RuntimeError(
+                f"{reader.path} is not {label}: {found}. Check the dump and that disc 1 and disc 2 are not swapped."
+            )
+        print(f"  [Warning] {reader.path}: expected {label}, but {found}. Continuing without file checks for it.")
+
+
 class DiscReader:
     """Reads root files and PKFINFO-indexed files from an ISO or unpacked Nocturne folder."""
 
-    def __init__(self, path: str, prefer_us_orig: bool = False) -> None:
+    def __init__(self, path: str, prefer_us_orig: bool = False, check_known: bool = True) -> None:
         self.path = os.path.abspath(path)
+        self.known_disc: Optional[str] = None
+        self._known_files: Dict[str, str] = {}
         self.is_folder = os.path.isdir(self.path)
         self.roots: Dict[str, Tuple[int, int, Optional[str]]] = {}
         self.total_sectors = 0
@@ -426,6 +455,21 @@ class DiscReader:
         self.pkf_raw = pkf_raw
         self.pkf = PkfTable(pkf_raw)
         self.files = self.pkf.list_files()
+        known = sh2_dc_sources.load() if check_known else None
+        if known is not None:
+            self.known_disc = known.identify(pkf_raw)
+            if self.known_disc:
+                self._known_files = known.files.get(self.known_disc, {})
+
+    def _check_known(self, path: str, data: bytes) -> bytes:
+        want = self._known_files.get(path.upper())
+        if want is not None and sh2_dc_sources.short_hash(data) != want:
+            raise IOError(
+                f"{path} on {os.path.basename(self.path)} is not the file the "
+                f"{sh2_dc_sources.DISC_LABELS[self.known_disc]} has (bad dump or damaged copy). Re-dump the disc or "
+                "rebuild the game from it, then run the upgrade again."
+            )
+        return data
 
     def _read_iso_bytes(self, start_lba: int, byte_off: int, sz: int) -> bytes:
         assert self._fp is not None
@@ -490,12 +534,12 @@ class DiscReader:
                 data = f.read(sz)
             if len(data) != sz:
                 raise IOError(f"Short read for {path} from {fp}: {len(data)} != {sz}")
-            return data
+            return self._check_known(path, data)
         assert self._fp is not None
         data = self._read_iso_bytes(lba, byte_off, sz)
         if len(data) != sz:
             raise IOError(f"Short read for {path} from {self.path}: {len(data)} != {sz}")
-        return data
+        return self._check_known(path, data)
 
 
 # ---------------------------------------------------------------------------
@@ -817,11 +861,14 @@ def _parse_lsd_tracks(blob: bytes) -> Tuple[List[Tuple[int, int, str, int, int]]
     return tracks, pos
 
 
-def swap_lsd_pcms_audio(us_lsd: bytes, dc_lsd: bytes) -> Tuple[bytes, str]:
+def swap_lsd_pcms_audio(us_lsd: bytes, dc_lsd: bytes, resample: bool = False, workers: int = 2) -> Tuple[bytes, str]:
     """Losslessly swap 48 kHz JP DC `PCMS` packets into a US `.LSD` cutscene container.
 
     Preserves 100% of US video, 3D animations, camera tracks, and English `SBTD` subtitles.
-    Returns `(patched_bytes, status)` where status is `'swapped'`, `'skipped_rate'`, or `'skipped_no_pcms'`.
+    With `resample`, a Japanese track at another rate (N024 and N104 are 44.1 kHz) is decoded, resampled to the US
+    rate over the same length and encoded again (`sh2_pcms`), instead of being skipped.
+    Returns `(patched_bytes, status)` where status is `'swapped'`, `'resampled'`, `'skipped_rate'`, or
+    `'skipped_no_pcms'`.
     """
     utracks, ustart = _parse_lsd_tracks(us_lsd)
     dtracks, dstart = _parse_lsd_tracks(dc_lsd)
@@ -832,7 +879,8 @@ def swap_lsd_pcms_audio(us_lsd: bytes, dc_lsd: bytes) -> Tuple[bytes, str]:
 
     u_ch_rate, u_per_ch = struct.unpack_from("<II", us_lsd, u_pcms[1] + 0x24)
     d_ch_rate, d_per_ch = struct.unpack_from("<II", dc_lsd, d_pcms[1] + 0x24)
-    if u_ch_rate != d_ch_rate:
+    rate_differs = u_ch_rate != d_ch_rate
+    if rate_differs and not (resample and (u_ch_rate & 0xFFFF) == 2 and (d_ch_rate & 0xFFFF) == 2):
         # e.g. N024 / N104 (44.1 kHz in DC vs 48 kHz in US): keep US audio cleanly
         return us_lsd, "skipped_rate"
 
@@ -849,6 +897,12 @@ def swap_lsd_pcms_audio(us_lsd: bytes, dc_lsd: bytes) -> Tuple[bytes, str]:
             dc_chunks.append(dc_lsd[pos + 16 : pos + 16 + plen])
         pos += 16 + plen
     dc_stream = b"".join(dc_chunks)
+    if rate_differs:
+        # Each channel's bytes alternate block by block, so trim to the header's length before splitting.
+        dc_stream = sh2_pcms.convert_stereo(
+            dc_stream[: 2 * d_per_ch], d_ch_rate >> 16, u_ch_rate >> 16, u_per_ch, workers=workers
+        )
+        d_per_ch = u_per_ch  # the US slot keeps its length; anything past the Japanese audio is silence
 
     # Splice DC SPU-ADPCM bytes cleanly into US PCMS packet slots (exact same packet sizes & frame sync)
     out = bytearray(us_lsd)
@@ -873,7 +927,7 @@ def swap_lsd_pcms_audio(us_lsd: bytes, dc_lsd: bytes) -> Tuple[bytes, str]:
 
     # Keep per-channel byte count clamped to US capacity so engine streaming buffer never over-reads
     struct.pack_into("<I", out, u_pcms[1] + 0x28, min(u_per_ch, d_per_ch))
-    return bytes(out), "swapped"
+    return bytes(out), ("resampled" if rate_differs else "swapped")
 
 
 def graft_lsd_sbtd_subtitles(dc_lsd: bytes, us_lsd: bytes) -> bytes:
@@ -1109,6 +1163,7 @@ def apply_dc_upgrade_to_virtual_discs(
     dc1 = DiscReader(dc1_iso, prefer_us_orig=False)
     us2 = DiscReader(d2_dir, prefer_us_orig=False) if has_d2 else None
     dc2 = DiscReader(dc2_iso, prefer_us_orig=False) if (has_d2 and dc2_iso) else None
+    check_source_discs([("us1", us1), ("dc1", dc1), ("us2", us2), ("dc2", dc2)])
 
     try:
         # 1. Patch FIELD.BIN (Tailor 11th costume) cleanly via MIPS instruction alignment
@@ -1193,12 +1248,13 @@ def apply_dc_upgrade_to_virtual_discs(
         undub_fld_count = 0
         undub_lsd_swapped = 0
         undub_lsd_skipped = 0
+        undub_lsd_resampled = 0
         discs_done = [1] if not has_d2 else [1, 2]
 
         pack_hashes: Dict[str, Dict[str, object]] = {"FIELD_dc.bin": {"sha256": field_sha, "size": len(patched_fb)}}
 
         def build_edition_pack(ed: str) -> None:
-            nonlocal undub_btl_count, undub_fld_count, undub_lsd_swapped, undub_lsd_skipped
+            nonlocal undub_btl_count, undub_fld_count, undub_lsd_swapped, undub_lsd_skipped, undub_lsd_resampled
             ed_dir = os.path.join(dc_pack_root, ed)
             os.makedirs(ed_dir, exist_ok=True)
             shared_items = list(base_shared_items)
@@ -1231,7 +1287,7 @@ def apply_dc_upgrade_to_virtual_discs(
                 dc_reader: DiscReader,
                 dc_iso_path: str,
             ) -> Tuple[int, int]:
-                nonlocal undub_lsd_swapped, undub_lsd_skipped
+                nonlocal undub_lsd_swapped, undub_lsd_skipped, undub_lsd_resampled
                 disc_tag = "disc2" if disc_num == 2 else "disc1"
                 base_sec = us_reader.total_sectors
                 shared_start_lba = base_sec
@@ -1261,13 +1317,32 @@ def apply_dc_upgrade_to_virtual_discs(
                         res, st = swap_lsd_pcms_audio(ub, db)
                         return k, (res if st == "swapped" else None), st
 
+                    other_rate: List[str] = []
                     with ThreadPoolExecutor(max_workers=n_workers) as ex:
                         for k, payload, st in ex.map(_swap_one, lsd_keys):
                             if st == "swapped" and payload is not None:
                                 disc_items.append((k, payload))
                                 undub_lsd_swapped += 1
+                            elif st == "skipped_rate":
+                                other_rate.append(k)
                             else:
                                 undub_lsd_skipped += 1
+                    # A Japanese track at another sample rate is resampled to the US rate (about a minute each, the two
+                    # channels in parallel). If that fails for any reason the cutscene keeps its English voices.
+                    for k in other_rate:
+                        print(f"        Resampling the Japanese voices of {k} to the US sample rate...")
+                        try:
+                            ub = us_reader.read(k)
+                            res, st = swap_lsd_pcms_audio(ub, dc_reader.read(k), resample=True)
+                        except Exception as exc:  # keep going with English audio rather than stop the whole upgrade
+                            print(f"        [Warning] {k}: resampling failed ({exc}); it keeps its English voices.")
+                            res, st = None, "failed"
+                        if st == "resampled" and res is not None:
+                            disc_items.append((k, res))
+                            undub_lsd_swapped += 1
+                            undub_lsd_resampled += 1
+                        else:
+                            undub_lsd_skipped += 1
 
                 disc_bin_name = f"{disc_tag}_extra.bin"
                 disc_bin_path = os.path.join(ed_dir, disc_bin_name)
@@ -1399,6 +1474,7 @@ def apply_dc_upgrade_to_virtual_discs(
             "undub_field_banks": undub_fld_count,
             "undub_cutscenes_swapped": undub_lsd_swapped,
             "undub_cutscenes_kept_en": undub_lsd_skipped,
+            "undub_cutscenes_resampled": undub_lsd_resampled,
             "elapsed_sec": round(time.monotonic() - t0, 2),
         }
         return meta

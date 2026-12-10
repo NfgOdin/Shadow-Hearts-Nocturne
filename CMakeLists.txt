@@ -204,6 +204,7 @@ else()
         runtime/src/disc.cpp
         runtime/src/disc_folder.cpp
         runtime/src/disc_bundle.cpp
+        runtime/src/disc_patches.cpp
         runtime/src/dmac.cpp
         runtime/src/vif.cpp
         runtime/src/vu_micro.cpp

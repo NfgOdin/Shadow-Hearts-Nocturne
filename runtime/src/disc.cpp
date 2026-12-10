@@ -1,5 +1,6 @@
 #include "ps2/disc.hpp"
 #include "ps2/disc_bundle.hpp"
+#include "ps2/disc_patches.hpp"
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
 #include "disc_folder.hpp"
@@ -234,6 +235,7 @@ bool read(std::uint32_t sector, std::uint32_t count, void *out) {
         if (ms > hitch::threshold_ms() / 3) std::fprintf(stderr, "[hitch] disc read of %u sectors at sector %u (%.1f MB) took %.1f ms\n", count, sector, want / 1048576.0, ms);
     }
     if (got < want) std::memset(static_cast<std::uint8_t *>(out) + got, 0, want - got);
+    if (got) apply_read_patches(static_cast<std::uint64_t>(sector) * kSector, static_cast<std::uint8_t *>(out), got);
     // A game on a two-layer disc reads the second layer with the same sector numbers, which simply continue: the layer
     // boundary is not a gap in the image. Say so once, and say it when a read comes back short (the rest is filled with
     // zeros, which would otherwise go unnoticed). PS2_TRACE_DISC=1 prints every read in layer 1 and past the 4 GiB line.

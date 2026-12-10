@@ -454,6 +454,89 @@ def test_verified_writes_and_hash_list() -> None:
         assert dc.verify_dc_pack_hashes(root) == ["FIELD_dc.bin", "regular/dc_shared.bin"]
 
 
+def test_pcms_codec_and_resampled_swap() -> None:
+    import math
+    import sh2_pcms as pc
+
+    # A 1 kHz tone at 44.1 kHz survives encode -> decode with little loss, and keeps its pitch through 44.1 -> 48 kHz.
+    n = 44100 // 4
+    tone = [int(12000 * math.sin(2 * math.pi * 1000 * i / 44100)) for i in range(n)]
+    adpcm = pc.encode(tone)
+    assert len(adpcm) % 16 == 0 and all(adpcm[i + 1] == pc.FLAG for i in range(0, len(adpcm), 16))
+    back = pc.decode(adpcm)[:n]
+    noise = sum((a - b) ** 2 for a, b in zip(tone, back))
+    snr = 10 * math.log10(sum(a * a for a in tone) / max(1, noise))
+    assert snr > 30, f"ADPCM round trip SNR {snr:.1f} dB"
+    up = pc.resample(back, 48000 // 4)
+    crossings = sum(1 for i in range(1, len(up)) if (up[i - 1] < 0) != (up[i] < 0))
+    assert abs(crossings - 500) <= 2, f"1 kHz tone over 0.25 s should cross zero ~500 times, got {crossings}"
+
+    # Channels alternate block by block
+    left, right = bytes(range(16)) * 3, bytes(range(16, 32)) * 3
+    joined = pc.join_channels(left, right)
+    assert joined[:32] == bytes(range(32)) and pc.split_channels(joined) == (left, right)
+
+    # Keeps true timing: a longer source is trimmed to the slot, a shorter one is not stretched
+    src = pc.join_channels(adpcm, adpcm)
+    out = pc.convert_stereo(src, 44100, 48000, 16 * 100, workers=1)
+    assert len(out) == 2 * 16 * 100
+    out = pc.convert_stereo(src, 44100, 48000, 16 * 100000, workers=1)
+    want_blocks = ((len(adpcm) // 16) * 28 * 48000 // 44100 + 27) // 28
+    assert len(out) == 2 * 16 * want_blocks, (len(out), want_blocks)
+
+
+def test_resampled_lsd_swap() -> None:
+    import math
+    import sh2_pcms as pc
+
+    def make_lsd(rate: int, pcms_payload: bytes, per_ch: int) -> bytes:
+        hdr = bytearray(0x40)
+        hdr[0:4] = b"LSDH"
+        t0 = bytearray(64)
+        t0[0:4] = b"PCMS"
+        struct.pack_into("<HH", t0, 0x10, 4, 2)
+        struct.pack_into("<II", t0, 0x24, (rate << 16) | 2, per_ch)
+        half = len(pcms_payload) // 2
+        p1 = struct.pack("<4I", 0, 0, half // 16, 0) + pcms_payload[:half]
+        p2 = struct.pack("<4I", 0, 1, half // 16, 0) + pcms_payload[half:]
+        return bytes(hdr + t0 + p1 + p2 + struct.pack("<4I", 0xFFFFFFFF, 0, 0, 0))
+
+    jp = pc.encode([int(9000 * math.sin(2 * math.pi * 440 * i / 44100)) for i in range(2800)])
+    us = make_lsd(48000, b"\x11" * (2 * 16 * 110), 16 * 110)
+    dc_lsd = make_lsd(44100, pc.join_channels(jp, jp), len(jp))
+    kept, st = dc.swap_lsd_pcms_audio(us, dc_lsd)
+    assert st == "skipped_rate" and kept == us
+    out, st = dc.swap_lsd_pcms_audio(us, dc_lsd, resample=True, workers=1)
+    assert st == "resampled" and len(out) == len(us)
+    assert out[:0x80] == us[:0x80], "track header (rate, length) stays the US one"
+    assert b"\x11" * 32 not in out, "English audio is gone"
+
+
+def test_known_disc_hash_list() -> None:
+    import sh2_dc_sources as src
+
+    known = src.parse(
+        "# c\nTABLE\tdc1\t" + "ab" * 32 + "\nFILE\tLSD/N024.LSD\t" + src.short_hash(b"good") + "\tdc1,dc2\n"
+    )
+    assert known.tables == {"ab" * 32: "dc1"}
+    assert known.files["dc2"]["LSD/N024.LSD"] == src.short_hash(b"good")
+    shipped = src.load()
+    assert shipped is not None and sorted(set(shipped.tables.values())) == ["dc1", "dc2", "us1", "us2"]
+    assert len(shipped.files["dc1"]) > 4000
+
+    r = object.__new__(dc.DiscReader)
+    r.path = "x.iso"
+    r.known_disc = "dc1"
+    r._known_files = known.files["dc1"]
+    assert r._check_known("lsd/n024.lsd", b"good") == b"good"
+    assert r._check_known("LSD/OTHER.LSD", b"anything") == b"anything"
+    try:
+        r._check_known("LSD/N024.LSD", b"bad")
+        raise AssertionError("a changed file must be refused")
+    except IOError as exc:
+        assert "bad dump" in str(exc)
+
+
 if __name__ == "__main__":
     test_pkf_key_roundtrip()
     test_pkf_tree_insert_and_serialize()
@@ -465,4 +548,7 @@ if __name__ == "__main__":
     test_field_bin_tailor_shifted_and_idempotent()
     test_dc_pack_v2_non_destructive_and_dual_crc()
     test_verified_writes_and_hash_list()
-    print("sh2_dc_test: ALL 10 TESTS PASSED")
+    test_pcms_codec_and_resampled_swap()
+    test_resampled_lsd_swap()
+    test_known_disc_hash_list()
+    print("sh2_dc_test: ALL 13 TESTS PASSED")
