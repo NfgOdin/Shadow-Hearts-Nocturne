@@ -426,6 +426,34 @@ void test_wave_c_packs_mods_playtime_and_save_bundle() {
 
     check(launcher::toggle_mod(st, 1) && !st.mods[1].enabled && st.mods[0].conflicts_with.empty(),
           "Disabling conflicting mod clears conflict warning immediately");
+    check(!st.mods[0].from_other_disc && !st.mods[1].from_other_disc,
+          "Ordinary mods are not listed as extras from other discs");
+    check(launcher::serialize_mods(st.mods) == "hardcore_ring,!alt_rebalance",
+          "Disabled mods serialize as !Folder, the form the PS1 CD layer reads from keys.ini");
+    {
+        // Extras imported from other Koudelka discs carry nocturne_extra.json and get their own On/Off rows.
+        launcher::LauncherState kst;
+        kst.game_id = launcher::GameId::Koudelka;
+        kst.paths = launcher::resolve_paths(tmp_root, launcher::GameId::Koudelka);
+        const auto extra = kst.paths.mods_dir / "KoudelkaTestExtra";
+        std::filesystem::create_directories(extra / "files", ec);
+        std::ofstream(extra / "mod.json") << R"({"id":"kdl_extra_test","name":"Test Extra","default_enabled":true})";
+        std::ofstream(extra / "nocturne_extra.json") << "{}";
+        std::ofstream(extra / "files" / "MOVIE.STR") << "X";
+        std::filesystem::create_directories(kst.paths.mods_dir / "PlainMod", ec);
+        launcher::load_mods(kst);
+        std::size_t extras = 0, idx = 0;
+        for (std::size_t i = 0; i < kst.mods.size(); ++i) {
+            if (kst.mods[i].from_other_disc) { ++extras; idx = i; }
+        }
+        check(extras == 1 && kst.mods[idx].name == "Test Extra" && kst.mods[idx].enabled,
+              "Koudelka extra from another disc is tagged and starts on");
+        check(!kst.paths.kdl_versions_script.empty() && kst.paths.kdl_versions_script.filename() == "koudelka_versions.py",
+              "Koudelka paths point at scripts/koudelka_versions.py");
+        check(launcher::toggle_mod(kst, idx) &&
+                  kst.settings.active_mods.find("!KoudelkaTestExtra") != std::string::npos,
+              "Turning a Koudelka extra off writes !Folder into active_mods");
+    }
 
     // 2. Verify mod_engine::Engine runtime execution (Layer 1 file override, Layer 2 .pnach, Layer 3 Lua, Layer 4 C-API)
     mod_engine::Engine eng;

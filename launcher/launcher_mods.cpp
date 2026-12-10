@@ -1158,79 +1158,11 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
 
     float ay = ac.top + 38.0f;
     const float bw = right_w - 32.0f;
-    const bool show_dc_btn = (active_game_ == GameId::Covenant);
-    const float btn_h = show_dc_btn ? 34.0f : 40.0f;
-    const float btn_step = show_dc_btn ? 40.0f : 48.0f;
-    if (show_dc_btn) {
-        const bool is_jp_native = (state_.dc_edition == "jp_native");
-        const bool can_instant_switch = (state_.dc_pack_v2 && state_.dc_has_regular && state_.dc_has_undub);
-        const bool is_non_us_base = !state_.covenant_base_serial.empty() &&
-                                    (state_.covenant_base_serial.rfind("SLES_", 0) == 0 ||
-                                     state_.covenant_base_serial.rfind("SLPS_", 0) == 0 ||
-                                     state_.covenant_base_serial.rfind("SLPM_", 0) == 0);
-        std::string dc_btn_lbl;
-        if (is_jp_native) {
-            dc_btn_lbl = nocturne::i18n::tr("launcher.maint.dc_jp_native", "Native Japanese Director's Cut Active");
-        } else if (can_instant_switch) {
-            dc_btn_lbl = (state_.dc_edition == "undub")
-                ? nocturne::i18n::tr("launcher.maint.dc_switch_reg", "Director's Cut (UnDub): Switch to EN Dub (Instant)")
-                : nocturne::i18n::tr("launcher.maint.dc_switch_undub", "Director's Cut Active: Switch to UnDub (Instant)");
-        } else if (state_.dc_upgraded) {
-            dc_btn_lbl = (state_.dc_edition == "undub")
-                ? "Director's Cut (UnDub) Active — Re-run / Switch Audio"
-                : "Director's Cut Active — Re-run / Switch to UnDub";
-        } else if (is_non_us_base) {
-            dc_btn_lbl = nocturne::i18n::tr("launcher.maint.dc_us_only", "Director's Cut Upgrader (US SLUS-21041 Only)");
-        } else {
-            dc_btn_lbl = "Upgrade Covenant to Director's Cut (Scan JP ISOs)";
-        }
-        draw_button(rt, "tool_dc_upgrade", D2D1::RectF(ac.left + 16, ay, ac.left + 16 + bw, ay + btn_h),
-                    dc_btn_lbl,
-                    (state_.dc_upgraded || is_non_us_base) ? with_a(pal.accent, 0.22f) : with_a(pal.accent_crimson, 0.78f),
-                    pal.accent, pal.text, (!state_.dc_upgraded && !is_non_us_base),
-                    [this, is_jp_native, can_instant_switch, is_non_us_base]() {
-                        if (is_jp_native) {
-                            show_toast(nocturne::i18n::tr("launcher.maint.dc_jp_native_toast",
-                                "Your Japanese Director's Cut (SLPS-73214) already includes all DC content natively."));
-                            return;
-                        }
-                        if (can_instant_switch) {
-                            const std::string target_ed = (state_.dc_edition == "undub") ? "regular" : "undub";
-                            if (switch_dc_pack_edition(state_.paths.game_dir, target_ed)) {
-                                refresh_all(state_);
-                                trilogy_summaries_ = load_trilogy_summaries(state_.paths.root_dir);
-                                show_toast(target_ed == "undub"
-                                    ? nocturne::i18n::tr("launcher.maint.dc_switched_undub", "Switched Director's Cut audio to UnDub (JP Voices)!")
-                                    : nocturne::i18n::tr("launcher.maint.dc_switched_reg", "Switched Director's Cut audio to English Dub!"));
-                            }
-                            return;
-                        }
-                        if (is_non_us_base) {
-                            show_toast(nocturne::i18n::tr("launcher.maint.dc_us_only_toast",
-                                "The DC upgrader patches US Covenant (SLUS-21041). JP Director's Cut owners can install SLPS-73214 directly via Setup."));
-                            return;
-                        }
-                        std::error_code ec;
-                        if (state_.paths.dc_upgrade_script.empty() || !std::filesystem::is_regular_file(state_.paths.dc_upgrade_script, ec)) {
-                            show_toast("scripts/sh2_dc_upgrade.py not found in Nocturne folder");
-                            return;
-                        }
-                        const std::filesystem::path sr = state_.paths.scripts_root.empty() ? state_.paths.root_dir : state_.paths.scripts_root;
-                        const std::filesystem::path portable_py = sr / "tools" / "portable" / "python" / "python.exe";
-                        const std::wstring py_exe = std::filesystem::is_regular_file(portable_py, ec) ? portable_py.wstring() : L"python";
-                        wchar_t self_exe[MAX_PATH * 4] = {};
-                        GetModuleFileNameW(nullptr, self_exe, static_cast<DWORD>(std::size(self_exe)));
-                        std::wstring params = L"\"" + state_.paths.dc_upgrade_script.wstring() + L"\" --install-dir \"" +
-                                              state_.paths.root_dir.wstring() + L"\" --relaunch --wait-pid " +
-                                              std::to_wstring(GetCurrentProcessId());
-                        if (self_exe[0] != L'\0') {
-                            params += L" --launcher-exe \"" + std::wstring(self_exe) + L"\"";
-                        }
-                        ShellExecuteW(nullptr, L"open", py_exe.c_str(), params.c_str(), sr.c_str(), SW_SHOWNORMAL);
-                        if (hwnd_) PostMessageW(hwnd_, WM_CLOSE, 0, 0);
-                    });
-        ay += btn_step;
-    }
+    // Version content (Director's Cut, Koudelka extras) + VU1 bake + 4 fixed actions share the panel height.
+    const int n_btns = version_content_button_count() + (active_game_ != GameId::Koudelka ? 1 : 0) + 4;
+    const float btn_h = n_btns >= 7 ? 30.0f : (n_btns >= 6 ? 34.0f : 40.0f);
+    const float btn_step = n_btns >= 7 ? 36.0f : (n_btns >= 6 ? 40.0f : 48.0f);
+    ay = draw_version_content_buttons(rt, ac.left + 16, ay, bw, btn_h, btn_step, pal);
     if (active_game_ != GameId::Koudelka) {
         const bool has_unbaked_vu1 = state_.vu1_cache.unbaked_count > 0;
         const std::string vu_btn_lbl = has_unbaked_vu1

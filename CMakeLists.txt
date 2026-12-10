@@ -771,6 +771,7 @@ if(PS2_GENERATED)
                 launcher/launcher_credits.cpp
                 launcher/launcher_trophies.cpp
                 launcher/launcher_mods.cpp
+                launcher/launcher_extras.cpp
                 launcher/launcher_library.cpp
                 launcher/launcher_cards.cpp
                 launcher/launcher_card_packs_modal.cpp
@@ -896,6 +897,7 @@ if(PSX_GENERATED AND NOT EMSCRIPTEN)
                     launcher/launcher_credits.cpp
                     launcher/launcher_trophies.cpp
                     launcher/launcher_mods.cpp
+                    launcher/launcher_extras.cpp
                     launcher/launcher_library.cpp
                     launcher/launcher_cards.cpp
                     launcher/launcher_card_packs_modal.cpp
@@ -969,6 +971,7 @@ if(NOT EMSCRIPTEN)
             launcher/launcher_credits.cpp
             launcher/launcher_trophies.cpp
             launcher/launcher_mods.cpp
+            launcher/launcher_extras.cpp
             launcher/launcher_library.cpp
             launcher/launcher_cards.cpp
             launcher/launcher_card_packs_modal.cpp

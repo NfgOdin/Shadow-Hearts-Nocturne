@@ -6,7 +6,7 @@ Some builds of Koudelka carry things the US release does not, like the October
 1999 prototype's longer cut of the disc 3 Ogden movie. This tool scans a folder of
 the player's own disc images, finds the ones that carry a known extra, copies that
 file straight off their disc and installs it as a Layer 1a mod under
-games/koudelka/mods/<Mod>/files/, where the launcher and F1 menu can turn it off.
+games/koudelka/mods/<Mod>/files/, where the launcher can turn it on or off.
 
 Nothing game-made ships with Nocturne. The catalogue below only says where each
 extra lives and how big it is; every byte comes from the player's own disc.
@@ -374,7 +374,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     if not args.source and sources:
         cfg["last_kdl_versions_dir"] = sources[0]
         ui.save_install_config(cfg)
-    print("\n  Done. Turn each extra on or off in the launcher's Mods page or the F1 menu.")
+    print("\n  Done. Turn each extra on or off in the launcher, under Mods & Packs, System Health\n"
+          "  (or Settings, Advanced & Maintenance). It applies the next time you start Koudelka.")
     return finish(1 if failures else 0)
 
 

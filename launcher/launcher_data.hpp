@@ -276,6 +276,7 @@ struct ModInfo {
     bool enabled = true;
     bool is_shared = false;
     bool coop_safe = false;
+    bool from_other_disc = false;  // made by scripts/koudelka_versions.py (has nocturne_extra.json)
     std::size_t file_override_count = 0;
     std::size_t pnach_patch_count = 0;
     std::size_t lua_hook_count = 0;
@@ -363,6 +364,7 @@ struct LauncherPaths {
     std::filesystem::path extract_pkb_script;
     std::filesystem::path precompile_vu1_script;
     std::filesystem::path dc_upgrade_script;
+    std::filesystem::path kdl_versions_script;
     std::filesystem::path update_script;
     std::filesystem::path mods_script;
     std::filesystem::path shared_mods_dir;   // Dedicated: games/shared/mods (cross-game mods)

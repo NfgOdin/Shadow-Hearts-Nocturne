@@ -366,6 +366,8 @@ LauncherPaths resolve_paths(const std::filesystem::path &root_dir, GameId game) 
     } else if (game == GameId::FromTheNewWorld) {
         p.extract_pkb_script = p.scripts_root / "scripts" / "sh3_extract_pkb.py";
         p.precompile_vu1_script = p.scripts_root / "scripts" / "sh3_precompile_vu1.py";
+    } else if (game == GameId::Koudelka) {
+        p.kdl_versions_script = p.scripts_root / "scripts" / "koudelka_versions.py";
     }
     if (prof.disc_count == 2) {
         p.disc1_path = find_disc(p.game_dir, "disc1_files", "disc.iso");

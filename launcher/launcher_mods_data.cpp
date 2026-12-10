@@ -316,6 +316,7 @@ void load_mods(LauncherState &state) {
                 ? (state.paths.game_dir / "mods_config" / (folder_name + ".ini"))
                 : (ent.path() / "mod_config.ini");
             m.enabled = true;
+            m.from_other_disc = std::filesystem::is_regular_file(ent.path() / "nocturne_extra.json", ec);
 
             bool declared_coop_safe = false;
             const std::string manifest = read_text_file(ent.path() / "mod.json");

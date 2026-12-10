@@ -2726,7 +2726,10 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_ACTIVATE:
-        if (LOWORD(wp) != WA_INACTIVE && page_ == Page::Tools && tools_subtab_ == 1) {
+        // Back from a mod tool window (Mods list, or Koudelka's extras import on either maintenance panel).
+        if (LOWORD(wp) != WA_INACTIVE &&
+            ((page_ == Page::Tools && tools_subtab_ == 1) ||
+             (active_game_ == GameId::Koudelka && (page_ == Page::Tools || page_ == Page::Settings)))) {
             load_mods(state_);
             InvalidateRect(hwnd, nullptr, FALSE);
         }

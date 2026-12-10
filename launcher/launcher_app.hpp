@@ -200,6 +200,11 @@ private:
     void start_setup_build();
     void render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
+    // Content from other game versions (launcher_extras.cpp): Covenant Director's Cut, Koudelka extras.
+    int version_content_button_count() const;
+    float draw_version_content_buttons(ID2D1RenderTarget *rt, float left, float y, float width, float btn_h,
+                                       float btn_step, const Palette &pal);
+    void launch_dc_upgrade();
     void render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_ring_dojo(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
