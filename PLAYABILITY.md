@@ -23,7 +23,7 @@ Module: `games\koudelka\game.dll` (`SLUS-01051` to `01102`, PAL `SLES-02897` to 
 | Disc 3: late monastery, cutscenes, battles | `[t]` | Fixed bug with battling Charlotte! |
 | Disc 3 to disc 4 swap | `[t]` | Testing with current run. |
 | Disc 4: final bosses, ending FMV, credits | `[ ]` | |
-| Memory card save and load (`memcard.mcr`), save states | `[ ]` | |
+| Memory card save and load (`memcard.mcr`), save states | `[x]` | Both the memory card save, and the state save work as intended. |
 
 ## Shadow Hearts (PS2, 1 disc, NTSC-U / PAL)
 
@@ -35,7 +35,7 @@ Module: `games\sh1\game.dll` (`SLUS-20347`, `SLES-50677`, `SLES-50822`)
 | Asia: Zhaoyang Village, Shanghai, Dalian, Kowloon | `[t]` | Currently inside Zhaoyang Village |
 | Europe: Rouen, Bistritz, Prague, London, Nemeton | `[ ]` | |
 | Final area: last bosses, good and bad endings, credits | `[ ]` | |
-| Memory card save and load (`memcard.ps2`), save states | `[ ]` | |
+| Memory card save and load (`memcard.ps2`), save states | `[x]` | Both the memory card save, and the state save work as intended. |
 
 ## Shadow Hearts: Covenant (PS2, 2 discs, NTSC-U / PAL)
 
@@ -48,7 +48,7 @@ Module: `games\sh2-covenant\game.dll` (`SLUS-21041` / `SLUS-21044`, `SLES-82030`
 | Disc 1 to disc 2 swap | `[ ]` | |
 | Disc 2: Japan (Yokohama, Inugami, Foreigners' Cemetery and so on) | `[ ]` | |
 | Final dungeon (Astaroth / Float), ending FMV, credits | `[ ]` | |
-| Memory card save and load (`memcard.ps2`), save states | `[ ]` | |
+| Memory card save and load (`memcard.ps2`), save states | `[x]` | Both the memory card save, and the state save work as intended. |
 | Director's Cut upgrade, dub and UnDub (optional, Beta) | `[ ]` | Experimental. Signed off separately from the base US/PAL game. |
 
 ## Shadow Hearts: From the New World (PS2, 1 disc, NTSC-U / PAL)
@@ -61,7 +61,7 @@ Module: `games\sh3-ftnw\game.dll` (`SLUS-21326`, `SLES-54711`)
 | Early: Arkham, Chicago, Roswell, Grand Canyon | `[ ]` | Check `.CPX` overlay loading and Stock/Double |
 | Middle: Las Vegas, Rio, Machu Picchu, Chichen Itza | `[ ]` | |
 | Late: the Gate, final bosses, ending FMV, credits | `[ ]` | |
-| Memory card save and load (`memcard.ps2`), save states | `[ ]` | |
+| Memory card save and load (`memcard.ps2`), save states | `[x]` | Both the memory card save, and the state save work as intended. |
 
 ## Sending a report
 
