@@ -596,6 +596,56 @@ def test_graft_dc_block_into_us_script() -> None:
         pass
 
 
+def test_menu_data_editing() -> None:
+    import sh2_dc_menudata as md
+
+    def chunk(ty, pc, recs, pool, last=False):
+        stride = 4 * pc + 4
+        body = b"".join(struct.pack("<%dI" % pc, *ptrs) + tail for ptrs, tail in recs) + pool
+        size = 16 + len(body)
+        size += -size % 16
+        head = struct.pack("<HBBHHII", ty, pc, 0, 0, stride, len(recs), 0 if last else size)
+        return (head + body).ljust(size, b"\0")
+
+    # chunk 5: two records (text pointer, then a 4-byte tail), pool "A\0B\0"; chunk 9 after it: one record
+    rec_end = 16 + 2 * 8
+    c5 = chunk(5, 1, [([rec_end], b"\x00\x00\x00\x00"), ([rec_end + 2], b"\x01\x00\x00\x00")], b"A\0B\0")
+    c9 = chunk(9, 1, [([16 + 8], b"\x09\x00\x00\x00")], b"Z\0", last=True)
+    mdt = c5 + c9
+    table = struct.pack("<HBBHHII", 1, 0, 0, 0, 12, 14, 0)
+    off = 16 + 14 * 12
+    rows = b"".join(struct.pack("<III", off + 0 if i == 13 else 0, i, len(mdt) if i == 13 else 0) for i in range(14))
+    raw = table + rows + mdt
+    db = md.MenuDb(raw)
+    assert db.text(5, 1, 0) == b"B" and db.text(9, 0, 0) == b"Z"
+    db.rebuild(5, [0, md.NewRecord([b"New"], b"\x07\x00\x00\x00"), 1], overrides={2: {0: b"A"}})
+    out = md.MenuDb(db.build())
+    assert [out.text(5, i, 0) for i in range(3)] == [b"A", b"New", b"A"], "old, new and shared strings"
+    assert out.text(9, 0, 0) == b"Z", "the next chunk is untouched"
+    assert out.chunk(5)[4] % 16 == len(c5) % 16, "later chunks keep their alignment"
+    assert struct.unpack_from("<I", out.raw, 16 + 12 * 13 + 8)[0] == len(out.mdt), "the attachment size follows"
+
+    # 18-byte names and note tables
+    names = bytearray(b"One".ljust(18, b"\0") + b"\0" * 4)
+    assert md.add_name18(names, "Two") == 1 and md.name18(names, 1) == b"Two" and len(names) == 36
+    notes = bytearray(struct.pack("<I", 4) + b"first\0\0\0")
+    assert md.add_note(notes, "second") == 1
+    o = struct.unpack_from("<2I", notes, 0)
+    assert md._cstr(notes, o[0]) == b"first" and md._cstr(notes, o[1]) == b"second"
+
+    # fitting text: wrap, end at a whole sentence, else at a word with "..."
+    assert md.fit("one two three", 7, 2) == "one two$three"
+    assert md.fit("Short one. Then a much longer second sentence.", 12, 1) == "Short one."
+    assert md.fit("aaaa bbbb cccc dddd", 9, 1) == "aaaa ..."
+
+    # a text database that does not end the file is refused
+    try:
+        md.MenuDb(raw + b"x")
+        raise AssertionError("expected MenuDataError")
+    except md.MenuDataError:
+        pass
+
+
 if __name__ == "__main__":
     test_pkf_key_roundtrip()
     test_pkf_tree_insert_and_serialize()
@@ -611,4 +661,5 @@ if __name__ == "__main__":
     test_resampled_lsd_swap()
     test_known_disc_hash_list()
     test_graft_dc_block_into_us_script()
-    print("sh2_dc_test: ALL 14 TESTS PASSED")
+    test_menu_data_editing()
+    print("sh2_dc_test: ALL 15 TESTS PASSED")

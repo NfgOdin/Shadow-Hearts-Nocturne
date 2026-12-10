@@ -58,6 +58,7 @@ DC_UPGRADE_VERSION = "2.0"
 sys.path.insert(0, SCRIPT_DIR)
 import nocturne_ui as ui  # noqa: E402
 import sh2_dc_graft  # noqa: E402
+import sh2_dc_menudata  # noqa: E402
 import sh2_dc_msc  # noqa: E402
 import sh2_dc_sources  # noqa: E402
 import sh2_pcms  # noqa: E402
@@ -1218,6 +1219,19 @@ def apply_dc_upgrade_to_virtual_discs(
                 except Exception:
                     pass  # reported when the scene is built below
 
+        # Menu and data fixes (Library, Profile, Help, attack names, Carla's gift): their Japanese lines too.
+        menu_sources: Optional[sh2_dc_menudata.Sources] = None
+        try:
+            menu_sources = sh2_dc_menudata.Sources(
+                us1.read("MENU/DAT/CMDMENU.MSD"), dc1.read("MENU/DAT/CMDMENU.MSD"),
+                us1.read("COMMON/SSHMES.NA"), us1.read("COMMON/SSHDAT.NA"),
+                dc1.read("COMMON/SSHMES.JPN"), dc1.read("COMMON/SSHDAT.JPN"),
+            )
+            all_sjis.extend(sh2_dc_menudata.lines_needed(menu_sources))
+        except Exception as exc:
+            print(f"        [Warning] Skipped the menu and data fixes: {exc}")
+            menu_sources = None
+
         cache_path = os.path.join(game_dir, "dc_en_cache.json")
         tr_map = sh2_dc_translate.build_translation_map(
             all_sjis,
@@ -1259,6 +1273,21 @@ def apply_dc_upgrade_to_virtual_discs(
             dc_scenes_added.append(scene)
         print(f"        Director's Cut scenes on shared maps: {len(dc_scenes_added)} of {len(sh2_dc_graft.SCENES)} "
               f"({', '.join(dc_scenes_added) or 'none'})")
+
+        dc_menu_fixes: List[str] = []
+        if menu_sources is not None:
+            try:
+                menu_files, dc_menu_fixes, menu_skipped = sh2_dc_menudata.build(
+                    menu_sources,
+                    lambda jp: sh2_dc_msc.localize_line(jp, tr_map).decode("ascii", errors="ignore").replace("$", " "),
+                )
+                base_shared_items.extend(menu_files.items())
+                for why in menu_skipped:
+                    print(f"        [Warning] Skipped a menu fix: {why}")
+            except Exception as exc:
+                print(f"        [Warning] Skipped the menu and data fixes: {exc}")
+                dc_menu_fixes = []
+        print(f"        Menu and data fixes: {len(dc_menu_fixes)} ({', '.join(dc_menu_fixes) or 'none'})")
 
         msc_hooks_applied: List[str] = []
         for path, fn in (
@@ -1502,6 +1531,7 @@ def apply_dc_upgrade_to_virtual_discs(
             "dc_only_files_added": len(dc1_only),
             "msc_hooks_applied": msc_hooks_applied,
             "dc_scenes_added": dc_scenes_added,
+            "dc_menu_fixes": dc_menu_fixes,
             "dc_msc_localized_files": dc_msc_localized_files,
             "dc_msc_localized_strings": dc_msc_localized_strings,
             "tailor_patches": tailor_stats,
