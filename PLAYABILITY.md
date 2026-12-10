@@ -5,6 +5,7 @@ How far each game has been played through for real, from start to finish.
 A milestone only gets `[x]` when a person plays through it cleanly with Experimental / Beta off (`experimental_beta = 0`): visuals, audio, controls, cutscenes, saving and loading all right, and no softlocks. Headless test runs and "it builds" don't count.
 
 - `[ ]` not checked yet
+- `[t]` currently being tested, in the process of being tested.
 - `[~]` you can get through it, but there are known problems (listed in the notes)
 - `[x]` played through cleanly, nothing blocking
 
@@ -14,13 +15,13 @@ Module: `games\koudelka\game.dll` (`SLUS-01051` to `01102`, PAL `SLES-02897` to 
 
 | Milestone | Status | Notes |
 |---|---|---|
-| Boot, Title Screen, New Game, Intro FMV | `[~]` | We've played up to the first battle. Needs a logged pass with Beta off for `[x]`. Known issue: small see-through spots on Koudelka's face above 1x. They're tiny gaps in the game's own mesh that the PS1 never shows at native resolution. The Beta Seam Fill option closes them when she faces the camera and shrinks them when she turns sideways, but a sliver is left there. |
-| Disc 1: Nemeton Monastery opening to the first boss and save room | `[ ]` | |
-| Disc 1 to disc 2 swap | `[ ]` | |
-| Disc 2: mid-game exploration, battles, FMVs | `[ ]` | |
-| Disc 2 to disc 3 swap | `[ ]` | |
-| Disc 3: late monastery, cutscenes, battles | `[ ]` | |
-| Disc 3 to disc 4 swap | `[ ]` | |
+| Boot, Title Screen, New Game, Intro FMV | `[x]` | Tested, working. *Known issue*: small see-through spots on Koudelka's face above 1x. They're tiny gaps in the game's own mesh that the PS1 never shows at native resolution. The Beta Seam Fill option closes them when she faces the camera and shrinks them when she turns sideways, but a sliver is left there. |
+| Disc 1: Nemeton Monastery opening to the first boss and save room | `[x]` | Tested, working. |
+| Disc 1 to disc 2 swap | `[x]` | Tested, working. |
+| Disc 2: mid-game exploration, battles, FMVs | `[x]` | Tested, working. |
+| Disc 2 to disc 3 swap | `[x]` | Tested, working. |
+| Disc 3: late monastery, cutscenes, battles | `[t]` | Fixed bug with battling Charlotte! |
+| Disc 3 to disc 4 swap | `[t]` | Testing with current run. |
 | Disc 4: final bosses, ending FMV, credits | `[ ]` | |
 | Memory card save and load (`memcard.mcr`), save states | `[ ]` | |
 
@@ -30,8 +31,8 @@ Module: `games\sh1\game.dll` (`SLUS-20347`, `SLES-50677`, `SLES-50822`)
 
 | Milestone | Status | Notes |
 |---|---|---|
-| Boot, title screen, intro FMV, train opening | `[~]` | We've played up to the first battle. Needs a logged pass with Beta off for `[x]`. |
-| Asia: Zhaoyang Village, Shanghai, Dalian, Kowloon | `[ ]` | Check 2D background alignment and ring timing |
+| Boot, title screen, intro FMV, train opening | `[x]` | Tested, working. |
+| Asia: Zhaoyang Village, Shanghai, Dalian, Kowloon | `[t]` | Currently inside Zhaoyang Village |
 | Europe: Rouen, Bistritz, Prague, London, Nemeton | `[ ]` | |
 | Final area: last bosses, good and bad endings, credits | `[ ]` | |
 | Memory card save and load (`memcard.ps2`), save states | `[ ]` | |
@@ -42,7 +43,7 @@ Module: `games\sh2-covenant\game.dll` (`SLUS-21041` / `SLUS-21044`, `SLES-82030`
 
 | Milestone | Status | Notes |
 |---|---|---|
-| Boot, title screen, intro FMV, Domremy opening | `[~]` | We've played up to the first battle. Needs a logged pass with Beta off for `[x]`. |
+| Boot, title screen, intro FMV, Domremy opening | `[x]` | We've played up to the first battle. Confirmed working. |
 | Disc 1: Europe (Paris, Wales, St. Petersburg, Florence and so on) | `[ ]` | Check `MWo3` overlay loading and the ring |
 | Disc 1 to disc 2 swap | `[ ]` | |
 | Disc 2: Japan (Yokohama, Inugami, Foreigners' Cemetery and so on) | `[ ]` | |
@@ -56,7 +57,7 @@ Module: `games\sh3-ftnw\game.dll` (`SLUS-21326`, `SLES-54711`)
 
 | Milestone | Status | Notes |
 |---|---|---|
-| Boot, title screen, intro FMV, New York opening | `[~]` | We've played up to the first battle. Needs a logged pass with Beta off for `[x]`. |
+| Boot, title screen, intro FMV, New York opening | `[x]` | Tested, working. *Known issue*: Setting internal resolution above 2x results in FPS drop. |
 | Early: Arkham, Chicago, Roswell, Grand Canyon | `[ ]` | Check `.CPX` overlay loading and Stock/Double |
 | Middle: Las Vegas, Rio, Machu Picchu, Chichen Itza | `[ ]` | |
 | Late: the Gate, final bosses, ending FMV, credits | `[ ]` | |
