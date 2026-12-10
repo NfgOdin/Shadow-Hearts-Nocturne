@@ -236,6 +236,24 @@ def test_msc_hooks_and_us_font_sanitizer() -> None:
     assert b"ND_11_U\x00" in m_nd.data
     assert b"ND_20_U\x00" not in m_nd.data
 
+    # 2b. ND_20_U exit to ND_10_U, and the party's entry position moved to the DC's far side
+    x, old_y, z = (struct.pack("<f", v) for v in (-20.0, -120.25, 70.0))
+    ex_data = b"AB\x00ND_04_A\x00"
+    ex_off = ex_data.find(b"ND_04_A")
+    ex_code = (b"\x0f" + x + b"\x0f" + old_y + b"\x0f" + z + b"\x8c" + x + old_y + z
+               + b"\x15" + struct.pack("<H", ex_off) + b"\x08\x19\x0c\x07\x07\x0c\xdc\x05" + b"\x99")
+    raw_ex = make_msc(ex_code, ex_data)
+    m_ex = msc.MscFile(msc.hook_nd20u_deeper_neam_exit(raw_ex))
+    new_y = struct.pack("<f", -20.25)
+    assert b"ND_10_U\x00" in m_ex.data and old_y not in m_ex.code and m_ex.code.count(new_y) == 2
+    assert b"\x07\x19\x0c\x07\x07\x0c\x20\x03" in m_ex.code
+    assert msc.hook_nd20u_deeper_neam_exit(msc.hook_nd20u_deeper_neam_exit(raw_ex)) == msc.hook_nd20u_deeper_neam_exit(raw_ex)
+    try:  # a third use of the old position means a different script: refused
+        msc.hook_nd20u_deeper_neam_exit(make_msc(ex_code + b"\x0f" + old_y, ex_data))
+        raise AssertionError("expected ValueError")
+    except ValueError:
+        pass
+
     # 3. Test Shift-JIS -> US-font ASCII sanitizer AND hash-keyed English translation override
     sjis = "ナハシュの神殿へ進む？$はい".encode("cp932")
     raw_dc = make_msc(b"\x15\x08\x00\x99", b"KS_00_U\x00" + sjis + b"\x00")

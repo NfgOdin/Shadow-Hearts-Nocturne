@@ -168,10 +168,28 @@ def hook_nd20u_deeper_neam_exit(us_msc_bytes: bytes) -> bytes:
     idx = msc.code.find(pat)
     if idx < 0:
         raise ValueError("ND_20_U.MSC: could not verify exit ChangeMap sequence")
+    # The DC enters from the far side: the party's start position moves from y -120.25 to -20.25, once as a float
+    # push (x -20.0, y, z 70.0) and once in the inline entry vector the map's start event copies.
+    old_y, new_y = struct.pack("<f", -120.25), struct.pack("<f", -20.25)
+    x, z = struct.pack("<f", -20.0), struct.pack("<f", 70.0)
+    spots = [
+        (b"\x0f" + x + b"\x0f" + old_y + b"\x0f" + z, 6),
+        (b"\x8c" + x + old_y + z, 5),
+    ]
+    found = []
+    for seq, at in spots:
+        hits = [i for i in range(len(msc.code)) if msc.code.startswith(seq, i)]
+        if len(hits) != 1:
+            raise ValueError("ND_20_U.MSC: entry position not found exactly once (%d)" % len(hits))
+        found.append(hits[0] + at)
+    if msc.code.count(old_y) != 2:
+        raise ValueError("ND_20_U.MSC: unexpected uses of the old entry position")
     # Patch map name ND_04_A -> ND_10_U (same 7 bytes), entry 08 -> 07, fade 05dc -> 0320
     msc.data[off : off + 8] = b"ND_10_U\x00"
     msc.code[idx + 3] = 0x07
     msc.code[idx + 9 : idx + 11] = b"\x20\x03"
+    for p in found:
+        msc.code[p : p + 4] = new_y
     return msc.serialize()
 
 

@@ -1304,6 +1304,25 @@ def apply_dc_upgrade_to_virtual_discs(
             f"(Nahash + Deeper Neam) + {dc_msc_localized_strings:,} strings sanitized across {dc_msc_localized_files} DC scripts"
         )
 
+        # A DC-only map script needs the DC's map file. The US disc has unused, older copies of the Deeper Neam floors
+        # (ND_10_U-ND_13_U) whose trigger boxes, camera zones and entry points differ, so the DC scripts would run on
+        # the wrong ones. Only same-size files are taken: a size change would mean the DC map also has other art.
+        dc_map_files: List[str] = []
+        for p in shared_dc_only:
+            if not (p.startswith("FIELD/MPS/") and p.endswith(".MSC")):
+                continue
+            mps = p[:-4] + ".MPS"
+            if mps in us1.files and mps in dc1.files:
+                us_map, dc_map = us1.read(mps), dc1.read(mps)
+                if us_map == dc_map:
+                    continue
+                if len(us_map) != len(dc_map):
+                    print(f"        [Warning] Kept the US {mps}: the DC's is a different size")
+                    continue
+                base_shared_items.append((mps, dc_map))
+                dc_map_files.append(mps)
+        print(f"        DC map files for DC-only scripts: {len(dc_map_files)} ({', '.join(dc_map_files) or 'none'})")
+
         base_shared_items.append(("OPENING/DEMO.LSD", dc1.read("OPENING/DEMO.LSD")))
         base_shared_items.append(("SHOP/TAILOR.DAT", patched_tailor))
 
@@ -1533,6 +1552,7 @@ def apply_dc_upgrade_to_virtual_discs(
             "msc_hooks_applied": msc_hooks_applied,
             "dc_scenes_added": dc_scenes_added,
             "dc_menu_fixes": dc_menu_fixes,
+            "dc_map_files": dc_map_files,
             "dc_msc_localized_files": dc_msc_localized_files,
             "dc_msc_localized_strings": dc_msc_localized_strings,
             "tailor_patches": tailor_stats,
