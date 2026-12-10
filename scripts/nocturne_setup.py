@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Shadow Hearts: Nocturne — Step-by-Step Setup Walkthrough & All-4 Orchestrator.
 
 Collects game selection (including All 4), install folder, disc images (with a smart

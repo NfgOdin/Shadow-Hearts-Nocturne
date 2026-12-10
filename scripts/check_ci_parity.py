@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Verify 100% parity between CMakeLists.txt add_test() targets and .github/workflows/ci.yml.
 
 Fails fast (<0.1s) before expensive Ninja builds if any unconditional CTest target in

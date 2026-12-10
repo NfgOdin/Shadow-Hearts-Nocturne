@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Shared internal file/string helpers for launcher_data*.cpp translation units.

@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "nfg_card_packs.hpp"
 
 #include <algorithm>

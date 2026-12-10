@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // High-resolution software RGBA2D renderer, cached Win32 TrueType typography, ornate vector

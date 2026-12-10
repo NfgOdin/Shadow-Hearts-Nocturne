@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "ps2/disc_patches.hpp"
 
 #include <cstdio>

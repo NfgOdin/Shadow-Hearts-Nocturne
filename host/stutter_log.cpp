@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "stutter_log.hpp"
 
 #include <algorithm>

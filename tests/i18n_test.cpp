@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "../host/i18n.hpp"
 
 #include <cstdio>

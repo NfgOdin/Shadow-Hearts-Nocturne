@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // [BETA] Turbo Load Screens: decides when the PS2 host may lift the frame cap because the game is loading from disc.

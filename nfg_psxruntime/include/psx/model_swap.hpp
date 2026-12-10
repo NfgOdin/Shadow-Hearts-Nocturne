@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Shadow Hearts: Nocturne — High-Poly .glb (glTF 2.0) Skinned Model Swap Loader

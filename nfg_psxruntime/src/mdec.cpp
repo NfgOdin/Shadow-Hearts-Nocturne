@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "psx/mdec.hpp"
 
 #include <algorithm>

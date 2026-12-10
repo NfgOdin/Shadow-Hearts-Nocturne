@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """
 Shadow Hearts: From the New World (SLUS-21326) — Offline .PKB / .CPX / PKFINFO.TBL Extractor
 

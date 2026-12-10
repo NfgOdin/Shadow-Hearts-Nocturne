@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "fmv_player.hpp"
 
 #ifndef _WIN32

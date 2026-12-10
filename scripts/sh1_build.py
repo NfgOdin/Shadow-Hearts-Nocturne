@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """One-shot ahead-of-time builder for Shadow Hearts (2001, SLUS-20347) in Shadow Hearts: Nocturne.
 
 Unpacks the user's own PS2 NTSC-U Shadow Hearts disc image (.iso/.chd/.cso/.cue/.bin) into an

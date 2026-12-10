@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "ps2/dds_codec.hpp"
 
 #include <algorithm>

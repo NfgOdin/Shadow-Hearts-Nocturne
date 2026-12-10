@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Shadow Hearts: Nocturne — Unified Cheat Engine (PS2 .pnach + PS1 GameShark/Action Replay .txt/.cht)

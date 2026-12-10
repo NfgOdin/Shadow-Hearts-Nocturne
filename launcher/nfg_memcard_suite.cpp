@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "nfg_memcard_suite.hpp"
 
 #include <algorithm>

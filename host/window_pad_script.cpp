@@ -1,3 +1,4 @@
+// Written by NFG.
 // Virtual SDL controller script playback for automated PS2 input replay (extracted from host/window.cpp).
 
 #include "window_pad_script.hpp"

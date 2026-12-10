@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // ABI between the shared PS1 engine executable (engine/nfg_psx.exe) and a

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Spam-safe community Credits & Notable Mentions updater for assets/credits.json.
 
 Full multi-category tier ladder (excluding pinned Creators NfgOdin / NfgAnarchy & bots):

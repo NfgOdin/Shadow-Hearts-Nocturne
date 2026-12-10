@@ -1,3 +1,4 @@
+# Written by NFG.
 <#
 .SYNOPSIS
   Two-stage Profile-Guided Optimization (PGO) build helper for NFG shared engine binaries (nfg_ps2 / nfg_psx).

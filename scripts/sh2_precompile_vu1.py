@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """One-click ahead-of-time VU1/VU0 microprogram pre-compiler for Shadow Hearts: Covenant.
 
 Folds all newly captured VU1/VU0 microprograms (games/sh2-covenant/vu1/*.bin and vu0/*.bin)

@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Runtime active PS2 game profile for the shared engine (engine/nfg_ps2.exe).

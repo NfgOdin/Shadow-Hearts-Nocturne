@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "cheat_engine.hpp"
 #include "mod_engine.hpp"
 #include "mod_internal.hpp"

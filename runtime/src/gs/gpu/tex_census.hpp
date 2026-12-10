@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // NFG_TEX_CENSUS=<from>,<to>[,<dir>]: lists the textures the frames from..to draw with, to find the ones a game object uses

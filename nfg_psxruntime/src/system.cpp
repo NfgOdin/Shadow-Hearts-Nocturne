@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "psx/system.hpp"
 
 #include <atomic>

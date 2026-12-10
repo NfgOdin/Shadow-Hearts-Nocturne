@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "ps2/memory.hpp"
 #include "ps2/video.hpp"
 

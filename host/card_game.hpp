@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Shadow Hearts: Nocturne — "Judgment Ring Duel" Custom Card Game Engine (v2 Tactical Edition)

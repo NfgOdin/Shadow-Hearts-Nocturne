@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Shadow Hearts: Nocturne — Mod Studio (Beta) (6-Tab Developer & Modder Workbench).
 
 One-stop standalone desktop workbench for modders targeting Koudelka (PS1),

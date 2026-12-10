@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "screenshot.hpp"
 
 #include "ps2/os.hpp"

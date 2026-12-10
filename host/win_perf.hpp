@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Windows-specific low-latency performance helpers:

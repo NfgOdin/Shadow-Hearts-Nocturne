@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Shadow Hearts: Nocturne — Sandboxed Lua 5.4.7 VM for Layer 3 Mods

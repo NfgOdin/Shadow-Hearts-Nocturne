@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Regression test for engine/nfg_texconv.exe (PCSX2 .dds/.png -> Nocturne pack converter)."""
 
 from __future__ import annotations

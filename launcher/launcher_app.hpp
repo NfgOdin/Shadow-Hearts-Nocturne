@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Standalone Native C++ Win32 + Direct2D / DirectWrite / WIC / DWM desktop launcher

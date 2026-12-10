@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "build_stamp.hpp"
 #include "launcher_app.hpp"
 #include "launcher_bugreport.hpp"

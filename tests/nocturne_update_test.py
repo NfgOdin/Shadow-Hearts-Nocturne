@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Regression tests for scripts/nocturne_update.py (bundled mod slug mapping & semver)."""
 
 from __future__ import annotations

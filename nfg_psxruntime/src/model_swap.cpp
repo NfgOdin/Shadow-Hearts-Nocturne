@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "psx/model_swap.hpp"
 
 #define CGLTF_IMPLEMENTATION

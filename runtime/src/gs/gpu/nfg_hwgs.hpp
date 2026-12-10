@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // NFG-HWGS: Standalone opt-in [BETA] hardware PS2 Graphics Synthesizer (GS) renderer.

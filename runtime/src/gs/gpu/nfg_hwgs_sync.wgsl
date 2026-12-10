@@ -1,3 +1,4 @@
+// Written by NFG.
 // NFG-HWGS: Standalone Hardware GS -> VRAM Store & Direct Display Compute Shader (WebGPU WGSL)
 // Fact-checked against .knowledge/ps2/ps2sdk/common/include/gs_psm.h:
 //   - GS_PSM_32 (0x00), GS_PSM_24 (0x01)

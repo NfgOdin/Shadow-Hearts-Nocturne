@@ -1,3 +1,4 @@
+// Written by NFG.
 // Shadow Hearts: Nocturne — Native Multi-Threaded PCSX2 (.dds/.png) -> Nocturne Texture Pack Converter
 // Uses Nocturne's zero-dependency C++20 DDS (RGBA8/BGRA8/BC1/BC2/BC3/BC4/BC5/BC7) & PNG codecs.
 

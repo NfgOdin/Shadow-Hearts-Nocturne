@@ -1,3 +1,4 @@
+// Written by NFG.
 // Shadow Hearts: Nocturne Launcher - XInput/WinMM HID Gamepad Navigation (extracted from launcher_app.cpp)
 #include "launcher_internal.hpp"
 

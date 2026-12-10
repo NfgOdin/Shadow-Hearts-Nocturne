@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Shadow Hearts: Nocturne — Zero-Dependency Embedded PDF & CBZ Page Renderer

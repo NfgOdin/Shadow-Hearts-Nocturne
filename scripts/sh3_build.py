@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """One-shot ahead-of-time builder for Shadow Hearts: From the New World (2005, SLUS-21326).
 
 Unpacks the user's own PS2 NTSC-U From the New World disc image (.iso/.chd/.cso/.cue/.bin) into

@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Arachnophobia Mode: the textures of spider enemies are listed here by their HD pack texture hash (tex_pack.hpp, the hash

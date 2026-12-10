@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Compile-time build stamp & on-disk binary version/mismatch auditor shared by

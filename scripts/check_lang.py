@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Validate all Shadow Hearts: Nocturne UI localization packs in assets/lang/*.json.
 
 Checks:

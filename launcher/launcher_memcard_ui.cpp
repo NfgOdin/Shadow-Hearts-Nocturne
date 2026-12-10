@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "launcher_internal.hpp"
 #include "nfg_memcard_slots.hpp"
 #include "nfg_memcard_suite.hpp"

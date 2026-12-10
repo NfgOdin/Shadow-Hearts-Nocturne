@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Minecraft F3-inspired expanded Debug HUD overlay shared by PS2 (SH1/SH2/SH3) and PS1 (Koudelka) hosts.

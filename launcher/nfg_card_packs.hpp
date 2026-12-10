@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Shadow Hearts: Nocturne — Modular .nctp Card Art Pack System (100% Original NFG)

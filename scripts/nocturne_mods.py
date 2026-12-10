@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Shadow Hearts: Nocturne — GitHub Mod Catalog & 1-Click Installer CLI.
 
 Used by the Launcher's Mod Browser (Tools -> Packs & Mods -> Mod Catalog) and

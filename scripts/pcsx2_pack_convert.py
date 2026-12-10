@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Shadow Hearts: Nocturne — PCSX2 (.dds/.png) Texture Pack Converter.
 
 Converts an existing PCSX2 HD texture pack (or already-hashed Nocturne .dds pack)

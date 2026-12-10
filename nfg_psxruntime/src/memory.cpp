@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "psx/memory.hpp"
 #include "psx/pgxp.hpp"
 #include "psx/system.hpp"

@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "coop_session.hpp"
 
 #include <algorithm>

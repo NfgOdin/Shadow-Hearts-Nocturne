@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Known-good contents of the four discs the Covenant Director's Cut upgrade reads.
 
 The list (`scripts/sh2_covenant_disc_hashes.py`, a Python file so releases ship it with the other scripts) holds, for each disc, the sha256 of its PKFINFO.TBL (which tells
@@ -100,6 +101,7 @@ def main(argv: List[str]) -> int:
     try:
         text = make(readers)
         with open(argv[1], "w", encoding="utf-8", newline="\n") as f:
+            f.write("# Written by NFG.\n")
             f.write('"""Known-good Covenant and Director\'s Cut disc contents (hashes only, no disc data). Made by\n')
             f.write('`scripts/sh2_dc_sources.py make`; read by `sh2_dc_sources.load()`."""\n\n')
             f.write('LIST = """\\\n' + text + '"""\n')

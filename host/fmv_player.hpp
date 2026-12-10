@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 #include "ps2/video.hpp"

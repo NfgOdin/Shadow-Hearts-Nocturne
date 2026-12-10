@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // ABI between the shared PS2 engine executable (engine/nfg_ps2.exe) and a

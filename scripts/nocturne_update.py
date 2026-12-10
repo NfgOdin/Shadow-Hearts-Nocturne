@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Shadow Hearts: Nocturne — Update Checker & Smart Incremental Auto-Updater.
 
 Checks the latest GitHub commit on the user's chosen release channel:

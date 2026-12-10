@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Lightweight, non-blocking (<5 ms) in-game F1 Bug Snapshot writer shared by PS2 (window.cpp)

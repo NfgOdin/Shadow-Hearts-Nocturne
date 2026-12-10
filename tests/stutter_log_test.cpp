@@ -1,3 +1,4 @@
+// Written by NFG.
 // The stutter log's analysis and its files (host/stutter_log.*). No engine, no disc.
 #include "../host/stutter_log.hpp"
 

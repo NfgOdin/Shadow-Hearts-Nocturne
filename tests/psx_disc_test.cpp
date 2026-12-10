@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "psx/cdrom.hpp"
 #include "psx/system.hpp"
 

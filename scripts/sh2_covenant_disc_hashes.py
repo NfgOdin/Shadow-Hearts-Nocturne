@@ -1,3 +1,4 @@
+# Written by NFG.
 """Known-good Covenant and Director's Cut disc contents (hashes only, no disc data). Made by
 `scripts/sh2_dc_sources.py make`; read by `sh2_dc_sources.load()`."""
 

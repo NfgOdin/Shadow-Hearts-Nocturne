@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Internal Mod Engine types (SemanticRam, ScriptHostCtx, Lua 5.4 runtime).

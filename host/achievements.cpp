@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "achievements.hpp"
 #include "i18n.hpp"
 #include "ui_draw.hpp"

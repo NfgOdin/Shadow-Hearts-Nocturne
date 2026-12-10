@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Koudelka (1898, PS1, SLUS-01051..01102) live PS1-RAM achievement/trophy tracker,

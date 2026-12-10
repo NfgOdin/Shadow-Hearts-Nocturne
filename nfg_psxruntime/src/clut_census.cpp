@@ -1,3 +1,4 @@
+// Written by NFG.
 // NFG_CLUT_CENSUS: which palettes the game's textured triangles use (see clut_census.hpp).
 
 #include "clut_census.hpp"

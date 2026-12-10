@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "../host/hotkeys.hpp"
 
 #include <cstdio>

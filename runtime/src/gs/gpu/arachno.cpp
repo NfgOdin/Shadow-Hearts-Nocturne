@@ -1,3 +1,4 @@
+// Written by NFG.
 // Arachnophobia Mode: which textures are spiders (see arachno.hpp).
 
 #include "arachno.hpp"

@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Lock-free harmonic 48 kHz stereo UI chime synthesizer shared by nfg_ps2 and nfg_psx.

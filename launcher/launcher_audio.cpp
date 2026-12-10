@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "launcher_audio.hpp"
 
 #include <algorithm>

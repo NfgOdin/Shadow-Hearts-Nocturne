@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Disc-free regression test suite for Shadow Hearts: Nocturne Setup & Installer."""
 from __future__ import annotations
 

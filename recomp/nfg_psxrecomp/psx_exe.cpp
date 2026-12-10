@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "psx_exe.hpp"
 
 #include <cstring>

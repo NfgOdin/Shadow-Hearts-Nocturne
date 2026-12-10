@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Put Director's Cut scenes into the US scripts of maps both versions share.
 
 The US localisation changed these map scripts, so the DC script cannot just replace the US one: the US logic around the

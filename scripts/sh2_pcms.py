@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """SPU-ADPCM decode, resample and encode for the voice track (PCMS) of Covenant's real-time cutscenes (.LSD).
 
 Two Director's Cut cutscenes, LSD/N024.LSD and LSD/N104.LSD, carry their Japanese voices at 44,100 Hz where the US

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Unpack Koudelka (PS1 NTSC-U, 4 discs: SLUS-01051 / 01100 / 01101 / 01102)
 from Redump Mode 2/2352 .bin/.cue images into a deduplicated, ISO-free 4-disc
 virtual folder under games/koudelka/disc_files/ with bit-exact XA/STR streams

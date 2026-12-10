@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Disc-free test for scripts/koudelka_versions.py: movie list math and a full install from synthetic sectors."""
 from __future__ import annotations
 

@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Koudelka [BETA] "Runtime GPU Texture Dumping" host glue: owns the psx::texdump::Dumper, hooks it into

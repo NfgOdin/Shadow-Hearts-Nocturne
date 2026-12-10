@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """One-click ahead-of-time VU1/VU0 microprogram pre-compiler for Shadow Hearts: From the New World (SLUS-21326).
 
 Delegates to sh2_precompile_vu1.py configured for Shadow Hearts 3 (games/sh3-ftnw/SH3.exe).

@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Sub-millisecond Windows frame pacer using CREATE_WAITABLE_TIMER_HIGH_RESOLUTION (Windows 10 1803+)

@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "analysis.hpp"
 #include "codegen.hpp"
 #include "psx_exe.hpp"

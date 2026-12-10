@@ -1,3 +1,4 @@
+// Written by NFG.
 // Shadow Hearts: Nocturne - Mod Engine (Catalog, Settings, Layer 1/2 Overrides & Layer 4 Plugins)
 #include "mod_internal.hpp"
 

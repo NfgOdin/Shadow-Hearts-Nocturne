@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Live Judgment Ring on-screen detector & fast-forward auto-suspend helper (Issue #13).

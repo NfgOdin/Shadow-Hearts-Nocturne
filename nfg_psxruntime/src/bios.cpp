@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "psx/bios.hpp"
 #include "psx/interpreter.hpp"
 #include "psx/pgxp.hpp"

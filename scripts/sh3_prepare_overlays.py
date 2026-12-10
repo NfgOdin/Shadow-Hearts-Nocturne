@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Extract SLUS_213.26 and decompress all three Nautilus 'cx'-packed MWo3 code overlays
 (OPENING.CPX, FIELD.CPX, BATTLE.CPX) from Shadow Hearts: From the New World (SLUS-21326),
 build deterministic 0x00400000-based overlay images, and seed entries.txt with overlay

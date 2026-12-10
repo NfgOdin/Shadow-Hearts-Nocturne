@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Virtual SDL controller script playback for automated PS2 input replay (extracted from host/window.cpp).

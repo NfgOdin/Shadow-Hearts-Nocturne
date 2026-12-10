@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """
 Shadow Hearts: Covenant — Offline .PKB / PKFINFO.TBL / LSD.PKB Full-Disc Extractor
 

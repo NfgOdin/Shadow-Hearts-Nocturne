@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Copying or moving one save straight from one memory card to another card of the same game.

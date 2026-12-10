@@ -1,3 +1,4 @@
+// Written by NFG.
 // Entry point and runtime forwarders compiled into games/koudelka/game.dll.
 // Compiled alongside generated/koudelka/unit_*.cpp and registry.cpp with zero
 // linkage to nfg_psxruntime or SDL2.

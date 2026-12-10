@@ -1,3 +1,4 @@
+// Written by NFG.
 // Disc-free tests for the Koudelka [BETA] texture dumper (nfg_psxruntime/src/tex_dump.cpp):
 // block/CLUT hashing, 4/8/15-bit CLUT decode, file naming, dedupe, render-target skips and the
 // GPU GP0 hooks. PNG writing is faked so nothing touches the disk.

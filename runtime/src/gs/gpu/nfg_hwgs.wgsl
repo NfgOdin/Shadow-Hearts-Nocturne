@@ -1,3 +1,4 @@
+// Written by NFG.
 // NFG-HWGS: Standalone Hardware PS2 GS Vertex & Fragment Rasterizer Shader (WebGPU WGSL)
 // Fact-checked against .knowledge/ps2/ps2sdk/common/include/gs_psm.h & gs_gp.h:
 //   - GS swizzled VRAM lookup via shared g_tables + SCALE*SCALE stride

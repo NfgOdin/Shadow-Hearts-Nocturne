@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Which memory card file goes in each of the console's two slots for one game, and the extra cards a player makes.

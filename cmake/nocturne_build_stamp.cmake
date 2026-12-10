@@ -1,3 +1,4 @@
+# Written by NFG.
 # Writes the build stamp source (branch + short commit) that every NFG program links. CMakeLists.txt runs this script on
 # every build, not only at configure time: before, the commit was read once when the build folder was configured, so
 # binaries kept an old commit after later rebuilds and the mismatch audit reported wrong builds.

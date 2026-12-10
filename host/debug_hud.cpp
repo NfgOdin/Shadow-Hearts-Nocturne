@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "debug_hud.hpp"
 
 #include <algorithm>

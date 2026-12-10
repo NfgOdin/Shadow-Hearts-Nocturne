@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "nfg_memcard_transfer.hpp"
 
 #include "nfg_memcard_slots.hpp"

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """A/B frame comparison harness: stock gs.wgsl vs NFG_HWGS=1 (Takeover) across PS2 titles."""
 
 import argparse

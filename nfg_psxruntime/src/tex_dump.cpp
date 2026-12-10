@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "psx/tex_dump.hpp"
 
 #include <algorithm>

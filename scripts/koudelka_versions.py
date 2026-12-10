@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Koudelka: bring content from the player's other Koudelka discs into their game.
 
 Some builds of Koudelka carry things the US release does not, like the October

@@ -1,3 +1,4 @@
+// Written by NFG.
 // Shadow Hearts: Nocturne - Mod Engine Runtime (Lifecycle, Lua 5.4 Dispatch, Hotkeys & Inspector)
 #include "mod_internal.hpp"
 

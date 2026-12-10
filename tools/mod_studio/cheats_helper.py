@@ -1,3 +1,4 @@
+# Written by NFG.
 """Cheats parser, validator & exporter for Nocturne Mod Studio (PS2 .pnach + PS1 GameShark .txt/.cht)."""
 
 from __future__ import annotations

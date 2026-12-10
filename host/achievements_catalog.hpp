@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Shared, zero-runtime-dependency Shadow Hearts: Covenant 110-achievement catalog,

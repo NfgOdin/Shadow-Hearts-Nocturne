@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """
 Shadow Hearts (SLUS-20347) — Offline .PKB / PKFINFO.TBL Full-Disc Extractor
 

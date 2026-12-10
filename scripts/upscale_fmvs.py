@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """
 Shadow Hearts: Covenant — Local Vulkan AI FMV Cutscene Upscaler & Portable FFmpeg Helper
 

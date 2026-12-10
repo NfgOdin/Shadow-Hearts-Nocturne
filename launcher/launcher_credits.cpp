@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "launcher_credits.hpp"
 #include "launcher_internal.hpp"
 

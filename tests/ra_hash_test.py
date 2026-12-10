@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Disc-free test for scripts/ra_hash.py: the RetroAchievements hash of synthetic PS1 and PS2 discs, from the image and
 from every unpacked folder format, against MD5 worked out by hand from rcheevos' rule (boot name, then the program)."""
 import hashlib

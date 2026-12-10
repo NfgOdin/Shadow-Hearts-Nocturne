@@ -1,4 +1,5 @@
-﻿<#
+﻿# Written by NFG.
+<#
 .SYNOPSIS
   One-command pre-commit verification gate for Shadow Hearts: Nocturne.
   Mirrors .github/workflows/ci.yml (CI parity, 10-language i18n, C++ CTest, and all Python regression suites).

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Unit tests for scripts/sync_credits.py full multi-category tier ladder & stargazer flair."""
 
 import pathlib

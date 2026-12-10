@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 #include <cstdlib>

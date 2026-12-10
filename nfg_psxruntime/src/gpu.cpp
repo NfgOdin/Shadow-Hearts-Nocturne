@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "psx/gpu.hpp"
 #include "psx/gpu_hw.hpp"
 #include "psx/hdr_levels.hpp"

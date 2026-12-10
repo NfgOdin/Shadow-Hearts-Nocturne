@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Extract SLUS_210.41 and all three MWo3 code overlays (OPENING.BIN, FIELD.BIN,
 BATTLE.BIN) cleanly from Shadow Hearts: Covenant Disc 1 ISO, build deterministic
 0x0045C000-based overlay images, and seed entries.txt with all static constructors.

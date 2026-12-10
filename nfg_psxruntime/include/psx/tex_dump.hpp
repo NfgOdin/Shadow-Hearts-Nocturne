@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // [BETA] Koudelka (PS1) texture dumper, phase 1 of HD texture replacement.

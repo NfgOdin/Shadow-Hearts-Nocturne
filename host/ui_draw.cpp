@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "ui_draw.hpp"
 
 #include <algorithm>

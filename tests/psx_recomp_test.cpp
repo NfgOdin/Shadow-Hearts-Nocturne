@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "psx/recomp_helpers.hpp"
 #include "psx/system.hpp"
 #include "analysis.hpp"

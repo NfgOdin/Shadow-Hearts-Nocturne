@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Shared console UX, live progress bars, hardware-aware compile presets,
 graceful running-app detection/auto-close, native Windows browse dialogs,
 portable install-folder config, and shortcut helpers for Shadow Hearts: Nocturne.

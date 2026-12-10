@@ -1,3 +1,4 @@
+// Written by NFG.
 // NFG_HWGS_PROF: per-pass GPU timestamps for NFG-HWGS frames (see nfg_hwgs_prof.hpp).
 
 #include "nfg_hwgs_prof.hpp"

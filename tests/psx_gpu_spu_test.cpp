@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "psx/gpu.hpp"
 #include "psx/hdr_levels.hpp"
 #include "psx/hdr_swap_policy.hpp"

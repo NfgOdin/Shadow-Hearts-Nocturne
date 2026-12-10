@@ -1,3 +1,4 @@
+// Written by NFG.
 // NFG_TEX_CENSUS: which textures a stretch of frames draws with (see tex_census.hpp).
 
 #include "tex_census.hpp"

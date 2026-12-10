@@ -1,3 +1,4 @@
+// Written by NFG.
 // Shadow Hearts: Nocturne Launcher - Titlebar & Game Home Hub (extracted from launcher_app.cpp)
 #include "launcher_internal.hpp"
 #include "../host/build_stamp.hpp"

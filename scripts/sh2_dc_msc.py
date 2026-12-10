@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Shadow Hearts: Covenant — Clean-Room .MSC Script Parser, Dungeon Hooker & US-Font Localizer.
 
 100% original clean-room tooling for Nocturne's Director's Cut upgrade (v1.1):

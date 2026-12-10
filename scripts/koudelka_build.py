@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Shadow Hearts: Nocturne — Koudelka (1999, PS1 NTSC-U, 4 Discs) End-to-End Builder.
 
 1. Prepares the ISO-free deduplicated 4-disc virtual folder under

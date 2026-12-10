@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "psx/game_dll_abi.hpp"
 #include "psx/gpu.hpp"
 #include "psx/mdec.hpp"

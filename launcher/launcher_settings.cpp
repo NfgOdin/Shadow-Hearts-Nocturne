@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "launcher_internal.hpp"
 #include "../host/build_stamp.hpp"
 #include "../nfg_psxruntime/include/psx/hdr_levels.hpp"

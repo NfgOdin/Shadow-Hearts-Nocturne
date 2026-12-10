@@ -1,3 +1,4 @@
+// Written by NFG.
 // Shadow Hearts: Nocturne Launcher - Grimoire Library & Book Data (extracted from launcher_data.cpp)
 #include "launcher_data.hpp"
 #include "launcher_data_internal.hpp"

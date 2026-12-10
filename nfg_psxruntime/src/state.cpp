@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "psx/state.hpp"
 #include "psx/gpu.hpp"
 #include "psx/mdec.hpp"

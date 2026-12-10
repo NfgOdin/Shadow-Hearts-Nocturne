@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // NFG_CLUT_CENSUS=<frames>: lists the palettes (CLUTs) that textured triangles draw with, to tell the game's characters

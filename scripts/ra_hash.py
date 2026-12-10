@@ -1,3 +1,4 @@
+# Written by NFG.
 """Print the RetroAchievements hash of each disc of an installed game, to compare with the game's hash list on RA.
 
 RA identifies a PS1 or PS2 disc by MD5 of the boot program's name followed by the program itself (rcheevos, MIT,

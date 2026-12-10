@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // NFG_HWGS_PROF=<vblanks>: where the GPU time of an NFG-HWGS frame goes. Every pass NFG-HWGS records (draw passes, the

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Shadow Hearts: Covenant — Native Director's Cut Permanent Upgrader.
 
 100% clean-room Nocturne-native upgrader that merges Japanese *Shadow Hearts II:

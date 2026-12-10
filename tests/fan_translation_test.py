@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Disc-free regression tests for PAL serial recognition, dynamic SH2 MWo3 overlay
 window derivation, and xdelta3 patch validation.
 """

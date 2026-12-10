@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "analysis.hpp"
 #include "psx/types.hpp"
 

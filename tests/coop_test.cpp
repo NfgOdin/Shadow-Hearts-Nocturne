@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "coop_net.hpp"
 #include "coop_session.hpp"
 

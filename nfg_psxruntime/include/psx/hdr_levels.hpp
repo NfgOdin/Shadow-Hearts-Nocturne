@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // [BETA] Koudelka HDR brightness levels: the HDR Peak Brightness and HDR Paper White settings, including Auto.

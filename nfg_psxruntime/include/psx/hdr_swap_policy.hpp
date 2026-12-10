@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // [BETA] Koudelka HDR output: when gpu_hw_d3d11.cpp re-checks the display and when it rebuilds the swapchain.

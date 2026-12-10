@@ -1,3 +1,4 @@
+# Written by NFG.
 <#
 .SYNOPSIS
   Fast inner-loop dev builder and NFG-HWGS test runner (build/dev with PS2_THIN_LTO=OFF).

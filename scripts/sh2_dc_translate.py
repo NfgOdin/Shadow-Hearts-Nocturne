@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Shadow Hearts: Covenant — Clean-Room Hash-Keyed English Translation & 40x3 Wrapper Engine.
 
 Zero copyrighted game text is stored in this repository. Translations are keyed

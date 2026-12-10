@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "fmv_player.hpp"
 #include "gs/gpu/tex_pack.hpp"
 #include "ipu/ipu.hpp"

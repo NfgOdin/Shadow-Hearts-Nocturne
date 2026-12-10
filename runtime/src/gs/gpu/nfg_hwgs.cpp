@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "nfg_hwgs.hpp"
 #include "nfg_hwgs_prof.hpp"
 

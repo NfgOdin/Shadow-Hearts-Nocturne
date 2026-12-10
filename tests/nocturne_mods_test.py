@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Unit tests for scripts/nocturne_mods.py and assets/mods/catalog.json."""
 from __future__ import annotations
 

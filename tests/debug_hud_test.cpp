@@ -1,3 +1,4 @@
+// Written by NFG.
 // F10 Full Debug HUD: drawing with a FullHudCache must write exactly the pixels the direct (uncached) path writes,
 // on every redraw, at every window size, whatever is already in the buffer. Disc-free.
 

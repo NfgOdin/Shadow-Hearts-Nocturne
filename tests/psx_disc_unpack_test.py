@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Disc-free unit test for scripts/koudelka_prepare.py using synthetic Mode 2/2352 PS1 .bin images."""
 from __future__ import annotations
 

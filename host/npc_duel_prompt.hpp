@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Shadow Hearts: Nocturne — Controller-Friendly Gothic In-Game NPC Challenge Prompt & Bridge

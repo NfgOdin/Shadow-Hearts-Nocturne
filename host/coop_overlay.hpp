@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Shared in-game Co-op Chat (F8) and Emote Picker (F7) overlay rendered via ui_draw::Surface

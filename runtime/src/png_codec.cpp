@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "ps2/png_codec.hpp"
 
 #include "ps2/os.hpp"

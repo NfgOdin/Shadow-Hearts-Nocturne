@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "achievements.hpp"
 #include "quickmenu.hpp"
 #include "restart_helper.hpp"

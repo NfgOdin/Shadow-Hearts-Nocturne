@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "launcher_app.hpp"
 #include "launcher_data.hpp"
 

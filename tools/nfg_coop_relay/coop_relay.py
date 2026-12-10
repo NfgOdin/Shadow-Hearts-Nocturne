@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """
 Shadow Hearts: Nocturne — Zero-Dependency Co-op Signaling & UDP Relay Server
 

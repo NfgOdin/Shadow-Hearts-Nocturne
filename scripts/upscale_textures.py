@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """
 Shadow Hearts: Covenant — Local AI Batch Texture Upscaler Helper (Phase 2)
 

@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Pure C++20 data, configuration, save-slot, achievement, screenshot, and maintenance layer

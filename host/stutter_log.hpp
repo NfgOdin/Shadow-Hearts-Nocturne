@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // [BETA] Stutter Log: while it is on, every picture the PS2 engine hands to the screen is timed, and every picture that comes

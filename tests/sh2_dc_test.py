@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Disc-free unit tests for Shadow Hearts: Covenant Director's Cut clean-room upgrader."""
 from __future__ import annotations
 

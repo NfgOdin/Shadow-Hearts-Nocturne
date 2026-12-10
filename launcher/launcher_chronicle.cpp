@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "launcher_internal.hpp"
 
 #ifdef _WIN32

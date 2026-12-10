@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Lightweight zero-dependency 8-voice polyphonic Gothic UI & Card Duel synthesizer (WinMM waveOut).

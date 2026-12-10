@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "tex_pack.hpp"
 
 #include "ps2/dds_codec.hpp"

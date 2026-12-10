@@ -1,3 +1,4 @@
+// Written by NFG.
 // NFG PS1 Host UI, Save-State Thumbnails, Debug HUD & Input Helpers (extracted from host/psx_main.cpp)
 
 #include "psx_host_ui.hpp"
