@@ -1391,6 +1391,17 @@ void report() {
                  static_cast<unsigned long long>(s.sync_loads),
                  static_cast<unsigned long long>(s.sync_stores),
                  static_cast<unsigned long long>(s.hw_displays));
+    const std::uint64_t taps_all = s.tex_taps_decoded + s.tex_taps_raw_static + s.tex_taps_raw_target;
+    if (taps_all > 0) {
+        const auto share = [&](std::uint64_t v) { return 100.0 * static_cast<double>(v) / static_cast<double>(taps_all); };
+        std::fprintf(stderr,
+                     "[nfg-hwgs] texture reads: shapes decoded=%llu raw_static=%llu raw_target=%llu (indexed=%llu) | tap share decoded=%.1f%% raw_static=%.1f%% raw_target=%.1f%% (indexed=%.1f%%)\n",
+                     static_cast<unsigned long long>(s.tex_shapes_decoded),
+                     static_cast<unsigned long long>(s.tex_shapes_raw_static),
+                     static_cast<unsigned long long>(s.tex_shapes_raw_target),
+                     static_cast<unsigned long long>(s.tex_shapes_raw_indexed),
+                     share(s.tex_taps_decoded), share(s.tex_taps_raw_static), share(s.tex_taps_raw_target), share(s.tex_taps_raw_indexed));
+    }
     if (s.shapes_fallback > 0) {
         std::fprintf(stderr, "[nfg-hwgs] fallback breakdown:");
         for (std::size_t i = 1; i < std::size(s.fallback_by_reason); ++i) {
@@ -1773,6 +1784,53 @@ bool has_staged() noexcept {
     return !g_gpu.staged_ops.empty();
 }
 
+// Fills the tex_* fields of Stats for a batch HWGS took (see nfg_hwgs.hpp). Called with queue_mutex and g_stats_mutex held.
+static void count_texture_reads_locked(const Classification &cls, const std::uint32_t *prims, std::uint32_t prim_count,
+                                const std::uint32_t *setups, std::uint32_t setup_count, std::uint32_t setup_words) {
+    const std::uint64_t passes = (cls.route == Route::HwTwoPassRgbOnly) ? 2u : 1u;
+    const std::uint64_t scale_sq = static_cast<std::uint64_t>(g_gpu.scale) * g_gpu.scale;
+    for (std::uint32_t p = 0; p < prim_count; ++p) {
+        const std::uint32_t *rec = prims + static_cast<std::size_t>(p) * kPrimWords;
+        if (rec[0] >= setup_count) continue;
+        const std::uint32_t *st = setups + static_cast<std::size_t>(rec[0]) * setup_words;
+        if ((st[0] & 2u) == 0u) continue;  // untextured
+        const int x0 = static_cast<int>(rec[2] & 0xFFFFu), y0 = static_cast<int>(rec[2] >> 16u);
+        const int x1 = static_cast<int>(rec[3] & 0xFFFFu), y1 = static_cast<int>(rec[3] >> 16u);
+        const std::uint64_t box = (x1 >= x0 && y1 >= y0) ? static_cast<std::uint64_t>(x1 - x0 + 1) * static_cast<std::uint64_t>(y1 - y0 + 1) : 0u;
+        const std::uint64_t taps = box * scale_sq * ((st[0] & 16384u) ? 4u : 1u) * passes;
+        if (st[24] != 0xFFFFFFFFu) {
+            ++g_stats.tex_shapes_decoded;
+            g_stats.tex_taps_decoded += taps;
+            continue;
+        }
+        std::uint64_t tr_lo = 0, tr_hi = 0;
+        setup_tex_range(st, tr_lo, tr_hi);
+        bool in_target = false;
+        const bool high_bit = is_high_bit_tex_psm(st[14]);
+        for (const auto &t : g_gpu.targets) {
+            // As in flush_dirty_targets_for_batch_locked: a PSMCT24 target never writes the top byte, so a T8H/T4HL/T4HH
+            // texture over it is still what was uploaded.
+            if (t.fpsm == 0x01u && high_bit) continue;
+            if (t.color_tex && tr_lo < t.vram_hi && t.vram_lo < tr_hi) {
+                in_target = true;
+                break;
+            }
+        }
+        if (in_target) {
+            ++g_stats.tex_shapes_raw_target;
+            g_stats.tex_taps_raw_target += taps;
+        } else {
+            ++g_stats.tex_shapes_raw_static;
+            g_stats.tex_taps_raw_static += taps;
+        }
+        const std::uint32_t tpsm = st[14];
+        if (tpsm == 0x13u || tpsm == 0x14u || tpsm == 0x1Bu || tpsm == 0x24u || tpsm == 0x2Cu) {
+            ++g_stats.tex_shapes_raw_indexed;
+            g_stats.tex_taps_raw_indexed += taps;
+        }
+    }
+}
+
 bool enqueue_batch(const Classification &cls,
                    const std::uint32_t *prims,
                    std::uint32_t prim_count,
@@ -2013,6 +2071,7 @@ bool enqueue_batch(const Classification &cls,
         g_stats.sync_loads += (g_gpu.staged_syncs.size() - orig_syncs);
     }
     g_stats.vertices_packed += total_added_v;
+    count_texture_reads_locked(cls, prims, prim_count, setups, setup_count, setup_words);
     return take;
 }
 

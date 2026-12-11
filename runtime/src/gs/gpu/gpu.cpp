@@ -2149,15 +2149,25 @@ void note_census(std::uint32_t setups) {
     }
 }
 
-void plan_decodes(std::uint32_t prims) {
+// How plan_decodes runs for a batch. With NFG-HWGS on, flush_batch plans a batch twice when HWGS turns it down:
+// - HwgsFirst, before the batch is offered to HWGS: HD overrides, dumps and the census, and the kept decodes only. A decode
+//   for this submit alone (a picture) is left out: HWGS may still hold the newest copy of that memory in a target of its own,
+//   stored to memory only when its draw is queued, after the decode would have run. A setup given an HD override goes to
+//   the painter (nfg_hwgs classify_setup), which knows how to sample it.
+// - AfterHwgs, when the painter takes the batch after all: the rest, as Full would, without doing the first part again and
+//   without starting a new decode batch, so nothing assigned by HwgsFirst can be evicted for this batch (kept_room).
+enum class DecodePlan : std::uint8_t { Full, HwgsFirst, AfterHwgs };
+
+void plan_decodes(std::uint32_t prims, DecodePlan mode = DecodePlan::Full) {
     Batch &b = g_batch;
     g_decodes.clear();
     g_assigned.clear();
     g_setup_taps.clear();
     const std::uint32_t setups = static_cast<std::uint32_t>(b.setups.size() / kSetupWords);
-    const bool ov_on = g_tex_pack.overrides_active();
-    const bool dump_on = g_tex_pack.dump_active();
-    const bool census_on = tex_census::collecting(frame_count());
+    const bool first_part = mode != DecodePlan::AfterHwgs;
+    const bool ov_on = first_part && g_tex_pack.overrides_active();
+    const bool dump_on = first_part && g_tex_pack.dump_active();
+    const bool census_on = first_part && tex_census::collecting(frame_count());
     if (census_on) note_census(setups);
     if (ov_on || dump_on) {
         if (ov_on) drain_tex_pack_uploads(g_submit_serial);
@@ -2211,7 +2221,7 @@ void plan_decodes(std::uint32_t prims) {
     const bool hw_active = g_live || (g_bench.capturing && hw::enabled());
     const bool big = prims > kDecodePrims, cache = g_dec_on && !hw_active;
     if (!big && !(cache && g_dec_small)) return;  // a small batch decodes nothing, but may read what is kept
-    ++g_dec_batch;
+    if (mode != DecodePlan::AfterHwgs) ++g_dec_batch;
     static const int kKey[] = {12, 13, 14, 15, 16, 17, 20, 22};
     for (std::uint32_t i = 0; i < setups; ++i) {
         std::uint32_t *w = b.setups.data() + i * kSetupWords;
@@ -2300,7 +2310,7 @@ void plan_decodes(std::uint32_t prims) {
                 ++g_dec_count.refused;
             }
         }
-        if (!big) continue;
+        if (!big || mode == DecodePlan::HwgsFirst) continue;
         // a picture (or no room): decoded for this submit only, after the kept part
         if (!worth()) {
             ++g_dec_count.in_place;
@@ -2537,7 +2547,17 @@ void flush_batch() {
         }
         hw::live_painter(lb);
     }
+    bool hwgs_planned = false;  // plan_decodes ran as DecodePlan::HwgsFirst for this batch
     if (nfg_hwgs::active() && !b.setups.empty()) {
+        // Kept decodes and HD overrides before the batch is offered: HWGS then reads a kept texture from the decoded buffer instead
+        // of walking the swizzle tables on every tap, and a setup with an HD override is sent to the painter. The decodes go into
+        // the command stream here, before the position HWGS queues this batch at, so they run first.
+        plan_decodes(prims, DecodePlan::HwgsFirst);
+        hwgs_planned = true;
+        if (!g_decodes.empty()) {
+            const std::uint32_t pre_setups = arena_append(b.setups.data(), b.setups.size() * 4);
+            for (const Decode &d : g_decodes) dispatch_linear(kDecode, d.words, push_params({pre_setups + d.setup * kSetupWords, d.offset, d.words}));
+        }
         const Range fb = region(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy);
         const std::uint32_t setup_count = static_cast<std::uint32_t>(b.setups.size() / kSetupWords);
         std::vector<std::uint8_t> setup_overlaps(setup_count, 0u);
@@ -2566,6 +2586,18 @@ void flush_batch() {
         if (cls.route != nfg_hwgs::Route::PainterFallback &&
             nfg_hwgs::enqueue_batch(cls, b.prims.data(), prims, b.setups.data(), setup_count, kSetupWords,
                                     b.fbp, b.fbw, b.fpsm, b.maxx, b.maxy, cmd_pos, b.zbp)) {
+            // What the painter's batches do after drawing (below), minus mark_rendered, which would change how later shapes
+            // read these pages (the upscaled-source bit) and is a separate question: the streamed tiles and the decode cache
+            // learn that these pages now hold a picture, so neither hands out a copy of what was there before.
+            stream_invalidate_batch_writes(b);
+            if (g_dec_on) {
+                stamp_pages(pages(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy), true, b.fpsm);
+                if (b.zwrite) stamp_pages(pages(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy), true, b.zpsm);
+            }
+            if (hwcache::g_on) {
+                hwcache::write_region(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy, hwcache::kDraw);
+                if (b.zwrite) hwcache::write_region(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy, hwcache::kDraw);
+            }
             queue_blob(b);
             reset_batch();
             return;
@@ -2609,7 +2641,7 @@ void flush_batch() {
     finish_tiles(false);
     if (use_gpu_bin) {
         drop_stream();
-        plan_decodes(prims);
+        plan_decodes(prims, hwgs_planned ? DecodePlan::AfterHwgs : DecodePlan::Full);
         const std::uint32_t prim_offset = static_cast<std::uint32_t>(b.prims.begin);
         const std::uint32_t setup_offset = arena_append(b.setups.data(), b.setups.size() * 4);
         const std::uint32_t mip_offset = b.any_mip && b.mips.size() / kMipWords == b.setups.size() / kSetupWords ? arena_append(b.mips.data(), b.mips.size() * 4) : 0xFFFFFFFFu;
@@ -2647,7 +2679,7 @@ void flush_batch() {
     // over (and waking the helper) costs more than building it (the God of War ship fight ends about 100 batches a frame after one shape).
     tiles::Job *const job = streamed ? streamed
                             : tiles_to_helper() && prims >= tiles::kMinJob && tiles::backlog() < tiles::kMaxBacklog ? tiles::start(b.prims.data(), prims) : nullptr;
-    plan_decodes(prims);
+    plan_decodes(prims, hwgs_planned ? DecodePlan::AfterHwgs : DecodePlan::Full);
     const std::uint32_t prim_offset = static_cast<std::uint32_t>(b.prims.begin);  // the records stay where draw() wrote them (g_shapes, kept by commit() below); place_shapes adds the arena's size at submit
     const std::uint32_t setup_offset = arena_append(b.setups.data(), b.setups.size() * 4);
     // The mipmap table only when a setup of the batch has one (the draw program then reads it for every setup; prm 9 is ~0 otherwise)

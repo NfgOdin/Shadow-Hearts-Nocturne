@@ -69,6 +69,12 @@ struct Stats {
     std::uint64_t pipeline_wait_us = 0;   // how long those waits took in all, microseconds
     std::uint64_t surfaces_made = 0;      // colour targets and depth buffers created (new, grown, or after evicting the oldest of 8)
     std::uint64_t surface_make_us = 0;    // how long creating them took on the drawing thread, microseconds
+    // Texture reads of the shapes HWGS drew, counted when the batch is queued. "decoded" shapes read the decoded buffer,
+    // "raw" ones walk the swizzle tables per tap; raw_target are those whose texture lies in an HWGS colour target.
+    // Taps estimate the work: the shape's box in output pixels, times 4 when filtered, times 2 for a two-pass batch.
+    // The box is larger than what a triangle covers, so read the taps as shares, not as counts.
+    std::uint64_t tex_shapes_decoded = 0, tex_shapes_raw_static = 0, tex_shapes_raw_target = 0, tex_shapes_raw_indexed = 0;
+    std::uint64_t tex_taps_decoded = 0, tex_taps_raw_static = 0, tex_taps_raw_target = 0, tex_taps_raw_indexed = 0;
 };
 
 bool enabled();
