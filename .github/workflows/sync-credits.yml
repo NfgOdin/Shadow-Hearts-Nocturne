@@ -49,10 +49,22 @@ jobs:
           git push --force origin "$BRANCH"
           if gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number' | grep -q '[0-9]'; then
             echo "Updated existing credits sync PR."
-          else
-            gh pr create \
+          elif gh pr create \
               --base nightly \
               --head "$BRANCH" \
               --title "chore(credits): update Community Credits & Notable Mentions" \
-              --body "Automated spam-safe credits sync based on verified GitHub issues (5+ = Bug Hunter) and merged PRs. All manual entries and Supporters were preserved untouched — review and merge whenever ready!"
+              --body "Automated spam-safe credits sync based on verified GitHub issues (5+ = Bug Hunter) and merged PRs. All manual entries and Supporters were preserved untouched. Review and merge whenever ready."; then
+            echo "Opened the credits sync PR."
+          else
+            # The repo does not let Actions open pull requests (Settings > Actions > General > Workflow permissions).
+            # The branch is pushed, so leave a one-click link for a maintainer instead of failing the run.
+            URL="https://github.com/${GITHUB_REPOSITORY}/compare/nightly...${BRANCH}?expand=1"
+            echo "::notice title=Credits sync ready for review::Actions may not open pull requests here. Open it from ${URL}"
+            {
+              echo "### Credits sync ready for review"
+              echo ""
+              echo "The updated credits are on \`${BRANCH}\`. Actions is not allowed to open pull requests in this repo, so open it here:"
+              echo ""
+              echo "${URL}"
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
