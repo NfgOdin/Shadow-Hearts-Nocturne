@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-02",
+  "updated": "2026-12-11",
   "active_poll": {
     "title": "",
     "subtitle": "",
@@ -11,13 +11,13 @@
   "testers": [
     {
       "name": "Zarukyun",
-      "role": "Bug Hunter",
-      "note": "Contributed 2 playtest/bug reports + 8 detailed follow-ups (with video & screenshot proof) on GitHub Issues.",
+      "role": "Elite Bug Hunter",
+      "note": "Contributed 2 playtest/bug reports + 18 detailed follow-ups (with video & screenshot proof) on GitHub Issues.",
       "url": "https://github.com/Zarukyun",
-      "added": "2026-12-02",
-      "count": 10,
-      "tier": 3,
-      "stargazer": false,
+      "added": "2026-12-10",
+      "count": 20,
+      "tier": 4,
+      "stargazer": true,
       "manual": false,
       "evidence": [
         {
@@ -45,10 +45,10 @@
     {
       "name": "Wontell",
       "role": "Bug Hunter",
-      "note": "Contributed 4 playtest/bug reports + 2 detailed follow-ups (with screenshot proof) on GitHub Issues.",
+      "note": "Contributed 4 playtest/bug reports + 6 detailed follow-ups (with screenshot proof) on GitHub Issues.",
       "url": "https://github.com/Wontell",
-      "added": "2026-12-02",
-      "count": 6,
+      "added": "2026-12-06",
+      "count": 10,
       "tier": 3,
       "stargazer": false,
       "manual": false,
@@ -76,13 +76,46 @@
       ]
     },
     {
+      "name": "WXDFever",
+      "role": "Bug Hunter",
+      "note": "Contributed 2 playtest/bug reports + 7 detailed follow-ups (with screenshot proof) on GitHub Issues.",
+      "url": "https://github.com/WXDFever",
+      "added": "2026-12-06",
+      "count": 9,
+      "tier": 3,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #40",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/40",
+          "quote": "Game {\"Shadow Hearts\" => \"From the New World (PS2 — 1 Disc)\"} Disc Region / Edition NTSC-U + JP Director's Cut Upgrader (Beta) Nocturne Build / Commit Hash v1.1.0-B1 Experimental / Beta Features ON — Experim..."
+        },
+        {
+          "ref": "Issue #29",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/29",
+          "quote": "Game Shadow Hearts, Shadow Hearts: Covenant, Shadow Hearts from the new world System Windows 11 PC I5-13400F, 4070S How did you build it? None How did you play?"
+        },
+        {
+          "ref": "Comment on #29",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/29#issuecomment-7366688377",
+          "quote": "Thanks for your fast reply and the nightly version. I will try the engine-nightly later after work!!"
+        },
+        {
+          "ref": "Comment on #29",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/29#issuecomment-7380147687",
+          "quote": "Hello, I just downloaded the nightly (Nocturne-nightly-Win.zip and tried to install 'Shadow Hearts:SLPS-25041'(CHD format) and 'Shadow Hearts from the new world: SLPM-66071'(ISO format)."
+        }
+      ]
+    },
+    {
       "name": "egnyrs",
-      "role": "Playtester",
-      "note": "Contributed 3 playtest/bug reports + 1 detailed follow-up on GitHub Issues.",
+      "role": "Bug Hunter",
+      "note": "Contributed 3 playtest/bug reports + 3 detailed follow-ups on GitHub Issues.",
       "url": "https://github.com/egnyrs",
-      "added": "2026-12-02",
-      "count": 4,
-      "tier": 1,
+      "added": "2026-12-03",
+      "count": 6,
+      "tier": 3,
       "stargazer": false,
       "manual": false,
       "evidence": [
@@ -110,12 +143,12 @@
     },
     {
       "name": "vdlex0",
-      "role": "Playtester",
-      "note": "Contributed 2 playtest/bug reports + 2 detailed follow-ups on GitHub Issues.",
+      "role": "Bug Hunter",
+      "note": "Contributed 2 playtest/bug reports + 3 detailed follow-ups on GitHub Issues.",
       "url": "https://github.com/vdlex0",
-      "added": "2026-12-01",
-      "count": 4,
-      "tier": 1,
+      "added": "2026-12-03",
+      "count": 5,
+      "tier": 3,
       "stargazer": false,
       "manual": false,
       "evidence": [
@@ -142,16 +175,54 @@
       ]
     },
     {
-      "name": "kolomeets80",
+      "name": "BahamutxD",
       "role": "Visual Scout",
-      "note": "Contributed 2 playtest/bug reports + 1 detailed follow-up (with screenshot proof) on GitHub Issues.",
-      "url": "https://github.com/kolomeets80",
-      "added": "2026-12-02",
-      "count": 3,
+      "note": "Contributed 4 verified playtest / bug reports (with screenshot proof) on GitHub Issues.",
+      "url": "https://github.com/BahamutxD",
+      "added": "2026-12-03",
+      "count": 4,
       "tier": 2,
       "stargazer": false,
       "manual": false,
       "evidence": [
+        {
+          "ref": "Issue #35",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/35",
+          "quote": "Game Koudelka (Spain) SLES-02901, SLES-12901, SLES-22901, SLES-32901 System Windows 11 PC 5800X3D - 4070ti How did you build it? None How did you play?"
+        },
+        {
+          "ref": "Issue #34",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/34",
+          "quote": "Game Koudelka (Spain) SLES-02901, SLES-12901, SLES-22901, SLES-32901 System Windows 11 PC _No response_ How did you build it? None How did you play?"
+        },
+        {
+          "ref": "Issue #33",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/33",
+          "quote": "Game Koudelka (Spain) SLES-02901, SLES-12901, SLES-22901, SLES-32901 System Windows 11 PC _No response_ How did you build it? None How did you play?"
+        },
+        {
+          "ref": "Issue #28",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/28",
+          "quote": "Game Koudelka (Spain) SLES-02901, SLES-12901, SLES-22901, SLES-32901 System Windows 11 PC Ryzen 5800X3D - 4070ti How did you build it? None How did you play?"
+        }
+      ]
+    },
+    {
+      "name": "kolomeets80",
+      "role": "Visual Scout",
+      "note": "Contributed 3 playtest/bug reports + 1 detailed follow-up (with screenshot proof) on GitHub Issues.",
+      "url": "https://github.com/kolomeets80",
+      "added": "2026-12-03",
+      "count": 4,
+      "tier": 2,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #32",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/32",
+          "quote": "The yellow marker is not aligned with the target. Stretched HUD makes it aligned (but it's not good) Resolution: 3440x1440 (21:9)"
+        },
         {
           "ref": "Issue #30",
           "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/30",
@@ -193,6 +264,52 @@
       ]
     },
     {
+      "name": "DrR0Ck",
+      "role": "Playtester",
+      "note": "Contributed 2 verified playtest / bug reports on GitHub Issues.",
+      "url": "https://github.com/DrR0Ck",
+      "added": "2026-12-02",
+      "count": 2,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #31",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/31",
+          "quote": "I'm trying to update via the launcher after seeing a notification of a new nightly build. I get the following after a second or two: Quick Update Failed 'short' Retry is an option but same result."
+        },
+        {
+          "ref": "Issue #25",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/25",
+          "quote": "I've got a couple of HD texture packs that are in .DDS format and not PNG. Any chance these could be supported?"
+        }
+      ]
+    },
+    {
+      "name": "MaxMix143",
+      "role": "Visual Scout",
+      "note": "Contributed 1 playtest/bug report + 1 detailed follow-up (with screenshot proof) on GitHub Issues.",
+      "url": "https://github.com/MaxMix143",
+      "added": "2026-12-10",
+      "count": 2,
+      "tier": 2,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #43",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/43",
+          "quote": "Shadow Hearts: Nocturne — In-Game Bug Snapshot Generated directly from the in-game `F1` Quick Menu. Attach this file and `ingame_sh2-covenant_20261210_221647.png` to a GitHub Issue."
+        },
+        {
+          "ref": "Comment on #43",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/43#issuecomment-7597813690",
+          "quote": "I forgot to mention that I have my copy upgraded to director's cut with Japanese audio and English text."
+        }
+      ]
+    },
+    {
       "name": "athinconnu-creator",
       "role": "Playtester",
       "note": "Contributed 1 verified playtest / bug report on GitHub Issues.",
@@ -211,38 +328,20 @@
       ]
     },
     {
-      "name": "BahamutxD",
+      "name": "digitaldelboy",
       "role": "Playtester",
       "note": "Contributed 1 verified playtest / bug report on GitHub Issues.",
-      "url": "https://github.com/BahamutxD",
-      "added": "2026-12-02",
+      "url": "https://github.com/digitaldelboy",
+      "added": "2026-11-27",
       "count": 1,
       "tier": 1,
       "stargazer": false,
       "manual": false,
       "evidence": [
         {
-          "ref": "Issue #28",
-          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/28",
-          "quote": "Game Koudelka (Spain) SLES-02901, SLES-12901, SLES-22901, SLES-32901 System Windows 11 PC Ryzen 5800X3D - 4070ti How did you build it? None How did you play?"
-        }
-      ]
-    },
-    {
-      "name": "DrR0Ck",
-      "role": "Playtester",
-      "note": "Contributed 1 verified playtest / bug report on GitHub Issues.",
-      "url": "https://github.com/DrR0Ck",
-      "added": "2026-12-02",
-      "count": 1,
-      "tier": 1,
-      "stargazer": false,
-      "manual": false,
-      "evidence": [
-        {
-          "ref": "Issue #25",
-          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/25",
-          "quote": "I've got a couple of HD texture packs that are in .DDS format and not PNG. Any chance these could be supported?"
+          "ref": "Issue #5",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/5",
+          "quote": "Would it be possible to add native HDR support."
         }
       ]
     },
@@ -299,24 +398,6 @@
           "quote": "Shadow Hearts: Nocturne — Shadow Hearts: Covenant (1915, 2 Discs) Builder Install folder: D:\\Other Games\\QuiverLauncher-win-Portable\\Apps\\ShadowHearts-ShadowHeartsNocturne\\Shadow Hearts Nocturne | Compile jo..."
         }
       ]
-    },
-    {
-      "name": "WXDFever",
-      "role": "Playtester",
-      "note": "Contributed 1 verified playtest / bug report on GitHub Issues.",
-      "url": "https://github.com/WXDFever",
-      "added": "2026-12-02",
-      "count": 1,
-      "tier": 1,
-      "stargazer": false,
-      "manual": false,
-      "evidence": [
-        {
-          "ref": "Issue #29",
-          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/29",
-          "quote": "Game Shadow Hearts, Shadow Hearts: Covenant, Shadow Hearts from the new world System Windows 11 PC I5-13400F, 4070S How did you build it? None How did you play?"
-        }
-      ]
     }
   ],
   "modders": [],
@@ -358,7 +439,7 @@
       "added": "2026-11-28",
       "count": 1,
       "tier": 1,
-      "stargazer": false,
+      "stargazer": true,
       "manual": false,
       "evidence": [
         {
@@ -385,6 +466,24 @@
           "quote": "Do not listen to AI haters. Amazing work!"
         }
       ]
+    },
+    {
+      "name": "Zarukyun",
+      "role": "Field Helper",
+      "note": "Contributed 1 helpful troubleshooting / reproduction comment on community issues.",
+      "url": "https://github.com/Zarukyun",
+      "added": "2026-12-09",
+      "count": 1,
+      "tier": 1,
+      "stargazer": true,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Comment on #42",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/42#issuecomment-7547334528",
+          "quote": "I saved Charlotte so I couldn't test this. No bugs on my end."
+        }
+      ]
     }
   ],
   "special_thanks": [
@@ -397,7 +496,7 @@
       "tier": 3,
       "stargazer": true,
       "manual": true,
-      "count": 42
+      "count": 49
     },
     {
       "name": "Shadow Hearts & Koudelka Community",
