@@ -34,6 +34,7 @@
 #include "win_perf.hpp"
 
 #include "psx_host_ui.hpp"
+#include "psx_disc_prompt.hpp"
 #include "psx_tex_dump.hpp"
 #ifdef PSX_HAS_GENERATED
 #include "psx_units.hpp"
@@ -723,6 +724,9 @@ int main(int argc, char **argv) {
     gpu.fxaa = vex.fxaa || (cfg.aa_mode != 0);
     gpu.vignette = std::clamp(vex.vignette, 0, 100) / 100.0f;
 
+    // Insert-disc screen with no swap queued (a state saved or loaded on it): put the wanted disc in.
+    psx_host::KoudelkaDiscPrompt kdl_disc_prompt;
+
     // [BETA] Runtime GPU Texture Dumping (tex_dump): same setting, folder and file naming as the PS2 dumper.
     psx_host::TexDumpController tex_dump_ctl;
     const fs::path tex_dump_root = cli_tex_dump_dir.empty() ? (game_dir / "dumps" / "textures") : fs::path(cli_tex_dump_dir);
@@ -898,6 +902,9 @@ int main(int argc, char **argv) {
                 gpu.item_glow_strength = 0.0f;
             }
             sys.run_frame();
+            if (const int put_in = kdl_disc_prompt.on_frame(sys)) {
+                std::fprintf(stderr, "[psx-disc] insert-disc screen waiting: put disc %d in\n", put_in);
+            }
             if (telemetry_interval > 0 && ((f + 1) % telemetry_interval == 0 || f == 0)) {
                 int fw = 0, fh = 0;
                 double nb = 0.0, luma = 0.0, mr = 0.0, mg = 0.0, mb = 0.0;
@@ -3636,6 +3643,7 @@ int main(int argc, char **argv) {
                     kdl_cheat_engine.apply(sys.mem.ram, psx::kRamSize, cboot);
                 }
                 sys.run_frame();
+                kdl_disc_prompt.on_frame(sys);
             }
             suppress_catchup_audio = false;
             {

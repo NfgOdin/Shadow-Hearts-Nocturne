@@ -1,6 +1,7 @@
 // Written by NFG.
 #include "psx/cdrom.hpp"
 #include "psx/system.hpp"
+#include "../host/psx_disc_prompt.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -660,6 +661,69 @@ void test_grown_override_is_moved_past_disc_end() {
     fs::remove_all(tmp_root, ec);
 }
 
+// A state saved or loaded on the insert-disc screen has no queued swap (the drive does not save it). The host then
+// reads the game's own wait flags and puts the wanted disc in (measured on the player's states 2026-12-11).
+void test_insert_disc_screen_without_queued_swap() {
+    auto make_sys = [](psx::System &sys, const char *boot_exe) {
+        for (int n = 1; n <= 4; ++n) {
+            psx::Cdrom::DiscImage d;
+            d.disc_num = n;
+            d.disc_id = "KOUDELKA_D" + std::to_string(n);
+            d.boot_exe = boot_exe;
+            d.total_sectors = 1000u;
+            sys.cdrom.add_disc(std::move(d));
+        }
+        sys.cdrom.set_active_disc_immediate(3);
+    };
+    auto set_wait = [](psx::System &sys, std::uint32_t state, std::uint32_t want) {
+        std::memcpy(sys.mem.ram + psx_host::KoudelkaDiscPrompt::kWaitStateAddr, &state, 4);
+        std::memcpy(sys.mem.ram + psx_host::KoudelkaDiscPrompt::kWantedDiscAddr, &want, 4);
+    };
+    auto step = [](psx::System &sys, psx_host::KoudelkaDiscPrompt &dp, int frames) {
+        int put_in = 0;
+        for (int i = 0; i < frames; ++i) {
+            ++sys.frame_count;
+            if (const int d = dp.on_frame(sys)) put_in = d;
+            sys.cdrom.tick(sys, 564480u);
+        }
+        return put_in;
+    };
+
+    {
+        psx::System sys;
+        make_sys(sys, "SLUS_011.01");
+        psx_host::KoudelkaDiscPrompt dp;
+        set_wait(sys, 6u, 4u);
+        check_eq("Insert-disc screen: waits before acting",
+                 static_cast<std::uint32_t>(step(sys, dp, psx_host::KoudelkaDiscPrompt::kSettleFrames - 1)), 0u);
+        check_eq("Insert-disc screen: puts disc 4 in", static_cast<std::uint32_t>(step(sys, dp, 1)), 4u);
+        step(sys, dp, 4);
+        check_eq("Insert-disc screen: disc 4 is in", static_cast<std::uint32_t>(sys.cdrom.active_disc()), 4u);
+        check_eq("Insert-disc screen: nothing more once the right disc is in",
+                 static_cast<std::uint32_t>(step(sys, dp, 120)), 0u);
+    }
+    {
+        psx::System sys;
+        make_sys(sys, "SLUS_011.01");
+        psx_host::KoudelkaDiscPrompt dp;
+        set_wait(sys, 0u, 4u);
+        check_eq("No wait flag: no swap", static_cast<std::uint32_t>(step(sys, dp, 300)), 0u);
+        set_wait(sys, 6u, 3u);
+        check_eq("Wanted disc already in: no swap", static_cast<std::uint32_t>(step(sys, dp, 300)), 0u);
+        set_wait(sys, 6u, 7u);
+        check_eq("Wanted disc out of range: no swap", static_cast<std::uint32_t>(step(sys, dp, 300)), 0u);
+        check_eq("Disc 3 still in", static_cast<std::uint32_t>(sys.cdrom.active_disc()), 3u);
+    }
+    {
+        // Other games and regions keep different things at those addresses.
+        psx::System sys;
+        make_sys(sys, "SLES_028.99");
+        psx_host::KoudelkaDiscPrompt dp;
+        set_wait(sys, 6u, 4u);
+        check_eq("Not NTSC-U Koudelka: no swap", static_cast<std::uint32_t>(step(sys, dp, 300)), 0u);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -670,6 +734,7 @@ int main() {
     test_wave4_hot_cache_and_fast_load_div();
     test_long_seek_takes_head_travel_time();
     test_grown_override_is_moved_past_disc_end();
+    test_insert_disc_screen_without_queued_swap();
 
     if (g_failures != 0) {
         std::fprintf(stderr, "nfg_psxdisc_test FAILED (%d failure(s))\n", g_failures);
