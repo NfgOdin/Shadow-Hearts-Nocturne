@@ -127,6 +127,15 @@ void RC_CCONV on_load(int result, const char *message, rc_client_t *client, void
     if (Session *s = session_of(client)) s->on_load_result(result, message);
 }
 
+// rcheevos calls the change-media callback without checking it for null (rc_client.c, when the server answers with an
+// error or the game changed meanwhile), so it must always be a real function. Seen 2026-12-11: Koudelka crashed on
+// every disc change with an account signed in.
+void RC_CCONV on_change_media(int result, const char *message, rc_client_t *, void *) {
+    if (result != RC_OK) {
+        std::fprintf(stderr, "[ra] disc change: %s\n", message ? message : rc_error_str(result));
+    }
+}
+
 }  // namespace
 
 std::string hash_disc(Console console, const SectorReader &reader) {
@@ -229,7 +238,7 @@ void Session::load_game(const std::string &hash) {
 
 void Session::change_disc(const std::string &hash) {
     if (!rc_client_is_game_loaded(client_)) return;
-    rc_client_begin_change_media(client_, hash.c_str(), nullptr, nullptr);
+    rc_client_begin_change_media(client_, hash.c_str(), on_change_media, nullptr);
 }
 
 void Session::do_frame() { rc_client_do_frame(client_); }

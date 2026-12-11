@@ -465,8 +465,63 @@ static int live_lookup(const char *hash) {
     return (done && got.status == 200) ? 0 : 1;
 }
 
+// A disc change on a loaded game: rcheevos calls the change-media callback without a null check, on success and on a
+// server error alike. With a null callback both crashed the program (Koudelka, 2026-12-11).
+struct DiscChangeServer final : ra::Transport {
+    std::string gameid_reply = "{\"Success\":true,\"GameID\":7899}";
+    int gameid_status = 200;
+    int gameid_asks = 0;
+
+    void send(const ra::HttpRequest &request, std::function<void(ra::HttpResponse)> done) override {
+        const std::string &p = request.post_data;
+        ra::HttpResponse r;
+        r.status = 200;
+        if (p.rfind("r=login2&", 0) == 0) {
+            r.body = "{\"Success\":true,\"User\":\"Tester\",\"Token\":\"Tok\",\"Score\":10,\"SoftcoreScore\":5,\"Messages\":0}";
+        } else if (p.rfind("r=achievementsets&", 0) == 0) {
+            r.body = kOneAchievementSet;
+        } else if (p.rfind("r=startsession&", 0) == 0) {
+            r.body = "{\"Success\":true,\"Unlocks\":[],\"HardcoreUnlocks\":[]}";
+        } else if (p.rfind("r=gameid&", 0) == 0) {
+            ++gameid_asks;
+            r.status = gameid_status;
+            r.body = gameid_reply;
+        } else {
+            r.body = "{\"Success\":true}";
+        }
+        done(std::move(r));
+    }
+};
+
+void test_session_change_disc() {
+    for (int with_error = 0; with_error < 2; ++with_error) {
+        auto server = std::make_unique<DiscChangeServer>();
+        DiscChangeServer *srv = server.get();
+        if (with_error) {
+            srv->gameid_status = 500;
+            srv->gameid_reply = "{\"Success\":false,\"Error\":\"Server error\"}";
+        }
+        std::array<std::uint8_t, 16> ram{};
+        ra::Session s(ra::Console::Ps1, std::move(server),
+                      [&ram](std::uint32_t a, std::uint8_t *out, std::uint32_t n) -> std::uint32_t {
+                          std::uint32_t i = 0;
+                          for (; i < n && a + i < ram.size(); ++i) out[i] = ram[a + i];
+                          return i;
+                      });
+        s.login_with_token("Tester", "Tok");
+        s.load_game("0123456789abcdef0123456789abcdef");
+        s.take_events();
+        check(s.game_loaded(), "game loaded before the disc change");
+        s.change_disc("fedcba9876543210fedcba9876543210");  // used to call address 0 here
+        s.do_frame();
+        check(srv->gameid_asks == 1, "disc change asks the server about the new disc once");
+        check(!s.hardcore(), "still casual after a disc change");
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && std::strcmp(argv[1], "--live") == 0) return live_lookup(argv[2]);
+    test_session_change_disc();
     test_disc_hash();
     test_memory_maps();
     test_session_unlock();
