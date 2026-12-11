@@ -1,6 +1,7 @@
 // Written by NFG.
 #include "launcher_credits.hpp"
 #include "launcher_internal.hpp"
+#include "../host/build_stamp.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -644,7 +645,10 @@ bool fetch_github_credits(const std::string &channel, CreditsRoster &out_roster)
         FreeLibrary(mod);
         return false;
     }
-    const std::wstring branch = (channel == "nightly") ? L"nightly" : L"main";
+    // Read the credits from the branch this install updates from, so dev channels
+    // (NfgOdin, NfgAnarchy) see their own entries instead of main's.
+    const std::string chan = nocturne::build_stamp::canonical_channel(channel);
+    const std::wstring branch(chan.begin(), chan.end());
     const std::wstring url =
         L"https://raw.githubusercontent.com/NfgOdin/Shadow-Hearts-Nocturne/" + branch + L"/assets/credits.json";
     std::error_code ec;
