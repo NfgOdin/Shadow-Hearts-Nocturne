@@ -41,6 +41,7 @@ enum class Cause : int {
     none = 0,       // not slow
     shader_build,   // the drawing waited for a Hardware GS pipeline to be built
     surface_make,   // the drawing made Hardware GS render targets or depth buffers (new, grown, or replacing the oldest of 8)
+    download_wait,  // the game read graphics memory back and waited for the card to finish everything before the copy
     gpu_busy,       // waiting for the next screen picture: the graphics card was still on earlier pictures
     draw_cpu,       // the window thread spent long on the game's drawing commands
     hand_over,      // flush and submit of the picture
@@ -72,6 +73,8 @@ struct Picture {
     double pipeline_ms = 0;
     std::uint32_t surfaces = 0;
     double surface_ms = 0;
+    std::uint32_t downloads = 0;
+    double download_ms = 0;
     std::uint32_t flags = 0;
 
     double busy_ms() const { return gif_ms + other_ms + flush_ms + acquire_ms + submit_ms + present_ms; }
@@ -135,8 +138,8 @@ private:
     double judged_ms_ = 0, last_t_s_ = 0;
     std::uint64_t cause_count_[static_cast<int>(Cause::count)] = {};
     double cause_worst_[static_cast<int>(Cause::count)] = {};
-    std::uint64_t pipelines_ = 0, fallback_batches_ = 0, hwgs_batches_ = 0, surfaces_ = 0;
-    double pipeline_ms_ = 0, surface_ms_ = 0;
+    std::uint64_t pipelines_ = 0, fallback_batches_ = 0, hwgs_batches_ = 0, surfaces_ = 0, downloads_ = 0;
+    double pipeline_ms_ = 0, surface_ms_ = 0, download_ms_ = 0, download_worst_ms_ = 0;
     static constexpr int kBins = 1000;      // 0.5 ms each, the last one holds everything from 499.5 ms up
     std::uint32_t hist_[kBins] = {};
     std::vector<Worst> worst_;
@@ -146,6 +149,7 @@ private:
 struct Totals {
     std::uint64_t hwgs_batches_hw = 0, hwgs_batches_fallback = 0, pipelines_waited = 0, pipeline_wait_us = 0;
     std::uint64_t surfaces_made = 0, surface_make_us = 0;
+    std::uint64_t downloads_waited = 0, download_wait_us = 0;
     std::uint64_t disc_bytes = 0;
 };
 

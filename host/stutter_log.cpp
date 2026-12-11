@@ -13,6 +13,7 @@ const char *cause_name(Cause c) {
     case Cause::none: return "-";
     case Cause::shader_build: return "shader_build";
     case Cause::surface_make: return "surface_make";
+    case Cause::download_wait: return "download_wait";
     case Cause::gpu_busy: return "gpu_busy";
     case Cause::draw_cpu: return "draw_cpu";
     case Cause::hand_over: return "hand_over";
@@ -29,6 +30,7 @@ const char *cause_label(Cause c) {
     switch (c) {
     case Cause::shader_build: return "the drawing waited for a Hardware GS pipeline to be built";
     case Cause::surface_make: return "the drawing made Hardware GS render targets or depth buffers (a new effect buffer, or more than 8 in use)";
+    case Cause::download_wait: return "the game read a picture back from the card and waited for it to finish the pictures before";
     case Cause::gpu_busy: return "the graphics card was still busy with earlier pictures (it is the limit at these settings)";
     case Cause::draw_cpu: return "the window thread spent long on the game's drawing commands (painter fallbacks, texture work)";
     case Cause::hand_over: return "flushing and submitting the picture took long";
@@ -64,6 +66,8 @@ Cause classify(const Picture &p, double normal_ms, const Typical &typ) {
     if (p.pipeline_ms >= excess * 0.5) return Cause::shader_build;
     // Making render targets or depth buffers also sits inside the drawing; the same rule.
     if (p.surface_ms >= excess * 0.5) return Cause::surface_make;
+    // A read of graphics memory back to the game waits for the card; the same rule.
+    if (p.download_ms >= excess * 0.5) return Cause::download_wait;
     struct Candidate {
         Cause cause;
         double ms;
@@ -119,6 +123,9 @@ Cause Analyzer::add(const Picture &p, double *normal_out) {
     pipeline_ms_ += p.pipeline_ms;
     surfaces_ += p.surfaces;
     surface_ms_ += p.surface_ms;
+    downloads_ += p.downloads;
+    download_ms_ += p.download_ms;
+    download_worst_ms_ = std::max(download_worst_ms_, p.download_ms);
     fallback_batches_ += p.hwgs_fallback_batches;
     hwgs_batches_ += p.hwgs_batches + p.hwgs_fallback_batches;
     if (normal_out) *normal_out = 0;
@@ -258,6 +265,11 @@ std::string Analyzer::summary(const std::string &header) const {
         std::snprintf(line, sizeof line, "Hardware GS render targets and depth buffers made: %llu, %.0f ms in all\n", static_cast<unsigned long long>(surfaces_), surface_ms_);
         out += line;
     }
+    if (downloads_) {
+        std::snprintf(line, sizeof line, "Reads of graphics memory the game waited for: %llu, %.0f ms in all, the longest picture %.1f ms\n", static_cast<unsigned long long>(downloads_),
+                      download_ms_, download_worst_ms_);
+        out += line;
+    }
     if (!worst_.empty()) {
         out += "\nThe worst pictures (ms; draw = drawing commands, gpu = waiting for the card, idle = waiting for the emulation, held = emulation thread in frame pacing):\n";
         out += "  time       frame     gap  normal  cause         draw    gpu  flush+sub  present   idle    emu   held  disc KB  pipes\n";
@@ -317,7 +329,7 @@ bool Recorder::start(const std::filesystem::path &folder, const std::string &hea
     csv_.open(csv, std::ios::out | std::ios::trunc);
     if (!csv_) return false;
     const char *columns = "time_s,frame,gap_ms,normal_ms,cause,draw_ms,gif_msgs,flush_ms,acquire_ms,submit_ms,present_ms,idle_ms,emu_ms,emu_held_ms,emu_frames,disc_kb,hwgs_batches,"
-                          "hwgs_fallback_batches,pipelines,pipeline_ms,flags,surfaces,surface_ms\n";
+                          "hwgs_fallback_batches,pipelines,pipeline_ms,flags,surfaces,surface_ms,downloads,download_ms\n";
     csv_ << columns;
     csv_bytes_ = std::char_traits<char>::length(columns);
     folder_ = folder;
@@ -400,6 +412,8 @@ void Recorder::picture(const PictureIn &in) {
         p.pipeline_ms = static_cast<double>(delta(a.pipeline_wait_us, b.pipeline_wait_us)) / 1000.0;
         p.surfaces = static_cast<std::uint32_t>(delta(a.surfaces_made, b.surfaces_made));
         p.surface_ms = static_cast<double>(delta(a.surface_make_us, b.surface_make_us)) / 1000.0;
+        p.downloads = static_cast<std::uint32_t>(delta(a.downloads_waited, b.downloads_waited));
+        p.download_ms = static_cast<double>(delta(a.download_wait_us, b.download_wait_us)) / 1000.0;
         p.disc_kb = static_cast<double>(delta(a.disc_bytes, b.disc_bytes)) / 1024.0;
     }
     last_ = in.totals;
@@ -411,9 +425,9 @@ void Recorder::picture(const PictureIn &in) {
     const Cause cause = an_.add(p, &normal);
     if (csv_ && csv_bytes_ < kCsvByteLimit) {
         char line[384];
-        const int n = std::snprintf(line, sizeof line, "%.3f,%u,%.2f,%.2f,%s,%.2f,%u,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%.0f,%u,%u,%u,%.2f,%u,%u,%.2f\n", p.t_s, p.frame, p.gap_ms, normal,
+        const int n = std::snprintf(line, sizeof line, "%.3f,%u,%.2f,%.2f,%s,%.2f,%u,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%.0f,%u,%u,%u,%.2f,%u,%u,%.2f,%u,%.2f\n", p.t_s, p.frame, p.gap_ms, normal,
                                     cause_name(cause), p.gif_ms + p.other_ms, p.gif_msgs, p.flush_ms, p.acquire_ms, p.submit_ms, p.present_ms, p.idle_ms(), p.emu_ms, p.emu_held_ms, p.emu_frames,
-                                    p.disc_kb, p.hwgs_batches, p.hwgs_fallback_batches, p.pipelines, p.pipeline_ms, p.flags, p.surfaces, p.surface_ms);
+                                    p.disc_kb, p.hwgs_batches, p.hwgs_fallback_batches, p.pipelines, p.pipeline_ms, p.flags, p.surfaces, p.surface_ms, p.downloads, p.download_ms);
         if (n > 0) {
             csv_.write(line, std::min<int>(n, static_cast<int>(sizeof line) - 1));
             csv_bytes_ += static_cast<std::uint64_t>(n);

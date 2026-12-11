@@ -5739,6 +5739,16 @@ void wait_idle() {
     wait_until(done);
 }
 
+// Waits for reads of graphics memory, for the stutter log: the copy queues behind every picture already given to the card.
+std::uint64_t g_downloads_waited = 0, g_download_wait_us = 0;
+struct DownloadWaitTimer {
+    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    ~DownloadWaitTimer() {
+        ++g_downloads_waited;
+        g_download_wait_us += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
+    }
+};
+
 struct PendingDownload {
     WGPUBuffer buffer = nullptr;
     std::uint64_t capacity = 0;
@@ -5796,6 +5806,7 @@ bool finish_download(std::uint32_t serial) {
     const bool diagnose = readback_log_enabled();
     const auto started = diagnose ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     wt::Scope s(wt::kWait);
+    const DownloadWaitTimer timed;
     while (g_pending.busy && !g_pending.ready) pump();
     if (diagnose && log_slow_readback(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count())) std::fprintf(stderr, "[readback] async frame %llu serial %u bytes %u: wait %.3f ms\n",
         static_cast<unsigned long long>(frame_count()), serial, g_pending.bytes,
@@ -5806,6 +5817,7 @@ bool finish_download(std::uint32_t serial) {
 }
 
 void download(std::uint8_t *memory, std::uint32_t offset, std::uint32_t bytes) {
+    const DownloadWaitTimer timed;
     flush_all();
     if (nfg_hwgs::active()) nfg_hwgs::on_vram_read(static_cast<std::uint32_t>(g_commands.size()));
     if (g_live) hw::live_position(static_cast<std::uint32_t>(g_commands.size())), hw::live_reader(offset, static_cast<std::uint64_t>(offset) + bytes);
@@ -7571,6 +7583,8 @@ StutterCounters stutter_counters() {
     out.pipeline_wait_us = s.pipeline_wait_us;
     out.surfaces_made = s.surfaces_made;
     out.surface_make_us = s.surface_make_us;
+    out.downloads_waited = g_downloads_waited;
+    out.download_wait_us = g_download_wait_us;
     return out;
 }
 

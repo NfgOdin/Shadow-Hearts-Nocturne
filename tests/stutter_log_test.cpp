@@ -81,6 +81,25 @@ void test_causes() {
         CHECK(an.add(p) == Cause::surface_make);
         CHECK(an.summary("").find("render targets and depth buffers made: 2, 80 ms") == std::string::npos);  // no Hardware GS batches: no line
     }
+    {  // a read of graphics memory that waited for the card (FTNW at 60 FPS and 3x: 85 to 150 ms)
+        Analyzer an = warmed_up();
+        Picture p = normal_picture(1.0);
+        p.gap_ms = 150;
+        p.gif_ms = 140;
+        p.downloads = 1;
+        p.download_ms = 138;
+        CHECK(an.add(p) == Cause::download_wait);
+        CHECK(an.summary("").find("Reads of graphics memory the game waited for: 1, 138 ms in all, the longest picture 138.0 ms") != std::string::npos);
+    }
+    {  // a quick read inside a slow drawing step does not take the blame
+        Analyzer an = warmed_up();
+        Picture p = normal_picture(1.0);
+        p.gap_ms = 110;
+        p.gif_ms = 95;
+        p.downloads = 1;
+        p.download_ms = 2;
+        CHECK(an.add(p) == Cause::draw_cpu);
+    }
     {  // a little surface work inside a slow drawing step does not take the blame
         Analyzer an = warmed_up();
         Picture p = normal_picture(1.0);
@@ -296,6 +315,12 @@ void test_recorder(const std::filesystem::path &dir) {
         } else {
             in.other_ms = 0.5;
         }
+        if (i == 55) {  // one read back that waited 90 ms
+            in.gap_ms = 110;
+            in.gif_ms = 95;
+            in.totals.downloads_waited += 1;
+            in.totals.download_wait_us += 90000;
+        }
         if (i == 40) {  // one render target made, 3 ms, not enough to make the picture slow
             in.totals.surfaces_made += 1;
             in.totals.surface_make_us += 3000;
@@ -310,7 +335,7 @@ void test_recorder(const std::filesystem::path &dir) {
     rec.picture(in);
     const Analyzer an = rec.analyzer();
     CHECK(an.pictures() == 82);
-    CHECK(an.slow() == 1 && an.by_cause(Cause::shader_build) == 1);
+    CHECK(an.slow() == 2 && an.by_cause(Cause::shader_build) == 1 && an.by_cause(Cause::download_wait) == 1);
     const std::filesystem::path txt = rec.stop();
     CHECK(!rec.active());
     CHECK(!txt.empty() && std::filesystem::exists(txt));
@@ -324,8 +349,10 @@ void test_recorder(const std::filesystem::path &dir) {
     CHECK(txt_text.find("Game: recorder test") != std::string::npos);
     CHECK(txt_text.find("2 pipeline waits, 46 ms") != std::string::npos);
     CHECK(txt_text.find("render targets and depth buffers made: 1, 3 ms") != std::string::npos);
-    CHECK(csv_text.find(",flags,surfaces,surface_ms\n") != std::string::npos);
-    CHECK(csv_text.find(",1,3.00\n") != std::string::npos);
+    CHECK(csv_text.find(",flags,surfaces,surface_ms,downloads,download_ms\n") != std::string::npos);
+    CHECK(csv_text.find(",1,3.00,0,0.00\n") != std::string::npos);
+    CHECK(csv_text.find("download_wait") != std::string::npos && csv_text.find(",1,90.00\n") != std::string::npos);
+    CHECK(txt_text.find("Reads of graphics memory the game waited for: 1, 90 ms") != std::string::npos);
     CHECK(rec.stop().empty());  // stopping twice writes nothing more
 
     // the newest 10 recordings are kept

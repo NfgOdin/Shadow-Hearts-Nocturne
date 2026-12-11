@@ -116,6 +116,8 @@ struct StutterCounters {
     std::uint64_t pipeline_wait_us = 0;
     std::uint64_t surfaces_made = 0;     // Hardware GS colour targets and depth buffers created
     std::uint64_t surface_make_us = 0;
+    std::uint64_t downloads_waited = 0;  // reads of graphics memory the game had to wait for (the card finishes all work before)
+    std::uint64_t download_wait_us = 0;
 };
 StutterCounters stutter_counters();
 

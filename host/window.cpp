@@ -6131,6 +6131,8 @@ void stutter_picture(const ps2::hitch::PictureReport &r) {
         in.totals.pipeline_wait_us = c.pipeline_wait_us;
         in.totals.surfaces_made = c.surfaces_made;
         in.totals.surface_make_us = c.surface_make_us;
+        in.totals.downloads_waited = c.downloads_waited;
+        in.totals.download_wait_us = c.download_wait_us;
         if (c.hwgs_active) in.flags |= nocturne::stutter::kHwgs;
     }
 #endif

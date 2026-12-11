@@ -285,7 +285,13 @@ void download_source(const State &s) {
         return;
     }
     const std::pair<std::uint32_t, std::uint32_t> range{first, end - first};
-    if (queue::active() && std::find(g_seen_ranges.begin(), g_seen_ranges.end(), range) != g_seen_ranges.end()) {
+    const bool seen = queue::active() && std::find(g_seen_ranges.begin(), g_seen_ranges.end(), range) != g_seen_ranges.end();
+    // PS2_READBACK_LOG: what the game reads back (buffer, format, rectangle), to tell a picture grab from a small read.
+    static const bool log_reads = std::getenv("PS2_READBACK_LOG") != nullptr;
+    if (log_reads)
+        std::fprintf(stderr, "[readback] frame %llu reads base 0x%X width %u format 0x%02X at %u,%u size %ux%u (%u bytes of graphics memory, %s)\n",
+                     static_cast<unsigned long long>(frames_run()), sbp, sbw * 64, spsm, x, y, w, h, end - first, seen ? "copy started early" : "first time: waits now");
+    if (seen) {
         gpu::download_async(g_memory, first, end - first, g_transfer_serial);
         g_transfer_stale = true;
         g_stale_first = first;
@@ -326,7 +332,74 @@ void transfer_pixel(std::uint32_t value) {
 std::uint8_t g_carry[4];
 std::size_t g_carried = 0;
 
+// PS2_READBACK_LOG: a fingerprint of every read the game makes and of the big uploads in the 10 s after one, to see
+// whether a game reads a picture only to send the same bytes back (then the engine could keep it on the card).
+namespace rbtrace {
+bool on() {
+    static const bool enabled = std::getenv("PS2_READBACK_LOG") != nullptr;
+    return enabled;
+}
+constexpr std::uint64_t kFnvStart = 1469598103934665603ull;
+void hash(std::uint64_t &h, const std::uint8_t *data, std::size_t bytes) {
+    for (std::size_t i = 0; i < bytes; ++i) h = (h ^ data[i]) * 1099511628211ull;
+}
+struct Pass {
+    bool active = false;
+    std::uint64_t h = kFnvStart, bytes = 0, want = 0;
+    std::uint32_t base = 0, width = 0, psm = 0, x = 0, y = 0, w = 0, h_px = 0;
+};
+Pass g_read, g_write;
+std::uint64_t g_last_read_frame = 0;
+bool g_any_read = false;
+
+std::uint64_t transfer_bytes(std::uint32_t psm, std::uint32_t w, std::uint32_t h) { return static_cast<std::uint64_t>(w) * h * bits_per_pixel(psm) / 8; }
+
+void report(const char *what, const Pass &p) {
+    std::fprintf(stderr, "[readback] frame %llu %s base 0x%X width %u format 0x%02X at %u,%u size %ux%u: %llu bytes, fingerprint %016llX%s\n",
+                 static_cast<unsigned long long>(frames_run()), what, p.base, p.width, p.psm, p.x, p.y, p.w, p.h_px, static_cast<unsigned long long>(p.bytes),
+                 static_cast<unsigned long long>(p.h), p.bytes == p.want ? "" : " (stopped early)");
+}
+
+void start(Pass &p, bool dest, const State &s) {
+    const std::uint64_t buf = s.bitbltbuf, pos = s.trxpos, reg = s.trxreg;
+    p = Pass{};
+    p.active = true;
+    p.base = static_cast<std::uint32_t>(buf >> (dest ? 32 : 0)) & 0x3FFFu;
+    p.width = (static_cast<std::uint32_t>(buf >> (dest ? 48 : 16)) & 0x3Fu) * 64;
+    p.psm = static_cast<std::uint32_t>(buf >> (dest ? 56 : 24)) & 0x3Fu;
+    p.x = static_cast<std::uint32_t>(pos >> (dest ? 32 : 0)) & 0x7FFu;
+    p.y = static_cast<std::uint32_t>(pos >> (dest ? 48 : 16)) & 0x7FFu;
+    p.w = static_cast<std::uint32_t>(reg) & 0xFFFu;
+    p.h_px = static_cast<std::uint32_t>(reg >> 32) & 0xFFFu;
+    p.want = transfer_bytes(p.psm, p.w, p.h_px);
+}
+
+// a new transfer: close the one before, open this one if it is a read or a big upload soon after a read
+void on_transfer(const State &s, std::uint64_t dir) {
+    if (!on()) return;
+    if (g_read.active) report("read (game got)", g_read), g_read.active = false;
+    if (g_write.active) report("upload after a read", g_write), g_write.active = false;
+    if (dir == 1) {
+        start(g_read, false, s);
+        g_last_read_frame = frames_run();
+        g_any_read = true;
+    } else if (dir == 0 && g_any_read && frames_run() - g_last_read_frame <= 600) {
+        start(g_write, true, s);
+        if (g_write.want < 16384) g_write.active = false;  // small uploads (palettes, fonts) are not a picture coming back
+    }
+}
+
+void add(Pass &p, const char *what, const std::uint8_t *data, std::size_t bytes) {
+    if (!p.active) return;
+    const std::size_t take = static_cast<std::size_t>(std::min<std::uint64_t>(bytes, p.want - p.bytes));
+    hash(p.h, data, take);
+    p.bytes += take;
+    if (p.bytes >= p.want) report(what, p), p.active = false;
+}
+}  // namespace rbtrace
+
 void feed_image(const std::uint8_t *data, std::size_t bytes) {
+    if (rbtrace::g_write.active && (g_state.trxdir & 3u) == 0) rbtrace::add(rbtrace::g_write, "upload after a read", data, bytes);
 #ifdef PS2_GPU
     if (gpu_on() && (g_state.trxdir & 3u) == 0) gpu::image_data(data, bytes);
 #endif
@@ -911,6 +984,7 @@ void write(std::uint32_t reg, std::uint64_t value) {
                          static_cast<unsigned long long>(s.bitbltbuf), static_cast<unsigned long long>(s.trxpos), static_cast<unsigned long long>(s.trxreg));
         }
         trace::transfer(s, value);
+        rbtrace::on_transfer(s, value & 3u);
         s.trxdir = value;
         g_transfer = Transfer{};
         g_carried = 0;
@@ -1472,7 +1546,7 @@ void note_transfer(std::uint32_t reg, std::uint64_t value) {
     }
 }
 
-void render_read_image(std::uint8_t *data, std::uint32_t qwords) {
+void render_read_image_raw(std::uint8_t *data, std::uint32_t qwords) {
     const std::size_t bytes = static_cast<std::size_t>(qwords) * 16;
     std::memset(data, 0, bytes);
     if (!g_transfer.active || (g_state.trxdir & 3u) != 1) return;
@@ -1508,6 +1582,12 @@ void render_read_image(std::uint8_t *data, std::uint32_t qwords) {
         if (bits == 4) data[bit / 8] |= static_cast<std::uint8_t>((v & 15u) << (bit & 4));
         else std::memcpy(data + bit / 8, &v, bits / 8);
     }
+}
+
+void render_read_image(std::uint8_t *data, std::uint32_t qwords) {
+    const bool was = g_transfer.active;
+    render_read_image_raw(data, qwords);
+    if (was && rbtrace::g_read.active) rbtrace::add(rbtrace::g_read, "read (game got)", data, static_cast<std::size_t>(qwords) * 16);
 }
 
 std::uint64_t read_privileged(std::uint32_t address) {
