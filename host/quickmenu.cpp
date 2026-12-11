@@ -604,8 +604,8 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
         case Command::nfg_hwgs_msaa:
             r.label = "[BETA] " + nocturne::i18n::tr("launcher.settings.nfg_hwgs_msaa", "Hardware GS MSAA");
             r.kind = WidgetKind::selector;
-            r.value = (v.nfg_hwgs_msaa == 4) ? "4x MSAA (next start)" : "1x (next start)";
-            r.help = nocturne::i18n::tr("launcher.settings.nfg_hwgs_msaa_tip", "[BETA] Selects multisample anti-aliasing (1x or 4x MSAA) for the NFG-HWGS hardware GS renderer (applies on next start).");
+            r.value = (v.nfg_hwgs_msaa == 4) ? "4x MSAA (next start)" : (v.nfg_hwgs_msaa == 2) ? "2x MSAA (next start)" : "1x (next start)";
+            r.help = nocturne::i18n::tr("launcher.settings.nfg_hwgs_msaa_tip", "[BETA] Selects multisample anti-aliasing (1x, 2x or 4x MSAA) for the NFG-HWGS hardware GS renderer. 2x is lighter on laptops and integrated GPUs; a GPU without 2x uses 4x (applies on next start).");
             return r;
         case Command::fmv_keep_43:
             r.label = "[BETA] " + nocturne::i18n::tr("launcher.settings.fmv_keep_43", "Keep FMVs in 4:3 Aspect");

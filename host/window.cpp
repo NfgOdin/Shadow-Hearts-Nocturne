@@ -258,7 +258,7 @@ bool g_gameplay_60fps_was_on = false;       // Tracks whether SH3 frame divisor 
 bool g_force_bilinear_3d = true;  // Force bilinear filtering on 3D triangles (default ON)
 bool g_ssaa_downsample = false;   // [BETA] Lanczos-2 SSAA super-res downsample (forced OFF when Beta OFF)
 bool g_nfg_hwgs = false;          // [BETA] Standalone NFG-HWGS hardware PS2 GS rasterizer takeover (next start)
-int g_nfg_hwgs_msaa = 1;          // [BETA] NFG-HWGS MSAA sample count: 1 or 4 (next start)
+int g_nfg_hwgs_msaa = 1;          // [BETA] NFG-HWGS MSAA sample count: 1, 2 or 4 (next start)
 std::string g_dc_badge;           // Non-empty when Covenant Director's Cut upgrade is detected
 int g_hud_anchor_mode = 0;   // 0 = Off (stock), 1 = Ultrawide Only (21:9/32:9), 2 = All Widescreen (16:10+)
 int g_anisotropy = 16;       // 1, 4, 8, 16 (default 16x for crisp 3D textures)
@@ -791,7 +791,7 @@ void load_keys() {
     g_force_bilinear_3d = (config.force_bilinear_3d != 0);
     g_ssaa_downsample = beta_on && (config.ssaa_downsample != 0);
     g_nfg_hwgs = beta_on && (config.nfg_hwgs != 0);
-    g_nfg_hwgs_msaa = (config.nfg_hwgs_msaa == 4) ? 4 : 1;
+    g_nfg_hwgs_msaa = (config.nfg_hwgs_msaa == 4 || config.nfg_hwgs_msaa == 2) ? config.nfg_hwgs_msaa : 1;
     g_autosave_on.store(config.autosave != 0, std::memory_order_relaxed);
     g_ssao = beta_on ? std::clamp(config.ssao, 0, 100) : 0;
     g_bloom = std::clamp(config.bloom, 0, 100);
@@ -4066,10 +4066,10 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         set_notice(std::string("[BETA] Hardware GS (NFG-HWGS): ") + (g_nfg_hwgs ? "ON (next start)" : "OFF (next start)"));
         break;
     case Command::nfg_hwgs_msaa:
-        g_nfg_hwgs_msaa = (g_nfg_hwgs_msaa == 4) ? 1 : 4;
+        g_nfg_hwgs_msaa = (g_nfg_hwgs_msaa == 1) ? 2 : (g_nfg_hwgs_msaa == 2) ? 4 : 1;  // 1x, 2x, 4x
         g_keys.nfg_hwgs_msaa = g_nfg_hwgs_msaa;
         save_setting("nfg_hwgs_msaa", std::to_string(g_nfg_hwgs_msaa), "Hardware GS MSAA");
-        set_notice(std::string("[BETA] Hardware GS MSAA: ") + (g_nfg_hwgs_msaa == 4 ? "4x MSAA (next start)" : "1x (next start)"));
+        set_notice(std::string("[BETA] Hardware GS MSAA: ") + (g_nfg_hwgs_msaa == 4 ? "4x MSAA (next start)" : g_nfg_hwgs_msaa == 2 ? "2x MSAA (next start)" : "1x (next start)"));
         break;
     case Command::hud_anchor: {
         static const char *const kWords[3] = {"off", "ultrawide", "on"};

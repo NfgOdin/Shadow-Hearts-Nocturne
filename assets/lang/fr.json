@@ -1278,7 +1278,7 @@
     "launcher.settings.nfg_hwgs_sub": "Rasteriseur materiel experimental avec repli gs.wgsl",
     "launcher.settings.nfg_hwgs_tip": "[BETA] Active le rasteriseur materiel PS2 GS NFG-HWGS autonome et sa prise en charge directe (repli vers gs.wgsl pour les passes non gerees).",
     "launcher.settings.nfg_hwgs_msaa": "MSAA du GS Materiel",
-    "launcher.settings.nfg_hwgs_msaa_tip": "[BETA] Choisit l'anticrenelage multisampling (1x ou 4x MSAA) pour NFG-HWGS (actif au prochain lancement).",
+    "launcher.settings.nfg_hwgs_msaa_tip": "[BETA] Choisit l'anticrenelage multisampling (1x, 2x ou 4x MSAA) pour NFG-HWGS. 2x est plus leger sur les portables et les GPU integres ; un GPU sans 2x utilise 4x (actif au prochain lancement).",
     "launcher.home.game_settings": "Parametres du Jeu",
     "launcher.home.game_settings_tip": "Configurez {0} : Graphismes, Resolution, Moteur de rendu (NFG-HWGS), Post-FX, Audio, Controles et Maintenance.",
     "launcher.home.pill_gfx_tip": "Cliquez pour ouvrir les parametres Graphismes, Resolution et Moteur de rendu de ce jeu.",

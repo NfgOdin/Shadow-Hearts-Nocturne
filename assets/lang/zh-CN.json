@@ -1278,7 +1278,7 @@
     "launcher.settings.nfg_hwgs_sub": "带 gs.wgsl 回退的实验性硬件光栅化器",
     "launcher.settings.nfg_hwgs_tip": "[BETA] 启用独立的 NFG-HWGS 硬件 PS2 GS 光栅化器及实时接管（不支持的渲染通道将回退至 gs.wgsl）。",
     "launcher.settings.nfg_hwgs_msaa": "硬件 GS MSAA",
-    "launcher.settings.nfg_hwgs_msaa_tip": "[BETA] 为 NFG-HWGS 硬件 GS 渲染器选择多重采样抗锯齿（1x 或 4x MSAA，下次启动生效）。",
+    "launcher.settings.nfg_hwgs_msaa_tip": "[BETA] 为 NFG-HWGS 硬件 GS 渲染器选择多重采样抗锯齿（1x、2x 或 4x MSAA）。2x 对笔记本和集成显卡更轻；不支持 2x 的显卡会使用 4x（下次启动生效）。",
     "launcher.home.game_settings": "游戏设置",
     "launcher.home.game_settings_tip": "配置 {0} 设置：图形、分辨率、渲染器 (NFG-HWGS)、后期特效、音频、控制与维护。",
     "launcher.home.pill_gfx_tip": "点击打开此游戏的图形、分辨率与渲染器设置。",

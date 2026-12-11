@@ -609,7 +609,10 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             continue;
         }
         if (name == "nfghwgsmsaa") {
-            config.nfg_hwgs_msaa = (std::atoi(value.c_str()) == 4) ? 4 : 1;
+            {
+            const int n = std::atoi(value.c_str());
+            config.nfg_hwgs_msaa = (n == 4 || n == 2) ? n : 1;
+        }
             continue;
         }
         if (name == "autosave") {

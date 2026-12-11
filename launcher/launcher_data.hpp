@@ -105,7 +105,7 @@ struct Settings {
     bool force_bilinear_3d = true;  // Force bilinear filtering on point-sampled 3D character/world triangles (default ON)
     bool ssaa_downsample = false;   // [BETA] 4x4 Lanczos-2 anti-ringing super-res downsample filter
     bool nfg_hwgs = false;          // [BETA] Standalone NFG-HWGS hardware PS2 GS rasterizer takeover
-    int nfg_hwgs_msaa = 1;          // [BETA] NFG-HWGS MSAA sample count: 1 or 4
+    int nfg_hwgs_msaa = 1;          // [BETA] NFG-HWGS MSAA sample count: 1, 2 or 4
     bool dedither = true;           // Koudelka 24-bit Smooth De-Dithering (default ON; off = authentic PS1 dither)
     int visual_preset = 0;          // Koudelka preset: 0=Raw PS1, 1=Gothic Noir, 2=Crisp Classic, 3=Vibrant HD
     int cas_sharpen = 0;            // Wave G: AMD CAS Contrast-Adaptive Sharpening (0..100%)

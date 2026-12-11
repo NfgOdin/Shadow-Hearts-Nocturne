@@ -1278,7 +1278,7 @@
     "launcher.settings.nfg_hwgs_sub": "gs.wgsl 폴백이 포함된 실험적 하드웨어 래스터라이저",
     "launcher.settings.nfg_hwgs_tip": "[BETA] 독립형 NFG-HWGS 하드웨어 PS2 GS 래스터라이저와 실시간 테이크오버를 활성화합니다(미지원 패스는 gs.wgsl로 폴백).",
     "launcher.settings.nfg_hwgs_msaa": "하드웨어 GS MSAA",
-    "launcher.settings.nfg_hwgs_msaa_tip": "[BETA] NFG-HWGS 하드웨어 GS 렌더러의 멀티샘플 안티앨리어싱(1x 또는 4x MSAA)을 선택합니다(다음 실행 시 적용).",
+    "launcher.settings.nfg_hwgs_msaa_tip": "[BETA] NFG-HWGS 하드웨어 GS 렌더러의 멀티샘플 안티앨리어싱(1x, 2x 또는 4x MSAA)을 선택합니다. 2x는 노트북과 내장 GPU에서 더 가볍습니다. 2x를 지원하지 않는 GPU는 4x를 사용합니다(다음 실행 시 적용).",
     "launcher.home.game_settings": "게임 설정",
     "launcher.home.game_settings_tip": "{0} 설정 열기: 그래픽, 해상도, 렌더러(NFG-HWGS), 포스트FX, 오디오, 조작 및 유지 관리.",
     "launcher.home.pill_gfx_tip": "클릭하여 이 게임의 그래픽, 해상도 및 렌더러 설정을 엽니다.",

@@ -1278,7 +1278,7 @@
     "launcher.settings.nfg_hwgs_sub": "Experimental hardware rasterizer takeover with gs.wgsl fallback",
     "launcher.settings.nfg_hwgs_tip": "[BETA] Enables the standalone NFG-HWGS hardware PS2 GS rasterizer and live takeover (fallback to gs.wgsl for unsupported passes).",
     "launcher.settings.nfg_hwgs_msaa": "Hardware GS MSAA",
-    "launcher.settings.nfg_hwgs_msaa_tip": "[BETA] Selects multisample anti-aliasing (1x or 4x MSAA) for the NFG-HWGS hardware GS renderer (applies on next start).",
+    "launcher.settings.nfg_hwgs_msaa_tip": "[BETA] Selects multisample anti-aliasing (1x, 2x or 4x MSAA) for the NFG-HWGS hardware GS renderer. 2x is lighter on laptops and integrated GPUs; a GPU without 2x uses 4x (applies on next start).",
     "launcher.home.game_settings": "Game Settings",
     "launcher.home.game_settings_tip": "Configure {0} settings: Graphics, Resolution, Renderer (NFG-HWGS), Post-FX, Audio, Controls & Maintenance.",
     "launcher.home.pill_gfx_tip": "Click to open this game's Graphics, Resolution, and Renderer settings.",

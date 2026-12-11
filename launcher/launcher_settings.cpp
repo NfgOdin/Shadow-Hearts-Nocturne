@@ -623,17 +623,17 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                                     "[BETA] Enables the standalone NFG-HWGS hardware PS2 GS rasterizer and live takeover (fallback to gs.wgsl for unsupported passes)."));
                 cy += 48.0f;
                 if (state_.settings.nfg_hwgs) {
-                    const std::vector<std::string> msaa_opts = {"1x", "4x MSAA"};
-                    const int msaa_sel = (state_.settings.nfg_hwgs_msaa == 4) ? 1 : 0;
+                    const std::vector<std::string> msaa_opts = {"1x", "2x MSAA", "4x MSAA"};
+                    const int msaa_sel = (state_.settings.nfg_hwgs_msaa == 4) ? 2 : (state_.settings.nfg_hwgs_msaa == 2) ? 1 : 0;
                     draw_segmented_row(rt, "set_nfg_hwgs_msaa", rx + 6, cy, cw - 12,
                                        "[BETA] " + nocturne::i18n::tr("launcher.settings.nfg_hwgs_msaa", "Hardware GS MSAA"),
                                        msaa_opts, msaa_sel, pal, [this](int idx) {
-                                           state_.settings.nfg_hwgs_msaa = (idx == 1) ? 4 : 1;
+                                           state_.settings.nfg_hwgs_msaa = (idx == 2) ? 4 : (idx == 1) ? 2 : 1;
                                            persist_settings();
                                        });
                     register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
                                      nocturne::i18n::tr("launcher.settings.nfg_hwgs_msaa_tip",
-                                                        "[BETA] Selects multisample anti-aliasing (1x or 4x MSAA) for the NFG-HWGS hardware GS renderer (applies on next start)."));
+                                                        "[BETA] Selects multisample anti-aliasing (1x, 2x or 4x MSAA) for the NFG-HWGS hardware GS renderer. 2x is lighter on laptops and integrated GPUs; a GPU without 2x uses 4x (applies on next start)."));
                     cy += 48.0f;
                 }
             }

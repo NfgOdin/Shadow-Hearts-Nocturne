@@ -297,7 +297,7 @@ struct GpuState {
     WGPUTextureView dummy_self_view = nullptr;
     WGPUBindGroup dummy_self_bg = nullptr;
 
-    // MSAA background restore pipeline (used only at 4x MSAA after CPU/painter writes)
+    // MSAA background restore pipeline (used only with MSAA on, after CPU/painter writes)
     WGPUShaderModule bg_shader = nullptr;
     WGPUBindGroupLayout bg_restore_bgl = nullptr;
     WGPUPipelineLayout bg_restore_pl = nullptr;
@@ -1074,7 +1074,7 @@ bool active() noexcept {
 std::uint32_t requested_msaa() {
     const std::string val = os::env("NFG_HWGS_MSAA");
     const int n = std::atoi(val.c_str());
-    return (n == 4) ? 4u : 1u;
+    return (n == 4 || n == 2) ? static_cast<std::uint32_t>(n) : 1u;
 }
 
 bool is_high_bit_tex_psm(std::uint32_t tpsm) noexcept {
@@ -1555,7 +1555,7 @@ bool init(const Context &ctx) {
     reset_stats();
     if (!ctx.device || !ctx.scratch) return false;
 
-    const std::uint32_t msaa = (ctx.msaa == 4u) ? 4u : 1u;
+    const std::uint32_t msaa = (ctx.msaa == 4u || ctx.msaa == 2u) ? ctx.msaa : 1u;
 
     auto make_shader = [&](const char *label, const char *code) -> WGPUShaderModule {
         WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;

@@ -354,7 +354,7 @@ void LauncherApp::render_home(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pal
         ? (state_.settings.renderer == 0 ? "Software CPU" : (pgxp_on ? "Direct3D 11 + PGXP" : "Direct3D 11"))
         : (state_.settings.gpu_api == "auto" ? "Auto (VK/DX12)" : (state_.settings.gpu_api == "vulkan" ? "Vulkan" : "Direct3D 12"));
     if (hwgs_on) {
-        api_lbl += (state_.settings.nfg_hwgs_msaa == 4) ? " + NFG-HWGS 4x MSAA" : " + NFG-HWGS";
+        api_lbl += (state_.settings.nfg_hwgs_msaa == 4) ? " + NFG-HWGS 4x MSAA" : (state_.settings.nfg_hwgs_msaa == 2) ? " + NFG-HWGS 2x MSAA" : " + NFG-HWGS";
     }
     const std::string home_fps_lbl = is_ps1_home ? "60 Hz NTSC" : "60 FPS";
     const float api_pill_x0 = px;

@@ -946,7 +946,7 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
         else if (k == "force_bilinear_3d") s.force_bilinear_3d = parse_bool(v, true);
         else if (k == "ssaa_downsample") s.ssaa_downsample = parse_bool(v, false);
         else if (k == "nfg_hwgs") s.nfg_hwgs = parse_bool(v, false);
-        else if (k == "nfg_hwgs_msaa") s.nfg_hwgs_msaa = (std::atoi(vl.c_str()) == 4) ? 4 : 1;
+        else if (k == "nfg_hwgs_msaa") { const int n = std::atoi(vl.c_str()); s.nfg_hwgs_msaa = (n == 4 || n == 2) ? n : 1; }
         else if (k == "hud_anchor") {
             if (vl == "off" || vl == "0") s.hud_anchor = 0;
             else if (vl == "ultrawide" || vl == "1") s.hud_anchor = 1;
@@ -1094,7 +1094,7 @@ bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s
     set("force_bilinear_3d", s.force_bilinear_3d ? "on" : "off");
     set("ssaa_downsample", s.ssaa_downsample ? "on" : "off");
     set("nfg_hwgs", s.nfg_hwgs ? "on" : "off");
-    set("nfg_hwgs_msaa", std::to_string(s.nfg_hwgs_msaa == 4 ? 4 : 1));
+    set("nfg_hwgs_msaa", std::to_string((s.nfg_hwgs_msaa == 4 || s.nfg_hwgs_msaa == 2) ? s.nfg_hwgs_msaa : 1));
     set("hud_anchor", s.hud_anchor == 0 ? "off" : (s.hud_anchor == 1 ? "ultrawide" : "all"));
     set("anisotropy", std::to_string(s.anisotropy));
     set("dedither", s.dedither ? "on" : "off");

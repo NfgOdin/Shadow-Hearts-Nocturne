@@ -55,7 +55,7 @@ struct Config {
     int force_bilinear_3d = 1; // 1 = force bilinear filtering on point-sampled 3D triangles (default ON)
     int ssaa_downsample = 0;   // [BETA] 1 = 4x4 Lanczos-2 anti-ringing super-res downsample filter
     int nfg_hwgs = 0;          // [BETA] 1 = NFG-HWGS hardware PS2 GS rasterizer takeover (next start)
-    int nfg_hwgs_msaa = 1;     // [BETA] NFG-HWGS MSAA sample count: 1 or 4 (next start)
+    int nfg_hwgs_msaa = 1;     // [BETA] NFG-HWGS MSAA sample count: 1, 2 or 4 (next start)
     int dedither = 1;          // 1 = 24-Bit Smooth De-Dither (default ON), 0 = Authentic PS1 4x4 Bayer Dither
     int visual_preset = 0;     // 0 = Custom/Raw, 1 = Gothic Noir, 2 = Crisp Classic, 3 = Vibrant HD
     int cas_sharpen = 0;       // Wave G: AMD CAS Contrast-Adaptive Sharpening (0..100%; 1 treated as 50% for Koudelka legacy)

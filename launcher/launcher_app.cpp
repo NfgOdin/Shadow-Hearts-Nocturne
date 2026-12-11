@@ -1910,7 +1910,8 @@ void LauncherApp::launch_game_with_args(int load_slot, const std::string &extra_
     SetEnvironmentVariableW(L"NFG_HWGS_TAKEOVER",
         (global_cfg_.experimental_beta && state_.settings.nfg_hwgs) ? L"1" : L"0");
     SetEnvironmentVariableW(L"NFG_HWGS_MSAA",
-        (global_cfg_.experimental_beta && state_.settings.nfg_hwgs && state_.settings.nfg_hwgs_msaa == 4) ? L"4" : L"1");
+        !(global_cfg_.experimental_beta && state_.settings.nfg_hwgs) ? L"1"
+        : (state_.settings.nfg_hwgs_msaa == 4) ? L"4" : (state_.settings.nfg_hwgs_msaa == 2) ? L"2" : L"1");
     SetEnvironmentVariableW(L"PS2_GPU_HW_DUAL",
         (global_cfg_.experimental_beta && state_.settings.dual_source_blend) ? L"1" : L"0");
     SetEnvironmentVariableW(L"PS2_VRAM_GUARD",

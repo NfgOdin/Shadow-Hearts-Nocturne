@@ -1278,7 +1278,7 @@
     "launcher.settings.nfg_hwgs_sub": "gs.wgslフォールバック付き実験的ハードウェアラスタライザ",
     "launcher.settings.nfg_hwgs_tip": "[BETA] 独立型NFG-HWGSハードウェアPS2 GSラスタライザとライブテイクオーバーを有効にします（非対応パスはgs.wgslへフォールバック）。",
     "launcher.settings.nfg_hwgs_msaa": "ハードウェアGS MSAA",
-    "launcher.settings.nfg_hwgs_msaa_tip": "[BETA] NFG-HWGSハードウェアGSのマルチサンプルアンチエイリアス（1xまたは4x MSAA）を選択します（次回起動時適用）。",
+    "launcher.settings.nfg_hwgs_msaa_tip": "[BETA] NFG-HWGSハードウェアGSのマルチサンプルアンチエイリアス（1x、2x、4x MSAA）を選択します。2xはノートPCや内蔵GPUで軽くなります。2x非対応のGPUでは4xになります（次回起動時適用）。",
     "launcher.home.game_settings": "ゲーム設定",
     "launcher.home.game_settings_tip": "{0}の設定を開きます：グラフィック、解像度、レンダラ(NFG-HWGS)、ポストFX、オーディオ、操作、メンテナンス。",
     "launcher.home.pill_gfx_tip": "クリックしてこのゲームのグラフィック・解像度・レンダラ設定を開きます。",

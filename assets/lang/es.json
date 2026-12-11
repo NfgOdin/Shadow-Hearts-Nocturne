@@ -1278,7 +1278,7 @@
     "launcher.settings.nfg_hwgs_sub": "Rasterizador por hardware experimental con respaldo gs.wgsl",
     "launcher.settings.nfg_hwgs_tip": "[BETA] Activa el rasterizador por hardware PS2 GS NFG-HWGS independiente y toma en vivo (respaldo a gs.wgsl en pasadas no compatibles).",
     "launcher.settings.nfg_hwgs_msaa": "MSAA de GS por Hardware",
-    "launcher.settings.nfg_hwgs_msaa_tip": "[BETA] Selecciona antialiasing multimuestreo (1x o 4x MSAA) para el renderizador NFG-HWGS (se aplica al proximo inicio).",
+    "launcher.settings.nfg_hwgs_msaa_tip": "[BETA] Selecciona antialiasing multimuestreo (1x, 2x o 4x MSAA) para el renderizador NFG-HWGS. 2x es mas ligero en portatiles y GPU integradas; una GPU sin 2x usa 4x (se aplica al proximo inicio).",
     "launcher.home.game_settings": "Ajustes del Juego",
     "launcher.home.game_settings_tip": "Configura {0}: Graficos, Resolucion, Renderizador (NFG-HWGS), Post-FX, Audio, Controles y Mantenimiento.",
     "launcher.home.pill_gfx_tip": "Haz clic para abrir los ajustes de Graficos, Resolucion y Renderizador de este juego.",

@@ -89,7 +89,7 @@ struct Values {
     bool force_bilinear_3d = true;  // Forced bilinear filtering on 3D triangles (default ON)
     bool ssaa_downsample = false;   // [BETA] Lanczos-2 SSAA super-res downsample
     bool nfg_hwgs = false;          // [BETA] Standalone NFG-HWGS hardware PS2 GS rasterizer takeover (next start)
-    int nfg_hwgs_msaa = 1;          // [BETA] NFG-HWGS MSAA sample count: 1 or 4 (next start)
+    int nfg_hwgs_msaa = 1;          // [BETA] NFG-HWGS MSAA sample count: 1, 2 or 4 (next start)
     int fsr_upscale = 0;           // 0 = Off, 1 = Quality, 2 = Ultra
     int cas_sharpen = 0;           // 0..100
     int aa_mode = 0;               // 0 = Off, 1 = FXAA-Fast, 2 = FXAA-Quality

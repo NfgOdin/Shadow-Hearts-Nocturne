@@ -237,6 +237,7 @@ std::uint32_t g_headless_submits = 0;
 std::uint32_t field_base(std::uint32_t field) { return g_copy_words + (field & 1u) * g_field_words; }
 
 bool g_timestamps = false;
+bool g_msaa2 = false;  // the device can make the 2x multisampled surfaces NFG-HWGS needs (probe_msaa2)
 std::uint32_t g_vendor_id = 0;  // PCI vendor id of the chosen adapter (0x8086 Intel), 0 when unknown
 WGPUQuerySet g_queries = nullptr;
 WGPUBuffer g_query_resolve = nullptr, g_query_read = nullptr;
@@ -3023,6 +3024,75 @@ void on_error(WGPUDevice const *, WGPUErrorType type, WGPUStringView message, vo
     std::fprintf(stderr, "[gpu] error %d: %.*s\n", static_cast<int>(type), static_cast<int>(message.length == WGPU_STRLEN ? std::strlen(message.data) : message.length), message.data);
 }
 
+// WebGPU only promises 1 and 4 samples. 2x comes with wgpu-native's TextureAdapterSpecificFormatFeatures, and even then a
+// format may not offer it, and wgpu-native has no call that asks. So make the two surfaces an NFG-HWGS target uses (RGBA8
+// colour, Depth32Float) at 2x inside a validation scope, plus a render pass that resolves the colour one.
+bool probe_msaa2(WGPUDevice device) {
+#ifdef __EMSCRIPTEN__
+    (void)device;
+    return false;
+#else
+    wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
+    WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    td.size = {8, 8, 1};
+    td.dimension = WGPUTextureDimension_2D;
+    td.mipLevelCount = 1;
+    td.usage = WGPUTextureUsage_RenderAttachment;
+    td.format = WGPUTextureFormat_RGBA8Unorm;
+    td.sampleCount = 2;
+    WGPUTexture ms = wgpuDeviceCreateTexture(device, &td);
+    td.format = WGPUTextureFormat_Depth32Float;
+    WGPUTexture dms = wgpuDeviceCreateTexture(device, &td);
+    td.format = WGPUTextureFormat_RGBA8Unorm;
+    td.sampleCount = 1;
+    WGPUTexture rs = wgpuDeviceCreateTexture(device, &td);
+    if (ms && dms && rs) {
+        WGPUTextureView msv = wgpuTextureCreateView(ms, nullptr), dmsv = wgpuTextureCreateView(dms, nullptr), rsv = wgpuTextureCreateView(rs, nullptr);
+        WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+        ca.view = msv;
+        ca.resolveTarget = rsv;
+        ca.loadOp = WGPULoadOp_Clear;
+        ca.storeOp = WGPUStoreOp_Discard;
+        WGPURenderPassDepthStencilAttachment da = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
+        da.view = dmsv;
+        da.depthLoadOp = WGPULoadOp_Clear;
+        da.depthStoreOp = WGPUStoreOp_Discard;
+        da.depthClearValue = 1.0f;
+        WGPURenderPassDescriptor rpd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+        rpd.colorAttachmentCount = 1;
+        rpd.colorAttachments = &ca;
+        rpd.depthStencilAttachment = &da;
+        WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(device, nullptr);
+        WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rpd);
+        wgpuRenderPassEncoderEnd(rp);
+        wgpuRenderPassEncoderRelease(rp);
+        WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, nullptr);
+        wgpuCommandBufferRelease(cb);  // validated, never submitted
+        wgpuCommandEncoderRelease(enc);
+        wgpuTextureViewRelease(msv);
+        wgpuTextureViewRelease(dmsv);
+        wgpuTextureViewRelease(rsv);
+    }
+    if (ms) wgpuTextureRelease(ms);
+    if (dms) wgpuTextureRelease(dms);
+    if (rs) wgpuTextureRelease(rs);
+    struct Result { bool done = false; bool ok = false; } res;
+    WGPUPopErrorScopeCallbackInfo cb = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+    cb.mode = WGPUCallbackMode_AllowSpontaneous;
+    cb.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView message, void *u1, void *) {
+        auto *r = static_cast<Result *>(u1);
+        r->ok = status == WGPUPopErrorScopeStatus_Success && type == WGPUErrorType_NoError;
+        if (!r->ok && message.data)
+            std::fprintf(stderr, "[gpu] 2x MSAA probe: %.*s\n", static_cast<int>(message.length == WGPU_STRLEN ? std::strlen(message.data) : message.length), message.data);
+        r->done = true;
+    };
+    cb.userdata1 = &res;
+    wgpuDevicePopErrorScope(device, cb);
+    for (int i = 0; i < 1000 && !res.done; ++i) wgpuDevicePoll(device, true, nullptr);
+    return res.done && res.ok && ms && dms && rs;
+#endif
+}
+
 void pump() {
 #ifdef __EMSCRIPTEN__
     browser_yield();
@@ -4731,10 +4801,17 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
     if (supported.maxTextureDimension2D >= 2048u) limits.maxTextureDimension2D = supported.maxTextureDimension2D;
     WGPUDeviceDescriptor dd = WGPU_DEVICE_DESCRIPTOR_INIT;
     dd.requiredLimits = &limits;
-    WGPUFeatureName features[2];
+    WGPUFeatureName features[3];
     g_timestamps = wgpuAdapterHasFeature(adapter, WGPUFeatureName_TimestampQuery);
     if (g_timestamps) features[dd.requiredFeatureCount++] = WGPUFeatureName_TimestampQuery;
     if (hw::enabled() && wgpuAdapterHasFeature(adapter, WGPUFeatureName_DualSourceBlending)) features[dd.requiredFeatureCount++] = WGPUFeatureName_DualSourceBlending;  // stored alpha in one draw; asked for only when the card path is on and the adapter offers it
+#ifndef __EMSCRIPTEN__
+    // 2x MSAA for NFG-HWGS needs the adapter's own format features (WebGPU alone allows 1 and 4). Asked for only when 2x
+    // was picked, so every other setting gets the same device as before.
+    const bool want_msaa2 = nfg_hwgs::enabled() && nfg_hwgs::requested_msaa() == 2u &&
+                            wgpuAdapterHasFeature(adapter, static_cast<WGPUFeatureName>(WGPUNativeFeature_TextureAdapterSpecificFormatFeatures));
+    if (want_msaa2) features[dd.requiredFeatureCount++] = static_cast<WGPUFeatureName>(WGPUNativeFeature_TextureAdapterSpecificFormatFeatures);
+#endif
     dd.requiredFeatures = features;
     dd.uncapturedErrorCallbackInfo.callback = on_error;
     bool device_done = false;
@@ -4754,6 +4831,9 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
         return give_up();
     }
     g_adapter = adapter;
+#ifndef __EMSCRIPTEN__
+    g_msaa2 = want_msaa2 && probe_msaa2(g_device);
+#endif
     g_max_binding_bytes = std::min<std::uint64_t>(supported.maxStorageBufferBindingSize, supported.maxBufferSize);
     if (g_max_binding_bytes < (128ull << 20)) g_max_binding_bytes = 128ull << 20;
     g_max_texture_2d = supported.maxTextureDimension2D >= 2048u ? supported.maxTextureDimension2D : 8192u;
@@ -5132,7 +5212,13 @@ bool init(Mode m) {
         }
     }
     if (nfg_hwgs::enabled() && !g_live && !g_bench.configured) {
-        nfg_hwgs::Context nhc{g_device, g_queue, g_vram, g_tables, g_clut, g_scratch, g_decoded, g_scale, nfg_hwgs::requested_msaa(), g_sharp_2d, g_sharp_3d};
+        std::uint32_t msaa = nfg_hwgs::requested_msaa();
+        if (msaa == 2u && !g_msaa2) {
+            // 4x is the one multisample count every WebGPU device has.
+            std::fprintf(stderr, "[nfg-hwgs] this GPU can't do 2x MSAA on the surfaces Hardware GS uses; using 4x\n");
+            msaa = 4u;
+        }
+        nfg_hwgs::Context nhc{g_device, g_queue, g_vram, g_tables, g_clut, g_scratch, g_decoded, g_scale, msaa, g_sharp_2d, g_sharp_3d};
         nfg_hwgs::init(nhc);
         nfg_hwgs::prof::init(g_device, g_timestamps);
     }
