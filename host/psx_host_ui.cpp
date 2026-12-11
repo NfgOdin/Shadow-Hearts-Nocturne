@@ -128,7 +128,7 @@ bool save_koudelka_slot(const fs::path &states_dir, int slot,
                                   ? static_cast<std::size_t>(fs::file_size(state_path, ec))
                                   : 0u;
     const int disc = std::clamp(sys.cdrom.active_disc(), 1, 4);
-    const psx_ach::PartySnapshot snap = psx_ach::inspect_ram(sys.mem.ram);
+    const psx_state::PartySnapshot snap = psx_state::inspect_ram(sys.mem.ram);
     const int party_lv = snap.valid ? snap.max_level : 0;
     const double fps_div = gpu.is_pal() ? 50.0 : 60.0;
     const double playtime_sec = (snap.valid && snap.playtime_frames > 0u)

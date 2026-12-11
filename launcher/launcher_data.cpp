@@ -1,5 +1,6 @@
 // Written by NFG.
 #include "launcher_data.hpp"
+#include "../host/achievements.hpp"
 #include "../host/build_stamp.hpp"
 #include "../nfg_psxruntime/include/psx/hdr_levels.hpp"
 #include "launcher_data_internal.hpp"
@@ -1202,12 +1203,13 @@ void load_trophies(LauncherState &state) {
     state.trophies_unlocked = 0;
     std::memset(state.tier_unlocked, 0, sizeof state.tier_unlocked);
     std::memset(state.tier_total, 0, sizeof state.tier_total);
-    state.best_ring_streak = 0;
-    state.best_perfect_streak = 0;
-    state.regions_visited = 0;
+    state.ra_points_unlocked = 0;
+    state.ra_points_total = 0;
+    state.ra_game_title.clear();
+    state.ra_list_user.clear();
 
-    if (!game_profile(state.game_id).has_achievement_catalog) return;
-
+    // The engine writes this copy of the player's RetroAchievements list whenever it loads the set or an unlock
+    // lands. It is metadata only (titles, descriptions, points, badges, unlock times), never RA's conditions.
     const auto cat_game = (state.game_id == GameId::ShadowHearts1)
         ? achievements::CatalogGame::ShadowHearts1
         : (state.game_id == GameId::Koudelka
@@ -1215,93 +1217,33 @@ void load_trophies(LauncherState &state) {
                : (state.game_id == GameId::FromTheNewWorld
                       ? achievements::CatalogGame::FromTheNewWorld
                       : achievements::CatalogGame::Covenant));
-    const auto &items = achievements::catalog_items_for(cat_game);
-    state.trophies.reserve(items.size());
-    for (const auto &it : items) {
+    const std::string text =
+        read_text_file(state.paths.root_dir / "user" / "ra" / achievements::cache_file_name(cat_game));
+    achievements::CachedList list;
+    if (text.empty() || !achievements::parse_cached_list(text, list)) return;
+    state.ra_game_title = list.game_title;
+    state.ra_list_user = list.user;
+    state.trophies.reserve(list.entries.size());
+    constexpr int kTypes = static_cast<int>(achievements::Tier::Count);
+    for (auto &it : list.entries) {
         TrophyEntry e;
-        e.id = it.id;
-        e.title = it.title;
-        e.description = it.description;
+        e.id = std::move(it.id);
+        e.title = std::move(it.title);
+        e.description = std::move(it.description);
+        e.badge_name = std::move(it.badge_name);
+        e.points = it.points;
         e.tier = it.tier;
-        e.secret = it.secret;
         e.missable = it.missable;
-        const int ti = std::clamp(static_cast<int>(e.tier), 0, 6);
+        e.unlocked = it.unlocked;
+        e.unlocked_at = std::move(it.unlocked_at);
+        const int ti = std::clamp(static_cast<int>(e.tier), 0, kTypes - 1);
         ++state.tier_total[ti];
-        state.trophies.push_back(std::move(e));
-    }
-
-    const std::string text = read_text_file(state.paths.achievements_json);
-    if (!text.empty()) {
-        const auto find_int = [&](const std::string &key, int &out) {
-            const std::size_t k = text.find("\"" + key + "\"");
-            if (k == std::string::npos) return;
-            const std::size_t c = text.find(':', k);
-            if (c == std::string::npos) return;
-            out = std::atoi(text.c_str() + c + 1);
-        };
-        find_int("best_ring_streak", state.best_ring_streak);
-        find_int("best_perfect_streak", state.best_perfect_streak);
-
-        if (const std::size_t rk = text.find("\"visited_regions\""); rk != std::string::npos) {
-            const std::size_t lb = text.find('[', rk), rb = text.find(']', rk);
-            if (lb != std::string::npos && rb != std::string::npos && rb > lb) {
-                std::size_t p = lb + 1;
-                while (p < rb) {
-                    const std::size_t q1 = text.find('"', p);
-                    if (q1 == std::string::npos || q1 >= rb) break;
-                    const std::size_t q2 = text.find('"', q1 + 1);
-                    if (q2 == std::string::npos || q2 >= rb) break;
-                    if (q2 > q1 + 1) ++state.regions_visited;
-                    p = q2 + 1;
-                }
-            }
-        }
-
-        std::unordered_map<std::string, std::string> burst_shots;
-        if (const std::size_t bblk = text.find("\"burst_screenshots\""); bblk != std::string::npos) {
-            const std::size_t lb = text.find('{', bblk);
-            const std::size_t rb = (lb != std::string::npos) ? text.find('}', lb) : std::string::npos;
-            if (lb != std::string::npos && rb != std::string::npos && rb > lb) {
-                for (const TrophyEntry &e : state.trophies) {
-                    const std::string needle = "\"" + e.id + "\"";
-                    const std::size_t pos = text.find(needle, lb);
-                    if (pos == std::string::npos || pos >= rb) continue;
-                    const std::size_t colon = text.find(':', pos + needle.size());
-                    if (colon == std::string::npos || colon >= rb) continue;
-                    const std::size_t q1 = text.find('"', colon + 1);
-                    if (q1 == std::string::npos || q1 >= rb) continue;
-                    const std::size_t q2 = text.find('"', q1 + 1);
-                    if (q2 == std::string::npos || q2 >= rb) continue;
-                    burst_shots[e.id] = text.substr(q1 + 1, q2 - q1 - 1);
-                }
-            }
-        }
-
-        const std::size_t ublk = text.find("\"unlocked\"");
-        const std::size_t lb_u = (ublk != std::string::npos) ? text.find('{', ublk) : std::string::npos;
-        const std::size_t scope = (lb_u != std::string::npos) ? lb_u : ((ublk != std::string::npos) ? ublk : 0);
-        const std::size_t rb_u = (lb_u != std::string::npos) ? text.find('}', lb_u) : text.size();
-        const std::size_t limit = (rb_u != std::string::npos) ? rb_u : text.size();
-        for (TrophyEntry &e : state.trophies) {
-            const std::string needle = "\"" + e.id + "\"";
-            const std::size_t pos = text.find(needle, scope);
-            if (pos == std::string::npos || pos >= limit) continue;
-            const std::size_t colon = text.find(':', pos + needle.size());
-            if (colon == std::string::npos || colon >= limit) continue;
-            const std::size_t q1 = text.find('"', colon + 1);
-            if (q1 == std::string::npos || q1 >= limit) continue;
-            const std::size_t q2 = text.find('"', q1 + 1);
-            if (q2 == std::string::npos || q2 >= limit) continue;
-            e.unlocked = true;
-            e.unlocked_at = text.substr(q1 + 1, q2 - q1 - 1);
-            ++state.trophies_unlocked;
-            const int ti = std::clamp(static_cast<int>(e.tier), 0, 6);
+        state.ra_points_total += e.points;
+        if (e.unlocked) {
             ++state.tier_unlocked[ti];
-        }
-
-        // Match unlocked trophies to captured Achievement_*.png screenshots (individual first, then burst fallback)
-        for (TrophyEntry &e : state.trophies) {
-            if (!e.unlocked) continue;
+            ++state.trophies_unlocked;
+            state.ra_points_unlocked += e.points;
+            // The engine saves the unlock moment as Achievement_<Title>_<Date>.png.
             const std::string prefix = "Achievement_" + sanitize_filename(e.title) + "_";
             for (const auto &shot : state.screenshots) {
                 if (shot.is_achievement && shot.filename.rfind(prefix, 0) == 0) {
@@ -1309,19 +1251,8 @@ void load_trophies(LauncherState &state) {
                     break;
                 }
             }
-            if (e.screenshot_path.empty()) {
-                auto it = burst_shots.find(e.id);
-                if (it != burst_shots.end() && !it->second.empty()) {
-                    const std::string bprefix = "Achievement_" + sanitize_filename(it->second) + "_";
-                    for (const auto &shot : state.screenshots) {
-                        if (shot.is_achievement && shot.filename.rfind(bprefix, 0) == 0) {
-                            e.screenshot_path = shot.path;
-                            break;
-                        }
-                    }
-                }
-            }
         }
+        state.trophies.push_back(std::move(e));
     }
 }
 

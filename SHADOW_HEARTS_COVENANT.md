@@ -8,11 +8,11 @@ A native Windows static-recompilation PC port of **Shadow Hearts: Covenant** (PS
 
 ## Quick Play (Already Built)
 
-Double-click **`Shadow Hearts Nocturne.exe`** to open the modern Native Direct2D Trilogy Launcher (with animated Judgment Ring hero, live `keys.ini` settings, Trophy Gallery, Save States & Screenshots browser, and Tools), or run **`Shadow Hearts Nocturne Setup.cmd`** (`[7]` to play Covenant directly, `[5]` for the Trilogy Launcher).
+Double-click **`Shadow Hearts Nocturne.exe`** to open the modern Native Direct2D Trilogy Launcher (with animated Judgment Ring hero, live `keys.ini` settings, RetroAchievements page, Save States & Screenshots browser, and Tools), or run **`Shadow Hearts Nocturne Setup.cmd`** (`[7]` to play Covenant directly, `[5]` for the Trilogy Launcher).
 
 ### Controls & Shortcuts
 - **Quick Menu Hub:** `F1` (or hold `Select` + press `Start` / `Guide` on a controller)
-  - Compact Main Hub: `Resume`, `Quick save (Slot N)`, `Quick load (Slot N)`, `Save States (0-9) >`, `Take screenshot`, `Achievements (XX / 110)`, `Settings >`, and `Quit the game`.
+  - Compact Main Hub: `Resume`, `Quick save (Slot N)`, `Quick load (Slot N)`, `Save States (0-9) >`, `Take screenshot`, `[BETA] RetroAchievements (XX / YY)`, `Settings >`, and `Quit the game`.
   - **Save States Manager (`F1 → Save States`) & 0–9 Slots:**
     - 10 independent slots (`Slot 0`–`Slot 9`) stored as compact LZ4-compressed 1×-VRAM saves (`~10 MB` at any resolution scale — **~10× smaller** than 104 MB 4× uncompressed states, while preserving backward compatibility with legacy `.state` files).
     - **Instant Hotkeys:** `Ctrl + Numpad 0–9` saves directly to Slot `0–9`, and `Shift + Numpad 0–9` loads Slot `0–9`.
@@ -28,10 +28,10 @@ Double-click **`Shadow Hearts Nocturne.exe`** to open the modern Native Direct2D
   - **Settings > Controls Tab:** `Fast disc loading (SSD)` (`on` by default, live toggle for ~16× faster SSD loading vs authentic PS2 DVD timing), `F5/F8 opens slot picker` toggle, Show key card, and live in-menu key rebinding (`Change keys >`).
 - **Clean Game-Only Screenshot:** `F12` or `F1` → `Take screenshot`
   - Captures **only the game picture** (never the `F1` menu) as a lossless PNG in `%USERPROFILE%\Pictures\Game Screenshots\ShadowHeartsCovenant_YYYY-MM-DD_HH-MM-SS.png`.
-- **Shadow Hearts: Covenant Trophy Gallery & Achievements (`F1` → `Achievements`):**
-  - **110 custom achievements** stairstepped across 7 tiers: **Mark (24)**, **Sigil (19)**, **Crest (15)**, **Sovereign (11 — hardcore endgame ceiling)**, **The Covenant Capstone (1)**, **Follies (15)**, and **Curiosities (25 — hidden story milestones, optional dungeons, and tagged `(Missable)` moments)**, tracked live from NTSC-U `SSH_SAVE` EE RAM and persisted in `games\sh2-covenant\achievements.json`.
-  - **Native High-Res Trophy Gallery GUI:** Crisp anti-aliased Windows TrueType typography, interactive 8-tab Tier Strip with live per-tier completion counts, scrollable beveled gradient Achievement Cards with ornate multi-tone tier medallions and inline progress bars, and a right-side Showcase Inspector displaying full descriptions, progress meters, Tier Mastery breakdowns, and auto-captured Achievement Screenshot previews.
-  - **High-Res Unlock Toast & Smart Burst Coalescing:** Individual unlocks (1–3 on the same frame) trigger a harmonic chime, a matching TrueType + ornate medallion top-right toast, and a composited PNG screenshot in `%USERPROFILE%\Pictures\Game Screenshots\Achievement_<Name>_<YYYY-MM-DD>.png`. Bulk retroactive unlocks (4+ on the same frame when loading an existing save) coalesce into 1 summary toast and 1 screenshot.
+- **RetroAchievements (`F1` → `RetroAchievements`, Beta):**
+  - Covenant uses RetroAchievements' own set (RA game 7899, both discs recognised), in casual mode only and off in co-op. Log in once on the launcher's RetroAchievements page; only the token is kept, encrypted in `user\`.
+  - Unlocks pop up with a chime and a screenshot. The `F1` page and the launcher list every achievement with points, type and unlock date; the launcher also shows RetroAchievements' badges.
+  - Our own 110 trophies were removed in favour of RetroAchievements. Problems with an achievement in this port go to our GitHub, not to RetroAchievements.
   - Browse with mouse hover/click/wheel, `Up`/`Down`, `PageUp`/`PageDown` fast jump, `Q`/`E` (or `L1`/`R1` or click tabs) to filter by Tier, `Left`/`Right` (or click pills) to filter `All / Unlocked / Locked`, and `Tab` (or `Y` or click) to reveal/hide Secret & `(Missable)` Curiosities.
 - **Visual Presets / Filters:** `F2`
 - **Quick Save / Quick Load:** `F5` / `F8` (save states also remember which disc is active)

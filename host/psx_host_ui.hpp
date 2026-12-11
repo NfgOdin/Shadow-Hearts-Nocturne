@@ -15,7 +15,7 @@
 #include "hotkeys.hpp"
 #include "keymap.hpp"
 #include "mod_engine.hpp"
-#include "psx_achievements.hpp"
+#include "psx_game_state.hpp"
 #include "stretch.hpp"
 #include "ui_draw.hpp"
 

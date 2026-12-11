@@ -922,8 +922,6 @@ std::string tooltip_for_control_id(const std::string &id) {
     else if (id == "home_restore_cover") fallback = "Restore the default procedural Gothic Crest cover artwork.";
     else if (id.rfind("play_slot_", 0) == 0) m("play_slot", "Boot the game straight into this save state slot.");
     else if (id.rfind("del_slot_", 0) == 0) m("del_slot", "Delete this save state slot (click Confirm? again to erase).");
-    else if (id == "tr_back_home") fallback = "Return to the selected game's Home page.";
-    else if (id == "tr_back_trilogy") fallback = "Return to the 1898-1929 Soul Chronicle Hub.";
     else if (id == "dojo_spin_btn") fallback = "Start or strike the practice Judgment Ring (Space / Click / A button).";
     else if (id.rfind("dojo_mode_", 0) == 0) m("dojo_mode", "Switch practice Judgment Ring speed and hit-zone difficulty.");
     else if (id == "dojo_reset_btn") fallback = "Reset current Dojo session hit-rate and streak counters.";
@@ -1983,8 +1981,9 @@ void LauncherApp::launch_game_with_args(int load_slot, const std::string &extra_
 
 
 void LauncherApp::set_page(Page p) { page_ = p; }
-void LauncherApp::set_trophy_tier(int tier_filter) { trophy_tier_ = std::clamp(tier_filter, -1, 6); }
-void LauncherApp::set_reveal_secrets(bool show) { reveal_secrets_ = show; }
+void LauncherApp::set_trophy_tier(int tier_filter) {
+    trophy_tier_ = std::clamp(tier_filter, -1, static_cast<int>(achievements::Tier::Count) - 1);
+}
 void LauncherApp::set_saves_subtab(int subtab) { saves_subtab_ = std::clamp(subtab, 0, 1); }
 void LauncherApp::set_tools_subtab(int subtab) {
     if (subtab == 2) {
@@ -2058,9 +2057,8 @@ bool LauncherApp::render_stress_frames(int home_frames, int trophy_frames, int w
             }
             page_ = Page::Trophies;
             for (int i = 0; i < trophy_frames; ++i) {
-                trophy_tier_ = (i % 8) - 1;
+                trophy_tier_ = (i % static_cast<int>(achievements::kGalleryTierTabs.size())) - 1;
                 trophy_status_ = (i / 8) % 3;
-                reveal_secrets_ = ((i % 2) == 1);
                 time_sec_ += 0.016f;
                 render_frame(rt, static_cast<float>(width), static_cast<float>(height));
             }
@@ -2237,6 +2235,10 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_CHAR: {
+        if (ra_handle_char(static_cast<wchar_t>(wp))) {
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
         if (page_ == Page::SavesMedia && mc_name_edit_ != 0 && handle_memcard_name_char(static_cast<wchar_t>(wp))) {
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
@@ -2577,6 +2579,9 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_KEYDOWN:
+        if (page_ == Page::Trophies && ra_edit_field_ != 0) {
+            return 0;  // the RetroAchievements login boxes take the keys (WM_CHAR)
+        }
         if (page_ == Page::SavesMedia && mc_name_edit_ != 0) {
             if (wp == VK_ESCAPE) {
                 mc_name_edit_ = 0;
@@ -2716,8 +2721,8 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         ShowWindow(hwnd, SW_RESTORE);
         SetForegroundWindow(hwnd);
         if (!state_.trophies.empty()) {
-            show_toast("Welcome back!  " + std::to_string(state_.trophies_unlocked) + " / " +
-                       std::to_string(state_.trophies.size()) + " Trophies unlocked");
+            show_toast(nocturne::i18n::tr_fmt("launcher.ra.welcome_back", "Welcome back!  {0} / {1} achievements unlocked",
+                                              {std::to_string(state_.trophies_unlocked), std::to_string(state_.trophies.size())}));
         } else {
             show_toast(std::string("Welcome back to ") + game_profile(active_game_).full_title);
         }

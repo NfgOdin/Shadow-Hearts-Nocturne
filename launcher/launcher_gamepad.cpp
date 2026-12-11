@@ -940,10 +940,6 @@ void LauncherApp::poll_gamepad() {
                 focused_id_.clear();
                 audio_.play(SoundCue::TabSwitch);
                 dirty = true;
-            } else if (page_ == Page::Trophies) {
-                reveal_secrets_ = !reveal_secrets_;
-                audio_.play(SoundCue::Click);
-                dirty = true;
             }
         }
     }

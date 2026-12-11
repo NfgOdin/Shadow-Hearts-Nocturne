@@ -20,6 +20,7 @@
 extern "C" {
 extern const char nocturne_build_branch[];
 extern const char nocturne_build_commit[];
+extern const char nocturne_build_version[];  // digits of the last v* tag, "0.0.0" without one
 extern const char nocturne_build_marker[];  // "NOCTURNE_BUILD_STAMP|branch=...|commit=...|END", found by probe_binary_file
 }
 

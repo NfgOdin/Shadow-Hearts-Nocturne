@@ -60,7 +60,7 @@ jobs:
             ps2thbasetest ps2sifcmdtest ps2savetest ps2discinputtest ps2iopboundstest `
             ps2vuregtest ps2queuestresstest ps2vucleanuptest ps2decodecachetest `
             ps2drawsetuptest ps2tilelisttest ps2trustedtest ps2pacetest ps2displaylinestest `
-            nfg_psxgte_test nfg_psxrecomp_test nfg_psxdisc_test nfg_psxgpuspu_test nfg_psxtexdump_test nocturne_launcher_test nfg_coop_test nocturne_widescreen_test mod_engine_test nocturne_hotkeys_test nocturne_stutter_test nocturne_i18n_test nocturne_debug_hud_test nocturne_gamedll_test nfg_memcard_test nfg_hwgs_test
+            nfg_psxgte_test nfg_psxrecomp_test nfg_psxdisc_test nfg_psxgpuspu_test nfg_psxtexdump_test nocturne_launcher_test nfg_coop_test nocturne_widescreen_test mod_engine_test nocturne_hotkeys_test nocturne_stutter_test nocturne_i18n_test nocturne_debug_hud_test nocturne_gamedll_test nfg_memcard_test nfg_hwgs_test nocturne_ra_test
 
       - name: Run Windows CTest & Python regression suites
         shell: pwsh

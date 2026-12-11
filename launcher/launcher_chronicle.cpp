@@ -152,7 +152,7 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
         status_badge + "   •   " +
         format_playtime(static_cast<float>(sel_sum.playtime_seconds)) + "   •   " +
         std::to_string(sel_sum.trophies_unlocked) + "/" + std::to_string(sel_sum.trophies_total) +
-        " " + nocturne::i18n::tr("launcher.nav.trophies", "Trophies") + " (" + std::to_string(pct) + "%)   •   " +
+        " " + nocturne::i18n::tr("launcher.ra.achievements", "Achievements") + " (" + std::to_string(pct) + "%)   •   " +
         std::to_string(sel_sum.occupied_slots) + " " + nocturne::i18n::tr("launcher.animus.saves_count", "Saves");
     draw_text(rt, meta_line, fmt_small_, D2D1::RectF(hx, meta_y, hx + info_w, meta_y + 22.0f),
               sel_sum.ready_to_play ? sel_pal.good : sel_pal.warn);

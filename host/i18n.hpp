@@ -443,18 +443,4 @@ inline std::string tr_fmt(std::string_view key, std::string_view fallback,
     return out;
 }
 
-inline std::string tr_ach_title(std::string_view ach_id, std::string_view fallback) {
-    std::string key = "ach.";
-    key.append(ach_id);
-    key.append(".title");
-    return tr(key, fallback);
-}
-
-inline std::string tr_ach_desc(std::string_view ach_id, std::string_view fallback) {
-    std::string key = "ach.";
-    key.append(ach_id);
-    key.append(".desc");
-    return tr(key, fallback);
-}
-
 }  // namespace nocturne::i18n

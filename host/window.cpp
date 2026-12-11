@@ -75,6 +75,8 @@
 #include "game_profile.hpp"
 #include "keymap.hpp"
 #include "quickmenu.hpp"
+#include "ra_engine.hpp"
+#include "ra_memory.hpp"
 #include "restart_helper.hpp"
 #include "screenshot.hpp"
 #include "ps2/crash.hpp"
@@ -379,6 +381,10 @@ achievements::Manager g_achievements(achievements::CatalogGame::FromTheNewWorld)
 #else
 achievements::Manager g_achievements(achievements::CatalogGame::Covenant);
 #endif
+// RetroAchievements (casual only, [BETA]): fills g_achievements from RA's set. Created, used and destroyed only on the
+// emulation thread (poll_achievements_emulation); the UI thread reads g_achievements under g_ach_mutex.
+std::unique_ptr<nocturne::ra::EngineLink> g_ra;
+int g_ra_disc = -1;
 achievements::ToastPicture g_toast_picture;
 SDL_Texture *g_toast_texture = nullptr;
 int g_toast_texture_w = 0, g_toast_texture_h = 0;
@@ -1429,17 +1435,6 @@ void poll_port(int port) {
                 g_coop.broadcast_checkpoint(true);
             }
         }
-        // Share newly unlocked local trophies with Co-op partners
-        {
-            std::vector<std::pair<std::string, std::string>> unlocked;
-            {
-                std::lock_guard<std::mutex> lk(g_ach_mutex);
-                unlocked = g_achievements.take_recent_unlocks();
-            }
-            for (const auto &u : unlocked) {
-                g_coop.share_trophy_unlock(u.first, u.second);
-            }
-        }
         // Mid-session auto-mirror isolated Co-op memory card whenever the game saves at a save point
         if (g_coop.has_authority() && !ps2::g_options.memcard_path.empty()) {
             static std::uint64_t last_mc_poll_ms = 0;
@@ -2292,8 +2287,13 @@ void menu_paint(bool show_again) {
             std::lock_guard<std::mutex> lk(g_ach_mutex);
             v.ach_unlocked = g_achievements.unlocked_count();
             v.ach_total = g_achievements.total_count();
+            v.ach_points = g_achievements.points_unlocked();
+            v.ach_points_total = g_achievements.points_total();
+            v.ach_game = g_achievements.game_title();
+            v.ach_user = g_achievements.user();
             if (g_menu.on_achievements_page()) ach_snapshot = g_achievements.entries();
         }
+        v.ach_ra_on = g_experimental_beta.load(std::memory_order_relaxed) && !g_coop.active();
         if (g_menu.on_achievements_page()) v.ach_entries = &ach_snapshot;
         {
             std::lock_guard<std::mutex> mlk(g_mod_mutex);
@@ -2747,6 +2747,65 @@ void poll_autosave_emulation() {
     g_autosave_trigger.store(true, std::memory_order_release);
 }
 
+// RetroAchievements, once per vblank on the emulation thread. On only with [BETA] on and outside co-op (each player's
+// unlocks must come from their own play). Rules: .agents/rules/retroachievements-compliance.md.
+extern "C" const char nocturne_build_version[];
+extern "C" const char nocturne_build_commit[];
+
+namespace {
+
+nocturne::ra::SectorReader ps2_disc_reader() {
+    return [](std::uint32_t lba, void *out, std::size_t bytes) -> std::size_t {
+        // rcheevos asks for whole 2048-byte sectors (or less of the last one); ps2::disc reads whole sectors.
+        std::uint8_t sector[2048];
+        if (bytes > sizeof sector || !ps2::disc::read(lba, 1, sector)) return 0;
+        std::memcpy(out, sector, bytes);
+        return bytes;
+    };
+}
+
+void ra_frame(bool paused) {
+    const bool want = g_experimental_beta.load(std::memory_order_relaxed) && !g_coop.active();
+    if (!want) {
+        if (g_ra) {
+            g_ra.reset();
+            std::lock_guard<std::mutex> lk(g_ach_mutex);
+            g_achievements.clear_list();
+        }
+        return;
+    }
+    if (!g_ra) {
+        nocturne::ra::EngineLink::Setup setup;
+        setup.console = nocturne::ra::Console::Ps2;
+        setup.game = nocturne::active_ps2_game() == nocturne::Ps2GameProfile::Sh1 ? achievements::CatalogGame::ShadowHearts1
+                     : nocturne::active_ps2_game() == nocturne::Ps2GameProfile::Sh3 ? achievements::CatalogGame::FromTheNewWorld
+                                                                                     : achievements::CatalogGame::Covenant;
+        setup.root = npc_duel::find_nocturne_root();
+        setup.read_memory = [](std::uint32_t address, std::uint8_t *out, std::uint32_t bytes) -> std::uint32_t {
+            return nocturne::ra::copy_ps2(ps2::g_ram, ps2::g_spr, address, out, bytes);
+        };
+        setup.list = &g_achievements;
+        setup.list_mutex = &g_ach_mutex;
+        setup.version = nocturne_build_version;
+        setup.commit = nocturne_build_commit;
+        g_ra = std::make_unique<nocturne::ra::EngineLink>(std::move(setup));
+        g_ra_disc = ps2::disc::active_disc();
+        if (!g_ra->start(ps2_disc_reader())) {
+            // Not logged in from the launcher: keep the (inactive) link so this is not retried every frame.
+            return;
+        }
+    }
+    if (!g_ra->active()) return;
+    const int disc = ps2::disc::active_disc();
+    if (disc != g_ra_disc) {
+        g_ra_disc = disc;
+        g_ra->change_disc(ps2_disc_reader());
+    }
+    g_ra->frame(paused, audio_seconds());
+}
+
+}  // namespace
+
 void poll_achievements_emulation() {
     bool ach_paused = false;
     {
@@ -2776,15 +2835,11 @@ void poll_achievements_emulation() {
         }
         ach_paused = g_mod_engine.achievements_paused() || g_cheat_engine.achievements_paused();
     }
+    ra_frame(ach_paused);
     if (!ach_paused) {
         static std::uint32_t s_ach_poll_div = 0;
         if ((++s_ach_poll_div % 6u) == 0u) {
-            std::vector<std::pair<std::string, std::string>> newly_unlocked;
-            {
-                std::lock_guard<std::mutex> lk(g_ach_mutex);
-                g_achievements.poll_ram(ps2::disc::active_disc() + 1);
-                newly_unlocked = g_achievements.take_recent_unlocks();
-            }
+            const std::vector<std::string> newly_unlocked = g_ra ? g_ra->take_new_unlocks() : std::vector<std::string>{};
             static cards::Collection s_ps2_cards;
             static bool s_ps2_cards_loaded = false;
             static bool s_ps2_bw_seeded = false;
@@ -2809,7 +2864,7 @@ void poll_achievements_emulation() {
                     const int cat = ((ps2::frames_run() & 1u) == 0u)
                         ? static_cast<int>(cards::CardCategory::MainCharacter)
                         : static_cast<int>(cards::CardCategory::Npc);
-                    const auto drop = s_ps2_cards.roll_single_card(sg, 1, "Trophy: " + u.second, {}, cat, false);
+                    const auto drop = s_ps2_cards.roll_single_card(sg, 1, "Achievement: " + u, {}, cat, false);
                     if (const auto *def = cards::find_card_def(drop.card_id)) {
                         queue_emu_notice("Soul Tarot Earned! [" + cards::variant_label(drop.rarity, drop.foil) + "] " + def->name);
                     }
@@ -4783,13 +4838,6 @@ bool menu_event(const SDL_Event &e) {
                 menu_paint();
             }
             break;
-        case SDL_SCANCODE_TAB:
-            if (!e.key.repeat && g_menu.on_achievements_page()) {
-                g_menu.toggle_reveal_secrets();
-                if (g_beep_on) g_ui_chimes.trigger(ui_chimes::Kind::MenuSelect);
-                menu_paint();
-            }
-            break;
         case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE:
             if (!e.key.repeat) {
                 const Command c = g_menu.choose();
@@ -4892,11 +4940,7 @@ bool menu_event(const SDL_Event &e) {
             if (g_menu.on_save_states_page()) menu_command(Command::slot_save, 1);
             break;
         case SDL_CONTROLLER_BUTTON_Y:
-            if (g_menu.on_achievements_page()) {
-                g_menu.toggle_reveal_secrets();
-                if (g_beep_on) g_ui_chimes.trigger(ui_chimes::Kind::MenuSelect);
-                menu_paint();
-            } else if (g_menu.on_save_states_page()) {
+            if (g_menu.on_save_states_page()) {
                 menu_command(Command::slot_delete, 1);
             }
             break;
@@ -6504,15 +6548,6 @@ bool open_window(bool fullscreen) {
         if (!g_look_forced) std::fprintf(stderr, "[video] PS2_LOOK=%s is not crisp, crisp_edges, soft, soft_edges, sharp, sharp_edges or 0 to 5, ignored\n", word.c_str());
     }
     load_keys();
-    {
-        std::lock_guard<std::mutex> lk(g_ach_mutex);
-        const achievements::CatalogGame ach_game =
-            nocturne::active_ps2_game() == nocturne::Ps2GameProfile::Sh1 ? achievements::CatalogGame::ShadowHearts1
-            : nocturne::active_ps2_game() == nocturne::Ps2GameProfile::Sh3 ? achievements::CatalogGame::FromTheNewWorld
-                                                                            : achievements::CatalogGame::Covenant;
-        g_achievements.select_game(ach_game);
-        g_achievements.load(ps2::quick_folder("achievements.json"));
-    }
     // The inner resolution: PS2_SCALE when it is set, else the 'scale' line of keys.ini (the quick menu writes it), else 1. It is read
     // when the graphics start (run_window, after this), so setting it here is in time.
     g_scale_locked = !ps2::os::env("PS2_SCALE").empty();
@@ -6767,10 +6802,6 @@ int run_window(const std::function<int()> &emulate) {
             std::uint32_t v = 0;
             std::memcpy(&v, ps2::g_ram + addr, 4);
             return v;
-        };
-        hooks.on_shared_trophy = [](const std::string &tid, const std::string &) {
-            std::lock_guard<std::mutex> lk(g_ach_mutex);
-            g_achievements.unlock_by_id(tid);
         };
         g_coop.start(g_coop_launch, g_coop_game_dir, std::move(hooks));
         if (!ps2::g_options.memcard_path.empty()) g_coop.set_memcard_path(ps2::g_options.memcard_path);

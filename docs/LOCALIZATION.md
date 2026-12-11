@@ -17,7 +17,7 @@ The launcher and the in-game menus load their text from UTF-8 JSON files in `ass
 
 Russian, Korean and Chinese are the newest and could use a native speaker's eye, but fixes to any of them are welcome. If a phrase reads stiff, a JRPG term is off, or a button label could be more natural, open a pull request against `assets/lang/<code>.json`.
 
-You don't need to build anything. Drop a `<code>.json` into `assets/lang/`, then pick it with the flag button in the launcher's title bar (or restart). The launcher, the `F1` menu and the trophy pop-ups all switch.
+You don't need to build anything. Drop a `<code>.json` into `assets/lang/`, then pick it with the flag button in the launcher's title bar (or restart). The launcher, the `F1` menu and the pop-ups all switch. Achievement names and descriptions come from RetroAchievements as they are, in English.
 
 ## Adding or editing a language
 
@@ -47,4 +47,4 @@ This is about the games themselves, not the UI. To play a fan translation (Spani
 - Give Setup an already patched `.iso` or `.chd`. For Koudelka, patch your `.bin`/`.cue` yourself first.
 - Or give it your clean Redump ISO plus `--patch <file.xdelta>` (SH1, SH3) or `--patch1 <d1.xdelta> --patch2 <d2.xdelta>` (Covenant). Nocturne patches a temporary copy, unpacks and checks it, then deletes the copy. Your original ISO isn't changed.
 
-PS2 PAL discs (`SLES_*`) run at 50 Hz by default; `--ntsc` forces 60 Hz if the patch needs it. Trophies and mods that use NTSC-U memory addresses stay off on PAL and relocated discs.
+PS2 PAL discs (`SLES_*`) run at 50 Hz by default; `--ntsc` forces 60 Hz if the patch needs it. Mods that use NTSC-U memory addresses stay off on PAL and relocated discs, and RetroAchievements won't recognise a patched disc.

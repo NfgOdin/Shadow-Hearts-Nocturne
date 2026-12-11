@@ -5,7 +5,8 @@
 #include "launcher_data.hpp"
 #include "mod_engine.hpp"
 #include "nfg_card_packs.hpp"
-#include "psx_achievements.hpp"
+#include "achievements.hpp"
+#include "psx_game_state.hpp"
 #include "ring_detect.hpp"
 #include "turbo_load.hpp"
 
@@ -34,20 +35,13 @@ void check(bool cond, const char *msg) {
 }
 
 void test_catalog_and_settings_roundtrip() {
-    const auto &items = achievements::catalog_items();
-    check(items.size() == 110u, "shared catalog has 110 achievements");
-
-    // Verify shared gallery tier tab order puts Covenant at far right after Follies and Curiosities
+    // The type tabs follow RetroAchievements' types: All, Progression, Win Condition, Missable, then the rest.
     {
-        static constexpr int kExp[8] = {-1, 0, 1, 2, 3, 5, 6, 4};
-        for (int i = 0; i < 8; ++i) {
+        static constexpr int kExp[5] = {-1, 1, 2, 3, 0};
+        for (int i = 0; i < 5; ++i) {
             check(achievements::kGalleryTierTabs[static_cast<std::size_t>(i)].tier_filter == kExp[i],
-                  "kGalleryTierTabs orders Covenant far-right after Curiosities and Follies");
+                  "kGalleryTierTabs follows RA's achievement types");
         }
-        check(std::string(achievements::kGalleryTierTabs[5].label) == "Follies" &&
-              std::string(achievements::kGalleryTierTabs[6].label) == "Curiosities" &&
-              std::string(achievements::kGalleryTierTabs[7].label) == "Covenant",
-              "kGalleryTierTabs labels end with Follies, Curiosities, Covenant");
     }
 
     // Comment-preserving keys.ini round-trip test
@@ -149,13 +143,13 @@ void test_slots_backup_and_launch_cmd() {
     check(st.slots[0].has_thumb && st.slots[0].thumb_w == 16 && st.slots[0].thumb_h == 12 &&
           st.slots[0].thumb_bgra.size() == 192u, "Slot 0 PS2THB1 thumbnail decoded to BGRA");
 
-    // Verify Trilogy summaries report Covenant ready, SH1 75-trophy catalog, and SH3 75-trophy catalog
+    // Verify Trilogy summaries: Covenant ready; no game has an RA list until it has been played with RA on
     {
         const auto sums = launcher::load_trilogy_summaries(tmp_root);
-        check(!sums[0].exe_present && !sums[0].ready_to_play && sums[0].trophies_total == 75, "SH1 summary reports 75-trophy catalog");
-        check(sums[1].exe_present && sums[1].ready_to_play && sums[1].trophies_total == 110 && sums[1].occupied_slots == 1,
-              "Covenant summary reports ready to play with 110 trophies and 1 save slot");
-        check(!sums[2].exe_present && !sums[2].ready_to_play && sums[2].trophies_total == 75, "FTNW summary reports 75-trophy catalog");
+        check(!sums[0].exe_present && !sums[0].ready_to_play && sums[0].trophies_total == 0, "SH1 summary has no RA list yet");
+        check(sums[1].exe_present && sums[1].ready_to_play && sums[1].trophies_total == 0 && sums[1].occupied_slots == 1,
+              "Covenant summary reports ready to play with 1 save slot and no RA list yet");
+        check(!sums[2].exe_present && !sums[2].ready_to_play && sums[2].trophies_total == 0, "FTNW summary has no RA list yet");
     }
 
     // Verify global launcher.ini round-trip
@@ -530,27 +524,7 @@ void test_wave_c_packs_mods_playtime_and_save_bundle() {
     std::filesystem::remove_all(tmp_root, ec);
 }
 
-void test_koudelka_trophies_and_ram_tracker() {
-    const auto &kitems = achievements::catalog_items_for(achievements::CatalogGame::Koudelka);
-    check(kitems.size() == 50u, "Koudelka catalog has exactly 50 trophies");
-
-    std::unordered_set<std::string> ids;
-    int tier_counts[7] = {};
-    for (const auto &it : kitems) {
-        ids.insert(it.id);
-        const int ti = static_cast<int>(it.tier);
-        if (ti >= 0 && ti < 7) ++tier_counts[ti];
-    }
-    check(ids.size() == 50u, "all 50 Koudelka trophy IDs are unique");
-    check(tier_counts[static_cast<int>(achievements::Tier::Mark)] == 12 &&
-          tier_counts[static_cast<int>(achievements::Tier::Sigil)] == 10 &&
-          tier_counts[static_cast<int>(achievements::Tier::Crest)] == 8 &&
-          tier_counts[static_cast<int>(achievements::Tier::Sovereign)] == 6 &&
-          tier_counts[static_cast<int>(achievements::Tier::Covenant)] == 1 &&
-          tier_counts[static_cast<int>(achievements::Tier::Folly)] == 7 &&
-          tier_counts[static_cast<int>(achievements::Tier::Curiosity)] == 6,
-          "Koudelka 50-trophy tier distribution matches 12/10/8/6/1/7/6");
-
+void test_ra_list_and_koudelka_ram() {
     // Build synthetic 2 MiB PS1 RAM matching verified SLUS_010.51 layout
     std::vector<std::uint8_t> ram(0x200000u, 0u);
     auto wr_str = [&](std::uint32_t va, const char *s) {
@@ -597,71 +571,50 @@ void test_koudelka_trophies_and_ram_tracker() {
     wr32(0x800B6B08u, 0x22u);
     wr32(0x800B42E8u, 600u);  // 10s playtime
 
-    const auto snap = psx_ach::inspect_ram(ram.data());
+    // The card drops and the co-op check still read Koudelka's party from RAM (host/psx_game_state.hpp).
+    const auto snap = psx_state::inspect_ram(ram.data());
     check(snap.valid && snap.max_level == 1 && snap.joined_count == 1 &&
           snap.room_id == 0x22u && snap.playtime_frames == 600u,
-          "psx_ach::inspect_ram decodes synthetic SLUS_010.51 party snapshot cleanly");
+          "psx_state::inspect_ram decodes synthetic SLUS_010.51 party snapshot cleanly");
 
-    const std::filesystem::path tmp_root = std::filesystem::temp_directory_path() / "sh2_kdl_ach_test";
+    // The launcher shows the RetroAchievements list the engine saved (metadata only).
+    const std::filesystem::path tmp_root = std::filesystem::temp_directory_path() / "sh2_kdl_ra_test";
     std::error_code ec;
     std::filesystem::remove_all(tmp_root, ec);
-    const std::filesystem::path kdir = tmp_root / "games" / "koudelka";
-    std::filesystem::create_directories(kdir, ec);
-    const std::filesystem::path ach_json = kdir / "achievements.json";
-
-    psx_ach::Tracker tr;
-    tr.load(ach_json);
-    check(tr.total_count() == 50 && tr.unlocked_count() == 0, "fresh Koudelka tracker starts with 0/50 unlocked");
-
-    // 1. Seed initial state in Disc 1 Room 0x22 -> unlocks kdl_curiosity_disc1
-    tr.poll_ram(ram.data(), 1, 1.0);
-    check(tr.unlocked_count() >= 1 && tr.has_active_toast(1.5),
-          "Disc 1 arrival unlocks trophy and queues Gothic unlock toast");
-
-    // 2. Win a battle unscathed (EXP jump, HP full)
-    wr32(p_kdl + 0x2DCu, 120u);
-    wr32(0x800B42E8u, 1200u);
-    tr.poll_ram(ram.data(), 1, 2.0);
-    check(tr.battles_won() == 1, "EXP jump increments Koudelka battles_won");
-
-    // 3. Recruit Edward & James, win a clutch battle (HP < 15%), and swap to Disc 2
-    wr8(p_edw + 0x4BAu, 1u);
-    wr8(p_edw + 0x4BBu, 1u);
-    wr8(p_jam + 0x4BAu, 1u);
-    wr8(p_jam + 0x4BBu, 1u);
-    wr16(p_kdl + 0x410u, 15u);  // < 15% of 169
-    wr32(p_kdl + 0x2DCu, 300u);
-    wr32(0x800B42E8u, 2400u);
-    tr.poll_ram(ram.data(), 2, 3.0);
-
-    auto has_unlocked = [](const psx_ach::Tracker &t, const char *id) {
-        for (const auto &e : t.entries()) {
-            if (e.id == id) return e.unlocked;
-        }
-        return false;
-    };
-    check(has_unlocked(tr, "kdl_curiosity_disc1"), "kdl_curiosity_disc1 unlocked");
-    check(has_unlocked(tr, "kdl_curiosity_disc2"), "kdl_curiosity_disc2 unlocked");
-    check(has_unlocked(tr, "kdl_mark_first_blood"), "kdl_mark_first_blood unlocked");
-    check(has_unlocked(tr, "kdl_mark_unscathed_1"), "kdl_mark_unscathed_1 unlocked");
-    check(has_unlocked(tr, "kdl_mark_edward_joins"), "kdl_mark_edward_joins unlocked");
-    check(has_unlocked(tr, "kdl_mark_james_joins"), "kdl_mark_james_joins unlocked");
-    check(has_unlocked(tr, "kdl_mark_full_trio"), "kdl_mark_full_trio unlocked");
-    check(has_unlocked(tr, "kdl_folly_clutch"), "kdl_folly_clutch unlocked");
-    const int saved_unlocked = tr.unlocked_count();
-
-    // 4. Reload in a fresh Tracker AND in launcher::load_trophies()
-    psx_ach::Tracker tr2;
-    tr2.load(ach_json);
-    check(tr2.unlocked_count() == saved_unlocked && tr2.battles_won() == 2,
-          "Koudelka achievements.json round-trips unlocked trophies & counters in psx_ach::Tracker");
-
     launcher::LauncherState lst;
     lst.game_id = launcher::GameId::Koudelka;
     lst.paths = launcher::resolve_paths(tmp_root, launcher::GameId::Koudelka);
     launcher::load_trophies(lst);
-    check(lst.trophies.size() == 50u && lst.trophies_unlocked == saved_unlocked,
-          "Launcher load_trophies loads all 50 Koudelka trophies + unlocked count from achievements.json");
+    check(lst.trophies.empty() && lst.ra_game_title.empty(), "no saved RA list: the launcher shows the log-in / play-once state");
+
+    std::vector<achievements::Entry> list(3);
+    list[0].id = "1";
+    list[0].title = "First";
+    list[0].points = 5;
+    list[0].unlocked = true;
+    list[0].unlocked_at = "2026-12-10 18:00:00";
+    list[1].id = "2";
+    list[1].title = "Second";
+    list[1].points = 10;
+    list[1].tier = achievements::Tier::Progression;
+    list[2].id = "3";
+    list[2].title = "Third";
+    list[2].points = 25;
+    list[2].tier = achievements::Tier::WinCondition;
+    list[2].unlocked = true;
+    list[2].unlocked_at = "2026-12-10 19:00:00";
+    std::filesystem::create_directories(lst.paths.root_dir / "user" / "ra", ec);
+    {
+        std::ofstream f(lst.paths.root_dir / "user" / "ra" / "koudelka.json", std::ios::binary);
+        f << achievements::build_cached_list("Koudelka", "Tester", list);
+    }
+    launcher::load_trophies(lst);
+    check(lst.trophies.size() == 3u && lst.trophies_unlocked == 2 && lst.ra_points_unlocked == 30u &&
+              lst.ra_points_total == 40u && lst.ra_game_title == "Koudelka" && lst.ra_list_user == "Tester",
+          "load_trophies reads the saved RA list: unlocks, points, game and user");
+    check(lst.tier_total[static_cast<int>(achievements::Tier::Progression)] == 1 &&
+              lst.tier_unlocked[static_cast<int>(achievements::Tier::WinCondition)] == 1,
+          "load_trophies counts RA achievement types");
 
     std::filesystem::remove_all(tmp_root, ec);
 }
@@ -721,14 +674,6 @@ void test_headless_d2d_renders(const std::string &dump_dir) {
         app.select_game(launcher::GameId::FromTheNewWorld, true);
         const std::filesystem::path sh3_home = out_dir / "launcher_sh3_home.png";
         check(app.render_to_png(sh3_home, 1220, 740), "Direct2D From the New World Home hub render succeeded");
-        check(launcher::game_profile(launcher::GameId::FromTheNewWorld).has_achievement_catalog,
-              "From the New World profile enables the 75-trophy catalog");
-        {
-            launcher::LauncherState sh3_st;
-            sh3_st.game_id = launcher::GameId::FromTheNewWorld;
-            launcher::load_trophies(sh3_st);
-            check(sh3_st.trophies.size() == 75u, "Launcher load_trophies loads all 75 SH3 trophies");
-        }
         app.set_page(launcher::Page::Trophies);
         const std::filesystem::path sh3_tr = out_dir / "launcher_sh3_trophies.png";
         check(app.render_to_png(sh3_tr, 1220, 740), "Direct2D From the New World 75-Trophy Gallery page render succeeded");
@@ -745,18 +690,24 @@ void test_headless_d2d_renders(const std::string &dump_dir) {
     // 3. Enter Covenant hub and verify all 5 pages + reordered far-right Covenant trophy tab
     app.select_game(launcher::GameId::Covenant, true);
     auto &st = app.state();
-    int marked = 0;
-    for (auto &t : st.trophies) {
-        if (!t.unlocked && (t.tier == achievements::Tier::Mark || t.tier == achievements::Tier::Sigil) && marked < 18) {
-            t.unlocked = true;
+    // A filled RA list, as the engine would have saved it, so the RetroAchievements page draws its list view.
+    st.trophies.clear();
+    for (int i = 0; i < 24; ++i) {
+        launcher::TrophyEntry t;
+        t.id = std::to_string(1000 + i);
+        t.title = "Achievement " + std::to_string(i);
+        t.description = "Description " + std::to_string(i);
+        t.points = static_cast<unsigned>(5 + i);
+        t.tier = static_cast<achievements::Tier>(i % static_cast<int>(achievements::Tier::Count));
+        t.unlocked = (i % 3) == 0;
+        if (t.unlocked) {
             t.unlocked_at = "2026-11-20 00:45:00";
             ++st.trophies_unlocked;
             ++st.tier_unlocked[static_cast<int>(t.tier)];
-            ++marked;
         }
+        ++st.tier_total[static_cast<int>(t.tier)];
+        st.trophies.push_back(std::move(t));
     }
-    st.best_ring_streak = 14;
-    st.best_perfect_streak = 4;
 
     struct RenderJob { launcher::Page page; const char *file; };
     const RenderJob jobs[5] = {
@@ -770,7 +721,6 @@ void test_headless_d2d_renders(const std::string &dump_dir) {
         app.set_page(j.page);
         if (j.page == launcher::Page::Trophies) {
             app.set_trophy_tier(-1);
-            app.set_reveal_secrets(true);
         }
         const std::filesystem::path p = out_dir / j.file;
         const bool ok = app.render_to_png(p, 1220, 740);
@@ -2597,7 +2547,7 @@ int main(int argc, char **argv) {
     test_wave_c_packs_mods_playtime_and_save_bundle();
     test_wave_f_dojo_and_archive_installer();
     test_layer3_lua_and_mod_manager();
-    test_koudelka_trophies_and_ram_tracker();
+    test_ra_list_and_koudelka_ram();
     test_card_binder_and_judgment_ring_duel();
     test_turbo_ring_pause();
     test_bug_reporter_collector_and_redaction();

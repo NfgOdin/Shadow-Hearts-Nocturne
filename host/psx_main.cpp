@@ -21,7 +21,10 @@
 #include "cheat_engine.hpp"
 #include "mod_engine.hpp"
 #include "mod_overlays.hpp"
-#include "psx_achievements.hpp"
+#include "achievements.hpp"
+#include "psx_game_state.hpp"
+#include "ra_engine.hpp"
+#include "ra_memory.hpp"
 #include "quickmenu.hpp"
 #include "restart_helper.hpp"
 #include "screenshot.hpp"
@@ -63,6 +66,9 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+extern "C" const char nocturne_build_version[];  // the build stamp, for the RetroAchievements User-Agent
+extern "C" const char nocturne_build_commit[];
 
 #ifdef PSX_DYNAMIC_GAME_DLL
 #ifndef _WIN32
@@ -1205,16 +1211,20 @@ int main(int argc, char **argv) {
     std::string toast_msg;
     double toast_until = 0.0;
 
-    psx_ach::Tracker kdl_trophies;
-    kdl_trophies.load(game_dir / "achievements.json");
-    cards::Collection kdl_cards;
-    {
-        fs::path nocturne_root = game_dir;
-        if (nocturne_root.filename() == "koudelka" && nocturne_root.parent_path().filename() == "games") {
-            nocturne_root = nocturne_root.parent_path().parent_path();
-        }
-        kdl_cards.load(cards::Collection::default_path_for_root(nocturne_root));
+    // RetroAchievements' list for Koudelka and its popups (casual only, [BETA], off in co-op). The link is made on the
+    // first frame; rules: .agents/rules/retroachievements-compliance.md.
+    achievements::Manager kdl_list(achievements::CatalogGame::Koudelka);
+    std::unique_ptr<nocturne::ra::EngineLink> kdl_ra;
+    int kdl_ra_disc = -1;
+    achievements::ToastPicture kdl_toast_pic;
+    std::uint64_t kdl_toast_version = 0;
+    double kdl_toast_last = -1.0;
+    fs::path kdl_root = game_dir;
+    if (kdl_root.filename() == "koudelka" && kdl_root.parent_path().filename() == "games") {
+        kdl_root = kdl_root.parent_path().parent_path();
     }
+    cards::Collection kdl_cards;
+    kdl_cards.load(cards::Collection::default_path_for_root(kdl_root));
     std::uint64_t kdl_prev_total_exp = 0;
     bool kdl_exp_seeded = false;
     std::uint32_t kdl_room_stay_id = 0xFFFFFFFFu;
@@ -1241,7 +1251,7 @@ int main(int argc, char **argv) {
             const std::uint32_t gm_off = (gm_va >= 0x80000000u && gm_va < 0x80200000u - 0x400u)
                                              ? (gm_va - 0x80000000u)
                                              : 0u;
-            const psx_ach::PartySnapshot snap = psx_ach::inspect_ram(sys.mem.ram);
+            const psx_state::PartySnapshot snap = psx_state::inspect_ram(sys.mem.ram);
             std::uint32_t words[28]{};
             words[0] = rd32(0x0B6DF0u); // ovl_id (4=Menu/PostBattle, 5=Field/Battle, 6/7=FMV)
             words[1] = (words[0] == 5u) ? rd32(0x0D5DACu) : 0u; // sub_ovl (9=Battle, 10=Field)
@@ -1267,9 +1277,6 @@ int main(int argc, char **argv) {
             std::uint32_t v = 0;
             std::memcpy(&v, sys.mem.ram + addr, 4);
             return v;
-        };
-        hooks.on_shared_trophy = [&](const std::string &tid, const std::string &) {
-            kdl_trophies.unlock_by_id(tid, steady_seconds());
         };
         hooks.on_memcard_mirrored = [&](const std::string &mc_path) {
             sys.hw.memcards[0].load(mc_path);
@@ -1469,6 +1476,36 @@ int main(int argc, char **argv) {
         }
         uw = rw;
         uh = rh;
+    };
+
+    // RetroAchievements popups: ticked once per frame at the UI canvas size, drawn into the software UI layer.
+    auto kdl_tick_toast = [&](double now) -> bool {
+        if (now != kdl_toast_last) {
+            kdl_toast_last = now;
+            int uw = 960, uh = 720;
+            get_ui_size(uw, uh);
+            const achievements::ToastTickResult r = kdl_list.tick_toast(now, uw, uh, cfg.toast_theme, kdl_toast_pic);
+            if (r.chime) kdl_chimes.trigger(ui_chimes::Kind::Achievement);
+            if (r.changed) ++kdl_toast_version;
+        }
+        return kdl_toast_pic.active && !kdl_toast_pic.rgba.empty();
+    };
+    auto kdl_toast_key = [&]() -> std::uint64_t {
+        return ((kdl_toast_version + 1u) * 0x9E3779B97F4A7C15ull) ^ (static_cast<std::uint64_t>(kdl_toast_pic.x) << 1) ^ 1u;
+    };
+    auto kdl_draw_toast = [&](ui_draw::Surface &surf) {
+        if (!kdl_toast_pic.active || kdl_toast_pic.rgba.empty()) return;
+        const int w = static_cast<int>(kdl_toast_pic.width), h = static_cast<int>(kdl_toast_pic.height);
+        surf.blit_rgba_fit(static_cast<int>(kdl_toast_pic.x), static_cast<int>(kdl_toast_pic.y), w, h, kdl_toast_pic.rgba.data(), w, h, 0.0f);
+    };
+    auto kdl_disc_reader = [&sys]() -> nocturne::ra::SectorReader {
+        const int disc = sys.cdrom.active_disc();
+        return [&sys, disc](std::uint32_t lba, void *out, std::size_t bytes) -> std::size_t {
+            std::uint8_t sector[2048];
+            if (bytes > sizeof sector || !sys.cdrom.read_sector_user2048(disc, lba, sector)) return 0;
+            std::memcpy(out, sector, bytes);
+            return bytes;
+        };
     };
 
     auto map_window_to_ui = [&](int wx, int wy, int &ux, int &uy) {
@@ -1906,7 +1943,7 @@ int main(int argc, char **argv) {
                 const int ad = sys.cdrom.active_disc();
                 snap.serial = format_psx_disc_serial(sys.cdrom);
                 snap.disc_label = "Disc " + std::to_string(ad) + "/4";
-                const psx_ach::PartySnapshot psnap = psx_ach::inspect_ram(sys.mem.ram);
+                const psx_state::PartySnapshot psnap = psx_state::inspect_ram(sys.mem.ram);
                 if (psnap.valid) {
                     char rbuf[32]{};
                     std::snprintf(rbuf, sizeof(rbuf), "Room 0x%04X", static_cast<unsigned>(psnap.room_id));
@@ -2150,26 +2187,15 @@ int main(int argc, char **argv) {
                 : "Press a new key to bind (Esc to cancel)...";
         }
         // Achievements page
-        qm_ach_entries.clear();
-        const auto &kentries = kdl_trophies.entries();
-        qm_ach_entries.reserve(kentries.size());
-        for (const auto &ke : kentries) {
-            achievements::Entry ae;
-            ae.id = ke.id;
-            ae.title = ke.title;
-            ae.description = ke.description;
-            ae.tier = ke.tier;
-            ae.secret = ke.secret;
-            ae.missable = ke.missable;
-            ae.unlocked = ke.unlocked;
-            ae.unlocked_at = ke.unlocked_at;
-            ae.progress_text = ke.progress_text;
-            ae.progress_ratio = ke.progress_ratio;
-            qm_ach_entries.push_back(std::move(ae));
-        }
+        qm_ach_entries = kdl_list.entries();
         v.ach_entries = &qm_ach_entries;
-        v.ach_unlocked = kdl_trophies.unlocked_count();
-        v.ach_total = kdl_trophies.total_count();
+        v.ach_unlocked = kdl_list.unlocked_count();
+        v.ach_total = kdl_list.total_count();
+        v.ach_points = kdl_list.points_unlocked();
+        v.ach_points_total = kdl_list.points_total();
+        v.ach_game = kdl_list.game_title();
+        v.ach_user = kdl_list.user();
+        v.ach_ra_on = cfg.experimental_beta != 0 && !coop_session.active();
         v.ach_paused = (kdl_cheat_engine.active_cheat_count() > 0);
         if (v.ach_paused) v.ach_paused_by = "Cheats Active";
         // Mods page
@@ -3257,9 +3283,6 @@ int main(int argc, char **argv) {
                         else dispatch_qm_command(qm.side(), 1, true);
                     } else if (sym == SDLK_DELETE && qm.on_save_states_page()) {
                         dispatch_qm_command(quickmenu::Command::slot_delete, 1);
-                    } else if (sym == SDLK_r && qm.on_achievements_page()) {
-                        qm.toggle_reveal_secrets();
-                        kdl_chimes.trigger(ui_chimes::Kind::MenuSelect);
                     } else if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER || sym == SDLK_SPACE) {
                         dispatch_qm_command(qm.choose(), 1);
                     }
@@ -3650,31 +3673,54 @@ int main(int argc, char **argv) {
             }
             const double now_poll = steady_seconds();
             sound_pipe.frame(now_poll);
-            if ((sys.frame_count % 15u) == 0u && !kdl_mod_engine.achievements_paused() && !kdl_cheat_engine.achievements_paused()) {
-                kdl_trophies.poll_ram(sys.mem.ram, sys.cdrom.active_disc(), now_poll);
-                const auto recent_trophies = kdl_trophies.take_recent_unlocks();
-                if (!recent_trophies.empty()) {
-                    kdl_chimes.trigger(ui_chimes::Kind::Achievement);
+            const bool kdl_ach_paused = kdl_mod_engine.achievements_paused() || kdl_cheat_engine.achievements_paused();
+            {
+                // RetroAchievements: every frame, on this (the game's) thread. Off without [BETA] and in co-op.
+                const bool want_ra = cfg.experimental_beta != 0 && !coop_session.active();
+                if (!want_ra && kdl_ra) {
+                    kdl_ra.reset();
+                    kdl_list.clear_list();
+                } else if (want_ra && !kdl_ra) {
+                    nocturne::ra::EngineLink::Setup setup;
+                    setup.console = nocturne::ra::Console::Ps1;
+                    setup.game = achievements::CatalogGame::Koudelka;
+                    setup.root = kdl_root;
+                    setup.read_memory = [&sys](std::uint32_t address, std::uint8_t *out, std::uint32_t bytes) -> std::uint32_t {
+                        return nocturne::ra::copy_ps1(sys.mem.ram, sys.mem.scratchpad, address, out, bytes);
+                    };
+                    setup.list = &kdl_list;
+                    setup.version = nocturne_build_version;
+                    setup.commit = nocturne_build_commit;
+                    kdl_ra = std::make_unique<nocturne::ra::EngineLink>(std::move(setup));
+                    kdl_ra_disc = sys.cdrom.active_disc();
+                    kdl_ra->start(kdl_disc_reader());
                 }
-                for (const auto &u : recent_trophies) {
-                    if (coop_session.active()) {
-                        coop_session.share_trophy_unlock(u.first, u.second);
+                if (kdl_ra && kdl_ra->active()) {
+                    if (sys.cdrom.active_disc() != kdl_ra_disc) {
+                        kdl_ra_disc = sys.cdrom.active_disc();
+                        kdl_ra->change_disc(kdl_disc_reader());
                     }
-                    // Single-card reward on Trophy unlock (Soul Tarot [BETA] — only active when Experimental / Beta is ON)
+                    kdl_ra->frame(kdl_ach_paused, now_poll);
+                }
+            }
+            if ((sys.frame_count % 15u) == 0u && !kdl_ach_paused) {
+                const std::vector<std::string> recent_unlocks = kdl_ra ? kdl_ra->take_new_unlocks() : std::vector<std::string>{};
+                for (const auto &u : recent_unlocks) {
+                    // Single-card reward on an achievement unlock (Soul Tarot [BETA], only with Experimental / Beta on)
                     if (cfg.experimental_beta != 0) {
                         kdl_cards.reload_if_changed();
                         const int trophy_cat = ((sys.frame_count & 1u) == 0u)
                             ? static_cast<int>(cards::CardCategory::MainCharacter)
                             : static_cast<int>(cards::CardCategory::Npc);
                         const auto drop = kdl_cards.roll_single_card(
-                            cards::SeriesGame::Koudelka, 1, "Trophy: " + u.second, {}, trophy_cat, false);
+                            cards::SeriesGame::Koudelka, 1, "Achievement: " + u, {}, trophy_cat, false);
                         if (const auto *def = cards::find_card_def(drop.card_id)) {
                             show_toast("Soul Tarot Earned! [" + cards::variant_label(drop.rarity, drop.foil) + "] " + def->name);
                         }
                     }
                 }
                 // Live Koudelka Soul Tarot [BETA] battle victory drops, hidden map pickups & [Square] NPC duels
-                const psx_ach::PartySnapshot csnap = psx_ach::inspect_ram(sys.mem.ram);
+                const psx_state::PartySnapshot csnap = psx_state::inspect_ram(sys.mem.ram);
                 if (cfg.experimental_beta != 0 && csnap.valid && csnap.playtime_frames > 60u) {
                     const std::uint64_t cur_exp =
                         static_cast<std::uint64_t>(csnap.exp[0]) +
@@ -3845,7 +3891,7 @@ int main(int argc, char **argv) {
             }
 
             const double now = steady_seconds();
-            const bool trophy_toast = !photo_mode && kdl_trophies.has_active_toast(now);
+            const bool trophy_toast = !photo_mode && kdl_tick_toast(now);
             const bool show_photo_bar = photo_mode && !menu_open && photo_show_bar;
             const bool show_mod_hud = !photo_mode && !menu_open &&
                 (!kdl_mod_engine.hud_widgets().empty() || !kdl_mod_engine.canvas_cmds().empty());
@@ -3892,7 +3938,7 @@ int main(int argc, char **argv) {
             } else if (need_full_ui && win_w > 0 && win_h > 0) {
                 int uw = 960, uh = 720;
                 get_ui_size(uw, uh);
-                const std::uint64_t toast_key = trophy_toast ? kdl_trophies.toast_visual_key(now, cfg.toast_theme) : 0ull;
+                const std::uint64_t toast_key = trophy_toast ? kdl_toast_key() : 0ull;
                 const std::uint64_t mod_hash = show_mod_hud ? hash_mod_hud_state(kdl_mod_engine) : 0ull;
                 bool need_redraw = full_ui_cache.force_dirty ||
                                    ui_rgba.size() != static_cast<std::size_t>(uw * uh) ||
@@ -3946,7 +3992,7 @@ int main(int argc, char **argv) {
                             debug_hud::draw_full(ui_surf, snap, kdl_frame_hist, 0, &kdl_debug_hud_cache);
                         }
                     }
-                    if (trophy_toast) kdl_trophies.draw_active_toast(ui_surf, cfg.toast_theme, now);
+                    if (trophy_toast) kdl_draw_toast(ui_surf);
                     if (show_photo_bar) {
                         draw_photo_mode_bar(ui_surf, gpu.photo_zoom, gpu.photo_roll_deg,
                                             gpu.photo_pan_x, gpu.photo_pan_y, photo_frozen, gpu.photo_hide_hud);
@@ -4046,7 +4092,7 @@ int main(int argc, char **argv) {
             SDL_RenderCopy(renderer, tex, nullptr, &dst);
 
             const double now = steady_seconds();
-            const bool trophy_toast = !photo_mode && kdl_trophies.has_active_toast(now);
+            const bool trophy_toast = !photo_mode && kdl_tick_toast(now);
             const bool show_photo_bar = photo_mode && !menu_open && photo_show_bar;
             const bool show_mod_hud = !photo_mode && !menu_open &&
                 (!kdl_mod_engine.hud_widgets().empty() || !kdl_mod_engine.canvas_cmds().empty());
@@ -4101,7 +4147,7 @@ int main(int argc, char **argv) {
             } else if (need_full_ui && win_w > 0 && win_h > 0) {
                 int uw = 960, uh = 720;
                 get_ui_size(uw, uh);
-                const std::uint64_t toast_key = trophy_toast ? kdl_trophies.toast_visual_key(now, cfg.toast_theme) : 0ull;
+                const std::uint64_t toast_key = trophy_toast ? kdl_toast_key() : 0ull;
                 const std::uint64_t mod_hash = show_mod_hud ? hash_mod_hud_state(kdl_mod_engine) : 0ull;
                 bool need_redraw = full_ui_cache.force_dirty ||
                                    ui_rgba.size() != static_cast<std::size_t>(uw * uh) ||
@@ -4156,9 +4202,7 @@ int main(int argc, char **argv) {
                             debug_hud::draw_full(ui_surf, snap, kdl_frame_hist, 0, &kdl_debug_hud_cache);
                         }
                     }
-                    if (trophy_toast) {
-                        kdl_trophies.draw_active_toast(ui_surf, cfg.toast_theme, now);
-                    }
+                    if (trophy_toast) kdl_draw_toast(ui_surf);
                     if (show_photo_bar) {
                         draw_photo_mode_bar(ui_surf, gpu.photo_zoom, gpu.photo_roll_deg,
                                             gpu.photo_pan_x, gpu.photo_pan_y, photo_frozen, gpu.photo_hide_hud);

@@ -10,6 +10,7 @@
 
 set(_branch "${BRANCH_OVERRIDE}")
 set(_commit "${COMMIT_OVERRIDE}")
+set(_version "")
 if(GIT AND EXISTS "${SRC_DIR}/.git")
     if(NOT _branch)
         execute_process(COMMAND "${GIT}" rev-parse --abbrev-ref HEAD
@@ -24,6 +25,16 @@ if(GIT AND EXISTS "${SRC_DIR}/.git")
                         WORKING_DIRECTORY "${SRC_DIR}" OUTPUT_VARIABLE _commit
                         OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
     endif()
+    # The last release tag (v1.1.0-B1 and so on), for clients that want a numeric version, such as the
+    # RetroAchievements User-Agent. Only the numbers are kept: 1.1.0.
+    execute_process(COMMAND "${GIT}" describe --tags --abbrev=0 --match "v[0-9]*"
+                    WORKING_DIRECTORY "${SRC_DIR}" OUTPUT_VARIABLE _version
+                    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+endif()
+if(_version MATCHES "^v?([0-9]+(\\.[0-9]+)*)")
+    set(_version "${CMAKE_MATCH_1}")
+else()
+    set(_version "0.0.0")
 endif()
 if(NOT _branch)
     set(_branch "unknown")
@@ -41,9 +52,11 @@ extern \"C\" {
 extern const char nocturne_build_branch[];
 extern const char nocturne_build_commit[];
 extern const char nocturne_build_marker[];
+extern const char nocturne_build_version[];
 const char nocturne_build_branch[] = \"${_branch}\";
 const char nocturne_build_commit[] = \"${_commit}\";
 const char nocturne_build_marker[] = \"NOCTURNE_BUILD_STAMP|branch=${_branch}|commit=${_commit}|END\";
+const char nocturne_build_version[] = \"${_version}\";
 }
 ")
 

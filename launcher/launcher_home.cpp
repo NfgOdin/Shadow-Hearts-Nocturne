@@ -603,19 +603,17 @@ void LauncherApp::render_home(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pal
 
     const int tot = static_cast<int>(state_.trophies.size());
     if (tot > 0) {
-        draw_card_frame("home_card_trophies", x, nocturne::i18n::tr("launcher.home.card_trophies_eye", "TROPHY GALLERY"),
-                        nocturne::i18n::tr_fmt("launcher.home.card_trophies_head", "{0} / {1} Unlocked",
+        draw_card_frame("home_card_trophies", x, nocturne::i18n::tr("launcher.ra.card_eye", "RETROACHIEVEMENTS"),
+                        nocturne::i18n::tr_fmt("launcher.ra.card_head", "{0} / {1} unlocked",
                                                {std::to_string(state_.trophies_unlocked), std::to_string(tot)}),
-                        nocturne::i18n::tr_fmt("launcher.home.card_trophies_l1", "Best Ring Streak: {0}  •  Perfects: {1}",
-                                               {std::to_string(state_.best_ring_streak), std::to_string(state_.best_perfect_streak)}),
-                        nocturne::i18n::tr_fmt("launcher.home.card_trophies_l2", "Mark {0}/{1}  •  Curiosities {2}/{3}",
-                                               {std::to_string(state_.tier_unlocked[0]), std::to_string(state_.tier_total[0]),
-                                                std::to_string(state_.tier_unlocked[6]), std::to_string(state_.tier_total[6])}),
+                        nocturne::i18n::tr_fmt("launcher.ra.card_points", "{0} / {1} points",
+                                               {std::to_string(state_.ra_points_unlocked), std::to_string(state_.ra_points_total)}),
+                        nocturne::i18n::tr_fmt("launcher.ra.card_user", "{0} (Casual)", {state_.ra_list_user}),
                         [this]() { audio_.play(SoundCue::TabSwitch); page_ = Page::Trophies; });
     } else {
-        draw_card_frame("home_card_trophies", x, nocturne::i18n::tr("launcher.home.card_trophies_eye", "TROPHY GALLERY"),
-                        nocturne::i18n::tr("launcher.home.card_trophies_wip", "Chronicle In Progress"),
-                        nocturne::i18n::tr("launcher.home.card_trophies_wip_sub", "Achievements awaken with the native PC port"),
+        draw_card_frame("home_card_trophies", x, nocturne::i18n::tr("launcher.ra.card_eye", "RETROACHIEVEMENTS"),
+                        nocturne::i18n::tr("launcher.ra.card_empty_head", "No list yet"),
+                        nocturne::i18n::tr("launcher.ra.card_empty_l1", "Log in, then play once with Experimental / Beta Features on"),
                         std::string(prof.era_subtitle) + "  •  " + prof.serials,
                         [this]() { audio_.play(SoundCue::TabSwitch); page_ = Page::Trophies; });
     }

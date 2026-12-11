@@ -56,8 +56,8 @@ int main() {
     nocturne::i18n::init(tmp, "fr");
     CHECK(nocturne::i18n::active_code() == "fr");
     CHECK(nocturne::i18n::active_native_name() == "Fran\xC3\xA7" "ais");
-    CHECK(nocturne::i18n::tr_ach_title("demo", "Awakening") == "R\xC3\xA9veil");
-    CHECK(nocturne::i18n::tr_ach_desc("demo", "Default Desc") == "Default Desc");
+    CHECK(nocturne::i18n::tr("ach.demo.title", "Awakening") == "R\xC3\xA9veil");
+    CHECK(nocturne::i18n::tr("ach.demo.desc", "Default Desc") == "Default Desc");
     CHECK(nocturne::i18n::tr("bad_surr", "") == "\xEF\xBF\xBD");
 
     std::error_code ec;

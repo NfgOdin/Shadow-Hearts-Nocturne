@@ -408,8 +408,8 @@ void LauncherApp::render_archives(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
         std::string tip;
     };
     const ArchTab tabs[4] = {
-        {"arch_tab_0", 0, nocturne::i18n::tr("launcher.archives.trophies", "Trophies"),
-         nocturne::i18n::tr("launcher.tooltip.arch_trophies", "View unlocked and hidden achievements for this title.")},
+        {"arch_tab_0", 0, nocturne::i18n::tr("launcher.archives.ra", "RetroAchievements"),
+         nocturne::i18n::tr("launcher.tooltip.arch_ra", "Your RetroAchievements for this game, and the RetroAchievements login.")},
         {"arch_tab_1", 1, nocturne::i18n::tr("launcher.archives.screenshots", "Screenshots"),
          nocturne::i18n::tr("launcher.tooltip.arch_shots", "Browse in-game F12 captures and achievement moments.")},
         {"arch_tab_2", 2, nocturne::i18n::tr("launcher.archives.dojo", "Ring Dojo"),

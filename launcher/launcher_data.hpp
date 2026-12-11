@@ -203,12 +203,14 @@ struct Settings {
     std::string cover_mode = "crest"; // "crest" (procedural Gothic crest, default) or "auto" (custom or bundled cover art)
 };
 
+// One RetroAchievements achievement as the engine last saw it (<root>/user/ra/<game>.json). Metadata only.
 struct TrophyEntry {
     std::string id;
     std::string title;
     std::string description;
-    achievements::Tier tier = achievements::Tier::Mark;
-    bool secret = false;
+    std::string badge_name;  // RA badge number, images cached in <root>/user/ra/badges
+    unsigned points = 0;
+    achievements::Tier tier = achievements::Tier::Standard;
     bool missable = false;
     bool unlocked = false;
     std::string unlocked_at;
@@ -429,11 +431,12 @@ struct LauncherState {
     Settings settings;
     std::vector<TrophyEntry> trophies;
     int trophies_unlocked = 0;
-    int tier_unlocked[7] = {};
-    int tier_total[7] = {};
-    int best_ring_streak = 0;
-    int best_perfect_streak = 0;
-    int regions_visited = 0;
+    int tier_unlocked[static_cast<int>(achievements::Tier::Count)] = {};
+    int tier_total[static_cast<int>(achievements::Tier::Count)] = {};
+    unsigned ra_points_unlocked = 0;
+    unsigned ra_points_total = 0;
+    std::string ra_game_title;  // empty until the game has been played once with RetroAchievements on
+    std::string ra_list_user;   // who the cached list belongs to
     std::array<SaveSlot, 10> slots{};
     SaveSlot autosave_slot{};
     int occupied_slots = 0;

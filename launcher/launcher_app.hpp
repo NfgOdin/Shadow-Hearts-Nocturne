@@ -17,6 +17,7 @@
 #include "card_game.hpp"
 #include "coop_net.hpp"
 #include "coop_session.hpp"
+#include "retro_achievements.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -27,6 +28,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #ifdef _WIN32
@@ -77,7 +79,6 @@ public:
     GlobalLauncherConfig &global_config() { return global_cfg_; }
     void set_page(Page p);
     void set_trophy_tier(int tier_filter);
-    void set_reveal_secrets(bool show);
     void set_saves_subtab(int subtab);  // 0 = Save States, 1 = Screenshots
     void set_tools_subtab(int subtab);  // 0 = System Health, 1 = HD Packs & Mods, 2 = Updates
     void set_packs_view_mode(int mode) { packs_view_mode_ = (mode >= 0 && mode <= 3) ? mode : 0; }
@@ -395,11 +396,27 @@ private:
     float settings_max_scroll_ = 0.0f;
     D2D1_RECT_F settings_view_rect_{};
     D2D1_RECT_F settings_sb_rect_{};
-    int trophy_tier_ = -1;       // -1 = All, 0..6 = Tier
+    int trophy_tier_ = -1;       // -1 = All, else achievements::Tier (RA type)
     int trophy_status_ = 0;      // 0 = All, 1 = Unlocked, 2 = Locked
-    bool reveal_secrets_ = false;
     int trophy_selected_ = 0;
     int trophy_scroll_ = 0;
+    // RetroAchievements page (launcher_retroachievements.cpp)
+    std::string ra_user_input_;
+    std::string ra_pass_input_;  // cleared as soon as it is sent
+    int ra_edit_field_ = 0;      // 0 = none, 1 = user name, 2 = password
+    std::unique_ptr<nocturne::ra::Session> ra_login_;
+    std::string ra_status_;
+    bool ra_status_bad_ = false;
+    bool ra_account_checked_ = false;
+    std::string ra_account_;  // logged-in RA user, empty when logged out
+    std::unique_ptr<nocturne::ra::Transport> ra_badge_net_;
+    std::unordered_set<std::string> ra_badge_requested_;
+    void ra_refresh_account();
+    void ra_begin_login();
+    void ra_poll_login();
+    void ra_logout();
+    bool ra_handle_char(wchar_t ch);
+    std::filesystem::path ra_badge_file(const std::string &badge, bool locked);
     int saves_subtab_ = 0;       // 0 = Save States, 1 = Memory Card Manager
     std::mutex mc_mu_;
     std::thread mc_thread_;

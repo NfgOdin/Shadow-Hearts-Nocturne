@@ -91,6 +91,8 @@ ingame_*.md
 *.pdf
 *.cbz
 /launcher.ini
+# RetroAchievements login (encrypted token) and the per-game lists and badges. Never commit.
+/user/
 /install_config.json
 
 # Local AI Agent Clean-Room Hardware Knowledge Base (Do Not Commit)

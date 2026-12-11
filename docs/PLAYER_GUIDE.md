@@ -28,7 +28,7 @@ Some things worth knowing:
 - Files that are the same on several discs are only stored once (NTFS hardlinks for *Covenant*, a shared manifest for *Koudelka*). Disc swaps happen on their own in game.
 - Both Japanese *Shadow Hearts II: Director's Cut* discs say `SLPS_732.14` in `SYSTEM.CNF`. Setup tells them apart by the ISO9660 volume descriptor (byte 190 is `'0'` on disc 1 and `'1'` on disc 2). Scanned together with US *Covenant*, you get to choose US only, Director's Cut, or Director's Cut UnDub, and both DC editions get packed so you can switch later. Scanned on their own, Setup installs the Japanese Director's Cut as its own game.
 - Fan translations: pass `--patch <file.xdelta>` (SH1, SH3) or `--patch1 <d1.xdelta> --patch2 <d2.xdelta>` (Covenant) to patch a clean Redump ISO without touching the original. `.xdelta`, `.xdelta3` and `.vcdiff` work. More in [LOCALIZATION.md](LOCALIZATION.md).
-- PS2 PAL discs default to 50 Hz. `--ntsc` forces 60 Hz, which some patches want. Trophies and mods that rely on NTSC-U memory addresses stay off on PAL and relocated discs.
+- PS2 PAL discs default to 50 Hz. `--ntsc` forces 60 Hz, which some patches want. Mods that rely on NTSC-U memory addresses stay off on PAL and relocated discs. RetroAchievements only loads for disc versions it has linked to a set, and patched discs usually aren't.
 
 ## Updating
 
@@ -138,6 +138,16 @@ In game:
 - `F10` cycles the debug overlay (off, compact, full) with ping, direct or relay, resends and recent events. While it's on, it writes telemetry once a second to `%TEMP%\nocturne_coop_live.txt`, and deletes the file when you turn it off.
 - On the PS2 games, **F1 -> Settings -> Controls** has the co-op options (auto battle turns, relay combos, HUD, pings, slot owners) and a manual resync.
 
+## RetroAchievements (Beta)
+
+Achievements come from [RetroAchievements](https://retroachievements.org), in casual mode only. You need a free account there.
+
+1. Turn on **Experimental / Beta Features** in the game's settings.
+2. In the launcher, pick the game, open **Misc** and the **RetroAchievements** tab, and log in. Your password is sent to RetroAchievements once and never saved; only the login token is kept, encrypted, in `user\`.
+3. Start the game. A note tells you how many you have unlocked, or that the disc has no set. The full list is in **F1 -> RetroAchievements**, and after you close the game the launcher shows it too, with badges.
+
+It stays off in co-op. Koudelka, Shadow Hearts and Covenant have sets; From the New World has none yet. Mods, cheats and the Director's Cut change the game, so an achievement can misbehave with them on. If one doesn't unlock the way it should, report it on our GitHub, not to RetroAchievements. **Log out** on the same page removes the saved login.
+
 ## Saves
 
 - PS2 memory cards are `games\<slug>\memcard.ps2`, a standard 8 MB card that PCSX2 and MyMC can open.
@@ -163,7 +173,7 @@ The function keys are for the engine and launcher, `Ctrl`/`Shift` + numpad is fo
 | `F1` (or `Start+Select`, or `Guide`) | Open or close the quick menu | Same (the game doesn't see the button press) |
 | `F2` | Cycle picture look (6 styles) | Scanlines on or off (Beta) |
 | `F3` (or `L3`) | Turbo on or off (Beta, not in co-op) | Same |
-| `Tab` (or hold `R3`) | Hold for turbo (Beta). Also shows hidden trophies, and hides the HUD in photo mode | Hold for turbo (Beta), hides the HUD in photo mode |
+| `Tab` (or hold `R3`) | Hold for turbo (Beta). Also hides the HUD in photo mode | Hold for turbo (Beta), hides the HUD in photo mode |
 | `F4` | Photo mode: freeze, frame step, pan, zoom, tilt, hide HUD | Same |
 | `F5`, `F8` | Free for mods and co-op. You can bind quick save and load here | Same |
 | `F6` | Previous save slot (co-op: pass control, host double-tap takes it back) | Same |
@@ -174,7 +184,7 @@ The function keys are for the engine and launcher, `Ctrl`/`Shift` + numpad is fo
 | `F12` | Screenshot of just the game, aspect corrected | Same |
 | `1` to `0` (number row) | Game and mod keys (`5` NocturneQoL, `7` PartyVitalsHUD, `9` DirectorsCutWarpQA) | Game and mod keys (`8` NocturneDurabilityMod or NemetonTracker) |
 | `*` (numpad, or `Shift+8`) | Sent to Lua mods as `on_hotkey("*")` | Same (NemetonLantern uses it) |
-| `Q` / `E` (or `L1` / `R1`) | Switch menu tabs or trophy tiers | Same |
+| `Q` / `E` (or `L1` / `R1`) | Switch menu tabs or achievement types | Same |
 
 Quick save and quick load have no key by default. Bind them in **F1 -> Settings -> Controls -> Remap Keyboard & Mouse Controls**.
 
@@ -240,6 +250,7 @@ ShadowHeartsNocturne\
 ├── logs\                            setup and DC upgrade logs
 ├── SDL2.dll, dxcompiler.dll, ...    shared DLLs
 ├── assets\lang\                     the 10 UI languages
+├── user\                            RetroAchievements login (encrypted) and ra\ lists and badges
 ├── library\                         your PDFs and CBZs for the library
 ├── engine\
 │   ├── nfg_ps2.exe                  runs SH1, SH2 and SH3
@@ -255,7 +266,7 @@ ShadowHeartsNocturne\
     │   ├── cheats\                  GameShark .txt/.cht files (Beta)
     │   ├── states\                  save states
     │   ├── coop_saves\              co-op campaigns
-    │   ├── achievements.json        trophy progress
+    │   ├── achievements.json        old trophy progress, no longer used
     │   └── screenshots\, mods\, backups\, logs\
     ├── sh1\                         game.dll, disc_files\, memcard.ps2, screenshots\, ...
     ├── sh2-covenant\                game.dll, disc1_files\, disc2_files\, dc_pack\, dc_upgrade.json, ...
