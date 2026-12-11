@@ -894,6 +894,7 @@ if(PSX_GENERATED AND NOT EMSCRIPTEN)
             add_executable(psxrun
                 host/psx_main.cpp
                 host/psx_host_ui.cpp
+                host/psx_photo_freecam.cpp
                 host/mod_engine.cpp
                 host/mod_runtime.cpp
                 host/coop_net.cpp
@@ -1114,6 +1115,7 @@ if(NOT EMSCRIPTEN)
         add_executable(nfg_psx
             host/psx_main.cpp
             host/psx_host_ui.cpp
+            host/psx_photo_freecam.cpp
             host/mod_engine.cpp
             host/mod_runtime.cpp
             host/coop_net.cpp

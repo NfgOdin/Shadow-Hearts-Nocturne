@@ -81,4 +81,20 @@ private:
     void mvmva(std::uint32_t cmd);
 };
 
+// Photo Mode free camera ([BETA], Koudelka). While set, RTPS and RTPT move every point the game projects from its own
+// camera space into a second camera's space, P' = rot * (P - pos), before the perspective divide. Units are the
+// game's camera-space units (what TR holds). The game then culls (NCLIP), sorts (AVSZ) and draws from the new view.
+// It is host state only: never part of a save state and not seen by game.dll (sizeof(Gte) is unchanged), and the
+// host only turns it on while it redraws a frame from an in-memory snapshot that it puts back afterwards.
+struct GtePhotoCam {
+    double rot[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    double pos[3] = {0, 0, 0};
+};
+void gte_photo_cam_set(const GtePhotoCam *cam) noexcept;  // nullptr turns it off
+bool gte_photo_cam_active() noexcept;
+// Depth probe used to pick the orbit point: while on, RTPS/RTPT record the camera-space depth of points that land
+// within (half_w, half_h) pixels of the screen centre (OFX, OFY). end returns how many were seen and their median.
+void gte_photo_probe_begin(int half_w, int half_h) noexcept;
+int gte_photo_probe_end(double &median_depth) noexcept;
+
 }  // namespace psx

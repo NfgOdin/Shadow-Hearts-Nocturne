@@ -3,6 +3,7 @@
 
 #include "psx_host_ui.hpp"
 #include "win_perf.hpp"
+#include "i18n.hpp"
 
 #include "psx/state.hpp"
 
@@ -620,7 +621,7 @@ void draw_hud_and_toast(ui_draw::Surface &surf, bool show_hud, double fps, bool 
 }
 
 void draw_photo_mode_bar(ui_draw::Surface &surf, float zoom, float roll_deg,
-                         float pan_x, float pan_y, bool frozen, bool hud_hidden) {
+                         float pan_x, float pan_y, bool frozen, bool hud_hidden, int free_cam) {
     using namespace ui_draw;
     const int sw = surf.width;
     const int sh = surf.height;
@@ -638,23 +639,36 @@ void draw_photo_mode_bar(ui_draw::Surface &surf, float zoom, float roll_deg,
     surf.stroke_rounded_rect(bx, by, bar_w, bar_h, 10.0f, 1.4f, rgba(196, 154, 88, 230));
 
     char stat_buf[256];
-    std::snprintf(stat_buf, sizeof stat_buf,
-                  "PHOTO MODE  •  %s  •  2D HUD: %s  •  Zoom: %.2fx  •  Tilt: %+.1f deg  •  Pan: (%+.2f, %+.2f)",
-                  frozen ? "FROZEN" : "LIVE",
-                  hud_hidden ? "HIDDEN" : "SHOWN",
-                  static_cast<double>(zoom),
-                  static_cast<double>(roll_deg),
-                  static_cast<double>(pan_x),
-                  static_cast<double>(pan_y));
+    if (free_cam == 2) {
+        std::snprintf(stat_buf, sizeof stat_buf, "PHOTO MODE  •  %s  •  2D HUD: %s",
+                      nocturne::i18n::tr("photo.bar_freecam", "FREE CAMERA [BETA]").c_str(),
+                      hud_hidden ? "HIDDEN" : "SHOWN");
+    } else {
+        std::snprintf(stat_buf, sizeof stat_buf,
+                      "PHOTO MODE  •  %s  •  2D HUD: %s  •  Zoom: %.2fx  •  Tilt: %+.1f deg  •  Pan: (%+.2f, %+.2f)",
+                      frozen ? "FROZEN" : "LIVE",
+                      hud_hidden ? "HIDDEN" : "SHOWN",
+                      static_cast<double>(zoom),
+                      static_cast<double>(roll_deg),
+                      static_cast<double>(pan_x),
+                      static_cast<double>(pan_y));
+    }
 
     const int top_px = spx(13.0f, 10);
     const int bot_px = spx(11.0f, 9);
     const int pad_x = spx(16.0f, 10);
     const std::string line1 = fit_text_px(FontStyle::Sans, top_px, true, stat_buf, bar_w - pad_x * 2);
-    const std::string line2 = fit_text_px(
-        FontStyle::Sans, bot_px, false,
-        "WASD/Drag/L-Stick: Pan  •  Wheel/L2-R2: Zoom  •  Q-E/R-Drag/R-Stick: Tilt  •  Space/R1: +1 Frame  •  P/Start: Live  •  Tab/Sq: HUD  •  R/L3: Reset  •  H/Tri: Bar  •  F12/Cross: Capture  •  F4/Circle: Exit",
-        bar_w - pad_x * 2);
+    std::string help;
+    if (free_cam == 2) {
+        help = nocturne::i18n::tr("photo.freecam_help",
+                                  "WASD/L-Stick: Move  •  E-Q/R2-L2: Up/Down  •Arrows/Drag/R-Stick: Orbit  •  "
+                                  "Wheel/+-/D-Pad: Dolly  •  R-Drag: Slide  •  R/L3: Reset  •  C/Select: Free Camera Off  •  "
+                                  "Tab/Sq: HUD  •  F12/Cross: Capture  •  F4/Circle: Exit");
+    } else {
+        help = "WASD/Drag/L-Stick: Pan  •  Wheel/L2-R2: Zoom  •  Q-E/R-Drag/R-Stick: Tilt  •  Space/R1: +1 Frame  •  P/Start: Live  •  Tab/Sq: HUD  •  R/L3: Reset  •  H/Tri: Bar  •  F12/Cross: Capture  •  F4/Circle: Exit";
+        if (free_cam == 1) help = nocturne::i18n::tr("photo.freecam_hint", "C/Select: Free Camera [BETA]") + "  •  " + help;
+    }
+    const std::string line2 = fit_text_px(FontStyle::Sans, bot_px, false, help, bar_w - pad_x * 2);
 
     draw_text(surf, bx + pad_x, by + spx(9.0f, 6), FontStyle::Sans, top_px, true, line1, rgba(245, 222, 165));
     draw_text(surf, bx + pad_x, by + spx(33.0f, 24), FontStyle::Sans, bot_px, false, line2, rgba(188, 180, 200));

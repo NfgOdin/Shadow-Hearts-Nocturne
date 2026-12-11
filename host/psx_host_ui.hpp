@@ -273,8 +273,9 @@ void draw_hud_and_toast(ui_draw::Surface &surf, bool show_hud, double fps, bool 
                         int active_disc, int scale, const std::string &toast_msg, double toast_until, double now,
                         const std::string &coop_diag = {});
 
+// free_cam: 0 not offered (no Beta), 1 can be turned on with C / Select, 2 on (the free camera controls are shown).
 void draw_photo_mode_bar(ui_draw::Surface &surf, float zoom, float roll_deg,
-                         float pan_x, float pan_y, bool frozen, bool hud_hidden);
+                         float pan_x, float pan_y, bool frozen, bool hud_hidden, int free_cam = 0);
 
 void update_pad_from_inputs(psx::PadState &pad, const keymap::Config &cfg,
                             const std::uint8_t *kb, SDL_GameController *ctrl, bool &f1_combo_latch,

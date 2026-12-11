@@ -117,6 +117,22 @@ public:
         return reading_ && (active_str_.active || (mode_ & 0x60u) != 0u || realtime_av_reading_);
     }
     bool is_fast_data_reading() const noexcept;
+    // True when no command, seek, read, reply or disc swap is in flight. A save state does not hold the reply FIFOs or
+    // pending IRQs, so a snapshot is only put back safely when this is true (Photo Mode free camera).
+    bool idle_for_snapshot() const noexcept { return busy_reason() == nullptr; }
+    // What keeps it from being idle, for the log ("reading", "IRQ queued", ...), or nullptr when idle.
+    const char *busy_reason() const noexcept {
+        if (reading_) return "reading";
+        if (seeking_) return "seeking";
+        if (setloc_pending_) return "setloc pending";
+        if (playing_cdda_) return "playing CD audio";
+        if (!irq_queue_.empty()) return "IRQ queued";
+        if (!resp_fifo_.empty()) return "reply waiting";
+        if (!param_fifo_.empty()) return "parameters waiting";
+        if (data_pos_ < data_buf_.size()) return "sector data waiting";
+        if (shell_open_cycles_ != 0 || pending_swap_disc_ != 0) return "disc swap";
+        return nullptr;
+    }
     std::uint64_t form1_sectors_delivered() const noexcept { return form1_sectors_delivered_; }
     std::size_t hot_cache_bytes() const noexcept { return hot_cache_bytes_; }
     std::size_t hot_cache_max_bytes() const noexcept { return kHotCacheMaxBytes; }
@@ -252,6 +268,54 @@ private:
 
     XaAudioCallback xa_cb_;
     ActiveStrStream active_str_;
+
+public:
+    // What of the drive a save state leaves out: the FIFOs, queued IRQs and sector buffer, plus a disc swap under way.
+    // The drive keeps reading during play (Koudelka streams music and MDT files nonstop), so a reply is nearly always
+    // in flight. The Photo Mode free camera keeps one of these beside its in-memory save and puts both back together.
+    struct Transient {
+        std::deque<std::uint8_t> param_fifo;
+        std::deque<std::uint8_t> resp_fifo;
+        std::deque<PendingIrq> irq_queue;
+        std::array<std::uint8_t, 2352> last_raw_sector = {};
+        std::vector<std::uint8_t> data_buf;
+        std::size_t data_pos = 0;
+        bool bfrd_enabled = false;
+        bool shell_was_opened = false;
+        bool realtime_av_reading = false;
+        int pending_swap_disc = 0;
+        std::uint32_t shell_open_cycles = 0;
+        ActiveStrStream active_str;
+    };
+    void save_transient(Transient &out) const {
+        out.param_fifo = param_fifo_;
+        out.resp_fifo = resp_fifo_;
+        out.irq_queue = irq_queue_;
+        out.last_raw_sector = last_raw_sector_;
+        out.data_buf = data_buf_;
+        out.data_pos = data_pos_;
+        out.bfrd_enabled = bfrd_enabled_;
+        out.shell_was_opened = shell_was_opened_;
+        out.realtime_av_reading = realtime_av_reading_;
+        out.pending_swap_disc = pending_swap_disc_;
+        out.shell_open_cycles = shell_open_cycles_;
+        out.active_str = active_str_;
+    }
+    // Call right after the matching save state was loaded (deserialize_state clears these).
+    void restore_transient(const Transient &in) {
+        param_fifo_ = in.param_fifo;
+        resp_fifo_ = in.resp_fifo;
+        irq_queue_ = in.irq_queue;
+        last_raw_sector_ = in.last_raw_sector;
+        data_buf_ = in.data_buf;
+        data_pos_ = in.data_pos;
+        bfrd_enabled_ = in.bfrd_enabled;
+        shell_was_opened_ = in.shell_was_opened;
+        realtime_av_reading_ = in.realtime_av_reading;
+        pending_swap_disc_ = in.pending_swap_disc;
+        shell_open_cycles_ = in.shell_open_cycles;
+        active_str_ = in.active_str;
+    }
 };
 
 }  // namespace psx

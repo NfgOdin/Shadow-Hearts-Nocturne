@@ -6,7 +6,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <memory>
+#include <vector>
 
 namespace psx::pgxp {
 
@@ -209,6 +211,47 @@ inline void set_enabled(bool en) noexcept {
 
 inline bool is_enabled() noexcept {
     return state().enabled;
+}
+
+// A full copy of the PGXP tracking and this frame's snap table. A state load clears PGXP, so the Photo Mode free
+// camera keeps one of these beside its in-memory save; otherwise its redraws (and the frame after it) would lose the
+// sub-pixel positions the game had stored in RAM before the save. Keep in step with State when a field is added.
+struct Saved {
+    State plain;  // everything but ram_shadow, which is copied into `ram`
+    std::vector<VertexData> ram;
+    SnapTable snap;
+};
+
+inline void copy_plain(State &dst, const State &src) noexcept {
+    dst.enabled = src.enabled;
+    dst.cpu_reg_valid_mask = src.cpu_reg_valid_mask;
+    std::copy(std::begin(src.gte_sxy), std::end(src.gte_sxy), std::begin(dst.gte_sxy));
+    std::copy(std::begin(src.cpu_reg), std::end(src.cpu_reg), std::begin(dst.cpu_reg));
+    std::copy(std::begin(src.recent), std::end(src.recent), std::begin(dst.recent));
+    dst.recent_head = src.recent_head;
+    dst.recent_count = src.recent_count;
+    dst.recent_ttl = src.recent_ttl;
+    dst.recent_bloom = src.recent_bloom;
+    dst.dma_word_addr = src.dma_word_addr;
+    dst.spad_shadow = src.spad_shadow;
+    dst.gte_xforms = src.gte_xforms;
+    dst.gte_xform_seq = src.gte_xform_seq;
+}
+
+inline void save(Saved &out) {
+    const State &s = state();
+    copy_plain(out.plain, s);
+    if (s.ram_shadow) out.ram.assign(s.ram_shadow.get(), s.ram_shadow.get() + kRamWords);
+    else out.ram.clear();
+    out.snap = snap_table();
+}
+
+inline void restore(const Saved &in) {
+    State &s = state();
+    copy_plain(s, in.plain);
+    if (in.ram.size() == kRamWords) std::copy(in.ram.begin(), in.ram.end(), ensure_ram_shadow(s));
+    else if (s.ram_shadow) std::memset(s.ram_shadow.get(), 0, kRamWords * sizeof(VertexData));
+    snap_table() = in.snap;
 }
 
 inline void push_recent(State &s, const VertexData &v) noexcept {

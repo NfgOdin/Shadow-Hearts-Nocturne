@@ -36,6 +36,16 @@ constexpr std::int64_t kMac123Min = -(1ll << 43);
 constexpr std::int64_t kMac0Max = 0x7FFFFFFFll;
 constexpr std::int64_t kMac0Min = -0x80000000ll;
 
+// Photo Mode free camera (see gte.hpp). Plain statics: the PS1 emulation runs on one thread.
+bool g_photo_cam_on = false;
+GtePhotoCam g_photo_cam;
+bool g_probe_on = false;
+int g_probe_half_w = 0;
+int g_probe_half_h = 0;
+constexpr int kProbeMax = 16384;
+float g_probe_depth[kProbeMax];
+int g_probe_count = 0;
+
 inline std::uint32_t pack_xy(std::int16_t x, std::int16_t y) {
     return static_cast<std::uint16_t>(x) | (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16);
 }
@@ -545,6 +555,24 @@ std::int64_t Gte::rtps_core(int vidx, int sf, bool lm, bool last) {
     m3 = check_mac123(3, m3 + rt[2][1] * y);
     m3 = check_mac123(3, m3 + rt[2][2] * z);
 
+    if (g_photo_cam_on) {
+        // m1..m3 are camera-space x, y, z times 4096 (TR << 12 + RT * V with RT in 4.12).
+        const double p[3] = {static_cast<double>(m1) / 4096.0 - g_photo_cam.pos[0],
+                             static_cast<double>(m2) / 4096.0 - g_photo_cam.pos[1],
+                             static_cast<double>(m3) / 4096.0 - g_photo_cam.pos[2]};
+        double q[3];
+        for (int i = 0; i < 3; ++i) {
+            q[i] = g_photo_cam.rot[i][0] * p[0] + g_photo_cam.rot[i][1] * p[1] + g_photo_cam.rot[i][2] * p[2];
+        }
+        const auto back = [](double v) {
+            const double s = std::clamp(v * 4096.0, -8.0e12, 8.0e12);
+            return static_cast<std::int64_t>(std::llround(s));
+        };
+        m1 = check_mac123(1, back(q[0]));
+        m2 = check_mac123(2, back(q[1]));
+        m3 = check_mac123(3, back(q[2]));
+    }
+
     mac[1] = static_cast<std::int32_t>(m1 >> sf);
     mac[2] = static_cast<std::int32_t>(m2 >> sf);
     mac[3] = static_cast<std::int32_t>(m3 >> sf);
@@ -568,9 +596,36 @@ std::int64_t Gte::rtps_core(int vidx, int sf, bool lm, bool last) {
     const std::int64_t sy_raw = check_mac0(static_cast<std::int64_t>(div) * ir[2] + ofy);
     push_sxy(static_cast<std::int32_t>(sx_raw >> 16), static_cast<std::int32_t>(sy_raw >> 16));
 
+    if (g_probe_on && g_probe_count < kProbeMax && !div_ovf && m3 > 0) {
+        const int cx = static_cast<int>(ofx >> 16), cy = static_cast<int>(ofy >> 16);
+        if (std::abs(sx[2] - cx) <= g_probe_half_w && std::abs(sy[2] - cy) <= g_probe_half_h) {
+            g_probe_depth[g_probe_count++] = static_cast<float>(static_cast<double>(m3) / 4096.0);
+        }
+    }
+
     if (pgxp::is_enabled()) {
+        // Under the Photo Mode free camera, record the transform the points really went through (camera * RT, and
+        // camera * (TR - pos)), so anything that reads the recorded matrices (the .glb model swap) follows the camera.
+        std::int16_t eff_rt[3][3];
+        std::int32_t eff_tr[3];
+        const std::int16_t(*rec_rt)[3] = rt;
+        const std::int32_t *rec_tr = tr;
+        if (g_photo_cam_on) {
+            for (int r = 0; r < 3; ++r) {
+                double t = 0.0;
+                for (int c = 0; c < 3; ++c) {
+                    double acc = 0.0;
+                    for (int k = 0; k < 3; ++k) acc += g_photo_cam.rot[r][k] * static_cast<double>(rt[k][c]);
+                    eff_rt[r][c] = static_cast<std::int16_t>(std::clamp(std::lround(acc), -32768l, 32767l));
+                    t += g_photo_cam.rot[r][c] * (static_cast<double>(tr[c]) - g_photo_cam.pos[c]);
+                }
+                eff_tr[r] = static_cast<std::int32_t>(std::clamp(std::llround(t), -2147483648ll, 2147483647ll));
+            }
+            rec_rt = eff_rt;
+            rec_tr = eff_tr;
+        }
         const std::uint16_t gte_slot = pgxp::record_gte_xform(
-            rt, tr, h, static_cast<std::int16_t>(ofx >> 16), static_cast<std::int16_t>(ofy >> 16));
+            rec_rt, rec_tr, h, static_cast<std::int16_t>(ofx >> 16), static_cast<std::int16_t>(ofy >> 16));
         const std::int32_t sx_unclamped = static_cast<std::int32_t>(sx_raw >> 16);
         const std::int32_t sy_unclamped = static_cast<std::int32_t>(sy_raw >> 16);
         const bool xy_clamped = (sx_unclamped < -0x400 || sx_unclamped > 0x3FF ||
@@ -945,6 +1000,30 @@ void Gte::execute(std::uint32_t cmd) {
     }
 
     finalize_flag();
+}
+
+void gte_photo_cam_set(const GtePhotoCam *cam) noexcept {
+    g_photo_cam_on = cam != nullptr;
+    if (cam) g_photo_cam = *cam;
+}
+
+bool gte_photo_cam_active() noexcept { return g_photo_cam_on; }
+
+void gte_photo_probe_begin(int half_w, int half_h) noexcept {
+    g_probe_on = true;
+    g_probe_half_w = half_w;
+    g_probe_half_h = half_h;
+    g_probe_count = 0;
+}
+
+int gte_photo_probe_end(double &median_depth) noexcept {
+    g_probe_on = false;
+    median_depth = 0.0;
+    if (g_probe_count <= 0) return 0;
+    float *mid = g_probe_depth + g_probe_count / 2;
+    std::nth_element(g_probe_depth, mid, g_probe_depth + g_probe_count);
+    median_depth = static_cast<double>(*mid);
+    return g_probe_count;
 }
 
 }  // namespace psx

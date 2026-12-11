@@ -34,6 +34,7 @@
 #include "win_perf.hpp"
 
 #include "psx_host_ui.hpp"
+#include "psx_photo_freecam.hpp"
 #include "psx_disc_prompt.hpp"
 #include "psx_tex_dump.hpp"
 #ifdef PSX_HAS_GENERATED
@@ -304,6 +305,8 @@ int main(int argc, char **argv) {
     bool no_aot = false;
     bool aot_dll_mismatch = false;
     std::string dump_frame_path;
+    std::string photo_cam_arg;  // --photo-cam yaw_deg,pitch_deg,dolly,strafe,rise[,end] (headless free camera check)
+    int photo_cam_at = 0;       // --photo-cam-at N: do the check after frame N instead of at the end
     std::string load_state_arg;
     std::string load_slot_arg;
     std::string save_state_arg;
@@ -383,6 +386,10 @@ int main(int argc, char **argv) {
             no_aot = true;
         } else if (std::strcmp(argv[i], "--dump-frame") == 0 && i + 1 < argc) {
             dump_frame_path = argv[++i];
+        } else if (std::strcmp(argv[i], "--photo-cam") == 0 && i + 1 < argc) {
+            photo_cam_arg = argv[++i];
+        } else if (std::strcmp(argv[i], "--photo-cam-at") == 0 && i + 1 < argc) {
+            photo_cam_at = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--load-state") == 0 && i + 1 < argc) {
             load_state_arg = argv[++i];
         } else if (std::strcmp(argv[i], "--load-slot") == 0 && i + 1 < argc) {
@@ -902,6 +909,9 @@ int main(int argc, char **argv) {
                 gpu.item_glow_strength = 0.0f;
             }
             sys.run_frame();
+            if (!photo_cam_arg.empty() && photo_cam_at > 0 && f + 1 == photo_cam_at) {
+                psx_freecam::headless_check(photo_cam_arg, sys, gpu, mdec, spu);
+            }
             if (const int put_in = kdl_disc_prompt.on_frame(sys)) {
                 std::fprintf(stderr, "[psx-disc] insert-disc screen waiting: put disc %d in\n", put_in);
             }
@@ -930,6 +940,7 @@ int main(int argc, char **argv) {
                 std::fflush(stdout);
             }
         }
+        if (!photo_cam_arg.empty() && photo_cam_at <= 0) psx_freecam::headless_check(photo_cam_arg, sys, gpu, mdec, spu);
         std::vector<std::uint32_t> frame_rgba;
         int fw = 0, fh = 0;
         gpu.present_rgba8888(frame_rgba, fw, fh);
@@ -1155,6 +1166,7 @@ int main(int argc, char **argv) {
         bool trophy_toast = false;
         std::uint64_t trophy_toast_key = 0;
         bool show_photo_bar = false;
+        int photo_free_cam = 0;
         bool show_mod_hud = false;
         std::uint64_t mod_hud_hash = 0;
         bool show_mod_dev = false;
@@ -1877,8 +1889,59 @@ int main(int argc, char **argv) {
     bool photo_drag_l = false;
     bool photo_drag_r = false;
     Uint32 photo_last_tick_ms = 0;
+    // [BETA] free 3D camera inside Photo Mode (host/psx_photo_freecam.*). C / Select turns it on and off.
+    psx_freecam::FreeCam photo_freecam;
+    bool photo_freecam_wanted = false;  // asked for while the HUD-less frame was still pending; started next loop
+    auto freecam_redraw = [&]() {
+        suppress_catchup_audio = true;  // redraw frames are a replay of the frozen moment, never heard
+        photo_freecam.redraw(sys, gpu, mdec, spu);
+        suppress_catchup_audio = false;
+    };
+    auto freecam_stop = [&](bool toast) {
+        if (!photo_freecam.active()) return;
+        suppress_catchup_audio = true;
+        photo_freecam.end(sys, gpu, mdec, spu);
+        suppress_catchup_audio = false;
+        if (toast) show_toast(nocturne::i18n::tr("photo.freecam_off", "Free Camera off"));
+    };
+    auto freecam_start = [&]() {
+        photo_freecam_wanted = false;
+        if (coop_session.active()) {
+            show_toast(nocturne::i18n::tr("photo.freecam_coop", "Free Camera is not available in co-op"));
+            return;
+        }
+        photo_frozen = true;
+        sound_pipe.set_paused(true);
+        gpu.photo_pan_x = gpu.photo_pan_y = gpu.photo_roll_deg = 0.0f;
+        gpu.photo_zoom = 1.0f;
+        suppress_catchup_audio = true;
+        const psx_freecam::Refusal r = photo_freecam.begin(sys, gpu, mdec, spu);
+        suppress_catchup_audio = false;
+        if (r == psx_freecam::Refusal::movie) {
+            show_toast(nocturne::i18n::tr("photo.freecam_movie", "Free Camera does not work on movies"));
+        } else if (r != psx_freecam::Refusal::none) {
+            kdl_chimes.trigger(ui_chimes::Kind::Trouble);
+            show_toast(nocturne::i18n::tr("photo.freecam_failed", "Free Camera could not start"));
+        } else {
+            freecam_redraw();
+            show_toast(nocturne::i18n::tr("photo.freecam_on",
+                                          "Free Camera on. Painted field backgrounds stay fixed; battles are full 3D"));
+        }
+    };
+    auto freecam_toggle = [&]() {
+        if (photo_freecam.active()) {
+            freecam_stop(true);
+        } else if (cfg.experimental_beta != 0) {
+            if (photo_step_once) photo_freecam_wanted = true;
+            else freecam_start();
+        }
+    };
 
     auto set_photo_mode = [&](bool on) {
+        if (!on) {
+            photo_freecam_wanted = false;
+            freecam_stop(false);  // puts the frozen moment back before the game goes on
+        }
         photo_mode = on;
         gpu.photo_mode = on;
         photo_drag_l = false;
@@ -2851,12 +2914,18 @@ int main(int argc, char **argv) {
                     qm.select_at(ux, uy);
                 }
             } else if (ev.type == SDL_MOUSEMOTION && photo_mode && !menu_open && ev.motion.which != SDL_TOUCH_MOUSEID) {
-                if (photo_drag_l) {
-                    gpu.photo_pan_x = std::clamp(gpu.photo_pan_x + static_cast<float>(ev.motion.xrel) * 0.0012f / std::max(gpu.photo_zoom, 0.5f), -0.45f, 0.45f);
-                    gpu.photo_pan_y = std::clamp(gpu.photo_pan_y + static_cast<float>(ev.motion.yrel) * 0.0012f / std::max(gpu.photo_zoom, 0.5f), -0.45f, 0.45f);
-                }
-                if (photo_drag_r) {
-                    gpu.photo_roll_deg = std::clamp(gpu.photo_roll_deg + static_cast<float>(ev.motion.xrel) * 0.25f, -45.0f, 45.0f);
+                if (photo_freecam.active()) {
+                    // Free Camera: left drag orbits, right drag moves the orbit point sideways and up or down.
+                    if (photo_drag_l) photo_freecam.orbit(ev.motion.xrel * 0.0025, ev.motion.yrel * 0.0025, 1.0);
+                    if (photo_drag_r) photo_freecam.move(ev.motion.xrel * -0.002, 0.0, ev.motion.yrel * 0.002, 1.0);
+                } else {
+                    if (photo_drag_l) {
+                        gpu.photo_pan_x = std::clamp(gpu.photo_pan_x + static_cast<float>(ev.motion.xrel) * 0.0012f / std::max(gpu.photo_zoom, 0.5f), -0.45f, 0.45f);
+                        gpu.photo_pan_y = std::clamp(gpu.photo_pan_y + static_cast<float>(ev.motion.yrel) * 0.0012f / std::max(gpu.photo_zoom, 0.5f), -0.45f, 0.45f);
+                    }
+                    if (photo_drag_r) {
+                        gpu.photo_roll_deg = std::clamp(gpu.photo_roll_deg + static_cast<float>(ev.motion.xrel) * 0.25f, -45.0f, 45.0f);
+                    }
                 }
             } else if (ev.type == SDL_MOUSEBUTTONDOWN && menu_open &&
                        ev.button.button == SDL_BUTTON_LEFT && ev.button.which != SDL_TOUCH_MOUSEID) {
@@ -2884,7 +2953,8 @@ int main(int argc, char **argv) {
                 if (ev.button.button == SDL_BUTTON_LEFT) photo_drag_l = false;
                 if (ev.button.button == SDL_BUTTON_RIGHT) photo_drag_r = false;
             } else if (ev.type == SDL_MOUSEWHEEL && photo_mode && !menu_open) {
-                gpu.photo_zoom = std::clamp(gpu.photo_zoom + static_cast<float>(ev.wheel.y) * 0.10f, 0.50f, 3.00f);
+                if (photo_freecam.active()) photo_freecam.dolly(static_cast<double>(ev.wheel.y) * 0.15, 1.0);
+                else gpu.photo_zoom = std::clamp(gpu.photo_zoom + static_cast<float>(ev.wheel.y) * 0.10f, 0.50f, 3.00f);
             } else if (ev.type == SDL_MOUSEWHEEL && menu_open && capturing_key_row < 0) {
                 if (ev.wheel.y != 0) {
                     int mx = 0, my = 0;
@@ -2930,21 +3000,27 @@ int main(int argc, char **argv) {
                         take_clean_screenshot();
                     } else if (btn == SDL_CONTROLLER_BUTTON_X) {
                         gpu.photo_hide_hud = !gpu.photo_hide_hud;
-                        if (photo_frozen) photo_step_once = true;
+                        if (photo_freecam.active()) photo_freecam.touch();
+                        else if (photo_frozen) photo_step_once = true;
                         show_toast(gpu.photo_hide_hud ? "Photo Mode: 2D HUD Hidden" : "Photo Mode: 2D HUD Shown");
                     } else if (btn == SDL_CONTROLLER_BUTTON_Y) {
                         photo_show_bar = !photo_show_bar;
+                    } else if (btn == SDL_CONTROLLER_BUTTON_BACK) {
+                        freecam_toggle();
                     } else if (btn == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
+                        freecam_stop(true);  // stepping runs the game on from the frozen moment
                         photo_frozen = true;
                         photo_step_once = true;
                         sound_pipe.set_paused(true);
                     } else if (btn == SDL_CONTROLLER_BUTTON_START) {
+                        freecam_stop(true);
                         photo_frozen = !photo_frozen;
                         sound_pipe.set_paused(photo_frozen);
                         show_toast(photo_frozen ? "Photo Mode: FROZEN" : "Photo Mode: LIVE");
                     } else if (btn == SDL_CONTROLLER_BUTTON_LEFTSTICK) {
                         gpu.photo_pan_x = gpu.photo_pan_y = gpu.photo_roll_deg = 0.0f;
                         gpu.photo_zoom = 1.0f;
+                        if (photo_freecam.active()) photo_freecam.reset();
                     }
                 } else if (menu_open) {
                     if (capturing_key_row >= 0) {
@@ -3152,20 +3228,26 @@ int main(int argc, char **argv) {
                 } else if (!menu_open && (sym == SDLK_F4 || (photo_mode && sym == SDLK_ESCAPE))) {
                     set_photo_mode(!photo_mode);
                 } else if (photo_mode && !menu_open && sym == SDLK_SPACE) {
+                    freecam_stop(true);  // stepping runs the game on from the frozen moment
                     photo_frozen = true;
                     photo_step_once = true;
                     sound_pipe.set_paused(true);
                 } else if (photo_mode && !menu_open && sym == SDLK_p) {
+                    freecam_stop(true);
                     photo_frozen = !photo_frozen;
                     sound_pipe.set_paused(photo_frozen);
                     show_toast(photo_frozen ? "Photo Mode: FROZEN" : "Photo Mode: LIVE");
                 } else if (photo_mode && !menu_open && sym == SDLK_TAB) {
                     gpu.photo_hide_hud = !gpu.photo_hide_hud;
-                    if (photo_frozen) photo_step_once = true;
+                    if (photo_freecam.active()) photo_freecam.touch();
+                    else if (photo_frozen) photo_step_once = true;
                     show_toast(gpu.photo_hide_hud ? "Photo Mode: 2D HUD Hidden" : "Photo Mode: 2D HUD Shown");
                 } else if (photo_mode && !menu_open && sym == SDLK_r) {
                     gpu.photo_pan_x = gpu.photo_pan_y = gpu.photo_roll_deg = 0.0f;
                     gpu.photo_zoom = 1.0f;
+                    if (photo_freecam.active()) photo_freecam.reset();
+                } else if (photo_mode && !menu_open && sym == SDLK_c) {
+                    freecam_toggle();
                 } else if (photo_mode && !menu_open && sym == SDLK_h) {
                     photo_show_bar = !photo_show_bar;
                 } else if (photo_mode && !menu_open && (sym == SDLK_RETURN || sym == SDLK_KP_ENTER)) {
@@ -3442,34 +3524,67 @@ int main(int argc, char **argv) {
                 : 0.016f;
             photo_last_tick_ms = now_ms;
 
-            float dx = 0.0f, dy = 0.0f, dz = 0.0f, dr = 0.0f;
-            if (kb[SDL_SCANCODE_A] || kb[SDL_SCANCODE_LEFT])  dx += 1.0f;
-            if (kb[SDL_SCANCODE_D] || kb[SDL_SCANCODE_RIGHT]) dx -= 1.0f;
-            if (kb[SDL_SCANCODE_W] || kb[SDL_SCANCODE_UP])    dy += 1.0f;
-            if (kb[SDL_SCANCODE_S] || kb[SDL_SCANCODE_DOWN])  dy -= 1.0f;
-            if (kb[SDL_SCANCODE_EQUALS] || kb[SDL_SCANCODE_KP_PLUS])  dz += 1.0f;
-            if (kb[SDL_SCANCODE_MINUS]  || kb[SDL_SCANCODE_KP_MINUS]) dz -= 1.0f;
-            if (kb[SDL_SCANCODE_Q]) dr -= 1.0f;
-            if (kb[SDL_SCANCODE_E]) dr += 1.0f;
-            if (controller) {
-                const auto norm = [](Sint16 v) {
-                    const float f = static_cast<float>(v) / 32767.0f;
-                    return std::abs(f) < 0.18f ? 0.0f : f;
-                };
-                dx -= norm(SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTX));
-                dy -= norm(SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTY));
-                dr += norm(SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_RIGHTX));
-                const float l2 = static_cast<float>(SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT)) / 32767.0f;
-                const float r2 = static_cast<float>(SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT)) / 32767.0f;
-                if (r2 > 0.12f) dz += r2;
-                if (l2 > 0.12f) dz -= l2;
-                if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) dr -= 1.0f;
+            if (photo_freecam_wanted && !photo_step_once) freecam_start();
+            if (photo_freecam.active()) {
+                // Free Camera: WASD / left stick move, E-Q / R2-L2 up and down, arrows / right stick orbit,
+                // +- / D-pad up-down dolly. One redraw per loop at most, only when the camera moved.
+                const auto key = [&](SDL_Scancode s) { return kb[s] ? 1.0 : 0.0; };
+                double strafe = key(SDL_SCANCODE_D) - key(SDL_SCANCODE_A);
+                double forward = key(SDL_SCANCODE_W) - key(SDL_SCANCODE_S);
+                double rise = key(SDL_SCANCODE_E) - key(SDL_SCANCODE_Q);
+                double yaw = key(SDL_SCANCODE_RIGHT) - key(SDL_SCANCODE_LEFT);
+                double pitch = key(SDL_SCANCODE_UP) - key(SDL_SCANCODE_DOWN);
+                double dolly = (key(SDL_SCANCODE_EQUALS) + key(SDL_SCANCODE_KP_PLUS) > 0.0 ? 1.0 : 0.0) -
+                               (key(SDL_SCANCODE_MINUS) + key(SDL_SCANCODE_KP_MINUS) > 0.0 ? 1.0 : 0.0);
+                if (controller) {
+                    const auto axis = [&](SDL_GameControllerAxis a) {
+                        const double f = static_cast<double>(SDL_GameControllerGetAxis(controller, a)) / 32767.0;
+                        return std::abs(f) < 0.18 ? 0.0 : f;
+                    };
+                    strafe += axis(SDL_CONTROLLER_AXIS_LEFTX);
+                    forward -= axis(SDL_CONTROLLER_AXIS_LEFTY);
+                    yaw += axis(SDL_CONTROLLER_AXIS_RIGHTX);
+                    pitch -= axis(SDL_CONTROLLER_AXIS_RIGHTY);
+                    const double l2 = axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT), r2 = axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
+                    rise += (r2 > 0.12 ? r2 : 0.0) - (l2 > 0.12 ? l2 : 0.0);
+                    if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_UP)) dolly += 1.0;
+                    if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_DOWN)) dolly -= 1.0;
+                }
+                const auto lim = [](double v) { return std::clamp(v, -1.0, 1.0); };
+                photo_freecam.move(lim(strafe), lim(forward), lim(rise), dt);
+                photo_freecam.orbit(lim(yaw), lim(pitch), dt);
+                photo_freecam.dolly(lim(dolly), dt);
+                if (photo_freecam.dirty()) freecam_redraw();
+            } else {
+                float dx = 0.0f, dy = 0.0f, dz = 0.0f, dr = 0.0f;
+                if (kb[SDL_SCANCODE_A] || kb[SDL_SCANCODE_LEFT])  dx += 1.0f;
+                if (kb[SDL_SCANCODE_D] || kb[SDL_SCANCODE_RIGHT]) dx -= 1.0f;
+                if (kb[SDL_SCANCODE_W] || kb[SDL_SCANCODE_UP])    dy += 1.0f;
+                if (kb[SDL_SCANCODE_S] || kb[SDL_SCANCODE_DOWN])  dy -= 1.0f;
+                if (kb[SDL_SCANCODE_EQUALS] || kb[SDL_SCANCODE_KP_PLUS])  dz += 1.0f;
+                if (kb[SDL_SCANCODE_MINUS]  || kb[SDL_SCANCODE_KP_MINUS]) dz -= 1.0f;
+                if (kb[SDL_SCANCODE_Q]) dr -= 1.0f;
+                if (kb[SDL_SCANCODE_E]) dr += 1.0f;
+                if (controller) {
+                    const auto norm = [](Sint16 v) {
+                        const float f = static_cast<float>(v) / 32767.0f;
+                        return std::abs(f) < 0.18f ? 0.0f : f;
+                    };
+                    dx -= norm(SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTX));
+                    dy -= norm(SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTY));
+                    dr += norm(SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_RIGHTX));
+                    const float l2 = static_cast<float>(SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT)) / 32767.0f;
+                    const float r2 = static_cast<float>(SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT)) / 32767.0f;
+                    if (r2 > 0.12f) dz += r2;
+                    if (l2 > 0.12f) dz -= l2;
+                    if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) dr -= 1.0f;
+                }
+                const float pan_speed = 0.35f / std::max(gpu.photo_zoom, 0.5f);
+                gpu.photo_pan_x = std::clamp(gpu.photo_pan_x + dx * pan_speed * dt, -0.45f, 0.45f);
+                gpu.photo_pan_y = std::clamp(gpu.photo_pan_y + dy * pan_speed * dt, -0.45f, 0.45f);
+                gpu.photo_zoom = std::clamp(gpu.photo_zoom + dz * 1.15f * dt, 0.50f, 3.00f);
+                gpu.photo_roll_deg = std::clamp(gpu.photo_roll_deg + dr * 38.0f * dt, -45.0f, 45.0f);
             }
-            const float pan_speed = 0.35f / std::max(gpu.photo_zoom, 0.5f);
-            gpu.photo_pan_x = std::clamp(gpu.photo_pan_x + dx * pan_speed * dt, -0.45f, 0.45f);
-            gpu.photo_pan_y = std::clamp(gpu.photo_pan_y + dy * pan_speed * dt, -0.45f, 0.45f);
-            gpu.photo_zoom = std::clamp(gpu.photo_zoom + dz * 1.15f * dt, 0.50f, 3.00f);
-            gpu.photo_roll_deg = std::clamp(gpu.photo_roll_deg + dr * 38.0f * dt, -45.0f, 45.0f);
         }
 
         const bool psave_on = (cfg.power_save != 0) && !coop_session.active();
@@ -3955,6 +4070,7 @@ int main(int argc, char **argv) {
                                    full_ui_cache.trophy_toast != trophy_toast ||
                                    full_ui_cache.trophy_toast_key != toast_key ||
                                    full_ui_cache.show_photo_bar != show_photo_bar ||
+                                   full_ui_cache.photo_free_cam != (photo_freecam.active() ? 2 : 1) ||
                                    full_ui_cache.show_mod_hud != show_mod_hud ||
                                    full_ui_cache.mod_hud_hash != mod_hash ||
                                    full_ui_cache.show_mod_dev != show_mod_dev ||
@@ -4003,7 +4119,8 @@ int main(int argc, char **argv) {
                     if (trophy_toast) kdl_draw_toast(ui_surf);
                     if (show_photo_bar) {
                         draw_photo_mode_bar(ui_surf, gpu.photo_zoom, gpu.photo_roll_deg,
-                                            gpu.photo_pan_x, gpu.photo_pan_y, photo_frozen, gpu.photo_hide_hud);
+                                            gpu.photo_pan_x, gpu.photo_pan_y, photo_frozen, gpu.photo_hide_hud,
+                                            photo_freecam.active() ? 2 : (cfg.experimental_beta != 0 ? 1 : 0));
                     }
                     if (show_mod_hud) {
                         mod_overlays::draw_canvas_commands(ui_surf, kdl_mod_engine.canvas_cmds());
@@ -4022,6 +4139,7 @@ int main(int argc, char **argv) {
                     full_ui_cache.trophy_toast = trophy_toast;
                     full_ui_cache.trophy_toast_key = toast_key;
                     full_ui_cache.show_photo_bar = show_photo_bar;
+                    full_ui_cache.photo_free_cam = photo_freecam.active() ? 2 : 1;
                     full_ui_cache.show_mod_hud = show_mod_hud;
                     full_ui_cache.mod_hud_hash = mod_hash;
                     full_ui_cache.show_mod_dev = show_mod_dev;
@@ -4164,6 +4282,7 @@ int main(int argc, char **argv) {
                                    full_ui_cache.trophy_toast != trophy_toast ||
                                    full_ui_cache.trophy_toast_key != toast_key ||
                                    full_ui_cache.show_photo_bar != show_photo_bar ||
+                                   full_ui_cache.photo_free_cam != (photo_freecam.active() ? 2 : 1) ||
                                    full_ui_cache.show_mod_hud != show_mod_hud ||
                                    full_ui_cache.mod_hud_hash != mod_hash ||
                                    full_ui_cache.show_mod_dev != show_mod_dev ||
@@ -4213,7 +4332,8 @@ int main(int argc, char **argv) {
                     if (trophy_toast) kdl_draw_toast(ui_surf);
                     if (show_photo_bar) {
                         draw_photo_mode_bar(ui_surf, gpu.photo_zoom, gpu.photo_roll_deg,
-                                            gpu.photo_pan_x, gpu.photo_pan_y, photo_frozen, gpu.photo_hide_hud);
+                                            gpu.photo_pan_x, gpu.photo_pan_y, photo_frozen, gpu.photo_hide_hud,
+                                            photo_freecam.active() ? 2 : (cfg.experimental_beta != 0 ? 1 : 0));
                     }
                     if (show_mod_hud) {
                         mod_overlays::draw_canvas_commands(ui_surf, kdl_mod_engine.canvas_cmds());
@@ -4236,6 +4356,7 @@ int main(int argc, char **argv) {
                     full_ui_cache.trophy_toast = trophy_toast;
                     full_ui_cache.trophy_toast_key = toast_key;
                     full_ui_cache.show_photo_bar = show_photo_bar;
+                    full_ui_cache.photo_free_cam = photo_freecam.active() ? 2 : 1;
                     full_ui_cache.show_mod_hud = show_mod_hud;
                     full_ui_cache.mod_hud_hash = mod_hash;
                     full_ui_cache.show_mod_dev = show_mod_dev;
