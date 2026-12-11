@@ -12,6 +12,9 @@ The US release cut or left in Japanese a few things the Director's Cut content n
 - Accessory 34, Carla's thank-you gift in Florence, is named "Unknown" with no text (it has no effects in either version).
 - Accessory 53, a prize in Jimote's treasure-chest game, is also "Unknown" with no text, though it works (more Soul
   Energy). The DC names it.
+- Lenny's and Veronica's battle skills (and Nicolai's Divine Light) have "Unknown" names or help lines, and their
+  battle commands read "Clow" and "Panish".
+- Item 41, the Azure Orb, has no note or explanation, and key item 103, the Noble Thief Soul, has no name at all.
 - Costume 10, the Beautiful Fool, has no costume record, name, note or Change Dress page in the US. The DC's Mr. Meiyuan
   card round (see sh2_dc_graft) makes the card, and so Pierre's dress, obtainable.
 
@@ -267,6 +270,7 @@ def prose(raw: bytes) -> bytes:
 # ---------------------------------------------------------------------------- the fixes
 
 LIBRARY_CHUNK, NPC_CHUNK, HELP_CHUNK, PROFILE_CHUNK, ACCESSORY_CHUNK, COSTUME_CHUNK = 22, 21, 19, 63, 12, 17
+ITEM_CHUNK, KEY_CHUNK = 13, 23
 DC_MONSTERS = range(214, 224)
 DC_ATTACKS = range(481, 524)
 UNKNOWN_SKILL_NAME = 37  # also used by other cut content: it stays "Unknown"
@@ -288,6 +292,25 @@ FOOL_PAGE = ("Sometimes a designer gives up comfort to chase impact. Only a real
              "gets to wear this dress.")
 CLOTH_RECORD = 12  # {u16 id, u16 name, u16 model, u16, u16 note, u16}; a zero u32 ends the list
 PROFILES = ((12, 4), (13, 9))  # Personal > Profile record -> Library > People record (Lenny, Veronica)
+SKILL_RECORD = 64  # party skill records (SKIL groups 1-23): u16 name at +2, u16 help line at +62
+# (group, record): (US name it must have, US help line it must have, new name or None, new help line)
+PARTY_SKILLS = {
+    (11, 2): (b"Divine Light", b"Unknown", None, "Light Class Special Damage. Circular, medium/4 hits/%i86"),
+    (12, 0): (b"Iron Clow", b"Unkown", "Iron Claw", "Non-class Physical Damage. Single/5 hits/%i97"),
+    (13, 0): (b"Unknown", b"Unknown", "Heal", "Recovers Status and Ring Abnormalities for one ally."),
+    (13, 1): (b"Unknown", b"Unknown", "Hail Beak", "Water Class Special Damage. Piercing, small/2 hits/%i70"),
+    (13, 2): (b"Unknown", b"Unknown", "Stun Perfume", "Water Special Dmg. + Paralysis. Circ., medium/10 hits/%i70"),
+}
+BATTLE_COMMANDS = {22: (b"Clow", "Iron Claw"), 23: (b"Panish", "Punishment")}  # SSHMES BM_I names
+ITEM_RECORD, AZURE_ORB = 48, 41  # ITEM records: u16 id, u16 name, ..., s16 note at +34
+AZURE_NOTE = "A pale blue orb with a faint glow."
+AZURE_EXPLAIN = ("A strange orb that drinks in Malice. It glows a soft pale blue, but turns blood red as it "
+                 "absorbs Malice.")
+KEY_RECORD, NOBLE_SOUL = 16, 103  # KEYI records: u16 id, u16 name, 4 x u16, u32 note
+NOBLE_NAME = "Noble Thief Soul"
+NOBLE_NOTE = "The tools of a famous gentleman thief."
+NOBLE_EXPLAIN = ("The working tools of Louis Mandrin, the 18th century outlaw hero of France. They are over a "
+                 "hundred years old, and his descendants have kept them with care.")
 
 
 def _first_id(tail: bytes) -> int:
@@ -480,6 +503,65 @@ def build(src: Sources, translate: Callable[[bytes], str]) -> Tuple[Dict[str, by
         cmd.rebuild(COSTUME_CHUNK, list(range(cmd.chunk(COSTUME_CHUNK)[3])),
                     overrides={n: {1: fit(FOOL_PAGE, 24, 7).encode(), 4: face}})
 
+    def find_or_add_name(sec: bytearray, text: str) -> int:
+        for i in range(len(sec) // 18):
+            if name18(sec, i) == text.encode("ascii"):
+                return i
+        return add_name18(sec, text)
+
+    def party_skills() -> None:
+        sk, names, notes = dat.sec(b"SKIL"), mes.sec(b"SKIL"), mes.sec(b"SKIL", 1)
+        n_notes = struct.unpack_from("<I", notes, 0)[0] // 4
+        at: Dict[Tuple[int, int], int] = {}
+        for (g, i), (old_name, old_note, _n, _h) in PARTY_SKILLS.items():
+            off, cnt = struct.unpack_from("<II", sk, g * 8)
+            if i >= cnt:
+                raise MenuDataError("skill group %d has no record %d" % (g, i))
+            r = off + i * SKILL_RECORD
+            name_i, note_i = struct.unpack_from("<H", sk, r + 2)[0], struct.unpack_from("<H", sk, r + 62)[0]
+            if (name18(names, name_i) != old_name or note_i >= n_notes
+                    or _cstr(notes, struct.unpack_from("<I", notes, 4 * note_i)[0]) != old_note):
+                raise MenuDataError("skill %d/%d is not the US's %s" % (g, i, old_name.decode()))
+            at[(g, i)] = r
+        for key, (_o, _p, new_name, help_line) in PARTY_SKILLS.items():
+            if new_name:
+                struct.pack_into("<H", sk, at[key] + 2, find_or_add_name(names, new_name))
+            struct.pack_into("<H", sk, at[key] + 62, add_note(notes, help_line))
+
+    def battle_commands() -> None:
+        bm = mes.sec(b"BM_I")
+        for i, (old, _new) in BATTLE_COMMANDS.items():
+            if name18(bm, i) != old:
+                raise MenuDataError("battle command %d is not %r" % (i, old.decode()))
+        for i, (_old, new) in BATTLE_COMMANDS.items():
+            raw = new.encode("ascii")
+            bm[18 * i : 18 * i + 18] = raw + bytes(18 - len(raw))
+
+    def azure_orb() -> None:
+        it = dat.sec(b"ITEM")
+        r = AZURE_ORB * ITEM_RECORD
+        if (struct.unpack_from("<H", it, r)[0] != AZURE_ORB or struct.unpack_from("<h", it, r + 34)[0] != -1
+                or name18(mes.sec(b"ITEM"), struct.unpack_from("<H", it, r + 2)[0]) != b"Azure Orb"):
+            raise MenuDataError("item %d is not the Azure Orb without a note" % AZURE_ORB)
+        if cmd.text(ITEM_CHUNK, AZURE_ORB, 1):
+            raise MenuDataError("the Azure Orb already has an explanation")
+        struct.pack_into("<h", it, r + 34, add_note(mes.sec(b"ITEM", 1), AZURE_NOTE))
+        cmd.rebuild(ITEM_CHUNK, list(range(cmd.chunk(ITEM_CHUNK)[3])),
+                    overrides={AZURE_ORB: {1: fit(AZURE_EXPLAIN, 40, 4).encode()}})
+
+    def noble_soul() -> None:
+        ki = dat.sec(b"KEYI")
+        r = NOBLE_SOUL * KEY_RECORD
+        if struct.unpack_from("<HH", ki, r) != (NOBLE_SOUL, 0xFFFF) or struct.unpack_from("<I", ki, r + 12)[0] != 0:
+            raise MenuDataError("key item %d is not the unnamed Noble Thief Soul" % NOBLE_SOUL)
+        if cmd.text(KEY_CHUNK, NOBLE_SOUL, 1):
+            raise MenuDataError("the Noble Thief Soul already has an explanation")
+        struct.pack_into("<H", ki, r + 2, add_name18(mes.sec(b"KEYI"), NOBLE_NAME))
+        struct.pack_into("<4H", ki, r + 4, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF)
+        struct.pack_into("<I", ki, r + 12, add_note(mes.sec(b"KEYI", 1), NOBLE_NOTE))
+        cmd.rebuild(KEY_CHUNK, list(range(cmd.chunk(KEY_CHUNK)[3])),
+                    overrides={NOBLE_SOUL: {1: fit(NOBLE_EXPLAIN, 40, 4).encode()}})
+
     # Chunks grow in place; every pointer is chunk-relative, so the order only matters for readability.
     step("Library monsters 214-223", library)
     step("Help pages for Iron Claw and Punishment", help_pages)
@@ -488,6 +570,10 @@ def build(src: Sources, translate: Callable[[bytes], str]) -> Tuple[Dict[str, by
     step("Carla's gift (accessory 34)", gift)
     step("Yamabushi Earring (accessory 53)", earring)
     step("Beautiful Fool costume (costume 10)", fool_costume)
+    step("Lenny and Veronica battle skills", party_skills)
+    step("Iron Claw and Punishment battle commands", battle_commands)
+    step("Azure Orb note and explanation", azure_orb)
+    step("Noble Thief Soul (key item 103)", noble_soul)
     files = {
         "MENU/DAT/CMDMENU.MSD": (cmd.build(), cmd.raw),
         "COMMON/SSHMES.NA": (mes.build(), src.us_mes_raw),

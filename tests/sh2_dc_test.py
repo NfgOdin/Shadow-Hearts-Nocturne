@@ -704,6 +704,83 @@ def test_menu_data_editing() -> None:
         pass
 
 
+def test_personal_titles() -> None:
+    import sh2_dc_titles as tt
+
+    # the CSM1 palette order undoes itself
+    words = list(range(256))
+    assert tt._csm1(tt._csm1(words)) == words and tt._csm1(words)[8] == 16
+
+    # a few colors keep their exact values; too many are cut down to 256 with clear pixels on entry 0
+    few = [[0, 0x80FFFFFF, 0x80101010]]
+    pal, idx = tt.quantize(few)
+    assert pal[0] == 0 and [pal[i] for i in idx] == [0, 0x80FFFFFF, 0x80101010]
+    many = [[(0x80 << 24) | (v * 37 % 0x1000000) for v in range(300)]]
+    pal, idx = tt.quantize(many)
+    assert len(pal) == 256 and max(idx) <= 255 and min(idx) >= 1
+
+    # a plate with two bright bars and a dark outline: a word made of them keeps both bars and the outline
+    def plate(img):
+        w, h = len(img[0]), len(img)
+        pal = sorted({c for row in img for c in row})
+        pix = bytes(pal.index(c) for row in img for c in row)
+        return struct.pack("<HHBBBBII", w, h, 8, 0, 0, 0, 16, 16 + w * h) + pix + struct.pack(
+            "<256I", *tt._csm1(pal + [0] * (256 - len(pal))))
+
+    white, dark = 0x80F0F0F0, 0x80080808
+    src = [[0] * 128 for _ in range(32)]
+    for x0 in (10, 20):
+        for y in range(5, 24):
+            for x in range(x0 - 2, x0 + 5):
+                src[y][x] = dark
+        for y in range(6, 23):
+            for x in range(x0, x0 + 3):
+                src[y][x] = white
+    raw = plate(src)
+    assert tt._pixels(raw) == src, "pixels read back through the palette"
+    img = tt.compose([(("f", (0,)), (0,), 1, 0), " ", (("f", (0,)), (1,), None, 0)], {("f", (0,)): src},
+                     tt._outline_model([src]))
+    bright = sorted({x for row in img for x, c in enumerate(row) if c == white})
+    assert bright[0] == tt.LEFT and len(bright) == 6 and bright[3] == tt.LEFT + 10 + tt.SPACE, bright
+    assert img[14][tt.LEFT - 1] == dark and img[0][100] == 0, "outline rebuilt next to the letters only"
+    assert tt._pixels(tt.encode(raw, img)) == img
+
+    # nested attachments, and the page list rewritten in the bytes the Japanese names used
+    recs = 20
+    a_size = 16 + recs * 12
+    strings_at = a_size + 16 + 12
+    jp = [(t[0].encode("cp932"), t[1].encode("cp932")) for t in (tt.PAGES[18], tt.PAGES[19])]
+    pool = b"x\0" + b"".join(n + b"\0" + d + b"\0" for n, d in jp)
+    attach_at = strings_at + len(pool) + 8
+    attach_at += -attach_at % 16
+    ptrs, at = [], strings_at + 2
+    for n, d in jp:
+        ptrs.append((at, at + len(n) + 1))
+        at += len(n) + len(d) + 2
+    a = struct.pack("<HBBHHII", 1, 2, 0, 0, 12, recs, a_size) + b"".join(
+        struct.pack("<III", *(ptrs[i - 18] if i >= 18 else (strings_at, strings_at)), 0) for i in range(recs))
+    inner = struct.pack("<HBBHHII", 12, 1, 0, 0, 12, 1, 0) + struct.pack("<III", 32, 7, len(raw))
+    inner += bytes(32 - len(inner)) + raw
+    b = a + struct.pack("<HBBHHII", 12, 1, 0, 0, 12, 1, 0) + struct.pack("<III", attach_at, 5, len(inner))
+    b = bytearray((b + pool).ljust(attach_at, b"\0") + inner)
+    assert tt._plate(bytes(b), (0, 0))[1] == raw
+    tt._page_list(b)
+    names = [bytes(b[p : b.index(b"\0", p)]) for i in (18, 19) for p in struct.unpack_from("<II", b, 16 + i * 12)]
+    assert names == [tt.PAGES[18][2].encode(), tt.PAGES[18][3].encode(), tt.PAGES[19][2].encode(),
+                     tt.PAGES[19][3].encode()], names
+    assert tt._plate(bytes(b), (0, 0))[1] == raw, "the attachment did not move"
+    try:
+        tt._page_list(b)
+        raise AssertionError("expected TitleError on a second run")
+    except tt.TitleError:
+        pass
+
+    # plates that are not the US release's are left alone
+    files = {p: bytes(b) for p in tt.SOURCE_FILES}
+    out, done, skipped = tt.build(files)
+    assert out == {} and done == [] and len(skipped) == 2, (done, skipped)
+
+
 def test_world_map_names() -> None:
     import sh2_dc_worldmap as wm
 
@@ -766,5 +843,6 @@ if __name__ == "__main__":
     test_known_disc_hash_list()
     test_graft_dc_block_into_us_script()
     test_menu_data_editing()
+    test_personal_titles()
     test_world_map_names()
     print("sh2_dc_test: ALL 16 TESTS PASSED")

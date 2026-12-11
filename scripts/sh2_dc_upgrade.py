@@ -64,6 +64,7 @@ import sh2_dc_graft  # noqa: E402
 import sh2_dc_menudata  # noqa: E402
 import sh2_dc_msc  # noqa: E402
 import sh2_dc_sources  # noqa: E402
+import sh2_dc_titles  # noqa: E402
 import sh2_pcms  # noqa: E402
 import sh2_dc_translate  # noqa: E402
 import sh2_dc_worldmap  # noqa: E402
@@ -1223,7 +1224,7 @@ def apply_dc_upgrade_to_virtual_discs(
                 except Exception:
                     pass  # reported when the scene is built below
 
-        # Menu and data fixes (Library, Profile, Help, attack names, unnamed accessories, the Beautiful Fool costume):
+        # Menu and data fixes (Library, Profile, Help, attack and skill names, unnamed items, the Beautiful Fool costume):
         # their Japanese lines too.
         menu_sources: Optional[sh2_dc_menudata.Sources] = None
         try:
@@ -1292,6 +1293,16 @@ def apply_dc_upgrade_to_virtual_discs(
             except Exception as exc:
                 print(f"        [Warning] Skipped the menu and data fixes: {exc}")
                 dc_menu_fixes = []
+        # Personal screen headings and page names for Lenny's and Veronica's skill pages (PERSONAL.MSD).
+        try:
+            title_files, title_fixes, title_skipped = sh2_dc_titles.build(
+                {p: us1.read(p) for p in sh2_dc_titles.SOURCE_FILES})
+            base_shared_items.extend(title_files.items())
+            dc_menu_fixes = dc_menu_fixes + title_fixes
+            for why in title_skipped:
+                print(f"        [Warning] Skipped a menu fix: {why}")
+        except Exception as exc:
+            print(f"        [Warning] Skipped the Personal screen titles: {exc}")
         print(f"        Menu and data fixes: {len(dc_menu_fixes)} ({', '.join(dc_menu_fixes) or 'none'})")
 
         msc_hooks_applied: List[str] = []
