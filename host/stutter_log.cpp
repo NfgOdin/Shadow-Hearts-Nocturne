@@ -12,6 +12,7 @@ const char *cause_name(Cause c) {
     switch (c) {
     case Cause::none: return "-";
     case Cause::shader_build: return "shader_build";
+    case Cause::surface_make: return "surface_make";
     case Cause::gpu_busy: return "gpu_busy";
     case Cause::draw_cpu: return "draw_cpu";
     case Cause::hand_over: return "hand_over";
@@ -27,6 +28,7 @@ const char *cause_name(Cause c) {
 const char *cause_label(Cause c) {
     switch (c) {
     case Cause::shader_build: return "the drawing waited for a Hardware GS pipeline to be built";
+    case Cause::surface_make: return "the drawing made Hardware GS render targets or depth buffers (a new effect buffer, or more than 8 in use)";
     case Cause::gpu_busy: return "the graphics card was still busy with earlier pictures (it is the limit at these settings)";
     case Cause::draw_cpu: return "the window thread spent long on the game's drawing commands (painter fallbacks, texture work)";
     case Cause::hand_over: return "flushing and submitting the picture took long";
@@ -60,6 +62,8 @@ Cause classify(const Picture &p, double normal_ms, const Typical &typ) {
     if (excess <= 0) return Cause::unclear;
     // A pipeline wait sits inside the drawing or the flush; when it covers half the delay it is the reason.
     if (p.pipeline_ms >= excess * 0.5) return Cause::shader_build;
+    // Making render targets or depth buffers also sits inside the drawing; the same rule.
+    if (p.surface_ms >= excess * 0.5) return Cause::surface_make;
     struct Candidate {
         Cause cause;
         double ms;
@@ -81,11 +85,15 @@ Cause classify(const Picture &p, double normal_ms, const Typical &typ) {
     return best->cause;
 }
 
-double Analyzer::normal_ms() const {
-    if (recent_.empty()) return 0;
+double Analyzer::normal_ms() const { return middle_mean(recent_); }
+
+double Analyzer::new_frame_normal_ms() const { return middle_mean(recent_frames_); }
+
+double Analyzer::middle_mean(const std::deque<double> &gaps) {
+    if (gaps.empty()) return 0;
     // The mean of the middle half: one-off spikes stay out of it, and gaps of 11 and 22 ms in turn give 16.5 instead of
     // whichever of the two a median would land on.
-    std::vector<double> v(recent_.begin(), recent_.end());
+    std::vector<double> v(gaps.begin(), gaps.end());
     std::sort(v.begin(), v.end());
     const std::size_t lo = v.size() / 4, hi = std::max(lo + 1, v.size() - v.size() / 4);
     double sum = 0;
@@ -109,13 +117,36 @@ Cause Analyzer::add(const Picture &p, double *normal_out) {
     last_t_s_ = p.t_s;
     pipelines_ += p.pipelines;
     pipeline_ms_ += p.pipeline_ms;
+    surfaces_ += p.surfaces;
+    surface_ms_ += p.surface_ms;
     fallback_batches_ += p.hwgs_fallback_batches;
     hwgs_batches_ += p.hwgs_batches + p.hwgs_fallback_batches;
     if (normal_out) *normal_out = 0;
     if (p.gap_ms <= 0) return Cause::none;
     if (p.flags & (kMenu | kFastForward | kTurboLoad | kThrottled)) {
         ++excluded_;
+        last_drawn_t_s_ = -1;  // a gap across a held or sped-up stretch says nothing
         return Cause::none;
+    }
+    if (p.gif_msgs > 0) {
+        if (last_drawn_t_s_ >= 0) {
+            const double gap = (p.t_s - last_drawn_t_s_) * 1000.0;
+            if (static_cast<int>(recent_frames_.size()) >= kWarmup) {
+                const double normal = middle_mean(recent_frames_);
+                const bool fmv = (p.flags & kFmv) != 0;
+                ++frames_judged_;
+                frames_ms_ += gap;
+                if (fmv) ++frames_judged_fmv_;
+                const bool slow = gap > std::max(normal * 1.5, normal + 4.0);
+                if (!slow && (gap > normal + kUnevenMs || gap < normal - kUnevenMs)) {
+                    ++frames_uneven_;
+                    if (fmv) ++frames_uneven_fmv_;
+                }
+            }
+            recent_frames_.push_back(gap);
+            if (static_cast<int>(recent_frames_.size()) > kWindow) recent_frames_.pop_front();
+        }
+        last_drawn_t_s_ = p.t_s;
     }
     Cause cause = Cause::none;
     if (static_cast<int>(recent_.size()) >= kWarmup) {
@@ -193,12 +224,24 @@ std::string Analyzer::summary(const std::string &header) const {
     std::snprintf(line, sizeof line, "Spread: under 20 ms %.2f%% | 20-34 ms %.2f%% | 34-50 ms %.2f%% | 50-100 ms %.2f%% | over 100 ms %.2f%%\n", pct(bucket[0]), pct(bucket[1]),
                   pct(bucket[2]), pct(bucket[3]), pct(bucket[4]));
     out += line;
-    const std::uint64_t judged_play = judged_ - judged_fmv_, uneven_play = uneven_ - uneven_fmv_;
-    std::snprintf(line, sizeof line, "Steadiness: %.1f%% of pictures more than 4 ms off the normal gap without being slow (in play %.1f%%, in movies %.1f%%); "
-                                     "short and long gaps in turn look like judder even when the average is right\n",
-                  pct(uneven_), judged_play ? 100.0 * static_cast<double>(uneven_play) / static_cast<double>(judged_play) : 0.0,
-                  judged_fmv_ ? 100.0 * static_cast<double>(uneven_fmv_) / static_cast<double>(judged_fmv_) : 0.0);
-    out += line;
+    const auto share = [](std::uint64_t part, std::uint64_t whole) { return whole ? 100.0 * static_cast<double>(part) / static_cast<double>(whole) : 0.0; };
+    if (frames_judged_ >= 60) {
+        // Judged on new frames: a game at 30 hands over pictures 22 and 12 ms apart in turn while its frames come evenly.
+        const double frame_gap = frames_ms_ / static_cast<double>(frames_judged_);
+        std::snprintf(line, sizeof line, "New frames (pictures with the game's drawing): %.1f a second (%.1f ms apart)\n", 1000.0 / frame_gap, frame_gap);
+        out += line;
+        std::snprintf(line, sizeof line, "Steadiness: %.1f%% of new frames more than 4 ms off the normal gap between new frames without being slow (in play %.1f%%, in movies %.1f%%); "
+                                         "short and long gaps in turn look like judder even when the average is right\n",
+                      share(frames_uneven_, frames_judged_), share(frames_uneven_ - frames_uneven_fmv_, frames_judged_ - frames_judged_fmv_),
+                      share(frames_uneven_fmv_, frames_judged_fmv_));
+        out += line;
+    } else {
+        const std::uint64_t judged_play = judged_ - judged_fmv_, uneven_play = uneven_ - uneven_fmv_;
+        std::snprintf(line, sizeof line, "Steadiness: %.1f%% of pictures more than 4 ms off the normal gap without being slow (in play %.1f%%, in movies %.1f%%); "
+                                         "short and long gaps in turn look like judder even when the average is right\n",
+                      pct(uneven_), share(uneven_play, judged_play), share(uneven_fmv_, judged_fmv_));
+        out += line;
+    }
     std::snprintf(line, sizeof line, "\nSlow pictures (over 1.5x the normal gap and at least 4 ms over it): %llu, %.1f a minute\n", static_cast<unsigned long long>(slow_),
                   minutes > 0 ? static_cast<double>(slow_) / minutes : 0.0);
     out += line;
@@ -211,6 +254,8 @@ std::string Analyzer::summary(const std::string &header) const {
     if (hwgs_batches_ || pipelines_) {
         std::snprintf(line, sizeof line, "\nHardware GS: %llu pipeline waits, %.0f ms in all; %.2f%% of its batches went to the painter\n", static_cast<unsigned long long>(pipelines_),
                       pipeline_ms_, hwgs_batches_ ? 100.0 * static_cast<double>(fallback_batches_) / static_cast<double>(hwgs_batches_) : 0.0);
+        out += line;
+        std::snprintf(line, sizeof line, "Hardware GS render targets and depth buffers made: %llu, %.0f ms in all\n", static_cast<unsigned long long>(surfaces_), surface_ms_);
         out += line;
     }
     if (!worst_.empty()) {
@@ -272,7 +317,7 @@ bool Recorder::start(const std::filesystem::path &folder, const std::string &hea
     csv_.open(csv, std::ios::out | std::ios::trunc);
     if (!csv_) return false;
     const char *columns = "time_s,frame,gap_ms,normal_ms,cause,draw_ms,gif_msgs,flush_ms,acquire_ms,submit_ms,present_ms,idle_ms,emu_ms,emu_held_ms,emu_frames,disc_kb,hwgs_batches,"
-                          "hwgs_fallback_batches,pipelines,pipeline_ms,flags\n";
+                          "hwgs_fallback_batches,pipelines,pipeline_ms,flags,surfaces,surface_ms\n";
     csv_ << columns;
     csv_bytes_ = std::char_traits<char>::length(columns);
     folder_ = folder;
@@ -353,6 +398,8 @@ void Recorder::picture(const PictureIn &in) {
         p.hwgs_fallback_batches = static_cast<std::uint32_t>(delta(a.hwgs_batches_fallback, b.hwgs_batches_fallback));
         p.pipelines = static_cast<std::uint32_t>(delta(a.pipelines_waited, b.pipelines_waited));
         p.pipeline_ms = static_cast<double>(delta(a.pipeline_wait_us, b.pipeline_wait_us)) / 1000.0;
+        p.surfaces = static_cast<std::uint32_t>(delta(a.surfaces_made, b.surfaces_made));
+        p.surface_ms = static_cast<double>(delta(a.surface_make_us, b.surface_make_us)) / 1000.0;
         p.disc_kb = static_cast<double>(delta(a.disc_bytes, b.disc_bytes)) / 1024.0;
     }
     last_ = in.totals;
@@ -364,9 +411,9 @@ void Recorder::picture(const PictureIn &in) {
     const Cause cause = an_.add(p, &normal);
     if (csv_ && csv_bytes_ < kCsvByteLimit) {
         char line[384];
-        const int n = std::snprintf(line, sizeof line, "%.3f,%u,%.2f,%.2f,%s,%.2f,%u,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%.0f,%u,%u,%u,%.2f,%u\n", p.t_s, p.frame, p.gap_ms, normal,
+        const int n = std::snprintf(line, sizeof line, "%.3f,%u,%.2f,%.2f,%s,%.2f,%u,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%u,%.0f,%u,%u,%u,%.2f,%u,%u,%.2f\n", p.t_s, p.frame, p.gap_ms, normal,
                                     cause_name(cause), p.gif_ms + p.other_ms, p.gif_msgs, p.flush_ms, p.acquire_ms, p.submit_ms, p.present_ms, p.idle_ms(), p.emu_ms, p.emu_held_ms, p.emu_frames,
-                                    p.disc_kb, p.hwgs_batches, p.hwgs_fallback_batches, p.pipelines, p.pipeline_ms, p.flags);
+                                    p.disc_kb, p.hwgs_batches, p.hwgs_fallback_batches, p.pipelines, p.pipeline_ms, p.flags, p.surfaces, p.surface_ms);
         if (n > 0) {
             csv_.write(line, std::min<int>(n, static_cast<int>(sizeof line) - 1));
             csv_bytes_ += static_cast<std::uint64_t>(n);

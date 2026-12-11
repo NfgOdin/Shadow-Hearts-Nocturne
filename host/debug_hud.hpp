@@ -51,6 +51,14 @@ inline const char *mode_label_en(int mode) noexcept {
 
 int parse_mode(const std::string &raw) noexcept;
 
+// Whether a frame's time belongs in the frame graph, the 1% low and the hitch count. Frames where the host itself holds or speeds
+// the game say nothing about how smoothly it runs: the quick menu or frozen Photo Mode, the Power-Save throttle (15 FPS while the
+// window is unfocused, paused while minimized), and fast forward or Turbo Load Screens. Counting the throttle made the hitch count
+// climb while the player typed in another window. The stutter log leaves out the same frames (stutter_log.cpp, Analyzer::add).
+inline bool frame_counts_for_stats(bool menu_or_photo, bool power_save_throttled, bool speed_unlocked) noexcept {
+    return !menu_or_photo && !power_save_throttled && !speed_unlocked;
+}
+
 enum class Tone : std::uint8_t {
     Normal = 0,
     Accent = 1,

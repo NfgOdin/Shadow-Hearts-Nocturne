@@ -4318,7 +4318,9 @@ int main(int argc, char **argv) {
         const double dt = std::max(0.0005, now_t - last_frame_t);
         last_frame_t = now_t;
         ++kdl_total_frames;
-        if (!menu_open && !photo_mode) {
+        if (debug_hud::frame_counts_for_stats(menu_open || photo_mode,
+                                              idle_minimized || (idle_unfocused && !coop_session.active()),  // as the pacing above
+                                              any_turbo_active)) {
             const double dt_ms = dt * 1000.0;
             if (dt_ms > 0.05 && dt_ms < 250.0) kdl_frame_hist.push(static_cast<float>(dt_ms));
         }

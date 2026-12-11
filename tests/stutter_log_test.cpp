@@ -71,6 +71,25 @@ void test_causes() {
         p.pipeline_ms = 42;
         CHECK(an.add(p) == Cause::shader_build);
     }
+    {  // Hardware GS render targets made inside the drawing (the 100 ms FTNW stalls at 60 FPS, 3x, MSAA 4x were one candidate)
+        Analyzer an = warmed_up();
+        Picture p = normal_picture(1.0);
+        p.gap_ms = 110;
+        p.gif_ms = 95;
+        p.surfaces = 2;
+        p.surface_ms = 80;
+        CHECK(an.add(p) == Cause::surface_make);
+        CHECK(an.summary("").find("render targets and depth buffers made: 2, 80 ms") == std::string::npos);  // no Hardware GS batches: no line
+    }
+    {  // a little surface work inside a slow drawing step does not take the blame
+        Analyzer an = warmed_up();
+        Picture p = normal_picture(1.0);
+        p.gap_ms = 110;
+        p.gif_ms = 95;
+        p.surfaces = 1;
+        p.surface_ms = 3;
+        CHECK(an.add(p) == Cause::draw_cpu);
+    }
     {  // the drawing commands themselves
         Analyzer an = warmed_up();
         Picture p = normal_picture(1.0);
@@ -155,6 +174,61 @@ void test_judging() {
     }
     CHECK(alt.normal_ms() > 16.0 && alt.normal_ms() < 17.0);
     CHECK(alt.slow() == 0 && alt.uneven() > 160);
+    // the same 11 and 22 ms in turn from a game drawing at 30: only every other picture carries drawing, so the new frames come
+    // 33 ms apart, evenly. Steadiness is judged on those (From the New World, 2026-12-10).
+    Analyzer at30;
+    double t = 0;
+    for (int i = 0; i < 400; ++i) {
+        Picture p = normal_picture(t);
+        const bool drawn = (i % 2) != 0;
+        p.gap_ms = drawn ? 22.0 : 11.4;
+        p.gif_msgs = drawn ? 2018u : 0u;
+        t += p.gap_ms / 1000.0;
+        p.t_s = t;
+        CHECK(at30.add(p) == Cause::none);
+    }
+    CHECK(at30.uneven() > 300);                 // the pictures alternate
+    CHECK(at30.new_frames() > 100);
+    CHECK(at30.new_frames_uneven() == 0);       // the new frames do not
+    CHECK(at30.new_frame_normal_ms() > 33.0 && at30.new_frame_normal_ms() < 34.0);
+    {
+        const std::string s = at30.summary("");
+        CHECK(s.find("New frames (pictures with the game's drawing): 29.") != std::string::npos);
+        CHECK(s.find("Steadiness: 0.0% of new frames") != std::string::npos);
+    }
+    // real judder in the new frames is still found: a 60 FPS game whose frames come 11 and 22 ms apart
+    Analyzer j60;
+    t = 0;
+    for (int i = 0; i < 400; ++i) {
+        Picture p = normal_picture(t);
+        p.gap_ms = (i % 2) ? 22.0 : 11.4;
+        p.gif_msgs = 500;
+        t += p.gap_ms / 1000.0;
+        p.t_s = t;
+        CHECK(j60.add(p) == Cause::none);
+    }
+    CHECK(j60.new_frames_uneven() > 300);
+    // a held stretch breaks the chain: the first new frame after the quick menu is not measured across it
+    Analyzer held;
+    t = 0;
+    for (int i = 0; i < 100; ++i) {
+        Picture p = normal_picture(t);
+        p.gif_msgs = 500;
+        t += 0.0167;
+        p.t_s = t;
+        held.add(p);
+    }
+    {
+        Picture menu = normal_picture(t + 2.0);
+        menu.flags = kMenu;
+        held.add(menu);
+        Picture back = normal_picture(t + 2.0167);
+        back.gif_msgs = 500;
+        const std::uint64_t before = held.new_frames();
+        held.add(back);
+        CHECK(held.new_frames() == before);
+        CHECK(held.new_frames_uneven() == 0);
+    }
     CHECK(an.slow() == 0);
     // a game at 30 is judged against 33 ms, not 16.7
     Analyzer thirty;
@@ -205,6 +279,8 @@ void test_recorder(const std::filesystem::path &dir) {
     in.totals.pipelines_waited = 7;
     in.totals.pipeline_wait_us = 7000;
     in.totals.disc_bytes = 1 << 20;
+    in.totals.surfaces_made = 5;        // made before the recording: not counted
+    in.totals.surface_make_us = 9000;
     rec.picture(in);
     for (int i = 0; i < 80; ++i) {
         rec.emu_frame(9.5, 5.0);
@@ -219,6 +295,10 @@ void test_recorder(const std::filesystem::path &dir) {
             in.totals.pipeline_wait_us += 45000;
         } else {
             in.other_ms = 0.5;
+        }
+        if (i == 40) {  // one render target made, 3 ms, not enough to make the picture slow
+            in.totals.surfaces_made += 1;
+            in.totals.surface_make_us += 3000;
         }
         rec.picture(in);
     }
@@ -243,6 +323,9 @@ void test_recorder(const std::filesystem::path &dir) {
     CHECK(csv_text.find(",5000.00,") == std::string::npos);
     CHECK(txt_text.find("Game: recorder test") != std::string::npos);
     CHECK(txt_text.find("2 pipeline waits, 46 ms") != std::string::npos);
+    CHECK(txt_text.find("render targets and depth buffers made: 1, 3 ms") != std::string::npos);
+    CHECK(csv_text.find(",flags,surfaces,surface_ms\n") != std::string::npos);
+    CHECK(csv_text.find(",1,3.00\n") != std::string::npos);
     CHECK(rec.stop().empty());  // stopping twice writes nothing more
 
     // the newest 10 recordings are kept

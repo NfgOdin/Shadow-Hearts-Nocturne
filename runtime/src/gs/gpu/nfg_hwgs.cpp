@@ -397,6 +397,23 @@ DepthEntry *find_depth(std::uint32_t zbp, std::uint32_t w_px, std::uint32_t h_px
     return nullptr;
 }
 
+// Times one colour target or depth buffer being made on the drawing thread, for the stutter log and the run log. Added
+// 2026-12-10: with 60 FPS Gameplay at 3x, From the New World had drawing steps of 95 to 120 ms that no counter explained, and
+// making these surfaces (large with MSAA, at most 8 of each kept) is one candidate. A creation of 4 ms or more is logged.
+struct SurfaceMakeTimer {
+    const char *what;
+    std::uint32_t base, w_px, h_px;
+    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    ~SurfaceMakeTimer() {
+        const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
+        ++g_stats.surfaces_made;
+        g_stats.surface_make_us += static_cast<std::uint64_t>(us);
+        if (us >= 4000)
+            std::fprintf(stderr, "[nfg-hwgs] making a %s (base 0x%X, %ux%u, MSAA %ux) took %.1f ms on the drawing thread\n", what, base, w_px, h_px,
+                         g_gpu.msaa, static_cast<double>(us) / 1000.0);
+    }
+};
+
 DepthEntry *get_or_create_depth(std::uint32_t zbp, std::uint32_t w_px, std::uint32_t h_px) {
     w_px = std::clamp(w_px, 64u, 8192u);
     h_px = std::clamp(h_px, 64u, 8192u);
@@ -404,6 +421,7 @@ DepthEntry *get_or_create_depth(std::uint32_t zbp, std::uint32_t w_px, std::uint
         existing->last_used = ++g_gpu.use_seq;
         return existing;
     }
+    const SurfaceMakeTimer timer{"depth buffer", zbp, w_px, h_px};
     if (g_gpu.depths.size() >= 8u) {
         auto oldest = std::min_element(g_gpu.depths.begin(), g_gpu.depths.end(),
                                        [](const DepthEntry &a, const DepthEntry &b) { return a.last_used < b.last_used; });
@@ -472,6 +490,7 @@ TargetEntry *get_or_create_target(std::uint32_t fbp, std::uint32_t fbw, std::uin
         g_gpu.targets.erase(oldest);
     }
 
+    const SurfaceMakeTimer timer{"colour target", fbp, w_px, h_px};  // a new one, or a grown one (the old one released above)
     auto make_tex = [&](WGPUTextureFormat fmt, WGPUTextureUsage usage, std::uint32_t samples) -> WGPUTexture {
         WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
         td.size = {w_px, h_px, 1u};

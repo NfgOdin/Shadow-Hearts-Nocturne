@@ -67,6 +67,8 @@ struct Stats {
     std::uint64_t hw_displays = 0;
     std::uint64_t pipelines_waited = 0;   // pipelines the drawing had to wait for (built on the spot or still building in the background)
     std::uint64_t pipeline_wait_us = 0;   // how long those waits took in all, microseconds
+    std::uint64_t surfaces_made = 0;      // colour targets and depth buffers created (new, grown, or after evicting the oldest of 8)
+    std::uint64_t surface_make_us = 0;    // how long creating them took on the drawing thread, microseconds
 };
 
 bool enabled();

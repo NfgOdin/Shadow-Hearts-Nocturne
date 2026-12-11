@@ -40,6 +40,7 @@ enum Flags : std::uint32_t {
 enum class Cause : int {
     none = 0,       // not slow
     shader_build,   // the drawing waited for a Hardware GS pipeline to be built
+    surface_make,   // the drawing made Hardware GS render targets or depth buffers (new, grown, or replacing the oldest of 8)
     gpu_busy,       // waiting for the next screen picture: the graphics card was still on earlier pictures
     draw_cpu,       // the window thread spent long on the game's drawing commands
     hand_over,      // flush and submit of the picture
@@ -69,6 +70,8 @@ struct Picture {
     std::uint32_t hwgs_batches = 0, hwgs_fallback_batches = 0;
     std::uint32_t pipelines = 0;
     double pipeline_ms = 0;
+    std::uint32_t surfaces = 0;
+    double surface_ms = 0;
     std::uint32_t flags = 0;
 
     double busy_ms() const { return gif_ms + other_ms + flush_ms + acquire_ms + submit_ms + present_ms; }
@@ -106,7 +109,16 @@ public:
     double normal_ms() const;
     double percentile_gap_ms(double pct) const;   // from the histogram, judged pictures only
 
+    // New frames: pictures that carry the game's drawing (gif_msgs > 0). A game that draws at 30 hands over a picture with its
+    // drawing and one without in turn, and the two gaps differ (about 22 and 12 ms) even when the new frames come exactly 33 ms
+    // apart. What the eye sees is the gap between new frames, so steadiness is judged on those when the run has them
+    // (measured on From the New World, 2026-12-10). A chain of new frames breaks at any picture that is not judged.
+    std::uint64_t new_frames() const { return frames_judged_; }
+    std::uint64_t new_frames_uneven() const { return frames_uneven_; }
+    double new_frame_normal_ms() const;
+
 private:
+    static double middle_mean(const std::deque<double> &gaps);
     struct Worst {
         Picture p;
         double normal = 0;
@@ -116,11 +128,15 @@ private:
     Typical typ_;
     std::uint64_t pictures_ = 0, judged_ = 0, slow_ = 0, excluded_ = 0;
     std::uint64_t judged_fmv_ = 0, uneven_ = 0, uneven_fmv_ = 0;
+    std::deque<double> recent_frames_;      // gaps between new frames
+    double last_drawn_t_s_ = -1;            // below 0: no new frame to measure from
+    std::uint64_t frames_judged_ = 0, frames_judged_fmv_ = 0, frames_uneven_ = 0, frames_uneven_fmv_ = 0;
+    double frames_ms_ = 0;
     double judged_ms_ = 0, last_t_s_ = 0;
     std::uint64_t cause_count_[static_cast<int>(Cause::count)] = {};
     double cause_worst_[static_cast<int>(Cause::count)] = {};
-    std::uint64_t pipelines_ = 0, fallback_batches_ = 0, hwgs_batches_ = 0;
-    double pipeline_ms_ = 0;
+    std::uint64_t pipelines_ = 0, fallback_batches_ = 0, hwgs_batches_ = 0, surfaces_ = 0;
+    double pipeline_ms_ = 0, surface_ms_ = 0;
     static constexpr int kBins = 1000;      // 0.5 ms each, the last one holds everything from 499.5 ms up
     std::uint32_t hist_[kBins] = {};
     std::vector<Worst> worst_;
@@ -129,6 +145,7 @@ private:
 // Running totals from the engine; the recorder keeps the differences between pictures.
 struct Totals {
     std::uint64_t hwgs_batches_hw = 0, hwgs_batches_fallback = 0, pipelines_waited = 0, pipeline_wait_us = 0;
+    std::uint64_t surfaces_made = 0, surface_make_us = 0;
     std::uint64_t disc_bytes = 0;
 };
 

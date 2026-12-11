@@ -5910,7 +5910,12 @@ void show_speed() {
         cpu_start = process_cpu_seconds();
         emu_start = g_emu_cpu_ms.load(std::memory_order_relaxed);
         gpu_start = ps2::gpu_busy_ms();
-    } else if (!g_menu.is_open() && !g_photo_mode) {
+    } else if (debug_hud::frame_counts_for_stats(
+                   g_menu.is_open() || g_photo_mode,
+                   // the test pace() uses for the 15 FPS hold and the minimized pause
+                   g_power_save.load(std::memory_order_relaxed) && !g_coop.active() &&
+                       (!g_win_focused.load(std::memory_order_relaxed) || g_win_minimized.load(std::memory_order_relaxed)),
+                   turbo_active_now() || g_load_turbo_active.load(std::memory_order_relaxed))) {
         const double dt_ms = static_cast<double>(now - prev_frame_counter) * 1000.0 / freq;
         if (dt_ms > 0.05 && dt_ms < 250.0) g_debug_frame_hist.push(static_cast<float>(dt_ms));
     }
@@ -6124,6 +6129,8 @@ void stutter_picture(const ps2::hitch::PictureReport &r) {
         in.totals.hwgs_batches_fallback = c.hwgs_batches_fallback;
         in.totals.pipelines_waited = c.pipelines_waited;
         in.totals.pipeline_wait_us = c.pipeline_wait_us;
+        in.totals.surfaces_made = c.surfaces_made;
+        in.totals.surface_make_us = c.surface_make_us;
         if (c.hwgs_active) in.flags |= nocturne::stutter::kHwgs;
     }
 #endif

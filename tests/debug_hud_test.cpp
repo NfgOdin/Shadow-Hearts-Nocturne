@@ -128,6 +128,29 @@ int main() {
         for (int step = 0; step < 24; ++step) compare("layout changes", cache, w, h, (step * 5) % 12, step, 0, empty);
     }
 
+    // Frames the host holds or speeds stay out of the stats: a window left unfocused at 15 FPS (gaps of 66 ms) must not count as
+    // hitches. Only a frame with none of the three counts.
+    for (int bits = 0; bits < 8; ++bits) {
+        ++g_checks;
+        const bool counts = debug_hud::frame_counts_for_stats(bits & 1, bits & 2, bits & 4);
+        if (counts != (bits == 0)) {
+            ++g_failures;
+            std::fprintf(stderr, "frame_counts_for_stats(menu=%d, throttled=%d, turbo=%d) gave %d\n", bits & 1, (bits >> 1) & 1, (bits >> 2) & 1, counts);
+        }
+    }
+    {
+        // Fed only the frames that count, 30 s of throttled 66 ms frames leave the hitch count at 0.
+        debug_hud::FrameTimeHistory hist;
+        for (int i = 0; i < 450; ++i)
+            if (debug_hud::frame_counts_for_stats(false, true, false)) hist.push(66.7f);
+        for (int i = 0; i < 120; ++i) hist.push(16.7f);
+        ++g_checks;
+        if (hist.compute_stats().hitches_10s != 0) {
+            ++g_failures;
+            std::fprintf(stderr, "throttled frames reached the hitch count\n");
+        }
+    }
+
     if (g_failures) {
         std::fprintf(stderr, "nocturne_debug_hud_test FAILED (%d of %d checks)\n", g_failures, g_checks);
         return 1;

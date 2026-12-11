@@ -114,6 +114,8 @@ struct StutterCounters {
     std::uint64_t hwgs_shapes_fallback = 0;
     std::uint64_t pipelines_waited = 0;
     std::uint64_t pipeline_wait_us = 0;
+    std::uint64_t surfaces_made = 0;     // Hardware GS colour targets and depth buffers created
+    std::uint64_t surface_make_us = 0;
 };
 StutterCounters stutter_counters();
 

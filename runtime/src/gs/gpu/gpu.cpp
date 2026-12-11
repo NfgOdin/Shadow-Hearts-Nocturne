@@ -7569,6 +7569,8 @@ StutterCounters stutter_counters() {
     out.hwgs_shapes_fallback = s.shapes_fallback;
     out.pipelines_waited = s.pipelines_waited;
     out.pipeline_wait_us = s.pipeline_wait_us;
+    out.surfaces_made = s.surfaces_made;
+    out.surface_make_us = s.surface_make_us;
     return out;
 }
 
