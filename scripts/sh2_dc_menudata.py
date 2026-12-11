@@ -14,6 +14,7 @@ The US release cut or left in Japanese a few things the Director's Cut content n
   Energy). The DC names it.
 - Lenny's and Veronica's battle skills (and Nicolai's Divine Light) have "Unknown" names or help lines, and their
   battle commands read "Clow" and "Panish".
+- The party and cutscene name lists call Lenny "Rene", though the US Library names him Lenny.
 - Item 41, the Azure Orb, has no note or explanation, and key item 103, the Noble Thief Soul, has no name at all.
 - Costume 10, the Beautiful Fool, has no costume record, name, note or Change Dress page in the US. The DC's Mr. Meiyuan
   card round (see sh2_dc_graft) makes the card, and so Pierre's dress, obtainable.
@@ -301,6 +302,7 @@ PARTY_SKILLS = {
     (13, 1): (b"Unknown", b"Unknown", "Hail Beak", "Water Class Special Damage. Piercing, small/2 hits/%i70"),
     (13, 2): (b"Unknown", b"Unknown", "Stun Perfume", "Water Special Dmg. + Paralysis. Circ., medium/10 hits/%i70"),
 }
+LENNY_PC, LENNY_NPC = 12, 4  # PC_N / DEMO name index, Library > People record with his official English name
 BATTLE_COMMANDS = {22: (b"Clow", "Iron Claw"), 23: (b"Panish", "Punishment")}  # SSHMES BM_I names
 ITEM_RECORD, AZURE_ORB = 48, 41  # ITEM records: u16 id, u16 name, ..., s16 note at +34
 AZURE_NOTE = "A pale blue orb with a faint glow."
@@ -528,6 +530,16 @@ def build(src: Sources, translate: Callable[[bytes], str]) -> Tuple[Dict[str, by
                 struct.pack_into("<H", sk, at[key] + 2, find_or_add_name(names, new_name))
             struct.pack_into("<H", sk, at[key] + 62, add_note(notes, help_line))
 
+    def lenny_name() -> None:
+        name = cmd.text(NPC_CHUNK, LENNY_NPC, 0).split(b" ")[0]  # "Lenny Curtis"
+        if not re.fullmatch(rb"[A-Za-z]{1,17}", name) or name == b"Rene":
+            raise MenuDataError("Library person %d has no English name" % LENNY_NPC)
+        secs = [s for t, s in zip(mes.tags, mes.secs) if t in (b"PC_N", b"DEMO")]
+        if not secs or any(name18(s, LENNY_PC) != b"Rene" for s in secs):
+            raise MenuDataError("the party name lists do not say Rene")
+        for sec in secs:
+            sec[18 * LENNY_PC : 18 * LENNY_PC + 18] = name + bytes(18 - len(name))
+
     def battle_commands() -> None:
         bm = mes.sec(b"BM_I")
         for i, (old, _new) in BATTLE_COMMANDS.items():
@@ -572,6 +584,7 @@ def build(src: Sources, translate: Callable[[bytes], str]) -> Tuple[Dict[str, by
     step("Beautiful Fool costume (costume 10)", fool_costume)
     step("Lenny and Veronica battle skills", party_skills)
     step("Iron Claw and Punishment battle commands", battle_commands)
+    step("Lenny's party name", lenny_name)
     step("Azure Orb note and explanation", azure_orb)
     step("Noble Thief Soul (key item 103)", noble_soul)
     files = {
