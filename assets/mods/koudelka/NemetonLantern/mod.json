@@ -1,12 +1,12 @@
 {
   "id": "kdl_nemeton_lantern",
-  "name": "Nocturne Item Glow Mod",
-  "version": "1.2.2",
+  "name": "Nocturne Item Glow Mod (WIP)",
+  "version": "1.2.3",
   "author": "Nocturne",
   "game": "koudelka",
   "coop_safe": true,
   "category": "Visual",
-  "description": "Adds a razor-tight, painter's-order additive shimmer and subtle rim glow directly on 3D room pickups so hidden items stand out clearly in Nemeton Monastery without bloating past the item silhouette. Press * (or your chosen hotkey) in-game to toggle.",
+  "description": "WIP: known issue, it also lights up weapons, some enemies and things in cutscenes. Turn it off if that bothers you; a fix is planned. Adds a razor-tight, painter's-order additive shimmer and subtle rim glow directly on 3D room pickups so hidden items stand out clearly in Nemeton Monastery without bloating past the item silhouette. Press * (or your chosen hotkey) in-game to toggle.",
   "settings": [
     {
       "key": "intensity",

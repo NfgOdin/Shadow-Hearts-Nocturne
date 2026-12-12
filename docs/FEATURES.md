@@ -107,7 +107,7 @@ Koudelka supports up to 3 players and has been played live with 2. It's good eno
 The four layers are covered in the [player guide](PLAYER_GUIDE.md#mods-beta) and the [modding guide](MODDING_GUIDE.md). The catalog (`assets/mods/catalog.json`) has 4 official mods:
 
 - `KoudelkaModelSwap`: a template for swapping in your own `.glb` (Koudelka, off by default).
-- `NemetonLantern` (Nocturne Item Glow Mod 1.2.2): makes pickups glow. `*` toggles it. Koudelka.
+- `NemetonLantern` (Nocturne Item Glow Mod 1.2.3, WIP): makes pickups glow. `*` toggles it. Koudelka. It also lights up weapons, some enemies and things in cutscenes; that fix is still to come.
 - `NocturneDurabilityMod` (1.0.2): shows weapon durability and warns when it's low. `8` toggles it. Koudelka.
 - `Judgment Ring Assist` (`trilogy_judgment_ring_assist` 1.0.0): optional timing help for the ring in all three PS2 games.
 

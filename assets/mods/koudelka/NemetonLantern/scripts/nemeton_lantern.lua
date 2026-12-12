@@ -1,4 +1,4 @@
--- Nocturne Item Glow Mod — Koudelka Item Glow (v1.2.2)
+-- Nocturne Item Glow Mod — Koudelka Item Glow (v1.2.3, WIP)
 -- Highlights 3D room pickups with a tight, true-additive shimmer & razor-thin rim
 -- in exact PS1 painter's order. Breathing pulse & diagonal glint sweep run natively
 -- in the D3D11 renderer for zero per-frame Lua overhead.
@@ -63,7 +63,7 @@ function on_boot()
     apply_lantern_now()
     local preset = floor(get_setting("color_preset", 0) + 0.5)
     local key_lbl = get_setting_str("toggle_key", "*")
-    log("Nocturne Item Glow Mod v1.2.2 active (" .. get_palette_name(preset) .. ", " .. key_lbl .. " to toggle)")
+    log("Nocturne Item Glow Mod v1.2.3 (WIP) active (" .. get_palette_name(preset) .. ", " .. key_lbl .. " to toggle)")
 end
 
 function on_setting_changed(key, val)
