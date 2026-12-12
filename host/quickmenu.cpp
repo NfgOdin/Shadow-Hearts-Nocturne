@@ -898,14 +898,16 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.hd_textures_on;
             r.badge = v.hd_textures_detail;
-            r.help = "Zero-hitch async 2x/4x/8x HD texture replacement loaded from mods/textures/.";
+            r.help = nocturne::i18n::tr("qm.packs.hd_textures_help",
+                                         "Replaces the game's textures with 2x, 4x or 8x versions from texture_packs/.");
             return r;
         case Command::hd_fmv:
             r.label = "HD FMV Cutscenes";
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.hd_fmv_on;
             r.badge = v.hd_fmv_detail;
-            r.help = "Hardware-decoded .mp4 cutscene replacement from mods/fmv/ synced to PS2 audio.";
+            r.help = nocturne::i18n::tr("qm.packs.hd_fmv_help",
+                                         "Plays upscaled .mp4 cutscenes from video_packs/, in sync with the game's own audio.");
             return r;
         case Command::tex_dump:
             r.label = nocturne::i18n::tr("qm.packs.tex_dump", "Dump Textures (GPU)");

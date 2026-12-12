@@ -2218,7 +2218,7 @@ void menu_paint(bool show_again) {
                               static_cast<double>(ts.resident_bytes) / (1024.0 * 1024.0));
                 v.hd_textures_detail = buf;
             } else {
-                v.hd_textures_detail = "(no packs in mods/textures)";
+                v.hd_textures_detail = nocturne::i18n::tr("qm.packs.hd_textures_empty", "(no packs in texture_packs)");
             }
         }
 #endif
@@ -2227,7 +2227,7 @@ void menu_paint(bool show_again) {
             if (fs.indexed_videos > 0) {
                 v.hd_fmv_detail = "(" + std::to_string(fs.indexed_videos) + " .mp4)";
             } else {
-                v.hd_fmv_detail = "(no .mp4 in mods/fmv)";
+                v.hd_fmv_detail = nocturne::i18n::tr("qm.packs.hd_fmv_empty", "(no .mp4 in video_packs)");
             }
         }
         v.fullscreen = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0;
