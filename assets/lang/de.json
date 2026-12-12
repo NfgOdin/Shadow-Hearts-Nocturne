@@ -925,7 +925,7 @@
     "launcher.tooltip.mod_import_zip": "Importiert ein .zip- oder .nocturne-mod-Archiv mit einem Gameplay-Mod, HD-Texturpaket oder HD-Videopaket.",
     "launcher.tooltip.mod_new_scaffold": "Neue Lua-/Override-Mod-Vorlage unter mods/ erstellen.",
     "launcher.tooltip.mod_oneclick_all": "Extrahiert alle Texturen aus deinen entpackten Disc(s) und führt den lokalen 4x-KI-Upscaler direkt nach texture_packs/ aus.",
-    "launcher.tooltip.mod_run_upscaler": "Führt den lokalen 4x-KI-Upscaler auf bereits nach dumps/textures/ extrahierten PNGs aus und erstellt ein einsatzbereites HD-Texturpaket.",
+    "launcher.tooltip.mod_run_upscaler": "Führt den lokalen 4x-KI-Upscaler auf bereits nach dumps/textures/ extrahierten PNGs aus und erstellt ein einsatzbereites HD-Texturpaket. Prüft auch die Bilder, die schon im Paket sind, und erstellt alle neu, die nicht zum Original passen; die alte Datei bleibt als .old erhalten.",
     "launcher.tooltip.mulligan_confirm": "Ausgewaehlte Startkarten behalten und Zug 1 beginnen.",
     "launcher.tooltip.nav_archives": "Trophäen, Screenshot-Galerie, Schicksalsring-Dojo und Grimoire-Bibliothek.",
     "launcher.tooltip.nav_cards": "Experimentell / Beta: Spielbares Schicksalsring-Kartenspiel, Deck-Builder und 602-Karten-Soul-Tarot-Sammlung.",

@@ -33,6 +33,7 @@ public:
             if (hwnd) InvalidateRect(hwnd, nullptr, FALSE);
         });
     }
+    void stop() override { inner_->stop(); }
 
 private:
     std::unique_ptr<ra::Transport> inner_;

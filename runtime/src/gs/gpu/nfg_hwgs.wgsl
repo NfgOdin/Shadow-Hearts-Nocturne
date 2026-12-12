@@ -361,9 +361,85 @@ fn sample_self_tex(su : f32, sv : f32, linear : bool, scale_i : i32) -> vec4<f32
     return mix(mix(c00, c10, fx), mix(c01, c11, fx), fy);
 }
 
+// HD texture pack images: bits 28..30 of dec are how many times the picture is doubled (1 = 2x .. 3 = 8x), the rest is where it
+// starts in `decoded`. Same rules as gs.wgsl's sample(): the game's own coordinates and wrap region scaled up, and only the
+// filter the game asked for. The 2D sharpening is for the small original art, not for these.
+fn hd_shift_of(dec : u32) -> u32 {
+    return select(0u, (dec >> 28u) & 7u, dec != 0xFFFFFFFFu);
+}
+
+fn wrap_hd(coord : i32, wm : u32, size_log : u32, region : u32, hd : u32) -> u32 {
+    let lo = region & 0x3FFu;
+    let hi = region >> 16u;
+    let fill = (1u << hd) - 1u;
+    // Region repeat is a bit mask and a bit offset, so the new low bits pass through the mask; region clamp is a range.
+    let mn = select(lo << hd, (lo << hd) | fill, wm == 3u);
+    let mx = select((hi << hd) | fill, hi << hd, wm == 3u);
+    return wrap_coord(coord, wm, 1u << (size_log + hd), mn, mx);
+}
+
+fn sample_hd_texel(x : i32, y : i32, dec : u32, hd : u32) -> vec4<f32> {
+    let tw_log = min(params.tex0.w & 0xFu, 10u);
+    let th_log = min((params.tex0.w >> 16u) & 0xFu, 10u);
+    let tx = wrap_hd(x, params.clamp0.x, tw_log, params.clamp0.z, hd);
+    let ty = wrap_hd(y, params.clamp0.y, th_log, params.clamp0.w, hd);
+    let idx = (dec & 0x0FFFFFFFu) + (ty << (tw_log + hd)) + tx;
+    return unpack_rgba8(decoded[min(idx, arrayLength(&decoded) - 1u)]);
+}
+
+fn sample_hd_at(u_px : f32, v_px : f32, linear : bool, dec : u32, hd : u32) -> vec4<f32> {
+    let m = f32(1u << hd);
+    if (!linear) {
+        // the same nudge as sample_filtered: a coordinate that lands on a texel edge may come out a hair under it
+        return sample_hd_texel(i32(floor((u_px + 1.0 / 512.0) * m)), i32(floor((v_px + 1.0 / 512.0) * m)), dec, hd);
+    }
+    let u = u_px * m - 0.5;
+    let v = v_px * m - 0.5;
+    let x0 = i32(floor(u));
+    let y0 = i32(floor(v));
+    let fx = u - f32(x0);
+    let fy = v - f32(y0);
+    let c00 = sample_hd_texel(x0, y0, dec, hd);
+    let c10 = sample_hd_texel(x0 + 1, y0, dec, hd);
+    let c01 = sample_hd_texel(x0, y0 + 1, dec, hd);
+    let c11 = sample_hd_texel(x0 + 1, y0 + 1, dec, hd);
+    return mix(mix(c00, c10, fx), mix(c01, c11, fx), fy);
+}
+
+fn sample_hd(u_px : f32, v_px : f32, linear : bool, fst : bool, dec : u32, hd : u32, aniso_max : u32,
+             duv_dx : vec2<f32>, duv_dy : vec2<f32>) -> vec4<f32> {
+    if (linear && !fst && aniso_max > 1u) {
+        let m = f32(1u << hd);
+        let lx = length(duv_dx);
+        let ly = length(duv_dy);
+        let major_len = max(lx, ly);
+        let minor_len = min(lx, ly);
+        let ratio = major_len / max(minor_len, 1e-4);
+        if (major_len * m > 1.05 && major_len * m < 1e5 && minor_len < 1e5 && ratio > 1.25) {
+            let major_vec = select(duv_dy, duv_dx, lx >= ly);
+            let taps = clamp(u32(ceil(ratio)), 2u, aniso_max);
+            let span = min(major_len, f32(taps) / m);
+            let step_uv = major_vec * (span / (major_len * f32(taps)));
+            let start_uv = vec2<f32>(u_px, v_px) - step_uv * (0.5 * f32(taps - 1u));
+            var acc = vec4<f32>(0.0);
+            for (var tap = 0u; tap < taps; tap = tap + 1u) {
+                let p_uv = start_uv + step_uv * f32(tap);
+                acc = acc + sample_hd_at(p_uv.x, p_uv.y, true, dec, hd);
+            }
+            return acc / f32(taps);
+        }
+    }
+    return sample_hd_at(u_px, v_px, linear, dec, hd);
+}
+
 fn sample_filtered(u_px : f32, v_px : f32, linear : bool, dec : u32, upscaled : bool, fst : bool,
                    sharp_2d : u32, sharp_3d : bool, aniso_max : u32, self_read : bool,
                    duv_dx : vec2<f32>, duv_dy : vec2<f32>) -> vec4<f32> {
+    let hd = hd_shift_of(dec);
+    if (hd > 0u) {
+        // No half-pixel shift here: unpack_batch_vertices already put it into an HD sprite's coordinates.
+        return sample_hd(u_px, v_px, linear, fst, dec, hd, aniso_max, duv_dx, duv_dy);
+    }
     let scale_i = i32(round(sqrt(max(params.vp_scale.z, 1.0))));
     let sf = f32(scale_i);
     let shift = select(0.0, 0.5 - 0.5 / sf, fst && linear && scale_i > 1);
@@ -468,7 +544,7 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
         // as the blend factor each row counts by its alpha, so the blend equals the mean of the two fields blended on their
         // own. Only point-sampled FST art drawn 1:1 across and 1.7 to 2.3 times down, and not with an alpha test.
         let scale_1x = i32(round(sqrt(max(params.vp_scale.z, 1.0)))) == 1;
-        if (scale_1x && fst && !linear && !upscaled && !self_read && params.cfg0.y == 1u &&
+        if (scale_1x && fst && !linear && !upscaled && !self_read && hd_shift_of(in.dec) == 0u && params.cfg0.y == 1u &&
             abs(abs(duv_dx.x) - 1.0) <= 0.05 && abs(duv_dx.y) < 0.01 && abs(duv_dy.x) < 0.01 &&
             abs(abs(duv_dy.y) - 2.0) <= 0.3) {
             let other = sample_filtered(u_px, v_px + 0.5 * duv_dy.y, linear, in.dec, upscaled, fst, sharp_2d, sharp_3d,

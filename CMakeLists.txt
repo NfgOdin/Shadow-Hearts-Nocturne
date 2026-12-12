@@ -358,7 +358,7 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
     # The experimental hardware drawing path (hwdraw*, hwcache*, hwstat*): off unless PS2_GPU_HW=1 is set. The browser build
     # compiles the three files as empty stubs and embeds none of its shaders.
     # NFG-HWGS (nfg_hwgs*): standalone [BETA] hardware GS path off unless NFG_HWGS=1 is set.
-    set(PS2_HW_SOURCES runtime/src/gs/gpu/hwdraw.cpp runtime/src/gs/gpu/hwstat.cpp runtime/src/gs/gpu/hwcache.cpp runtime/src/gs/gpu/nfg_hwgs.cpp runtime/src/gs/gpu/nfg_hwgs_prof.cpp)
+    set(PS2_HW_SOURCES runtime/src/gs/gpu/hwdraw.cpp runtime/src/gs/gpu/hwstat.cpp runtime/src/gs/gpu/hwcache.cpp runtime/src/gs/gpu/nfg_hwgs.cpp runtime/src/gs/gpu/nfg_hwgs_prof.cpp runtime/src/gs/gpu/nfg_hwgs_census.cpp)
     if(NOT EMSCRIPTEN)
         set(PS2_HW_WGSL "${CMAKE_BINARY_DIR}/hw_wgsl.cpp")
         add_custom_command(OUTPUT "${PS2_HW_WGSL}"
@@ -1243,6 +1243,7 @@ if(NOT EMSCRIPTEN)
             tests/nfg_hwgs_test.cpp
             runtime/src/gs/gpu/nfg_hwgs.cpp
             runtime/src/gs/gpu/nfg_hwgs_prof.cpp
+            runtime/src/gs/gpu/nfg_hwgs_census.cpp
             runtime/src/os.cpp)
         target_include_directories(nfg_hwgs_test PRIVATE runtime/src/gs/gpu runtime/include)
         target_compile_options(nfg_hwgs_test PRIVATE -Wall -Wextra)

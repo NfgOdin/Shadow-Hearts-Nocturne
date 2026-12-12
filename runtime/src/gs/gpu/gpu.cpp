@@ -2,6 +2,7 @@
 #include "hwdraw.hpp"
 #include "nfg_hwgs.hpp"
 #include "nfg_hwgs_prof.hpp"
+#include "nfg_hwgs_census.hpp"
 #include "tex_census.hpp"
 #include "arachno.hpp"
 #include "overlay.hpp"
@@ -2153,8 +2154,8 @@ void note_census(std::uint32_t setups) {
 // How plan_decodes runs for a batch. With NFG-HWGS on, flush_batch plans a batch twice when HWGS turns it down:
 // - HwgsFirst, before the batch is offered to HWGS: HD overrides, dumps and the census, and the kept decodes only. A decode
 //   for this submit alone (a picture) is left out: HWGS may still hold the newest copy of that memory in a target of its own,
-//   stored to memory only when its draw is queued, after the decode would have run. A setup given an HD override goes to
-//   the painter (nfg_hwgs classify_setup), which knows how to sample it.
+//   stored to memory only when its draw is queued, after the decode would have run. A setup given an HD override keeps it:
+//   HWGS samples the pack's picture itself (nfg_hwgs.wgsl sample_hd).
 // - AfterHwgs, when the painter takes the batch after all: the rest, as Full would, without doing the first part again and
 //   without starting a new decode batch, so nothing assigned by HwgsFirst can be evicted for this batch (kept_room).
 enum class DecodePlan : std::uint8_t { Full, HwgsFirst, AfterHwgs };
@@ -2583,6 +2584,10 @@ void flush_batch() {
                                                                                any_overlap, setup_overlaps.data()),
                                                      b.fbw, b.maxx);
         nfg_hwgs::record_batch(cls, prims);
+        if (cls.route == nfg_hwgs::Route::PainterFallback && nfg_hwgs::census::enabled()) {
+            nfg_hwgs::census::record(cls, b.setups.data(), setup_count, kSetupWords, setup_overlaps.data(), any_overlap, b.fbp, b.fbw,
+                                     b.maxx, b.prims.data(), prims);
+        }
         const std::uint32_t cmd_pos = static_cast<std::uint32_t>(g_commands.size());
         if (cls.route != nfg_hwgs::Route::PainterFallback &&
             nfg_hwgs::enqueue_batch(cls, b.prims.data(), prims, b.setups.data(), setup_count, kSetupWords,
@@ -6091,6 +6096,7 @@ void stats() {
     if (nfg_hwgs::active()) {
         post::drain();
         nfg_hwgs::report();
+        nfg_hwgs::census::report();
         nfg_hwgs::shutdown();
     }
     if (tiles::owner()) finish_tiles(true);  // the lists of the batches that were flushed but not submitted yet count in the fingerprint below; not from the emulation thread,

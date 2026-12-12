@@ -925,7 +925,7 @@
     "launcher.tooltip.mod_import_zip": "导入包含玩法模组、高清材质包或高清视频包的 .zip 或 .nocturne-mod 压缩包。",
     "launcher.tooltip.mod_new_scaffold": "在 mods/ 中创建 Lua / 文件替换 Mod 模板。",
     "launcher.tooltip.mod_oneclick_all": "从已解包光盘中提取全部贴图，并运行本地 4x AI 超分直接输出至 texture_packs/。",
-    "launcher.tooltip.mod_run_upscaler": "对 dumps/textures/ 中已提取的 PNG 贴图运行本地 4x AI 超分，生成即用型高清材质包。",
+    "launcher.tooltip.mod_run_upscaler": "对 dumps/textures/ 中已提取的 PNG 贴图运行本地 4x AI 超分，生成即用型高清材质包。还会检查材质包中已有的图片，并重新生成与原图不符的图片；旧文件保留为 .old。",
     "launcher.tooltip.mulligan_confirm": "保留选定的起手牌并开始第 1 回合。",
     "launcher.tooltip.nav_archives": "奖杯、截图画廊、审判之环道场与魔导书图书馆。",
     "launcher.tooltip.nav_cards": "实验性 / 测试版：审判之环卡牌对决、卡组构筑与 602 张灵魂塔罗卡册。",

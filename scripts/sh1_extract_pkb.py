@@ -585,7 +585,7 @@ def main() -> int:
             upscaler = Path(__file__).resolve().parent / "upscale_textures.py"
             subprocess.run(
                 [sys.executable, str(upscaler), "--input", str(out_dir), "--output", str(args.output),
-                 "--scale", str(args.scale), "--auto-setup"],
+                 "--scale", str(args.scale), "--auto-setup", "--repair"],
                 check=True,
             )
     if args.extract_fmv:

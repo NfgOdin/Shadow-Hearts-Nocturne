@@ -1077,6 +1077,45 @@ std::uint32_t requested_msaa() {
     return (n == 4 || n == 2) ? static_cast<std::uint32_t>(n) : 1u;
 }
 
+namespace {
+
+struct SpriteAxis {
+    int n = 0;
+    float pos[4] = {};
+    float tex[4] = {};
+};
+
+// One axis of a sprite with an HD pack texture, cut where its texture coordinate stops moving. gs.wgsl samples such a sprite
+// half a GS pixel back (less half an output pixel) and keeps the sample inside the GS pixels the sprite covers, so an icon
+// cut from a sheet does not read its neighbour. That mapping is three straight pieces: flat, sloped, flat. The edges move to
+// whole GS pixels, the ones gs.wgsl fills. A sprite that covers no pixel on this axis comes back empty.
+SpriteAxis hd_sprite_axis(float p0, float p1, float t0, float t1, std::uint32_t scale, float shift) noexcept {
+    SpriteAxis a;
+    if (p0 == p1) return a;
+    const float centre = 0.5f / static_cast<float>(scale) - 0.5f;
+    const float lo = std::ceil(std::min(p0, p1));
+    const float hi = std::ceil(std::max(p0, p1)) - 1.0f;
+    if (hi < lo) return a;
+    const auto add = [&](float p) {
+        a.pos[a.n] = p;
+        a.tex[a.n] = t0 + (t1 - t0) * ((std::clamp(p + centre, lo, hi) - p0) / (p1 - p0));
+        ++a.n;
+    };
+    const bool up = p0 < p1;
+    const float first = (up ? lo : hi + 1.0f) + shift, last = (up ? hi + 1.0f : lo) + shift;
+    float cut[2] = {lo - centre, hi - centre};
+    if (!up) std::swap(cut[0], cut[1]);
+    add(first);
+    for (const float c : cut) {
+        const float prev = a.pos[a.n - 1];
+        if (up ? (c > prev && c < last) : (c < prev && c > last)) add(c);
+    }
+    add(last);
+    return a;
+}
+
+}  // namespace
+
 bool is_high_bit_tex_psm(std::uint32_t tpsm) noexcept {
     return tpsm == 0x1Bu || tpsm == 0x24u || tpsm == 0x2Cu;
 }
@@ -1099,9 +1138,6 @@ Classification classify_setup(const std::uint32_t *setup, std::uint32_t prim_kin
     if ((flags & 512u) != 0u && ((w7 >> 8u) & 3u) == 0u) return {Route::PainterFallback, FallbackReason::Blend};
 
     const bool textured = (flags & 2u) != 0u;
-    if (textured && setup[24] != 0xFFFFFFFFu && (((setup[24] >> 28u) & 7u) > 0u)) {
-        return {Route::PainterFallback, FallbackReason::Format};
-    }
     if (textured && overlaps_color_fb) {
         const std::uint32_t tpsm = setup[14];
         const bool same_fb_target = (tpsm == 0x00u || tpsm == 0x01u) && setup[12] == setup[1] && setup[13] == setup[2];
@@ -1176,7 +1212,8 @@ std::size_t unpack_batch_vertices(const std::uint32_t *prims,
                                   const std::uint32_t *setups,
                                   std::uint32_t setup_words,
                                   std::vector<HwgsVertex> &out,
-                                  float sprite_shift) {
+                                  float sprite_shift,
+                                  std::uint32_t hd_scale) {
     if (!prims || !setups || prim_count == 0u || setup_words < 24u) return 0u;
     const std::size_t start_size = out.size();
     out.reserve(start_size + static_cast<std::size_t>(prim_count) * 3u);
@@ -1228,6 +1265,9 @@ std::size_t unpack_batch_vertices(const std::uint32_t *prims,
             // move with it so every pixel centre still reads what it did. A sprite is flat with linear coordinates,
             // so this is exact. A sprite that starts inside a GS pixel still gets a partly covered edge.
             // The caller passes the shift (-0.5/scale with MSAA, else 0) so this unpacker stays pure CPU.
+            const bool hd_sprite = hd_scale > 1u && (st[0] & 2u) != 0u && dec != 0xFFFFFFFFu && ((dec >> 28u) & 7u) != 0u;
+            const SpriteAxis hd_x = hd_sprite ? hd_sprite_axis(x0, x1, u0, u1, hd_scale, sprite_shift) : SpriteAxis{};
+            const SpriteAxis hd_y = hd_sprite ? hd_sprite_axis(y0, y1, v0, v1, hd_scale, sprite_shift) : SpriteAxis{};
             if (sprite_shift != 0.0f) {
                 const float d = sprite_shift;
                 if (x1 != x0) { const float du = (u1 - u0) / (x1 - x0) * d; u0 += du; u1 += du; }
@@ -1247,6 +1287,20 @@ std::size_t unpack_batch_vertices(const std::uint32_t *prims,
                 v.dec = dec;
                 out.push_back(v);
             };
+            if (hd_sprite) {
+                for (int yi = 0; yi + 1 < hd_y.n; ++yi) {
+                    for (int xi = 0; xi + 1 < hd_x.n; ++xi) {
+                        const auto corner = [&](int cx, int cy) { push(hd_x.pos[cx], hd_y.pos[cy], hd_x.tex[cx], hd_y.tex[cy], q1); };
+                        corner(xi, yi);
+                        corner(xi + 1, yi);
+                        corner(xi, yi + 1);
+                        corner(xi + 1, yi);
+                        corner(xi + 1, yi + 1);
+                        corner(xi, yi + 1);
+                    }
+                }
+                continue;
+            }
             push(x0, y0, u0, v0, q1);
             push(x1, y0, u1, v0, q1);
             push(x0, y1, u0, v1, q1);
@@ -1944,7 +1998,8 @@ bool enqueue_batch(const Classification &cls,
             setups,
             setup_words,
             g_gpu.staged_verts,
-            (g_gpu.msaa > 1u && g_gpu.scale > 0u) ? -0.5f / static_cast<float>(g_gpu.scale) : 0.0f);
+            (g_gpu.msaa > 1u && g_gpu.scale > 0u) ? -0.5f / static_cast<float>(g_gpu.scale) : 0.0f,
+            g_gpu.scale);
         if (added_v == 0u) {
             run_start = run_end;
             continue;

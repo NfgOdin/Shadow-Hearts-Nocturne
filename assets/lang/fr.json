@@ -925,7 +925,7 @@
     "launcher.tooltip.mod_import_zip": "Importe une archive .zip ou .nocturne-mod contenant un mod de gameplay, un pack de textures HD ou un pack vidéo HD.",
     "launcher.tooltip.mod_new_scaffold": "Creer un modele de mod Lua/override dans mods/.",
     "launcher.tooltip.mod_oneclick_all": "Extrait toutes les textures de vos disques décompressés et lance l'upscaler IA 4x local directement vers texture_packs/.",
-    "launcher.tooltip.mod_run_upscaler": "Lance l'upscaler IA 4x local sur les PNG déjà extraits dans dumps/textures/ et produit un Pack de Textures HD prêt à l'emploi.",
+    "launcher.tooltip.mod_run_upscaler": "Lance l'upscaler IA 4x local sur les PNG déjà extraits dans dumps/textures/ et produit un Pack de Textures HD prêt à l'emploi. Vérifie aussi les images déjà présentes dans le pack et refait celles qui ne correspondent pas à l'original ; l'ancien fichier est conservé en .old.",
     "launcher.tooltip.mulligan_confirm": "Garder ces cartes et commencer le Tour 1.",
     "launcher.tooltip.nav_archives": "Trophées, Galerie de Captures, Dojo de la Roue du Jugement et Bibliothèque du Grimoire.",
     "launcher.tooltip.nav_cards": "Expérimental / Bêta : Jeu de cartes avec Roue du Jugement, Éditeur de Deck et Classeur de 602 cartes Soul Tarot.",

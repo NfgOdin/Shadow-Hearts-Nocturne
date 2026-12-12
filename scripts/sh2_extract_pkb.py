@@ -1403,7 +1403,7 @@ def main() -> int:
                 "--input", str(out_tex),
                 "--output", str(args.output),
                 "--scale", str(args.scale),
-                "--auto-setup",
+                "--auto-setup", "--repair",
             ]
             print(f"\n[pkb] Launching Vulkan Real-ESRGAN batch upscaler: {' '.join(cmd)}\n", flush=True)
             rc = subprocess.call(cmd)

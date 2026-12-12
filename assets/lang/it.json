@@ -925,7 +925,7 @@
     "launcher.tooltip.mod_import_zip": "Importa un archivio .zip o .nocturne-mod contenente una mod di gioco, un Pack Texture HD o un Pack Video HD.",
     "launcher.tooltip.mod_new_scaffold": "Crea modello iniziale di mod Lua/override.",
     "launcher.tooltip.mod_oneclick_all": "Estrae tutte le texture dai dischi estratti ed esegue l'upscaler AI locale 4x direttamente in texture_packs/.",
-    "launcher.tooltip.mod_run_upscaler": "Esegue l'upscaler AI locale 4x sui file PNG già estratti in dumps/textures/ e genera un Pack Texture HD pronto all'uso.",
+    "launcher.tooltip.mod_run_upscaler": "Esegue l'upscaler AI locale 4x sui file PNG già estratti in dumps/textures/ e genera un Pack Texture HD pronto all'uso. Controlla anche le immagini già nel pack e rifà quelle che non corrispondono all'originale; il vecchio file resta come .old.",
     "launcher.tooltip.mulligan_confirm": "Tieni queste carte e inizia Turno 1.",
     "launcher.tooltip.nav_archives": "Trofei, Galleria Schermate, Dojo dell'Anello del Giudizio e Biblioteca del Grimorio.",
     "launcher.tooltip.nav_cards": "Sperimentale / Beta: Gioco di carte con Anello del Giudizio, Creatore di Mazzi e Collezione di 602 carte Soul Tarot.",

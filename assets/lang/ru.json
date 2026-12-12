@@ -925,7 +925,7 @@
     "launcher.tooltip.mod_import_zip": "Импортирует архив .zip или .nocturne-mod с геймплейным модом, пакетом HD-текстур или HD-видео.",
     "launcher.tooltip.mod_new_scaffold": "Создать шаблон Lua/override мода в mods/.",
     "launcher.tooltip.mod_oneclick_all": "Извлекает все текстуры из распакованных дисков и сразу запускает локальный 4x ИИ-апскейлер с выводом в texture_packs/.",
-    "launcher.tooltip.mod_run_upscaler": "Запускает локальный 4x ИИ-апскейлер для PNG-файлов из dumps/textures/ и создаёт готовый пакет HD-текстур.",
+    "launcher.tooltip.mod_run_upscaler": "Запускает локальный 4x ИИ-апскейлер для PNG-файлов из dumps/textures/ и создаёт готовый пакет HD-текстур. Также проверяет картинки, уже лежащие в пакете, и переделывает те, что не совпадают с оригиналом; старый файл сохраняется как .old.",
     "launcher.tooltip.mulligan_confirm": "Оставить карты и начать 1-й ход.",
     "launcher.tooltip.nav_archives": "Трофеи, галерея скриншотов, Додзё Кольца Судьбы и Библиотека Гримуаров.",
     "launcher.tooltip.nav_cards": "Экспериментально / Бета: Карточная Дуэль Кольца Судьбы, редактор колод и альбом из 602 карт Soul Tarot.",

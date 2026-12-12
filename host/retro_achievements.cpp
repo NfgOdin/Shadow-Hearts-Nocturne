@@ -210,8 +210,10 @@ Session::Session(Console console, std::unique_ptr<Transport> transport, ReadMemo
 }
 
 Session::~Session() {
-    // The transport goes first: once it is gone no answer can arrive for a client that no longer exists.
-    transport_.reset();
+    // The transport stops first, so no answer can arrive for a client that no longer exists. It has to stay reachable
+    // until then: an answer being handled on its thread may send the next request through transport(), and
+    // transport_.reset() clears the pointer before it waits for that thread.
+    if (transport_) transport_->stop();
     if (client_) {
         rc_client_set_userdata(client_, nullptr);
         rc_client_destroy(client_);

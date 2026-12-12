@@ -16,8 +16,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <cstdio>
@@ -26,6 +29,8 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace ra = nocturne::ra;
@@ -187,6 +192,7 @@ struct FakeServer final : ra::Transport {
         }
         done(std::move(r));  // answered at once: rcheevos handles answers that arrive inside the request call
     }
+    void stop() override {}
 };
 
 const char *kOneAchievementSet =
@@ -491,6 +497,7 @@ struct DiscChangeServer final : ra::Transport {
         }
         done(std::move(r));
     }
+    void stop() override {}
 };
 
 void test_session_change_disc() {
@@ -519,9 +526,139 @@ void test_session_change_disc() {
     }
 }
 
+// The program closes while the server is still answering. This transport answers on its own thread, like WinHTTP, and
+// holds back one request until it is being stopped, so the answer always lands in the middle of Session's destructor.
+// rcheevos sends its next request from inside that answer. That used to go through a null transport (FTNW, 2026-12-11).
+struct LateAnswerTally {
+    std::atomic<int> asked{0};     // requests taken before the stop
+    std::atomic<int> answered{0};  // of those, how many got their answer
+    std::atomic<int> refused{0};   // requests sent after the stop began
+};
+
+struct LateAnswerServer final : ra::Transport {
+    LateAnswerServer(std::string hold, std::shared_ptr<LateAnswerTally> tally)
+        : hold_(std::move(hold)), tally_(std::move(tally)), worker_([this] { run(); }) {}
+    ~LateAnswerServer() override { LateAnswerServer::stop(); }
+
+    void stop() override {
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            stopping_ = true;
+        }
+        cv_.notify_all();
+        if (worker_.joinable()) worker_.join();
+    }
+
+    void send(const ra::HttpRequest &request, std::function<void(ra::HttpResponse)> done) override {
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            if (!stopping_) {
+                ++tally_->asked;
+                jobs_.emplace_back(request.post_data, std::move(done));
+                cv_.notify_all();
+                return;
+            }
+        }
+        ++tally_->refused;
+        done(ra::refused_response());
+    }
+
+    bool wait_until_holding() {
+        std::unique_lock<std::mutex> lk(m_);
+        return cv_.wait_for(lk, std::chrono::seconds(10), [this] { return holding_; });
+    }
+
+private:
+    void run() {
+        for (;;) {
+            std::pair<std::string, std::function<void(ra::HttpResponse)>> job;
+            {
+                std::unique_lock<std::mutex> lk(m_);
+                cv_.wait(lk, [this] { return stopping_ || !jobs_.empty(); });
+                if (jobs_.empty()) return;
+                job = std::move(jobs_.front());
+                jobs_.pop_front();
+                if (job.first.rfind(hold_, 0) == 0) {
+                    holding_ = true;
+                    cv_.notify_all();
+                    cv_.wait(lk, [this] { return stopping_; });
+                }
+            }
+            ra::HttpResponse r;
+            r.status = 200;
+            if (job.first.rfind("r=login2&", 0) == 0) {
+                r.body = "{\"Success\":true,\"User\":\"Tester\",\"Token\":\"Tok\",\"Score\":10,\"SoftcoreScore\":5,\"Messages\":0}";
+            } else if (job.first.rfind("r=achievementsets&", 0) == 0) {
+                r.body = kOneAchievementSet;
+            } else {
+                r.body = "{\"Success\":true,\"Unlocks\":[],\"HardcoreUnlocks\":[]}";
+            }
+            job.second(std::move(r));
+            ++tally_->answered;
+        }
+    }
+
+    const std::string hold_;
+    std::shared_ptr<LateAnswerTally> tally_;
+    std::mutex m_;
+    std::condition_variable cv_;
+    std::deque<std::pair<std::string, std::function<void(ra::HttpResponse)>>> jobs_;
+    bool stopping_ = false;
+    bool holding_ = false;
+    std::thread worker_;  // last: it uses everything above
+};
+
+void test_session_closed_during_answer() {
+    struct Case {
+        const char *hold;
+        int refused;  // follow-up requests rcheevos sends from inside the held answer
+        const char *what;
+    };
+    for (const Case &c : {Case{"r=login2&", 1, "closing during the login answer: the set request is refused"},
+                          Case{"r=achievementsets&", 1, "closing during the set answer: the session request is refused"},
+                          Case{"r=startsession&", 0, "closing during the session answer: nothing more is sent"}}) {
+        auto tally = std::make_shared<LateAnswerTally>();
+        auto server = std::make_unique<LateAnswerServer>(c.hold, tally);
+        LateAnswerServer *srv = server.get();
+        {
+            ra::Session s(ra::Console::Ps2, std::move(server), [](std::uint32_t, std::uint8_t *, std::uint32_t) { return 0u; });
+            s.login_with_token("Tester", "Tok");
+            s.load_game("0123456789abcdef0123456789abcdef");
+            check(srv->wait_until_holding(), "the answer is held until the session closes");
+        }
+        check(tally->refused == c.refused && tally->answered == tally->asked, c.what);
+    }
+}
+
+// The real transport keeps the same promise: every request is answered exactly once by the time stop() returns, and one
+// sent later is refused at once. Port 1 on this PC has no server, so nothing leaves the machine.
+void test_winhttp_stop() {
+#ifdef _WIN32
+    auto net = ra::make_winhttp_transport("nocturne_ra_test");
+    ra::HttpRequest req;
+    req.url = "http://127.0.0.1:1/";
+    std::array<std::atomic<int>, 4> answers{};
+    for (auto &a : answers) net->send(req, [&a](ra::HttpResponse) { ++a; });
+    net->stop();
+    check(std::all_of(answers.begin(), answers.end(), [](const std::atomic<int> &a) { return a == 1; }),
+          "WinHTTP: stopping answers every waiting request once");
+    int late = 0, status = 0;
+    net->send(req, [&](ra::HttpResponse r) {
+        ++late;
+        status = r.status;
+    });
+    check(late == 1 && status == -1, "WinHTTP: a request after the stop is refused at once");
+    net->stop();
+    net.reset();
+    check(late == 1 && answers[3] == 1, "WinHTTP: stopping twice answers nothing twice");
+#endif
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && std::strcmp(argv[1], "--live") == 0) return live_lookup(argv[2]);
     test_session_change_disc();
+    test_session_closed_during_answer();
+    test_winhttp_stop();
     test_disc_hash();
     test_memory_maps();
     test_session_unlock();

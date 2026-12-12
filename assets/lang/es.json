@@ -925,7 +925,7 @@
     "launcher.tooltip.mod_import_zip": "Importa un archivo .zip o .nocturne-mod que contenga un mod de jugabilidad, un pack de texturas HD o un pack de vídeo HD.",
     "launcher.tooltip.mod_new_scaffold": "Crear plantilla inicial de mod Lua/override.",
     "launcher.tooltip.mod_oneclick_all": "Extrae todas las texturas de tus discos desempaquetados y ejecuta el reescalador IA 4x local directamente en texture_packs/.",
-    "launcher.tooltip.mod_run_upscaler": "Ejecuta el reescalador IA 4x local sobre los PNG ya volcados en dumps/textures/ y genera un Pack de texturas HD listo para usar.",
+    "launcher.tooltip.mod_run_upscaler": "Ejecuta el reescalador IA 4x local sobre los PNG ya volcados en dumps/textures/ y genera un Pack de texturas HD listo para usar. También revisa las imágenes que ya están en el pack y rehace las que no coinciden con su original; el archivo antiguo se conserva como .old.",
     "launcher.tooltip.mulligan_confirm": "Conservar cartas iniciales y comenzar Turno 1.",
     "launcher.tooltip.nav_archives": "Trofeos, Galería de Capturas, Dojo del Anillo del Juicio y Biblioteca del Grimorio.",
     "launcher.tooltip.nav_cards": "Experimental / Beta: Juego de cartas con Anillo del Juicio, Constructor de Mazos y Álbum de 602 cartas Soul Tarot.",

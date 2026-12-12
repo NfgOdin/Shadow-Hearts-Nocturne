@@ -925,7 +925,7 @@
     "launcher.tooltip.mod_import_zip": "ゲームプレイMOD、HD テクスチャパック、または HD ビデオパックを含む .zip / .nocturne-mod アーカイブを読み込みます。",
     "launcher.tooltip.mod_new_scaffold": "mods/ 内にLua/ファイル置換Mod雛形を作成します。",
     "launcher.tooltip.mod_oneclick_all": "展開済みディスクから全テクスチャを抽出し、ローカルの 4x AI アップスケーラーを実行して直接 texture_packs/ へ出力します。",
-    "launcher.tooltip.mod_run_upscaler": "すでに dumps/textures/ に出力済みの PNG に対してローカル 4x AI アップスケーラーを実行し、すぐ使える HD テクスチャパックを生成します。",
+    "launcher.tooltip.mod_run_upscaler": "すでに dumps/textures/ に出力済みの PNG に対してローカル 4x AI アップスケーラーを実行し、すぐ使える HD テクスチャパックを生成します。パック内の既存の画像も確認し、元の画像と一致しないものを作り直します。古いファイルは .old として残ります。",
     "launcher.tooltip.mulligan_confirm": "手札を確定してターン1を開始します。",
     "launcher.tooltip.nav_archives": "トロフィー、スクリーンショットギャラリー、ジャッジメントリング道場、グリモア図書館。",
     "launcher.tooltip.nav_cards": "実験的 / ベータ：ジャッジメントリング・カードデュエル、デッキ構築、全602枚のソウルタロットバインダー。",

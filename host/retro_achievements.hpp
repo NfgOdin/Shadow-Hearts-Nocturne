@@ -55,11 +55,20 @@ struct HttpResponse {
     std::string body;
 };
 
+// The answer to a request a stopped transport did not send. -1 is RC_API_SERVER_RESPONSE_CLIENT_ERROR: rcheevos frees
+// the request and does not retry. The text matters: with an empty body it would retry an unlock anyway.
+inline HttpResponse refused_response() { return {-1, "The connection is closing."}; }
+
 class Transport {
 public:
     virtual ~Transport() = default;
-    // Sends the request and calls `done` exactly once, on any thread.
+    // Sends the request and calls `done` exactly once, on any thread. After stop() it sends nothing and answers with
+    // refused_response() before it returns.
     virtual void send(const HttpRequest &request, std::function<void(HttpResponse)> done) = 0;
+    // Ends the transport while it can still be called: an answer being handled may send more requests from inside its
+    // `done`. When stop() returns every request has had its answer and no `done` runs any more. Safe to call twice,
+    // never from inside a `done`.
+    virtual void stop() = 0;
 };
 
 // The real transport: WinHTTP on a worker thread, the same User-Agent on every request.

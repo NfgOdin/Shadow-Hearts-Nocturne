@@ -1,6 +1,7 @@
 // Written by NFG.
 #include "nfg_hwgs.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -169,10 +170,10 @@ int main() {
         w_fix_over[9] = 160u;
         check(classify_setup(w_fix_over.data(), 0u, false).reason == FallbackReason::Blend, "FIX>128 blend falls back");
 
-        // HD texture pack override (setup[24] != -1 and bits 28..30 > 0) must fall back cleanly
+        // HD texture pack override (setup[24] != -1 and bits 28..30 > 0) is sampled by HWGS itself
         auto w_hd = make_setup(0x00u, 0x00u, true, false, 0x44u, false);
         w_hd[24] = (2u << 28u);
-        check(classify_setup(w_hd.data(), 0u, false).reason == FallbackReason::Format, "HD texture pack falls back");
+        check(classify_setup(w_hd.data(), 0u, false).route == Route::HwSinglePass, "HD texture pack draws on the card");
     }
 
     // 7. Stats aggregation check
@@ -238,6 +239,30 @@ int main() {
         unpack_batch_vertices(prims.data(), 2u, st_dec.data(), 40u, verts_dec);
         check(verts_dec.size() == 9u && verts_dec[0].dec == 0xA00100u && verts_dec[8].dec == 0xA00100u,
               "Non-default setup[24] dec offset propagates to triangle and sprite vertices");
+
+        // A sprite with an HD pack texture: its samples sit half a GS pixel back and never leave the sprite's own texels.
+        auto st_hd = make_setup();
+        st_hd[0] |= 2u;
+        st_hd[24] = (2u << 28u) | 0x1000u;
+        const std::uint32_t *sprite = prims.data() + off;  // x 100..164, texture s 0..64: one to one
+        std::vector<HwgsVertex> hd;
+        check(unpack_batch_vertices(sprite, 1u, st_hd.data(), 40u, hd) == 6u, "HD sprite at 1x stays one quad");
+        hd.clear();
+        check(unpack_batch_vertices(sprite, 1u, st_hd.data(), 40u, hd, -0.125f, 4u) == 54u, "HD sprite at 4x is cut into nine quads");
+        float lo_s = 1e9f, hi_s = -1e9f, lo_x = 1e9f, hi_x = -1e9f;
+        for (const auto &v : hd) {
+            lo_s = std::min(lo_s, v.s); hi_s = std::max(hi_s, v.s);
+            lo_x = std::min(lo_x, v.x); hi_x = std::max(hi_x, v.x);
+        }
+        check(lo_s == 0.0f && hi_s == 63.0f, "HD sprite samples stay between its first and last texel");
+        check(lo_x == 99.875f && hi_x == 163.875f, "HD sprite keeps its place, less the MSAA shift");
+        auto part = prims;
+        part[off + 4] = f2bits(100.5f);
+        part[off + 6] = f2bits(0.25f);
+        hd.clear();
+        check(unpack_batch_vertices(part.data() + off, 1u, st_hd.data(), 40u, hd, 0.0f, 4u) == 0u, "HD sprite between two GS pixels draws nothing");
+        hd.clear();
+        check(unpack_batch_vertices(sprite, 1u, st.data(), 40u, hd, -0.125f, 4u) == 6u, "A sprite without an HD texture is not cut");
 
         // Line (kind=2) + Point (kind=3) each unpack 6 vertices
         std::array<std::uint32_t, 56> lp_prims{};

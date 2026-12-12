@@ -925,7 +925,7 @@
     "launcher.tooltip.mod_import_zip": "Imports a .zip or .nocturne-mod archive containing a gameplay mod, HD texture pack, or HD video pack.",
     "launcher.tooltip.mod_new_scaffold": "Create a starter Lua/file-override mod template inside mods/.",
     "launcher.tooltip.mod_oneclick_all": "Extracts all textures from your unpacked disc(s) and runs the local 4x AI upscaler directly into texture_packs/.",
-    "launcher.tooltip.mod_run_upscaler": "Runs the local 4x AI upscaler on PNGs already dumped in dumps/textures/ and outputs a ready-to-use HD Texture Pack.",
+    "launcher.tooltip.mod_run_upscaler": "Runs the local 4x AI upscaler on PNGs already dumped in dumps/textures/ and outputs a ready-to-use HD Texture Pack. Also checks the pictures already in the pack and redoes any that don't match their original; the old file is kept as .old.",
     "launcher.tooltip.mulligan_confirm": "Keep selected starting cards and begin Turn 1.",
     "launcher.tooltip.nav_archives": "Trophies, Screenshots Gallery, Judgment Ring Dojo, and Grimoire Library.",
     "launcher.tooltip.nav_cards": "Experimental / Beta: Playable Judgment Ring Card Duel, Deck Builder, and 602-card Soul Tarot Binder.",

@@ -907,7 +907,7 @@ std::string tooltip_for_control_id(const std::string &id) {
     else if (id == "tool_dc_upgrade") fallback = "Upgrades your Shadow Hearts: Covenant install using your own Japanese Director's Cut (SLPS-73214) discs while preserving saves.";
     else if (id == "mod_oneclick_all") fallback = "Extracts all textures from your unpacked disc(s) and runs the local 4x AI upscaler directly into texture_packs/.";
     else if (id == "mod_dump_all_disc") fallback = "Extracts raw textures from your unpacked disc(s) into dumps/textures/ without upscaling yet.";
-    else if (id == "mod_run_upscaler") fallback = "Runs the local 4x AI upscaler on PNGs already dumped in dumps/textures/ and outputs a ready-to-use HD Texture Pack.";
+    else if (id == "mod_run_upscaler") fallback = "Runs the local 4x AI upscaler on PNGs already dumped in dumps/textures/ and outputs a ready-to-use HD Texture Pack. Also checks the pictures already in the pack and redoes any that don't match their original; the old file is kept as .old.";
     else if (id == "mod_fmv_oneclick") fallback = "Extracts all cutscenes from your unpacked disc(s) and AI-upscales them into video_packs/ (.mp4).";
     else if (id == "mod_fmv_dump_all") fallback = "Extracts playable .mp4 cutscenes (with 48 kHz audio) from your unpacked disc(s) into dumps/fmv/.";
     else if (id == "mod_fmv_upscale") fallback = "AI-upscales already-dumped .mp4 cutscenes from dumps/fmv/ into video_packs/.";

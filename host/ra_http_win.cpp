@@ -39,23 +39,33 @@ public:
     }
 
     ~WinHttpTransport() override {
+        WinHttpTransport::stop();
+        if (session_) WinHttpCloseHandle(session_);
+    }
+
+    void stop() override {
+        std::deque<std::pair<HttpRequest, std::function<void(HttpResponse)>>> unsent;
         {
             std::lock_guard<std::mutex> lk(mutex_);
             stop_ = true;
-            queue_.clear();  // never answered: the client that asked is being destroyed with us
+            unsent.swap(queue_);
         }
         cv_.notify_all();
         if (worker_.joinable()) worker_.join();
-        if (session_) WinHttpCloseHandle(session_);
+        // Answered, not dropped: rcheevos frees what it keeps for a request only in its answer.
+        for (auto &job : unsent) job.second(refused_response());
     }
 
     void send(const HttpRequest &request, std::function<void(HttpResponse)> done) override {
         {
             std::lock_guard<std::mutex> lk(mutex_);
-            if (stop_) return;
-            queue_.emplace_back(request, std::move(done));
+            if (!stop_) {
+                queue_.emplace_back(request, std::move(done));
+                cv_.notify_one();
+                return;
+            }
         }
-        cv_.notify_one();
+        done(refused_response());  // outside the lock: the answer may send again
     }
 
 private:

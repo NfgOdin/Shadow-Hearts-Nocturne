@@ -580,7 +580,7 @@ def main() -> int:
                 "--input", str(args.extract_tex),
                 "--output", str(out_pack),
                 "--scale", str(args.scale),
-                "--auto-setup",
+                "--auto-setup", "--repair",
             ]
             print(f"[sh3-pkb] Launching AI upscaler -> {out_pack} ...")
             subprocess.run(cmd, check=True)

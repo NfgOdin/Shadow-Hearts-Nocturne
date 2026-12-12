@@ -15,6 +15,8 @@ Key features:
       Separates RGB and Alpha, bleeds opaque RGB colors outward into alpha==0 pixels
       to eliminate dark/bright edge fringes on cutouts/hair/foliage, upscales cleanly,
       and recombines with exact power-of-two (2x or 4x) dimensions required by gs.wgsl.
+  - Checked: every result is compared with its source, and redone on its own when the colours are another picture's.
+    --repair does the same check on a pack made earlier (it needs the dumps the pack was made from).
   - Resumable: skips textures already present in the output pack so new chapters can
     be upscaled incrementally in seconds.
   - Zero copyrighted assets or AI model weights are shipped in the repository.
@@ -42,7 +44,7 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 try:
-    from PIL import Image  # type: ignore
+    from PIL import Image, ImageChops, ImageFilter, ImageStat  # type: ignore
     HAS_PIL = True
 except Exception:
     HAS_PIL = False
@@ -281,6 +283,66 @@ def setup_realesrgan(root_dir: Path) -> Path:
     return exe
 
 
+# How far (0..255, on average) an upscaled picture may stray from the colours around the same spot in its source. Measured on
+# 28 Covenant textures: correct ones reached 6.4, ones with added noise started at 8.6, and 748 of 756 pictures that belonged to
+# another texture were over it (the rest were near-identical ground textures). An average over each source texel is not enough:
+# noise averages out to the right colour.
+MISMATCH_LIMIT = 8.0
+
+
+def stray_colour(w: int, h: int, rgba: bytearray, uw: int, uh: int, up_rgba: bytearray) -> float:
+    """Mean distance of the upscaled colours from the range its source has within one texel. Only texels that show count."""
+    if uw < w or uh < h or uw % w or uh % h:
+        return 255.0
+    src = bleed_transparent_rgb(w, h, rgba, passes=3)
+    if HAS_PIL:
+        rgb = Image.frombytes("RGBA", (w, h), bytes(src)).convert("RGB")
+        nearest = Image.Resampling.NEAREST
+        lo = rgb.filter(ImageFilter.MinFilter(3)).resize((uw, uh), nearest)
+        hi = rgb.filter(ImageFilter.MaxFilter(3)).resize((uw, uh), nearest)
+        up = Image.frombytes("RGBA", (uw, uh), bytes(up_rgba)).convert("RGB")
+        shown = Image.frombytes("RGBA", (w, h), bytes(rgba)).getchannel("A").point(lambda v: 255 if v else 0)
+        if not shown.getbbox():
+            return 0.0
+        off = ImageChops.add(ImageChops.subtract(up, hi), ImageChops.subtract(lo, up))
+        return sum(ImageStat.Stat(off, shown.resize((uw, uh), nearest)).mean) / 3
+    fx, fy = uw // w, uh // h
+    total = count = 0
+    for y in range(h):
+        for x in range(w):
+            if not rgba[(y * w + x) * 4 + 3]:
+                continue
+            near = [(yy * w + xx) * 4 for yy in range(max(0, y - 1), min(h, y + 2)) for xx in range(max(0, x - 1), min(w, x + 2))]
+            for c in range(3):
+                lo_c, hi_c = min(src[n + c] for n in near), max(src[n + c] for n in near)
+                for yy in range(y * fy, (y + 1) * fy):
+                    for xx in range(x * fx, (x + 1) * fx):
+                        v = up_rgba[(yy * uw + xx) * 4 + c]
+                        total += max(0, v - hi_c, lo_c - v)
+                count += fx * fy
+    return total / count if count else 0.0
+
+
+def pack_file_matches(src_png: Path, dst_png: Path) -> bool:
+    """True when the pack's picture shows the same thing as the dumped texture it replaces."""
+    try:
+        w, h, rgba = load_rgba(src_png)
+        uw, uh, up = load_rgba(dst_png)
+    except Exception:
+        return False
+    return stray_colour(w, h, rgba, uw, uh, up) <= MISMATCH_LIMIT
+
+
+def run_realesrgan(exe: Path, in_dir: Path, out_dir: Path, model_name: str, one_at_a_time: bool = False):
+    cmd = [str(exe), "-i", str(in_dir), "-o", str(out_dir), "-n", model_name, "-s", "4", "-f", "png"]
+    models_dir = exe.parent / "models"
+    if models_dir.is_dir():
+        cmd.extend(["-m", str(models_dir)])
+    if one_at_a_time:
+        cmd.extend(["-j", "1:1:1"])
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
 def upscale_batch_for_model(
     items: list[Tuple[Path, Path]],
     scale: int,
@@ -335,11 +397,7 @@ def upscale_batch_for_model(
                 f"  [batch] {model_name}: upscaling {len(prepared)} texture(s) "
                 f"({start + 1}-{start + len(chunk)} of {total})..."
             )
-            models_dir = exe.parent / "models"
-            cmd = [str(exe), "-i", str(in_dir), "-o", str(out_dir), "-n", model_name, "-s", "4", "-f", "png"]
-            if models_dir.is_dir():
-                cmd.extend(["-m", str(models_dir)])
-            proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            proc = run_realesrgan(exe, in_dir, out_dir, model_name)
             if proc.returncode != 0:
                 print(f"  [err] Real-ESRGAN batch failed ({model_name}): {proc.stderr.strip()}")
                 failed += len(prepared)
@@ -353,6 +411,28 @@ def upscale_batch_for_model(
                     continue
                 target_w, target_h = w * scale, h * scale
                 uw, uh, up_rgba = load_rgba(up_path)
+                if stray_colour(w, h, orig_rgba, uw, uh, up_rgba) > MISMATCH_LIMIT:
+                    # A pack made in November had the right outlines with noise or another texture's colours. Do this one again
+                    # on its own, where there is no other picture to mix it up with.
+                    print(f"  [check] {dst_png.name} does not look like its source, doing it again on its own")
+                    alone_in, alone_out = tdir / f"in_{stem}", tdir / f"out_{stem}"
+                    alone_in.mkdir()
+                    alone_out.mkdir()
+                    shutil.copyfile(in_dir / stem, alone_in / stem)
+                    redo = run_realesrgan(exe, alone_in, alone_out, model_name, one_at_a_time=True)
+                    good = False
+                    if redo.returncode == 0 and (alone_out / stem).is_file():
+                        first = up_rgba
+                        uw, uh, up_rgba = load_rgba(alone_out / stem)
+                        stray = stray_colour(w, h, orig_rgba, uw, uh, up_rgba)
+                        # The same picture twice is simply how the model draws this texture, unless it is far off.
+                        good = stray <= MISMATCH_LIMIT or (stray <= 2 * MISMATCH_LIMIT and bytes(up_rgba) == bytes(first))
+                    if not good:
+                        print(f"  [err] {dst_png.name} left out of the pack: still does not match its source")
+                        if dst_png.with_name(dst_png.name + ".old").is_file():
+                            dst_png.unlink(missing_ok=True)  # a repair: the game's own texture beats the wrong picture
+                        failed += 1
+                        continue
                 if uw != target_w or uh != target_h:
                     up_rgba = resize_rgba_nearest_or_lanczos(uw, uh, up_rgba, target_w, target_h)
                 if has_alpha:
@@ -408,6 +488,26 @@ def run_self_test() -> int:
 
         up = resize_rgba_nearest_or_lanczos(w, h, bled, 64, 64)
         assert len(up) == 64 * 64 * 4 and is_pow2(64)
+        # The check has to pass a correct upscale and refuse noise and another picture's colours, with and without Pillow.
+        smooth = bytearray()
+        for y in range(16):
+            for x in range(16):
+                smooth.extend((x * 8, y * 8, 100, 255))
+        big = resize_rgba_nearest_or_lanczos(16, 16, smooth, 64, 64)
+        noisy, swapped = bytearray(big), bytearray(big)
+        for i in range(64 * 64):
+            push = 60 if (i * 7919) % 13 < 6 else -60
+            for c in range(3):
+                noisy[i * 4 + c] = max(0, min(255, big[i * 4 + c] + push))
+                swapped[i * 4 + c] = 255 - big[i * 4 + c]
+        global HAS_PIL
+        had_pil = HAS_PIL
+        for use_pil in {had_pil, False}:
+            HAS_PIL = use_pil
+            assert stray_colour(16, 16, smooth, 64, 64, big) < MISMATCH_LIMIT, "A correct upscale was called wrong"
+            assert stray_colour(16, 16, smooth, 64, 64, noisy) > MISMATCH_LIMIT, "Noise was not noticed"
+            assert stray_colour(16, 16, smooth, 64, 64, swapped) > MISMATCH_LIMIT, "Another picture's colours were not noticed"
+        HAS_PIL = had_pil
         out_p = tdir / "out_64x64.png"
         save_rgba(out_p, 64, 64, up)
         ow, oh, _ = load_rgba(out_p)
@@ -424,6 +524,7 @@ def main() -> int:
     ap.add_argument("--ui-model", default="realesrgan-x4plus-anime", help="Real-ESRGAN model for ui_2d/ textures")
     ap.add_argument("--world-model", default="realesrgan-x4plus", help="Real-ESRGAN model for world_3d/ textures")
     ap.add_argument("--overwrite", action="store_true", help="Re-upscale files that already exist in output")
+    ap.add_argument("--repair", action="store_true", help="Check the pictures already in the output pack against the dumps and redo the wrong ones")
     ap.add_argument("--setup", action="store_true", help="Download official realesrgan-ncnn-vulkan into tools/realesrgan/")
     ap.add_argument("--auto-setup", action="store_true", help="Automatically download realesrgan-ncnn-vulkan if missing")
     ap.add_argument("--self-test", action="store_true", help="Run built-in verification self-test and exit")
@@ -476,8 +577,14 @@ def main() -> int:
         rel = src.relative_to(in_dir)
         dst = out_dir / rel
         if dst.is_file() and not args.overwrite:
-            skipped += 1
-            continue
+            if not args.repair or pack_file_matches(src, dst):
+                skipped += 1
+                continue
+            # It could also be a picture someone edited by hand, so the old one stays next to the new one.
+            old = dst.with_name(dst.name + ".old")
+            if not old.exists():
+                shutil.copyfile(dst, old)
+            print(f"[upscale] {rel} does not match its source, redoing it (the old one is kept as {old.name})")
         is_ui = any(part.lower() == "ui_2d" for part in rel.parts)
         if is_ui:
             ui_jobs.append((src, dst))
