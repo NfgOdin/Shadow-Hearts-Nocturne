@@ -627,8 +627,8 @@ def _mask_mips_for_alignment(w: int) -> Tuple[int, int]:
 _TAILOR_OFFSET_OPS = (0x09, 0x20, 0x21, 0x23, 0x24, 0x25, 0x28, 0x29, 0x2B)
 
 
-def _find_tailor_window(fb: bytes, win_bytes: int = 0x8000) -> Optional[Tuple[int, int]]:
-    """Dynamically locate the ~32 KiB Tailor costume code window inside any MWo3 FIELD.BIN."""
+def _find_tailor_window(fb: bytes, win_bytes: int = 0x8800) -> Optional[Tuple[int, int]]:
+    """Dynamically locate the ~34 KiB Tailor costume code window inside any MWo3 FIELD.BIN."""
     if len(fb) < 0x100:
         return None
     magic, _, base = struct.unpack_from("<3I", fb, 0)
@@ -744,10 +744,13 @@ def patch_field_bin_tailor(us_fb: bytes, dc_fb: bytes, base_serial: str = "") ->
     def _already_ok(al: Dict[str, int]) -> bool:
         return al["field_offset_dc"] >= 120 and al["tailor_index_dc"] >= 5 and al["dress_loop_11"] >= 2
 
-    # 1. Fast path: exact known NTSC-U (SLUS_210.41) & JP DC (SLPS_732.14) Tailor windows
+    # 1. Fast path: exact known NTSC-U (SLUS_210.41) & JP DC (SLPS_732.14) Tailor windows. The window must reach
+    #    0x53BC00: the dress code calls four helpers past 0x53B400 (US 0x53B670, 0x53B7A0, 0x53B950, 0x53BAE0) that
+    #    use the same work area and TAILOR.DAT indices. Stopping at 0x53B400 left 6 field offsets and 4 indices in
+    #    the US layout, which broke stepping back on the Change Dress page (issue #43).
     candidates: List[Tuple[Tuple[int, int], Tuple[int, int]]] = []
-    ua0, ua1 = 0x533630, 0x53B400
-    da0, da1 = 0x5354E0, 0x53D400
+    ua0, ua1 = 0x533630, 0x53BC00
+    da0, da1 = 0x5354E0, 0x53DC00
     if ua0 >= ub and ua1 - ub <= len(us_fb) and da0 >= db and da1 - db <= len(dc_fb):
         candidates.append(((ua0, ua1), (da0, da1)))
 
@@ -770,8 +773,10 @@ def patch_field_bin_tailor(us_fb: bytes, dc_fb: bytes, base_serial: str = "") ->
         if _stats_ok(stats):
             return patched, stats
         if _already_ok(already):
+            # Already DC. Still take whatever is left (an install upgraded before the window reached 0x53BC00 has the
+            # helpers in the US layout); on a fully patched file this changes nothing.
             stats["already_patched"] = 1
-            return bytes(us_fb), stats
+            return patched, stats
         if stats["field_offset_plus4"] >= best_stats["field_offset_plus4"]:
             best_stats = stats
             best_already = already
@@ -1181,7 +1186,11 @@ def apply_dc_upgrade_to_virtual_discs(
         patched_fb, tailor_stats = patch_field_bin_tailor(us_fb, dc_fb, base_serial=base_serial)
         patched_tailor = patch_tailor_dat(us1.read("SHOP/TAILOR.DAT"), dc1.read("SHOP/TAILOR.DAT"))
         if tailor_stats.get("already_patched"):
-            print("        FIELD.BIN already contains 11-costume Director's Cut Tailor support (preserved).")
+            fixed = tailor_stats["field_offset_plus4"] + tailor_stats["tailor_index_plus1"] + tailor_stats["dress_loop_10_to_11"]
+            if fixed:
+                print(f"        FIELD.BIN already had Director's Cut Tailor support; finished {fixed} Change Dress spots it was missing.")
+            else:
+                print("        FIELD.BIN already contains 11-costume Director's Cut Tailor support (preserved).")
         else:
             print(
                 f"        FIELD.BIN Tailor patches: +{tailor_stats['field_offset_plus4']} struct offsets, "

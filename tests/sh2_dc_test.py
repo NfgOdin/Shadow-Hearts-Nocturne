@@ -331,6 +331,38 @@ def test_field_bin_tailor_shifted_and_idempotent() -> None:
     assert stats3["dress_loop_10_to_11"] == 2
     assert patched3 == patched
 
+    # 3b. Issue #43: the dress code calls helpers past US 0x53B400. They carry the same two patterns (work field 360
+    # -> 364, TAILOR.DAT index 25/26 -> 26/27) and must be patched too, also on a file an older upgrader patched only
+    # up to 0x53B400.
+    def build_with_helpers(base: int, tailor_va: int, dc_main: bool, dc_helpers: bool) -> bytes:
+        buf = bytearray(build_synthetic_field_bin(base, tailor_va, is_dc=dc_main))
+        pos = tailor_va - base + 0x7E00  # US 0x53B430: past the old window end, before 0x53BC00
+        for _ in range(6):
+            w = (0x23 << 26) | (2 << 21) | (3 << 16) | (364 if dc_helpers else 360)
+            struct.pack_into("<I", buf, pos, w)
+            pos += 4
+        for i in range(4):
+            w = (0x2405 << 16) | (25 + (i % 2) + (1 if dc_helpers else 0))
+            struct.pack_into("<I", buf, pos, w)
+            pos += 4
+        return bytes(buf)
+
+    us_h = build_with_helpers(0x500000, 0x533630, dc_main=False, dc_helpers=False)
+    dc_h = build_with_helpers(0x500000, 0x5354E0, dc_main=True, dc_helpers=True)
+    full, st_full = dc.patch_field_bin_tailor(us_h, dc_h, base_serial="SLUS_210.41")
+    assert st_full["field_offset_plus4"] == 136 and st_full["tailor_index_plus1"] == 10, st_full
+    helper_at = 0x533630 - 0x500000 + 0x7E00
+    assert struct.unpack_from("<I", full, helper_at)[0] & 0xFFFF == 364
+    assert struct.unpack_from("<I", full, helper_at + 24)[0] & 0xFFFF == 26
+
+    half = build_with_helpers(0x500000, 0x533630, dc_main=True, dc_helpers=False)  # what the old upgrader left
+    repaired, st_rep = dc.patch_field_bin_tailor(half, dc_h, base_serial="SLUS_210.41")
+    assert st_rep.get("already_patched") == 1
+    assert st_rep["field_offset_plus4"] == 6 and st_rep["tailor_index_plus1"] == 4, st_rep
+    assert repaired == full
+    again, st_again = dc.patch_field_bin_tailor(repaired, dc_h, base_serial="SLUS_210.41")
+    assert st_again.get("already_patched") == 1 and again == repaired
+
     # 4. Already-32-entry TAILOR.DAT idempotency
     def make_td32() -> bytes:
         entries = [(b"mdl\x00", struct.pack("<4I", i, i, i, i)) for i in range(31)]
