@@ -28,6 +28,7 @@ enum Kind : std::uint8_t {
     kStore,      // render target -> GS memory
     kDisplay,    // render target -> display output
     kSelfCopy,   // texture copy for draws that read their own frame buffer
+    kSceneDepth, // depth texture -> half-resolution depth for SSAO and SSGI
     kKinds
 };
 

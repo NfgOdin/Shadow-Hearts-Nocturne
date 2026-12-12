@@ -221,6 +221,19 @@ bool try_display(std::uint32_t cmd_pos,
                  bool halved,
                  bool has_overlay);
 
+// SSAO and SSGI: queue a resolve of the depth a scene in fbp/zbp was drawn with, at half resolution, into `out` from
+// word `out_at` (nfg_hwgs_depth.hpp). False when that depth isn't there (nothing drawn yet, or cleared since).
+struct SceneDepthTarget {
+    std::uint32_t dbx = 0, dby = 0, width = 0, height = 0;  // the shown rectangle, in GS pixels
+    bool halved = false;
+    WGPUBuffer out = nullptr;
+    std::uint32_t out_at = 0, out_w = 0, out_h = 0;
+};
+bool queue_scene_depth(std::uint32_t cmd_pos, std::uint32_t fbp, std::uint32_t zbp, const SceneDepthTarget &to);
+// The depth buffers are only made readable once an effect needs them. Call between pictures (after a submit): the first
+// call drops the ones made before, and the next scene draws into new ones.
+void want_scene_depth();
+
 bool has_pending_before(std::uint32_t cmd_pos) noexcept;
 void prepare_submit();
 WGPUComputePassEncoder encode_until(WGPUCommandEncoder enc, std::uint32_t upto_cmd, WGPUComputePassEncoder pass);

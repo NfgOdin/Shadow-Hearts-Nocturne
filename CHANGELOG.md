@@ -4,6 +4,59 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### SSAO and SSGI work with the Hardware GS
+
+- **Hardware GS (Beta):** SSAO and SSGI now use the depth of the scene you see. Before, with the Hardware GS on, they had no depth in Shadow Hearts and wrong depth in Covenant and From the New World, so they did nothing or shaded the wrong spots.
+- The same effects are fixed on the compute renderer too. They used the depth of the next picture instead of the one on screen, skipped every other picture in Covenant, and had nothing to work with in Covenant scenes that clear the depth buffer before drawing the HUD, like battles.
+- On an RTX 2050 laptop this costs about 0.1 ms per picture with the effects on, and nothing with them off.
+
+### Hardware GS: HD packs, 2x MSAA and a one-click preset
+
+- **HD texture packs (Beta)** show up with the Hardware GS on, drawn by the hardware renderer itself. Busy scenes are lighter too, about 2 ms a frame less on an RTX 2050 laptop.
+- There is a **2x MSAA** choice between off and 4x. Graphics cards that can't do 2x use 4x.
+- **NFG Hardware (4x)** is a new graphics preset (Beta) that turns on the Hardware GS with 4x MSAA and the settings that suit it. It takes effect on the next start.
+- Fixed a Hardware GS crash in busy scenes, most likely after changing the resolution scale.
+- **AI Upscale Texture Dumps** also checks the pictures already in your pack and redoes the wrong ones, keeping the old file as `.old`. Packs go in `texture_packs` and `video_packs`. Packs in the old mods folders still work.
+
+### Achievements now come from RetroAchievements
+
+- Achievements come from RetroAchievements (Beta, casual mode only, off in co-op). Log in once on the launcher's **RetroAchievements** page, then play. Our own 310 trophies are gone.
+- Cosmetic mods (video, texture and model swaps, HUD scripts) don't pause achievements. Mods that change the game do, from the moment they change something, and `F1` shows which mod and why.
+- If a game stops on its own, you get a message with what happened and where the log is, instead of the window just closing.
+
+### Covenant: more of the Director's Cut, and no insert-disc screen
+
+Already upgraded? Use **Re-run Director's Cut Upgrade** in the launcher to get these.
+
+- The Sea of Woods can be reached: talk to Shintaro in the Forest of Wind to put it on the world map, and come back after clearing it for Yuri's Panda/Kappa.
+- Four scenes the US release left out are in: Lucia and Veronica in Goreme, Anastasia's Fortune in Florence, the Currymen in Yokohama, and Joachim's story about Japan.
+- With a Shadow Hearts save on Covenant's memory card, Jimote's treasure-chest game has a fourth round. Its prize gets you the Beautiful Fool dress from Pierre.
+- The Deeper Neam floors use the Director's Cut's own trigger, camera and entry data.
+- Library entries, attack names, profiles, Help pages, skills and item descriptions are filled in for the Director's Cut content, and Lenny is called Lenny everywhere.
+- The UnDub has Japanese voices in the two cutscenes that stayed in English.
+- The **Change Dress** page no longer locks up when you step back through the dresses.
+- The upgrade checks your discs against known-good copies, checks every file it writes, and tells you which file is wrong.
+- Covenant goes straight from disc 1 to disc 2, without the insert-disc screen.
+
+### Koudelka: automatic disc changes, 3D photo camera, steadier models
+
+- Koudelka changes discs by itself, also from a save state made on the insert-disc screen.
+- The screen no longer goes black when the Charlotte fight starts on disc 3. Load a save from before the fight, since a state saved during the black screen is already broken.
+- **Photo Mode (Beta)** has a free 3D camera: press `C` (Select on a controller) and fly around the frozen scene. Battles turn fully. In field rooms the painted background stays put.
+- Characters wobble less with PGXP on. PGXP now always turns Seam Fill on (Direct3D 11, above 1x). The software renderer and 1x have no Seam Fill, so small polygons still wobble there.
+- The Item Glow mod no longer lights up characters and enemies in battles. Some small room objects that aren't items may still glow. The durability mod shows the real numbers for the weapon each character has equipped.
+- If you own the prototype disc, **Import Extras From Your Other Koudelka Discs** brings in its longer cut of the disc 3 Ogden movie, with an On/Off button.
+
+### Memory Card Suite: copy and move saves between cards
+
+- **Copy to...** and **Move to...** send a save straight to another card of the same game (Beta). Both cards are backed up first, and a move only removes the save once the copy reads back.
+- A new card goes into Slot 1 when that slot is empty. Otherwise the launcher asks where to put it. A card that leaves its slot is never deleted.
+
+### Stutter Log and HUD: better numbers
+
+- The `F10` hitch count no longer climbs while the game window is unfocused, and the Stutter Log judges 30 FPS games like From the New World by their real frame rhythm.
+- The Stutter Log says when a freeze came from the game reading a picture back from the graphics card, like the hitch when a fight starts in From the New World.
+
 ### Stutter Log: find out what each frame drop was
 
 - **Stutter Log (Beta, PS2 games):** turn it on in the launcher's **Graphics** page (under the F10 HUD) or in **F1 -> Settings -> Graphics**, then just play. Every frame that comes late is written down with what held it up: the graphics card still busy, a Hardware GS shader being built, the game's drawing commands, the emulation itself, frame pacing, or a disc read. When you turn it off or close the game, a summary lands in the `stutter` folder next to your logs: average and 1% low frame rates, how even the frame pacing was (in play and in movies), the slow frames by cause and the worst 25. A CSV with every frame sits beside it. The newest 10 recordings are kept.

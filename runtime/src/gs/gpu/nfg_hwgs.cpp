@@ -1,5 +1,6 @@
 // Written by NFG.
 #include "nfg_hwgs.hpp"
+#include "nfg_hwgs_depth.hpp"
 #include "nfg_hwgs_prof.hpp"
 
 #include "ps2/os.hpp"
@@ -268,6 +269,7 @@ enum class OpKind : std::uint8_t {
     StoreColor = 2,
     Display = 3,
     CopySelfColor = 4,
+    SceneDepth = 5,
 };
 
 struct QueuedOp {
@@ -277,6 +279,7 @@ struct QueuedOp {
     std::uint32_t fbp = 0;
     std::uint32_t w_px = 0;
     std::uint32_t h_px = 0;
+    std::uint32_t zbp = 0;        // SceneDepth only
 };
 
 struct GpuState {
@@ -339,6 +342,8 @@ struct GpuState {
     std::uint32_t msaa = 1;
     std::uint32_t sharp_2d = 1;
     bool sharp_3d = false;
+    bool depth_readable = false;       // depth textures are made with TextureBinding (want_scene_depth)
+    WGPUBuffer scene_depth_out = nullptr;  // not owned
 
     std::mutex queue_mutex;
     std::vector<HwgsVertex> staged_verts;
@@ -435,6 +440,7 @@ DepthEntry *get_or_create_depth(std::uint32_t zbp, std::uint32_t w_px, std::uint
     td.dimension = WGPUTextureDimension_2D;
     td.format = WGPUTextureFormat_Depth32Float;
     td.usage = WGPUTextureUsage_RenderAttachment;
+    if (g_gpu.depth_readable) td.usage |= WGPUTextureUsage_TextureBinding;
     DepthEntry nd{};
     nd.zbp = zbp;
     nd.w_px = w_px;
@@ -2248,6 +2254,33 @@ bool try_display(std::uint32_t cmd_pos,
     return true;
 }
 
+void want_scene_depth() {
+    if (g_gpu.depth_readable || !active() || !takeover_enabled()) return;
+    std::lock_guard<std::mutex> qlk(g_gpu.queue_mutex);
+    if (!g_gpu.staged_ops.empty() || !g_gpu.active_ops.empty()) return;  // queued draws look their depth buffer up when encoded
+    if (!depth::ready(g_gpu.device, g_gpu.msaa)) return;
+    for (auto &d : g_gpu.depths) release_depth(d);
+    g_gpu.depths.clear();
+    g_gpu.depth_readable = true;
+}
+
+bool queue_scene_depth(std::uint32_t cmd_pos, std::uint32_t fbp, std::uint32_t zbp, const SceneDepthTarget &to) {
+    if (!g_gpu.depth_readable || !active() || !takeover_enabled() || !to.out) return false;
+    std::lock_guard<std::mutex> qlk(g_gpu.queue_mutex);
+    const TargetEntry *t = find_target(fbp);
+    const DepthEntry *d = t ? find_depth(zbp, t->w_px, t->h_px) : nullptr;
+    if (!d || !d->view || d->need_clear) return false;
+    SyncParams sp{};
+    sp.p0[0] = to.dbx; sp.p0[1] = to.dby; sp.p0[2] = to.width; sp.p0[3] = to.height;
+    sp.p1[0] = g_gpu.scale; sp.p1[1] = to.halved ? 1u : 0u; sp.p1[2] = to.out_w; sp.p1[3] = to.out_h;
+    sp.p2[0] = to.out_at; sp.p2[2] = d->w_px; sp.p2[3] = d->h_px;
+    const std::uint32_t slot = static_cast<std::uint32_t>(g_gpu.staged_syncs.size());
+    g_gpu.staged_syncs.push_back(sp);
+    g_gpu.staged_ops.push_back({cmd_pos, OpKind::SceneDepth, slot, fbp, to.out_w, to.out_h, zbp});
+    g_gpu.scene_depth_out = to.out;
+    return true;
+}
+
 bool has_pending_before(std::uint32_t cmd_pos) noexcept {
     return g_gpu.active_cursor < g_gpu.active_ops.size() &&
            g_gpu.active_ops[g_gpu.active_cursor].cmd_pos <= cmd_pos;
@@ -2379,6 +2412,16 @@ WGPUComputePassEncoder encode_until(WGPUCommandEncoder enc, std::uint32_t upto_c
                 wgpuComputePassEncoderSetBindGroup(pass, 0, g_gpu.sync_bg0, 1, &dyn_off);
                 wgpuComputePassEncoderSetBindGroup(pass, 1, tgt->src_bg, 0, nullptr);
                 wgpuComputePassEncoderDispatchWorkgroups(pass, (op.w_px + 7u) / 8u, (op.h_px + 7u) / 8u, 1u);
+                if (timed) close_compute();
+            }
+            ++g_gpu.active_cursor;
+        } else if (op.kind == OpKind::SceneDepth) {
+            const DepthEntry *dep = tgt ? find_depth(op.zbp, tgt->w_px, tgt->h_px) : nullptr;
+            if (dep && dep->view && dep->initialized && g_gpu.sync_ubo) {
+                if (timed) close_compute();
+                ensure_compute(prof::next(prof::kSceneDepth, std::uint64_t{op.w_px} * op.h_px));
+                depth::encode(pass, dep->view, g_gpu.sync_ubo, op.index * static_cast<std::uint32_t>(kUboStride), sizeof(SyncParams),
+                              g_gpu.scene_depth_out, op.w_px, op.h_px);
                 if (timed) close_compute();
             }
             ++g_gpu.active_cursor;
@@ -2517,6 +2560,9 @@ void shutdown() {
     g_active.store(false, std::memory_order_release);
     stop_pipeline_warmup();
     prof::shutdown();
+    depth::shutdown();
+    g_gpu.depth_readable = false;
+    g_gpu.scene_depth_out = nullptr;
     {
         std::lock_guard<std::mutex> qlk(g_gpu.queue_mutex);
         g_gpu.staged_verts.clear(); g_gpu.staged_draws.clear();

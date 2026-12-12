@@ -3,6 +3,7 @@
 #include "nfg_hwgs.hpp"
 #include "nfg_hwgs_prof.hpp"
 #include "nfg_hwgs_census.hpp"
+#include "scene_depth.hpp"
 #include "tex_census.hpp"
 #include "arachno.hpp"
 #include "overlay.hpp"
@@ -71,6 +72,7 @@ const char *const kEntryPoints[kPipelines] = {
 
 constexpr std::uint32_t kMaxDepthW = 1024u;            // 3.5 MiB fixed cap for half-res depth buffer at any scale
 constexpr std::uint32_t kMaxDepthH = 896u;
+constexpr std::uint64_t kDepthSlotBytes = static_cast<std::uint64_t>(kMaxDepthW) * kMaxDepthH * 4u;
 
 constexpr std::uint32_t kParamStride = 256;
 constexpr std::uint32_t kClutSlots = 2048;
@@ -266,10 +268,12 @@ WGPUBindGroup g_group = nullptr;
 WGPUBuffer g_depth = nullptr;
 WGPUBindGroupLayout g_depth_layout = nullptr;
 WGPUPipelineLayout g_depth_pl = nullptr;
-WGPUBindGroup g_depth_group = nullptr;
+WGPUBindGroup g_depth_group[SceneDepth::kSlots] = {};
 std::atomic<int> g_gpu_bin_override{-1};  // -1 = auto (on for scale >= 2), 0 = off, 1 = on
-std::uint32_t g_scene_zbp = 0, g_scene_zbw = 0, g_scene_zpsm = 0, g_scene_z_area = 0;
-bool g_scene_z_valid = false;
+SceneDepth g_scene_depth;                // which Z buffer holds the scene, and the depth kept per frame buffer (scene_depth.hpp)
+WGPUBuffer g_depth_slots = nullptr;      // SceneDepth::kSlots resolved depths; the shown one is copied to g_depth
+DisplaySource g_depth_view{};             // the rectangle shown last, for a depth resolved before the present; width 0 = no effect needs depth
+std::uint32_t g_depth_copy_slot = SceneDepth::kSlots;  // the slot the next submit copies to g_depth (kSlots = none)
 std::uint32_t g_depth_w = 0, g_depth_h = 0;
 bool g_depth_valid = false;
 WGPUComputePipeline g_pipelines[kPipelines] = {};
@@ -2529,6 +2533,52 @@ void queue_blob(const Batch &b) {
     dispatch_linear(kBlobWrite, static_cast<std::uint32_t>(items64), param);
 }
 
+// Resolves one scene's depth (half resolution, linear) into the slot of the frame buffer it was drawn into.
+void resolve_depth(const SceneDepthSource &scene, const DisplaySource &view) {
+    const std::uint32_t w = std::min<std::uint32_t>(kMaxDepthW, std::max<std::uint32_t>(1u, (view.width * g_scale + 1u) / 2u));
+    const std::uint32_t h = std::min<std::uint32_t>(kMaxDepthH, std::max<std::uint32_t>(1u, (view.height * g_scale + 1u) / 2u));
+    const std::uint32_t slot = g_scene_depth.store(scene.fbp, w, h);
+    if (!scene.hw) {
+        // Word 10 is the slot: the submit picks the bind group with it.
+        const std::uint32_t param = push_params({scene.zbp, scene.zbw, scene.zpsm, view.width, view.height, w, h, view.dbx, view.dby, view.halved ? 1u : 0u, slot});
+        g_commands.push_back({kDisplayDepth, (w + 7u) / 8u, (h + 7u) / 8u, param, false, false});
+        return;
+    }
+    nfg_hwgs::SceneDepthTarget to;
+    to.dbx = view.dbx; to.dby = view.dby; to.width = view.width; to.height = view.height; to.halved = view.halved;
+    to.out = g_depth_slots; to.out_at = static_cast<std::uint32_t>(slot * (kDepthSlotBytes / 4u)); to.out_w = w; to.out_h = h;
+    if (!nfg_hwgs::queue_scene_depth(static_cast<std::uint32_t>(g_commands.size()), scene.fbp, scene.zbp, to)) g_scene_depth.drop(slot);
+}
+
+// A batch that clears the whole Z buffer (sprites with depth test ALWAYS over at least half the screen) takes the
+// scene's depth with it: resolve that first. Called before the batch draws, for both renderers.
+void save_depth_before_clear() {
+    const Batch &b = g_batch;
+    if (!b.zwrite || g_depth_view.width == 0) return;
+    const std::uint32_t rows = g_depth_view.halved ? g_depth_view.height / 2u : g_depth_view.height;
+    const std::uint64_t half = static_cast<std::uint64_t>(g_depth_view.width) * rows / 2u;
+    if (b.maxx < b.minx || b.maxy < b.miny || static_cast<std::uint64_t>(b.maxx - b.minx + 1) * static_cast<std::uint64_t>(b.maxy - b.miny + 1) < half) return;
+    std::uint64_t cleared = 0;
+    for (std::size_t p = 0; p + kPrimWords <= b.prims.size(); p += kPrimWords) {
+        if ((b.prims[p + 1] & 0xFFu) != 1u) continue;  // a sprite
+        const std::uint32_t *st = b.setups.data() + static_cast<std::size_t>(b.prims[p]) * kSetupWords;
+        if ((st[0] & 512u) == 0u || (st[0] & 32u) != 0u || ((st[7] >> 8u) & 3u) != 1u) continue;  // writes Z, ZTST ALWAYS
+        const std::uint32_t lo = b.prims[p + 2], hi = b.prims[p + 3];
+        if ((hi & 0xFFFFu) < (lo & 0xFFFFu) || (hi >> 16u) < (lo >> 16u)) continue;
+        cleared += static_cast<std::uint64_t>((hi & 0xFFFFu) - (lo & 0xFFFFu) + 1u) * ((hi >> 16u) - (lo >> 16u) + 1u);
+    }
+    if (cleared < half) return;
+    if (const SceneDepthSource scene = g_scene_depth.before_clear(b.zbp); scene.valid) resolve_depth(scene, g_depth_view);
+}
+
+// SSAO and SSGI take their depth from the Z buffer the scene was drawn with: tell g_scene_depth about a batch that writes one.
+void note_scene_depth(bool hw) {
+    const Batch &b = g_batch;
+    if (!b.zwrite || b.maxx < b.minx || b.maxy < b.miny) return;
+    const std::uint32_t area = static_cast<std::uint32_t>(b.maxx - b.minx + 1) * static_cast<std::uint32_t>(b.maxy - b.miny + 1);
+    g_scene_depth.note_batch(hw, b.fbp, b.zbp, b.fbw, b.zpsm, area, static_cast<std::uint32_t>(b.prims.size() / kPrimWords));
+}
+
 void flush_batch() {
     Batch &b = g_batch;
     if (b.prims.empty()) {
@@ -2536,6 +2586,7 @@ void flush_batch() {
         return;
     }
     const std::uint32_t prims = static_cast<std::uint32_t>(b.prims.size() / kPrimWords);
+    save_depth_before_clear();
     if (g_live) {  // the card takes the batch, or the painter does and the card's pictures are told what it reads and writes
         static_assert(sizeof(Range) == 16, "the card path reads the texture ranges as pairs of 64-bit numbers");
         hw::live_position(static_cast<std::uint32_t>(g_commands.size()));
@@ -2604,6 +2655,7 @@ void flush_batch() {
                 hwcache::write_region(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy, hwcache::kDraw);
                 if (b.zwrite) hwcache::write_region(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy, hwcache::kDraw);
             }
+            note_scene_depth(true);
             queue_blob(b);
             reset_batch();
             return;
@@ -2623,16 +2675,7 @@ void flush_batch() {
     // The tile lists (tiles.cpp): which tiles every shape touches, and the table and lists the raster program reads. On a threaded run the helper builds them
     // while this thread goes on with the batch, and finish_tiles fills in what they are for (the numbers in the parameter record and the command) when they are
     // done; else they are built here, as they always were. The card path and the replay capture (PS2_GPU_BENCH) want the numbers at once, so they build here.
-    if (b.zwrite && b.maxx >= b.minx && b.maxy >= b.miny) {
-        const std::uint32_t area = static_cast<std::uint32_t>(b.maxx - b.minx + 1) * static_cast<std::uint32_t>(b.maxy - b.miny + 1);
-        if (area >= g_scene_z_area) {
-            g_scene_z_area = area;
-            g_scene_zbp = b.zbp;
-            g_scene_zbw = b.fbw;
-            g_scene_zpsm = b.zpsm;
-            g_scene_z_valid = true;
-        }
-    }
+    note_scene_depth(false);
     const std::uint32_t tx_min = static_cast<std::uint32_t>(std::max(0, b.minx)) * g_scale / static_cast<std::uint32_t>(g_tile);
     const std::uint32_t ty_min = static_cast<std::uint32_t>(std::max(0, b.miny)) * g_scale / static_cast<std::uint32_t>(g_tile);
     const std::uint32_t tx_max = (static_cast<std::uint32_t>(std::max(0, b.maxx)) * g_scale + g_scale - 1u) / static_cast<std::uint32_t>(g_tile);
@@ -3309,7 +3352,7 @@ void profile_submit() {
         wgpuComputePassEncoderSetPipeline(pass, pipeline_of(c));
         const std::uint32_t offset = c.param * kParamStride;
         wgpuComputePassEncoderSetBindGroup(pass, 0, g_group, 1, &offset);
-        if (c.pipeline == kDisplayDepth && g_depth_group) wgpuComputePassEncoderSetBindGroup(pass, 1, g_depth_group, 0, nullptr);
+        if (c.pipeline == kDisplayDepth) wgpuComputePassEncoderSetBindGroup(pass, 1, g_depth_group[g_param_records[c.param][10]], 0, nullptr);
         wgpuComputePassEncoderDispatchWorkgroups(pass, c.x, c.y, 1);
         wgpuComputePassEncoderEnd(pass);
         wgpuComputePassEncoderRelease(pass);
@@ -3515,8 +3558,8 @@ void submit(WGPUTextureView present_view = nullptr) {
             current = c.pipeline;
             current_mip = c.mip;
         }
-        if (c.pipeline == kDisplayDepth && active_g1 != 3) {
-            wgpuComputePassEncoderSetBindGroup(pass, 1, g_depth_group, 0, nullptr);
+        if (c.pipeline == kDisplayDepth) {
+            wgpuComputePassEncoderSetBindGroup(pass, 1, g_depth_group[g_param_records[c.param][10]], 0, nullptr);
             active_g1 = 3;
         }
         const std::uint32_t offset = c.param * kParamStride;
@@ -3546,6 +3589,11 @@ void submit(WGPUTextureView present_view = nullptr) {
         const WGPUExtent3D cext{g_blit_hw.copy_color_w, g_blit_hw.copy_color_h, 1};
         wgpuCommandEncoderCopyBufferToTexture(enc, &csrc, &cdst, &cext);
         g_blit_hw.copy_color_pending = false;
+    }
+    if (g_depth_copy_slot < SceneDepth::kSlots) {
+        wgpuCommandEncoderCopyBufferToBuffer(enc, g_depth_slots, g_depth_copy_slot * kDepthSlotBytes, g_depth, 0,
+                                             static_cast<std::uint64_t>(g_depth_w) * g_depth_h * 4u);
+        g_depth_copy_slot = SceneDepth::kSlots;
     }
     if (g_blit_hw.copy_depth_pending && g_blit_hw.depth_tex) {
         WGPUTexelCopyBufferInfo dsrc = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
@@ -5003,7 +5051,8 @@ bool init(Mode m) {
     g_pipeline_layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
 
     // Phase 2: Half-res GPU depth buffer + @group(1) binding 0 layout for display_depth
-    g_depth = make_buffer(static_cast<std::uint64_t>(kMaxDepthW) * kMaxDepthH * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+    g_depth = make_buffer(kDepthSlotBytes, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
+    g_depth_slots = make_buffer(kDepthSlotBytes * SceneDepth::kSlots, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
     {
         WGPUBindGroupLayoutEntry de = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
         de.binding = 0;
@@ -5020,13 +5069,16 @@ bool init(Mode m) {
         g_depth_pl = wgpuDeviceCreatePipelineLayout(g_device, &dpld);
         WGPUBindGroupEntry dge = WGPU_BIND_GROUP_ENTRY_INIT;
         dge.binding = 0;
-        dge.buffer = g_depth;
-        dge.size = WGPU_WHOLE_SIZE;
+        dge.buffer = g_depth_slots;
+        dge.size = kDepthSlotBytes;
         WGPUBindGroupDescriptor dgd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
         dgd.layout = g_depth_layout;
         dgd.entryCount = 1;
         dgd.entries = &dge;
-        g_depth_group = wgpuDeviceCreateBindGroup(g_device, &dgd);
+        for (std::uint32_t i = 0; i < SceneDepth::kSlots; ++i) {
+            dge.offset = i * kDepthSlotBytes;
+            g_depth_group[i] = wgpuDeviceCreateBindGroup(g_device, &dgd);
+        }
     }
 
     // PS2_GS_SHADER=<file>: use this WGSL text instead of the built-in one (shader experiments without a rebuild)
@@ -6783,6 +6835,27 @@ void sync_live_present_and_sampler_prefs(const ps2::VideoParams &vp) {
     }
 }
 
+// SSAO and SSGI: resolves the depth of a scene drawn since the last picture into a slot, and picks the slot of the frame
+// buffer on screen (scene_depth.hpp says why they differ). True when the effects have depth for this picture.
+bool resolve_scene_depth(const DisplaySource &src, const ps2::VideoParams &vp) {
+    g_scene_depth.next_picture();
+    const SceneDepthSource scene = g_scene_depth.take();
+    g_depth_copy_slot = SceneDepth::kSlots;
+    if ((vp.ssao <= 0.001f && vp.ssgi <= 0.001f) || ps2::fmv_active() || src.width == 0 || src.height == 0) {
+        g_scene_depth.forget();
+        g_depth_view = {};
+        return false;
+    }
+    g_depth_view = src;
+    if (scene.valid) resolve_depth(scene, src);
+    const std::uint32_t shown = g_scene_depth.find(src.fbp);
+    if (shown == SceneDepth::kSlots) return false;
+    g_depth_w = g_scene_depth.slot(shown).width;
+    g_depth_h = g_scene_depth.slot(shown).height;
+    g_depth_copy_slot = shown;
+    return true;
+}
+
 bool present(const DisplaySource &src) {
     if (!g_surface) return false;
     static PresentLog log;
@@ -6793,8 +6866,7 @@ bool present(const DisplaySource &src) {
     if (log.on) log.lap(log.flush);
     const ps2::VideoParams vp = ps2::video_params();
     if (vp.skip_present) {
-        g_scene_z_area = 0;
-        g_scene_z_valid = false;
+        resolve_scene_depth(src, vp);
         submit(nullptr);
         return true;
     }
@@ -6807,18 +6879,8 @@ bool present(const DisplaySource &src) {
     const bool blend = weave_1x_on && src.halved && g_scale == 1u && g_have_previous && g_last_width == src.width && g_last_height == src.height && vp.deinterlace && !weave_env_off;
     const std::uint32_t param = display_params(src, current);
     push_display(src, current, param);
-    // Resolve active PS2 GS Z-buffer on GPU into half-res g_depth only when SSAO or SSGI is active
-    g_depth_valid = false;
-    const bool need_depth = vp.ssao > 0.001f || vp.ssgi > 0.001f;
-    if (need_depth && g_scene_z_valid && g_depth_group && src.width > 0 && src.height > 0) {
-        g_depth_w = std::min<std::uint32_t>(kMaxDepthW, std::max<std::uint32_t>(1u, (src.width * g_scale + 1u) / 2u));
-        g_depth_h = std::min<std::uint32_t>(kMaxDepthH, std::max<std::uint32_t>(1u, (src.height * g_scale + 1u) / 2u));
-        const std::uint32_t dparam = push_params({g_scene_zbp, g_scene_zbw, g_scene_zpsm, src.width, src.height, g_depth_w, g_depth_h, src.dbx, src.dby, src.halved ? 1u : 0u});
-        g_commands.push_back({kDisplayDepth, (g_depth_w + 7u) / 8u, (g_depth_h + 7u) / 8u, dparam, false, false});
-        g_depth_valid = true;
-    }
-    g_scene_z_area = 0;
-    g_scene_z_valid = false;
+    // After push_display, so an MSAA target is resolved for the display pass first.
+    g_depth_valid = resolve_scene_depth(src, vp);
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
     float vw = sw, vh = sh;
     if ((vp.aspect_mode != 2 || (vp.fmv_keep_43 && ps2::fmv_active())) && sh > 0.0f) {
@@ -6967,6 +7029,7 @@ bool present(const DisplaySource &src) {
     post::g_present_texture = st.texture;
     submit(target);
     post::g_present_texture = nullptr;
+    if (vp.ssao > 0.001f || vp.ssgi > 0.001f) nfg_hwgs::want_scene_depth();
     if (log.on) log.lap(log.submit);
     if (!post::g_presented_async) {  // else the submit thread presents it and releases the texture (post)
 #ifndef __EMSCRIPTEN__

@@ -1,5 +1,6 @@
 // Written by NFG.
 #include "nfg_hwgs.hpp"
+#include "scene_depth.hpp"
 
 #include <algorithm>
 #include <array>
@@ -309,6 +310,60 @@ int main() {
         check(limit_to_fb_width(hw, 0u, 63).route == Route::HwSinglePass, "fbw 0 counts as one page wide (64 pixels)");
         const Classification blend{Route::PainterFallback, FallbackReason::Blend};
         check(limit_to_fb_width(blend, 2u, 500).reason == FallbackReason::Blend, "an existing fallback keeps its own reason");
+    }
+
+    // 8d. SceneDepth: which depth SSAO and SSGI get for the picture on screen.
+    {
+        using ps2::gs::gpu::SceneDepth;
+        SceneDepth d;
+        check(!d.take().valid, "nothing drawn: no scene");
+        check(d.find(0u) == SceneDepth::kSlots, "nothing resolved: no depth");
+
+        // Covenant: 3 full-screen sprites stay in the painter, the scene is on the Hardware GS (measured 2026-12-11).
+        d.note_batch(false, 0x3800u, 0x1C00u, 8u, 0x31u, 229376u, 3u);
+        d.note_batch(true, 0xE00u, 0x1C00u, 8u, 0x31u, 229376u, 10000u);
+        d.note_batch(true, 0xE00u, 0x2A00u, 8u, 0x31u, 4096u, 10u);
+        const auto scene = d.take();
+        check(scene.valid && scene.hw && scene.fbp == 0xE00u && scene.zbp == 0x1C00u, "the renderer with more shapes has the scene");
+        check(!d.take().valid, "take() starts over");
+        d.note_batch(false, 0u, 0x1C00u, 8u, 0x31u, 229376u, 9500u);
+        check(!d.take().hw, "a painter-only scene is the painter's");
+
+        // Covenant again: the scene, then a full Z clear, then a small overlay on the empty Z buffer.
+        d.note_batch(true, 0xE00u, 0x1C00u, 8u, 0x31u, 229376u, 10000u);
+        check(d.before_clear(0x1C00u).valid, "the scene is taken before the clear");
+        d.note_batch(true, 0xE00u, 0x1C00u, 8u, 0x31u, 229376u, 567u);
+        check(!d.take().valid, "the overlay does not replace the scene");
+        d.note_batch(true, 0xE00u, 0x1C00u, 8u, 0x31u, 229376u, 567u);
+        check(d.take().valid, "the next picture starts over");
+        d.note_batch(true, 0xE00u, 0x1C00u, 8u, 0x31u, 229376u, 2u);
+        check(!d.before_clear(0x1C00u).valid, "a clear at the start of a frame takes nothing");
+        d.note_batch(true, 0xE00u, 0x1C00u, 8u, 0x31u, 229376u, 10000u);
+        check(d.take().valid, "and the scene drawn after it is taken at the present");
+        d.note_batch(true, 0xE00u, 0x1C00u, 8u, 0x31u, 229376u, 10000u);
+        check(!d.before_clear(0x2A00u).valid, "clearing another Z buffer takes nothing");
+        (void)d.take();
+
+        // 30 FPS, two frame buffers: drawn into 0 while E00 is shown, then 0 is shown for two vblanks.
+        d.next_picture();
+        const std::uint32_t a = d.store(0xE00u, 1024u, 896u);
+        d.next_picture();
+        d.next_picture();
+        const std::uint32_t b = d.store(0u, 1024u, 896u);
+        check(a != b, "two frame buffers keep their own depth");
+        check(d.find(0xE00u) == a, "the shown buffer gets its own depth, not the one just drawn");
+        d.next_picture();
+        check(d.find(0xE00u) == a, "a vblank without drawing keeps the depth");
+        d.next_picture();
+        check(d.find(0u) == b, "after the flip the other buffer's depth is used");
+        check(d.store(0xE00u, 512u, 448u) == a && d.slot(a).width == 512u, "a buffer drawn again reuses its slot");
+        check(d.find(0x3800u) == a, "a buffer that was never drawn into gets the newest depth");
+        for (std::uint64_t i = 0; i <= SceneDepth::kKeep; ++i) d.next_picture();
+        check(d.find(0u) == SceneDepth::kSlots && d.find(0xE00u) == SceneDepth::kSlots, "old depth is dropped");
+
+        const std::uint32_t e = d.store(0x100u, 1u, 1u);
+        d.drop(e);
+        check(d.find(0x100u) == SceneDepth::kSlots, "a dropped slot is not used");
     }
 
     // 9. Diagnostic Markdown serializer for in-game F1 Bug Snapshots

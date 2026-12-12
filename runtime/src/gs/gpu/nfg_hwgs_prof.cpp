@@ -22,7 +22,7 @@ namespace {
 constexpr std::uint32_t kSlots = 2048;
 
 const char *const kName[kKinds] = {"gs.wgsl compute", "hw draw passes", "msaa bg restore", "msaa resolve",
-                                   "sync load", "sync store", "sync display", "self copy"};
+                                   "sync load", "sync store", "sync display", "self copy", "scene depth"};
 
 struct Slot {
     Kind kind = kGsCompute;

@@ -58,7 +58,7 @@ People fairly ask why they'd use this instead of PCSX2, DuckStation or the real 
 
 What you get here that emulators don't have: no BIOS dump, co-op, Koudelka model swaps, the mod engine and Mod Studio, the Covenant Director's Cut with a dub/UnDub switch, a launcher in 10 languages, the Judgment Ring dojo, a PDF and CBZ library, the memory card suite, Hor+ widescreen with HUD anchoring, PS2 post effects, the Beta hardware PS2 renderer (NFG-HWGS, 1x, 2x or 4x MSAA), the `F10` profiler, and one-click bug snapshots.
 
-What emulators do better: they've been tested through every dungeon and late-game edge case for decades, and we haven't. They boot compressed images instantly with no build step and no 6 to 12 GB unpack. PCSX2's hardware renderer with MSAA is faster at 4K and 8K than our compute shader, because our hardware path is still 1x only. And they run on Linux, Steam Deck, macOS and Android, with RetroAchievements, BC7 texture packs, and DuckStation's PGXP database, run-ahead and PS1 MSAA.
+What emulators do better: they've been tested through every dungeon and late-game edge case for decades, and we haven't. They boot compressed images instantly with no build step and no 6 to 12 GB unpack. PCSX2's hardware renderer with MSAA is faster at 4K and 8K than our compute shader, because our own hardware renderer (NFG-HWGS) is still Beta and hands some effects back to the compute shader. And they run on Linux, Steam Deck, macOS and Android, with RetroAchievements, BC7 texture packs, and DuckStation's PGXP database, run-ahead and PS1 MSAA.
 
 What real hardware does better: it's accurate by definition, with no recompilation edge cases and no driver quirks. A CRT has no display lag. And there's no antivirus, toolchain or Windows settings to deal with.
 
