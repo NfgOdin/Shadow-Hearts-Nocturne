@@ -846,6 +846,22 @@ void test_pgxp_watertight_snap() {
         check_eq("PGXP small polygon at the size limit: whole-pixel x", bits(epx[1]), bits(56.0f));
     }
     P::snap_new_frame();
+    // With Seam Fill drawing, small polygons stay precise: near-identical corners merge, others keep their own place.
+    {
+        int x[3] = {112, 113, 112}, y[3] = {128, 131, 130};
+        float px[3] = {112.37f, 113.87f, 112.44f}, py[3] = {128.94f, 131.85f, 130.10f};
+        P::snap_polygon(x, y, px, py, 3, true);
+        check_eq("PGXP filled: small polygon keeps sub-pixel x", bits(px[0]), bits(112.37f));
+        check_eq("PGXP filled: small polygon keeps sub-pixel y", bits(py[2]), bits(130.10f));
+        float qx[3] = {112.57f, 113.10f, 112.44f}, qy[3] = {128.80f, 131.85f, 130.10f};
+        P::snap_polygon(x, y, qx, qy, 3, true);
+        check_eq("PGXP filled: a corner 0.2 px away is the same corner", bits(qx[0]), bits(112.37f));
+        check_eq("PGXP filled: a corner 0.77 px away keeps its own place", bits(qx[1]), bits(113.10f));
+        float rx[3] = {112.37f, 113.20f, 112.44f}, ry[3] = {128.94f, 131.85f, 130.10f};
+        P::snap_polygon(x, y, rx, ry, 3, true);
+        check_eq("PGXP filled: the second corner on a pixel is remembered too", bits(rx[1]), bits(113.10f));
+    }
+    P::snap_new_frame();
 }
 
 void test_seam_fill_expand() {
@@ -1065,6 +1081,18 @@ int main() {
     test_hdr_levels();
     test_pgxp_watertight_snap();
     test_seam_fill_expand();
+    {
+        auto g = std::make_unique<psx::Gpu>();
+        g->set_pgxp_enabled(false);
+        g->seam_fill_enabled = false;
+        check_eq("Seam fill: off with both switches off", g->seam_fill_active() ? 1u : 0u, 0u);
+        g->seam_fill_enabled = true;
+        check_eq("Seam fill: its own switch works without PGXP", g->seam_fill_active() ? 1u : 0u, 1u);
+        g->seam_fill_enabled = false;
+        g->set_pgxp_enabled(true);
+        check_eq("Seam fill: PGXP brings it along", g->seam_fill_active() ? 1u : 0u, 1u);
+        check_eq("Seam fill: the player's own switch is untouched", g->seam_fill_enabled ? 1u : 0u, 0u);
+    }
     test_state_load_rollback();
     test_memcard_unopenable_kept();
     test_memcard_slot2();

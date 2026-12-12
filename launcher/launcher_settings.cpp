@@ -402,10 +402,18 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                 nocturne::i18n::tr("launcher.settings.kdl_pgxp_sub", "Sub-pixel vertex snapping eliminates PS1 polygon wobble"),
                                 state_.settings.pgxp, pal, [this](bool v) { state_.settings.pgxp = v; persist_settings(); });
                 cy += 48.0f;
+                // PGXP always draws with Seam Fill (psx::Gpu::seam_fill_active); the saved choice is kept for PGXP off.
+                const bool fill_forced = state_.settings.pgxp;
+                const std::string fill_note = nocturne::i18n::tr("launcher.settings.kdl_seam_fill_pgxp", "Seam Fill stays on while PGXP is on");
                 draw_toggle_row(rt, "set_kdl_seam_fill", rx + 6, cy, cw - 12,
                                 "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_seam_fill", "Seam Fill (Upscaled Models)"),
-                                nocturne::i18n::tr("launcher.settings.kdl_seam_fill_sub", "Closes see-through gaps in models above 1x"),
-                                state_.settings.seam_fill, pal, [this](bool v) { state_.settings.seam_fill = v; persist_settings(); });
+                                fill_forced ? fill_note
+                                            : nocturne::i18n::tr("launcher.settings.kdl_seam_fill_sub", "Closes see-through gaps in models above 1x"),
+                                fill_forced || state_.settings.seam_fill, pal, [this, fill_forced, fill_note](bool v) {
+                                    if (fill_forced) { persist_settings(fill_note); return; }
+                                    state_.settings.seam_fill = v;
+                                    persist_settings();
+                                });
                 cy += 48.0f;
                 draw_segmented_row(rt, "set_kdl_cpu_clock", rx + 6, cy, cw - 12,
                                    "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_cpu_clock", "CPU Headroom (Zero-Slowdown)"),

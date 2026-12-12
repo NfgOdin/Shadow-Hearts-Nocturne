@@ -414,17 +414,29 @@ struct SemanticRam {
         return unlocked;
     }
 
-    // Koudelka equipped-weapon durability (verified: actor+0x498 -> wpn ptr, +0x7A cur u16, +0x7C max u16).
+    // Koudelka weapon record: +0x00 u16 3, +0x04 u8 1 (4 is an item), +0x78 u8 uses left, +0x79 u8 most uses.
+    // Guns keep their loaded rounds in the same two bytes. +0x7A and +0x7C are the item type, not durability.
+    static bool kdl_weapon_uses(const std::uint8_t *ram, std::size_t ram_size, std::uint32_t wpn, int &cur, int &maxd) noexcept {
+        if (wpn < 0x80010000u || wpn > 0x80200000u - 0x94u) return false;
+        if (rd16(ram, ram_size, wpn) != 3u || rd8(ram, ram_size, wpn + 0x04u) != 1u) return false;
+        cur = static_cast<int>(rd8(ram, ram_size, wpn + 0x78u));
+        maxd = static_cast<int>(rd8(ram, ram_size, wpn + 0x79u));
+        return maxd >= 1 && cur <= maxd;
+    }
+
+    // The equipped weapon is the bag record (0x94 bytes each from inventory +0x238) whose +0x06 u8 names the character:
+    // 0 nobody, 1 Koudelka, 2 Edward, 3 James. actor+0x498 is only what the character last chose, spells included.
     static int hero_weapon_durability(const std::uint8_t *ram, std::size_t ram_size, int k, int s, bool is_max) noexcept {
         if (k != 4 || s < 0 || s >= 3) return -1;
-        const std::uint32_t p = kdl_actor_ptr(ram, ram_size, s);
-        if (p == 0u || rd8(ram, ram_size, p + 0x4BAu) == 0u) return -1;
-        const std::uint32_t wpn = rd32(ram, ram_size, p + 0x498u);
-        if (wpn < 0x80010000u || wpn >= 0x801FE000u) return -1;
-        const int cur = static_cast<int>(rd16(ram, ram_size, wpn + 0x7Au));
-        const int maxd = static_cast<int>(rd16(ram, ram_size, wpn + 0x7Cu));
-        if (maxd < 1 || maxd > 999 || cur > maxd) return -1;
-        return is_max ? maxd : cur;
+        const std::uint32_t inv = rd32(ram, ram_size, 0x000B4DD0u);
+        if (inv < 0x80010000u || inv >= 0x801FD000u) return -1;
+        for (std::uint32_t i = 0u; i < 64u; ++i) {
+            const std::uint32_t wpn = inv + 0x238u + i * 0x94u;
+            int cur = 0, maxd = 0;
+            if (!kdl_weapon_uses(ram, ram_size, wpn, cur, maxd)) continue;
+            if (static_cast<int>(rd8(ram, ram_size, wpn + 0x06u)) == s + 1) return is_max ? maxd : cur;
+        }
+        return -1;
     }
 
     struct SelectedWeaponInfo {
@@ -474,10 +486,8 @@ struct SemanticRam {
 
         const auto read_weapon_at = [&](std::uint32_t wpn) noexcept -> SelectedWeaponInfo {
             SelectedWeaponInfo w{};
-            if (wpn < 0x80010000u || wpn > 0x801FFFF0u - 0x94u) return w;
-            const int cur = static_cast<int>(rd16(ram, ram_size, wpn + 0x7Au));
-            const int maxd = static_cast<int>(rd16(ram, ram_size, wpn + 0x7Cu));
-            if (maxd < 1 || maxd > 999 || cur > maxd) return w;
+            int cur = 0, maxd = 0;
+            if (!kdl_weapon_uses(ram, ram_size, wpn, cur, maxd)) return w;
             w.name = kdl_read_weapon_name(ram, ram_size, wpn);
             if (w.name.empty()) return w;
             w.valid = true;

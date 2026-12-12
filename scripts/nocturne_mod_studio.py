@@ -76,7 +76,8 @@ VERIFIED_RAM_MAP: dict[str, list[dict[str, str]]] = {
         {"addr": "actor+0x2D8", "type": "u16", "name": "Hero Level", "notes": "Current level"},
         {"addr": "actor+0x2DC", "type": "u32", "name": "Hero EXP", "notes": "Current experience points"},
         {"addr": "actor+0x410", "type": "u16", "name": "Hero HP / MaxHP", "notes": "+0x410 Cur HP, +0x412 Max HP, +0x414 Cur MP, +0x416 Max MP"},
-        {"addr": "actor+0x498", "type": "u32 ptr", "name": "Equipped Weapon Pointer", "notes": "wpn+0x0A ASCII Name, wpn+0x7A u16 Cur Durability, wpn+0x7C u16 Max Durability"},
+        {"addr": "actor+0x498", "type": "u32 ptr", "name": "Last Chosen Weapon, Spell or Item Pointer", "notes": "+0x04 u8 is 1 for a weapon, +0x0A ASCII Name, weapon +0x78 u8 Uses Left, +0x79 u8 Max Uses (loaded rounds on guns)"},
+        {"addr": "[0x000B4DD0]+0x238", "type": "struct[] * 0x94", "name": "Bag Records", "notes": "+0x04 u8 1 weapon, 2 armor, 3 accessory, 4 item; +0x06 u8 Equipped By (0 nobody, 1 Koudelka, 2 Edward, 3 James)"},
         {"addr": "actor+0x4BA", "type": "u8", "name": "Hero Joined Flag", "notes": "Non-zero when in active party"},
     ],
 }

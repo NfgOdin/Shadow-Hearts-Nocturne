@@ -74,7 +74,7 @@ What real hardware does better: it's accurate by definition, with no recompilati
 
 ### Koudelka
 
-- The D3D11 renderer goes from 1x to 8x, recovers from a lost device, and has nearest, bilinear and sharp bilinear filtering for 3D. VSync off really is off. PGXP keeps vertex positions below a pixel and corrects textures for perspective, which removes most of the PS1 wobble. Small polygons (6 native pixels or less) keep whole-pixel corners so meshes like faces stay closed.
+- The D3D11 renderer goes from 1x to 8x, recovers from a lost device, and has nearest, bilinear and sharp bilinear filtering for 3D. VSync off really is off. PGXP keeps vertex positions below a pixel and corrects textures for perspective, which removes most of the PS1 wobble. Seam Fill is always on with it, to cover the small gaps in character models. In the software renderer and at 1x, where Seam Fill doesn't draw, small polygons (6 native pixels or less) keep whole-pixel corners so faces stay closed, and they still wobble.
 - **F1 -> Settings -> Graphics** and **Post-FX** have FXAA, AMD FSR 1.0, AMD CAS, bloom, vignette, 24-bit de-dithering, scanlines, and five presets (Raw PS1, Gothic Noir, Crisp Classic, Vibrant HD, Candlelight).
 - Model swaps (Beta) take a glTF 2.0 `.glb` with up to 96 bones and drive it from the game's 16-bone skeleton. They use the game's camera and room lighting, find the character by its palette even in battles, and draw battle weapons at the right depth. Koudelka only, D3D11 only, safe in co-op.
 - The SPU runs at its native 44.1 kHz with the hardware Gaussian interpolation, pitch modulation, the noise generator, and the reverb unit driven by the game's own presets. XA voice survives co-op checkpoints. Time-stretching is there for frame drops. There are 50 trophies and 10 save state slots, the memory card is written safely in the background, and disc swaps happen on their own.
@@ -107,8 +107,8 @@ Koudelka supports up to 3 players and has been played live with 2. It's good eno
 The four layers are covered in the [player guide](PLAYER_GUIDE.md#mods-beta) and the [modding guide](MODDING_GUIDE.md). The catalog (`assets/mods/catalog.json`) has 4 official mods:
 
 - `KoudelkaModelSwap`: a template for swapping in your own `.glb` (Koudelka, off by default).
-- `NemetonLantern` (Nocturne Item Glow Mod 1.2.3, WIP): makes pickups glow. `*` toggles it. Koudelka. It also lights up weapons, some enemies and things in cutscenes; that fix is still to come.
-- `NocturneDurabilityMod` (1.0.2): shows weapon durability and warns when it's low. `8` toggles it. Koudelka.
+- `NemetonLantern` (Nocturne Item Glow Mod 1.2.4, WIP): makes pickups glow. `*` toggles it. Koudelka. It stays off in battles and scripted scenes. Some small room objects that aren't items may still glow.
+- `NocturneDurabilityMod` (1.0.3): shows weapon durability and warns when it's low. `8` toggles it. Koudelka.
 - `Judgment Ring Assist` (`trilogy_judgment_ring_assist` 1.0.0): optional timing help for the ring in all three PS2 games.
 
 `assets/mods/` also has some experimental and older mods you can import by hand: `DirectorsCutWarpQA`, `NemetonTracker`, `ChronicleUnleashed`, `CrimsonFlow`, `EclipseChallenge`, `PartyVitalsHUD` and `NocturneQoL`.

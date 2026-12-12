@@ -1001,9 +1001,11 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             r.label = "[BETA] " + nocturne::i18n::tr("qm.ps1.seam_fill", "Seam Fill (Upscaled Models)");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.ps1_seam_fill;
-            r.help = nocturne::i18n::tr(
-                "qm.ps1.seam_fill_help",
-                "Closes tiny see-through gaps in character models that only show above 1x. Direct3D 11 only.");
+            r.help = v.ps1_pgxp
+                ? nocturne::i18n::tr("qm.ps1.seam_fill_pgxp", "Seam Fill stays on while PGXP is on")
+                : nocturne::i18n::tr(
+                      "qm.ps1.seam_fill_help",
+                      "Closes tiny see-through gaps in character models that only show above 1x. Direct3D 11 only.");
             return r;
         case Command::ps1_cpu_clock: {
             const int idx = std::clamp(v.ps1_cpu_clock, 0, 2);

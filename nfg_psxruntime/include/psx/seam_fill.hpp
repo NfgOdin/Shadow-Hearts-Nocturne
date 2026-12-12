@@ -22,6 +22,12 @@ inline constexpr float kMiterLimit = 1.5f;   // a corner moves at most this many
 inline constexpr float kGrow = 0.35f;        // native pixels. Measured 2026-12-05: closes the straight-on face gap fully and
                                              // leaves ~4 px of the sideways one at 4x; 0.5 closes both but smears faces.
 
+// With PGXP on, every corner keeps its precise position (pgxp::snap_polygon), so seams that whole-pixel rounding used to
+// line up need a little more cover, on bigger polygons too. Measured 2026-12-11 on five saves: 0.35 left more gaps than
+// whole-pixel corners did in two of them; 0.5 leaves fewer in four and about the same in one, outline size unchanged.
+inline constexpr int kMaxSpanPrecise = 12;
+inline constexpr float kGrowPrecise = 0.5f;
+
 inline void expand(HwVertex &a, HwVertex &b, HwVertex &c, float grow, float miter_limit = kMiterLimit) noexcept {
     HwVertex *v[3] = {&a, &b, &c};
     const float px[3] = {a.x, b.x, c.x};

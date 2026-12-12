@@ -1,5 +1,5 @@
 -- ============================================================================
--- Nocturne Durability Mod v1.0.2 — Standalone Koudelka (PS1) Weapon Durability
+-- Nocturne Durability Mod v1.0.3 — Standalone Koudelka (PS1) Weapon Durability
 -- Co-op Safe (Pure Client-Side Read-Only HUD & Callouts)
 -- Features:
 --   - Live durability readout for whichever weapon is selected in Equip,
@@ -37,7 +37,7 @@ function on_boot()
 end
 
 function on_game_ready()
-    log("Nocturne Durability Mod v1.0.2 ready (Co-op Safe)")
+    log("Nocturne Durability Mod v1.0.3 ready (Co-op Safe)")
 end
 
 function on_battle_start()
@@ -100,21 +100,20 @@ function on_frame()
     local warn_pct = floor(get_setting("low_durability_warn", 25))
     local items = {}
     for slot = 0, 2 do
-        if get_hero_joined(slot) then
-            local cur = floor(get_hero_weapon_durability(slot))
-            local maxd = floor(get_hero_weapon_max_durability(slot))
-            if cur >= 0 and maxd > 0 then
-                local ratio = clamp(cur / max(1, maxd), 0.0, 1.0)
-                local hm = HERO_META[slot] or { name = get_hero_name(slot) }
-                items[#items + 1] = { slot = slot, name = hm.name, cur = cur, maxd = maxd, ratio = ratio }
-                if (ratio * 100.0) <= warn_pct then
-                    if not warned_slot[slot] then
-                        warned_slot[slot] = true
-                        toast(string.format("LOW WEAPON DURABILITY: %s (%d/%d)!", hm.name, cur, maxd))
-                    end
-                else
-                    warned_slot[slot] = false
+        -- -1 when the character has no weapon on. get_hero_joined misses Edward and James here.
+        local cur = floor(get_hero_weapon_durability(slot))
+        local maxd = floor(get_hero_weapon_max_durability(slot))
+        if cur >= 0 and maxd > 0 then
+            local ratio = clamp(cur / max(1, maxd), 0.0, 1.0)
+            local hm = HERO_META[slot] or { name = get_hero_name(slot) }
+            items[#items + 1] = { slot = slot, name = hm.name, cur = cur, maxd = maxd, ratio = ratio }
+            if (ratio * 100.0) <= warn_pct then
+                if not warned_slot[slot] then
+                    warned_slot[slot] = true
+                    toast(string.format("LOW WEAPON DURABILITY: %s (%d/%d)!", hm.name, cur, maxd))
                 end
+            else
+                warned_slot[slot] = false
             end
         end
     end

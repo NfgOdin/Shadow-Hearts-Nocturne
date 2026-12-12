@@ -493,9 +493,9 @@ void Gpu::draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2,
         HwVertex hv1 = make_hv(v1);
         HwVertex hv2 = make_hv(v2);
         // [BETA] Seam fill: Koudelka's character meshes have hairline gaps that only show when upscaled.
-        if (seam_fill_enabled && scale > 1 && !semi_trans && !is_axis_aligned_2d &&
-            std::max(max_vx - min_vx, max_vy - min_vy) <= seam_fill::kMaxSpan) {
-            seam_fill::expand(hv0, hv1, hv2, seam_fill::kGrow);
+        if (seam_fill_active() && scale > 1 && !semi_trans && !is_axis_aligned_2d &&
+            std::max(max_vx - min_vx, max_vy - min_vy) <= (use_pgxp ? seam_fill::kMaxSpanPrecise : seam_fill::kMaxSpan)) {
+            seam_fill::expand(hv0, hv1, hv2, use_pgxp ? seam_fill::kGrowPrecise : seam_fill::kGrow);
         }
 
         int matched_prev_idx = -1;
@@ -1482,7 +1482,9 @@ void Gpu::execute_gp0_packet() {
                 sx[i] = v[i].x; sy[i] = v[i].y; sfx[i] = v[i].fx; sfy[i] = v[i].fy;
             }
             if (poly_any_pgxp) {
-                pgxp::snap_polygon(sx, sy, sfx, sfy, nverts);
+                // Precise small polygons only when Seam Fill really draws: Direct3D 11, above 1x, opaque.
+                const bool filled = seam_fill_active() && scale > 1 && !semi_trans && is_hw_renderer_active();
+                pgxp::snap_polygon(sx, sy, sfx, sfy, nverts, filled);
                 for (int i = 0; i < nverts; ++i) { v[i].fx = sfx[i]; v[i].fy = sfy[i]; }
             }
         }

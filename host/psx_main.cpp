@@ -290,7 +290,7 @@ int main(int argc, char **argv) {
     int cli_scale = 0;
     int cli_fullscreen = -1;  // -1 = keys.ini default, 0 = windowed, 1 = fullscreen
     int cli_pgxp = -1;        // -1 = keys.ini default, 0 = off, 1 = on
-    int cli_seam_fill = -1;   // -1 = keys.ini default, 0 = off, 1 = on (forces it on even with Beta off)
+    int cli_seam_fill = -1;   // -1 = keys.ini default, 0 = off, 1 = on (forces it on even with Beta off); always on with PGXP
     int cli_cpu_clock = -1;   // -1 = keys.ini default, 0 = 1x, 1 = 2x, 2 = 4x
     int cli_fast_load_div = 0; // 0 = default, 1..24 CD data divisor (8 = 16x, 12 = 24x)
     int cli_renderer = -1;    // -1 = keys.ini default, 0 = sw, 1 = hw (D3D11)
@@ -488,7 +488,7 @@ int main(int argc, char **argv) {
                 << "  Fullscreen: " << (cfg.fullscreen ? 1 : 0)
                 << "  ExperimentalBeta: " << cfg.experimental_beta << "\n"
                 << "[koudelka] PGXP: " << (vex.pgxp ? 1 : 0)
-                << "  SeamFill: " << (vex.seam_fill ? 1 : 0)
+                << "  SeamFill: " << ((vex.seam_fill || vex.pgxp) ? 1 : 0)
                 << "  HDR: " << vex.hdr_mode
                 << "  ModernPad: " << (vex.kdl_pad_modern ? 1 : 0)
                 << "  VSync: " << cfg.present_mode << "\n";
@@ -902,7 +902,7 @@ int main(int argc, char **argv) {
                     constexpr std::uint16_t kDpadMask = psx::kPadUp | psx::kPadDown | psx::kPadLeft | psx::kPadRight;
                     gpu.model_swap_params.pad_moving = ((~sys.hw.pads[0].buttons) & kDpadMask) != 0u;
                 }
-                gpu.item_glow_strength = kdl_mod_engine.item_glow_strength();
+                gpu.item_glow_strength = psx_state::walking_in_room(sys.mem.ram) ? kdl_mod_engine.item_glow_strength() : 0.0f;
                 gpu.item_glow_rgb = kdl_mod_engine.item_glow_rgb();
                 gpu.item_glow_pulse_speed = kdl_mod_engine.item_glow_pulse_speed();
             } else {
@@ -2165,7 +2165,7 @@ int main(int argc, char **argv) {
         v.ps1_hw_renderer = gpu.is_hw_renderer_active();
         v.ps1_scale = gpu.scale;
         v.ps1_pgxp = gpu.pgxp_enabled;
-        v.ps1_seam_fill = gpu.seam_fill_enabled;
+        v.ps1_seam_fill = gpu.seam_fill_active();
         v.ps1_cpu_clock = std::clamp(vex.kdl_cpu_clock, 0, 2);
         v.ps1_filter_3d = std::clamp(gpu.filter_3d, 0, 2);
         v.anisotropy = gpu.anisotropy;
@@ -2498,6 +2498,10 @@ int main(int argc, char **argv) {
             break;
         }
         case C::ps1_seam_fill: {
+            if (gpu.pgxp_enabled) {  // the player's own choice is kept for when PGXP goes off
+                show_toast("[BETA] " + nocturne::i18n::tr("qm.ps1.seam_fill_pgxp", "Seam Fill stays on while PGXP is on"));
+                break;
+            }
             vex.seam_fill = !vex.seam_fill;
             gpu.seam_fill_enabled = (cfg.experimental_beta != 0) && vex.seam_fill;
             keys_text = keymap::with_setting(keys_text, "seam_fill", vex.seam_fill ? "on" : "off");
@@ -3744,7 +3748,7 @@ int main(int argc, char **argv) {
                         sys.hw.pads[0].buttons |= to_psx_mask(pblk);
                         sys.hw.pads[0].buttons &= static_cast<std::uint16_t>(~to_psx_mask(pinj));
                     }
-                    gpu.item_glow_strength = kdl_mod_engine.item_glow_strength();
+                    gpu.item_glow_strength = psx_state::walking_in_room(sys.mem.ram) ? kdl_mod_engine.item_glow_strength() : 0.0f;
                     gpu.item_glow_rgb = kdl_mod_engine.item_glow_rgb();
                     gpu.item_glow_pulse_speed = kdl_mod_engine.item_glow_pulse_speed();
                     for (const auto &mt : kdl_mod_engine.take_toasts()) {

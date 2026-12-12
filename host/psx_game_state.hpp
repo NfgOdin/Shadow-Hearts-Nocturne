@@ -73,6 +73,14 @@ inline bool match_ascii(const std::uint8_t *ram, std::uint32_t va, const char *s
 
 }  // namespace detail
 
+// True only while the player walks around a room. 0x800B6DF0 is the first word of the loaded overlay: 4 for rooms,
+// 5 for battles, 7 for scripted scenes, 6 for movies. GameManager +0x378 is 1 in rooms, 2 going into and during a
+// battle, 4 in scripted scenes. The battle flag at +0x36C reads 0 in battles, so it can't be used here.
+inline bool walking_in_room(const std::uint8_t *ram) noexcept {
+    const std::uint32_t gm = detail::rd32(ram, 0x800AF470u);
+    return detail::rd32(ram, 0x800B6DF0u) == 4u && detail::in_ram(gm, 0x37Cu) && detail::rd32(ram, gm + 0x378u) == 1u;
+}
+
 // Read live Koudelka party/stat snapshot from 2 MiB PS1 RAM (`SLUS_010.51`).
 inline PartySnapshot inspect_ram(const std::uint8_t *ram) {
     PartySnapshot snap;

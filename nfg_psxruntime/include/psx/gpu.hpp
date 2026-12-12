@@ -94,6 +94,9 @@ public:
     void reset() override;
     void set_scale(int new_scale);
     void set_pgxp_enabled(bool en) noexcept;
+    // PGXP always brings Seam Fill with it: precise corners on small polygons open the mesh's own seams, and without
+    // them PGXP leaves most of a character wobbling (pgxp::snap_polygon). seam_fill_enabled is the player's own switch.
+    bool seam_fill_active() const noexcept { return seam_fill_enabled || pgxp_enabled; }
     void set_hw_renderer(bool en);
     void set_filter_3d(int mode) noexcept;
     void set_anisotropy(int aniso) noexcept;

@@ -608,6 +608,17 @@ void test_ra_list_and_koudelka_ram() {
           snap.room_id == 0x22u && snap.playtime_frames == 600u,
           "psx_state::inspect_ram decodes synthetic SLUS_010.51 party snapshot cleanly");
 
+    // Item glow runs only here: rooms yes; battles, scripted scenes, movies and a missing GameManager no.
+    const auto in_room = [&](std::uint32_t overlay, std::uint32_t mode, std::uint32_t manager) {
+        wr32(0x800B6DF0u, overlay);
+        wr32(0x801F1590u + 0x378u, mode);
+        wr32(0x800AF470u, manager);
+        return psx_state::walking_in_room(ram.data());
+    };
+    check(in_room(4u, 1u, 0x801F1590u) && !in_room(5u, 2u, 0x801F1590u) && !in_room(4u, 2u, 0x801F1590u) &&
+              !in_room(7u, 4u, 0x801F1590u) && !in_room(6u, 3u, 0x801F1590u) && !in_room(4u, 1u, 0u),
+          "psx_state::walking_in_room is true only while exploring a room");
+
     // The launcher shows the RetroAchievements list the engine saved (metadata only).
     const std::filesystem::path tmp_root = std::filesystem::temp_directory_path() / "sh2_kdl_ra_test";
     std::error_code ec;

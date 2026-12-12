@@ -136,7 +136,8 @@ inline bool believable(int x, int y, float fx, float fy) noexcept {
 // x, y: the vertex as the GPU draws it (drawing offset applied). fx, fy: its precise position, replaced by the first
 // precise position recorded for the same (x, y) this frame. Returns false when the precise position is not believable
 // (more than kSnapMaxDelta from the whole-pixel one); it is then neither recorded nor changed.
-inline bool snap_xy(int x, int y, float &fx, float &fy) noexcept {
+// merge: only positions this close count as the same corner; a farther one on the same pixel keeps its own entry.
+inline bool snap_xy(int x, int y, float &fx, float &fy, float merge = 2.0f * kSnapMaxDelta) noexcept {
     if (!believable(x, y, fx, fy)) return false;
     SnapTable &t = snap_table();
     const std::uint32_t key = static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)) |
@@ -152,7 +153,7 @@ inline bool snap_xy(int x, int y, float &fx, float &fy) noexcept {
             e.fy = fy;
             return true;
         }
-        if (e.key == key) {
+        if (e.key == key && std::fabs(e.fx - fx) <= merge && std::fabs(e.fy - fy) <= merge) {
             fx = e.fx;
             fy = e.fy;
             return true;
@@ -168,22 +169,30 @@ inline bool snap_xy(int x, int y, float &fx, float &fy) noexcept {
 // visible smoothness anyway. A 3 px cutoff still left a hole by her mouth; 6 px left none on the tested saves.
 inline constexpr int kWholePixelMaxSpan = 6;
 
+// With Seam Fill drawing (seam_fill.hpp) the seams are covered, so small polygons can keep their precise corners.
+// About 90% of a character's polygons at room distance are small, and on whole pixels they wobble as much as with PGXP
+// off. Only corners this close are then merged: one position per pixel moves a corner by up to a pixel whenever two of
+// them meet on it. Measured 2026-12-11 on five saves: corner wobble 0.08-0.36 px before, 0.02-0.06 px with this.
+inline constexpr float kFilledMerge = 0.35f;
+
 // Watertight corners for one polygon (3 or 4 vertices) that has PGXP data on at least one corner. x, y: the corners
 // as the GPU draws them; fx, fy: their precise positions (whole-pixel ones where PGXP had nothing). Small polygons
 // record and use whole pixels; every corner then takes the one position recorded for its pixel this frame.
-inline void snap_polygon(const int *x, const int *y, float *fx, float *fy, int n) noexcept {
+// filled: Seam Fill covers the seams, so every corner stays precise and only near-identical ones are merged.
+inline void snap_polygon(const int *x, const int *y, float *fx, float *fy, int n, bool filled = false) noexcept {
     int min_x = x[0], max_x = x[0], min_y = y[0], max_y = y[0];
     for (int i = 1; i < n; ++i) {
         min_x = std::min(min_x, x[i]); max_x = std::max(max_x, x[i]);
         min_y = std::min(min_y, y[i]); max_y = std::max(max_y, y[i]);
     }
-    const bool small = std::max(max_x - min_x, max_y - min_y) <= kWholePixelMaxSpan;
+    const bool small = !filled && std::max(max_x - min_x, max_y - min_y) <= kWholePixelMaxSpan;
     for (int i = 0; i < n; ++i) {
         if (small) {
             fx[i] = static_cast<float>(x[i]);
             fy[i] = static_cast<float>(y[i]);
         }
-        snap_xy(x[i], y[i], fx[i], fy[i]);
+        if (filled) snap_xy(x[i], y[i], fx[i], fy[i], kFilledMerge);
+        else snap_xy(x[i], y[i], fx[i], fy[i]);
     }
 }
 

@@ -253,19 +253,29 @@ end
     check(widgets.size() == 1 && widgets[0].label == "Yuri" && widgets[0].value == "150/60",
           "SH1 heal_party(50), restore_party_mp(50), and get_hero_name(0) work cleanly");
 
-    // Koudelka PS1 weapon durability test (actor+0x498 -> wpn, +0x7A cur, +0x7C max)
+    // Koudelka PS1 weapon durability test (bag record, +0x06 who has it on, +0x78 left, +0x79 max; +0x7A/+0x7C are the item type)
     std::vector<std::uint8_t> kdl_ram(0x00200000u, 0x00u);
     const std::uint32_t root = 0x800B6000u;
     const std::uint32_t actor = 0x801D0FB8u;
-    const std::uint32_t wpn = 0x801D9598u;
+    const std::uint32_t inv = 0x801D92CCu;
+    const std::uint32_t wpn = inv + 0x238u + 0x94u;
     std::memcpy(kdl_ram.data() + 0x000B59A0u, &root, 4);
     std::memcpy(kdl_ram.data() + ((root - 0x44u) & 0x1FFFFFu), &actor, 4);
     kdl_ram[(actor + 0x146u) & 0x1FFFFFu] = 'K';
     kdl_ram[(actor + 0x4BAu) & 0x1FFFFFu] = 1u;
-    std::memcpy(kdl_ram.data() + ((actor + 0x498u) & 0x1FFFFFu), &wpn, 4);
-    const std::uint16_t cur_d = 18u, max_d = 79u;
-    std::memcpy(kdl_ram.data() + ((wpn + 0x7Au) & 0x1FFFFFu), &cur_d, 2);
-    std::memcpy(kdl_ram.data() + ((wpn + 0x7Cu) & 0x1FFFFFu), &max_d, 2);
+    std::memcpy(kdl_ram.data() + 0x000B4DD0u, &inv, 4);
+    const auto put_weapon = [&](std::uint32_t at, std::uint8_t left, std::uint8_t most, std::uint8_t type) {
+        std::uint8_t *r = kdl_ram.data() + (at & 0x1FFFFFu);
+        r[0x00] = 3u;
+        r[0x04] = 1u;
+        r[0x78] = left;
+        r[0x79] = most;
+        r[0x7A] = type;
+        r[0x7C] = type;
+    };
+    put_weapon(inv + 0x238u, 22u, 30u, 25u);  // first in the bag, nobody has it on
+    put_weapon(wpn, 1u, 6u, 79u);
+    kdl_ram[(wpn + 0x06u) & 0x1FFFFFu] = 1u;
 
     mod_engine::detail::LuaScript kscript;
     const std::string ksrc = R"(
@@ -280,25 +290,30 @@ end
     kctx.ram_size = kdl_ram.size();
     kctx.hud_widgets = &kwidgets;
     kscript.call_hook("on_boot", kctx);
-    check(kwidgets.size() == 1 && kwidgets[0].value == "18/79",
-          "Koudelka get_hero_weapon_durability(0) & max_durability(0) read actor+0x498 -> +0x7A/+0x7C");
+    check(kwidgets.size() == 1 && kwidgets[0].value == "1/6",
+          "Koudelka get_hero_weapon_durability(0) & max_durability(0) read the weapon Koudelka has on");
+    kdl_ram[(wpn + 0x06u) & 0x1FFFFFu] = 2u;  // Edward has it on now
+    kwidgets.clear();
+    kscript.call_hook("on_boot", kctx);
+    check(kwidgets.size() == 1 && kwidgets[0].value == "-1/-1", "Koudelka: another character's weapon is not hers");
+    kdl_ram[(wpn + 0x06u) & 0x1FFFFFu] = 1u;
+    kdl_ram[(wpn + 0x04u) & 0x1FFFFFu] = 3u;  // a ring carries the same owner byte
+    kwidgets.clear();
+    kscript.call_hook("on_boot", kctx);
+    check(kwidgets.size() == 1 && kwidgets[0].value == "-1/-1", "Koudelka: worn jewelry is not a weapon");
 
     // Verify menu-selected weapon durability (Field -> Equip -> Weapon Picker)
-    const std::uint32_t inv = 0x801D92CCu;
-    const std::uint32_t wpn0 = inv + 0x238u;           // Normal Knife (25/25)
-    const std::uint32_t wpn1 = inv + 0x238u + 0x94u;   // SA_Pistol (18/79)
+    const std::uint32_t wpn0 = inv + 0x238u;           // Normal Knife (22/30)
+    const std::uint32_t wpn1 = inv + 0x238u + 0x94u;   // SA_Pistol (1/6)
     const std::uint32_t wpn_cnt = 2u;
     const std::uint32_t ovl4 = 4u;
     std::memcpy(kdl_ram.data() + 0x000B4DD0u, &inv, 4);
     std::memcpy(kdl_ram.data() + 0x000B6DF0u, &ovl4, 4);
     std::memcpy(kdl_ram.data() + ((inv + 0x12Cu) & 0x1FFFFFu), &wpn_cnt, 4);
     std::memcpy(kdl_ram.data() + ((wpn0 + 0x0Au) & 0x1FFFFFu), "Normal Knife", 13);
-    const std::uint16_t k_cur = 21u, k_max = 25u;
-    std::memcpy(kdl_ram.data() + ((wpn0 + 0x7Au) & 0x1FFFFFu), &k_cur, 2);
-    std::memcpy(kdl_ram.data() + ((wpn0 + 0x7Cu) & 0x1FFFFFu), &k_max, 2);
+    put_weapon(wpn0, 22u, 30u, 25u);
     std::memcpy(kdl_ram.data() + ((wpn1 + 0x0Au) & 0x1FFFFFu), "SA_Pistol", 10);
-    std::memcpy(kdl_ram.data() + ((wpn1 + 0x7Au) & 0x1FFFFFu), &cur_d, 2);
-    std::memcpy(kdl_ram.data() + ((wpn1 + 0x7Cu) & 0x1FFFFFu), &max_d, 2);
+    put_weapon(wpn1, 1u, 6u, 79u);
 
     // Also place a stale/decoy 0x31 controller EARLIER on the heap to verify it does NOT shadow eqw_ctrl!
     const std::uint32_t decoy_ctrl = 0x8017A9A0u;
@@ -339,20 +354,20 @@ function on_boot()
 end
 )";
     check(sel_script.load_source("KdlSel", "sel.lua", sel_src), "Koudelka selected weapon Lua test loads");
-    // Slot 0 -> Normal Knife (21/25)
+    // Slot 0 -> Normal Knife (22/30)
     std::uint32_t sel_idx = 0u;
     std::memcpy(kdl_ram.data() + ((eqw_ctrl + 0x20u) & 0x1FFFFFu), &sel_idx, 4);
     kwidgets.clear();
     sel_script.call_hook("on_boot", kctx);
-    check(kwidgets.size() == 1 && kwidgets[0].label == "Normal Knife" && kwidgets[0].value == "21/25",
-          "Koudelka selected weapon slot 0 resolves Normal Knife 21/25");
-    // Slot 1 -> SA Pistol (18/79)
+    check(kwidgets.size() == 1 && kwidgets[0].label == "Normal Knife" && kwidgets[0].value == "22/30",
+          "Koudelka selected weapon slot 0 resolves Normal Knife 22/30");
+    // Slot 1 -> SA Pistol (1/6)
     sel_idx = 1u;
     std::memcpy(kdl_ram.data() + ((eqw_ctrl + 0x20u) & 0x1FFFFFu), &sel_idx, 4);
     kwidgets.clear();
     sel_script.call_hook("on_boot", kctx);
-    check(kwidgets.size() == 1 && kwidgets[0].label == "SA Pistol" && kwidgets[0].value == "18/79",
-          "Koudelka selected weapon slot 1 resolves SA Pistol 18/79");
+    check(kwidgets.size() == 1 && kwidgets[0].label == "SA Pistol" && kwidgets[0].value == "1/6",
+          "Koudelka selected weapon slot 1 resolves SA Pistol 1/6");
     // Slot 2 -> Bare-Handed (-1/-1)
     sel_idx = 2u;
     std::memcpy(kdl_ram.data() + ((eqw_ctrl + 0x20u) & 0x1FFFFFu), &sel_idx, 4);
