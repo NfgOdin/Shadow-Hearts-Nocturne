@@ -15,7 +15,7 @@ power-of-two canvases as:
 Usage:
   python scripts/sh1_extract_pkb.py --disc games/sh1/disc_files/layer0 --info
   python scripts/sh1_extract_pkb.py --disc games/sh1/disc_files/layer0 --extract-tex games/sh1/dumps/textures --clean
-  python scripts/sh1_extract_pkb.py --disc games/sh1/disc_files/layer0 --extract-tex games/sh1/dumps/textures --clean --upscale --output games/sh1/mods/textures/SH1_HD_Pack --scale 4
+  python scripts/sh1_extract_pkb.py --disc games/sh1/disc_files/layer0 --extract-tex games/sh1/dumps/textures --clean --upscale --output games/sh1/texture_packs/SH1_HD_Pack --scale 4
   python scripts/sh1_extract_pkb.py --disc games/sh1/disc_files/layer0 --extract-fmv games/sh1/dumps/fmv --clean
   python scripts/sh1_extract_pkb.py --self-test
 """
@@ -563,10 +563,10 @@ def main() -> int:
     ap.add_argument("--clean", action="store_true", help="Clear existing files in output directory first")
     ap.add_argument("--workers", type=int, default=0, help="Parallel PNG encoder threads (0 = auto)")
     ap.add_argument("--upscale", action="store_true", help="Chain into scripts/upscale_textures.py after texture extraction")
-    ap.add_argument("--output", default="games/sh1/mods/textures/SH1_HD_Pack", help="Output HD texture pack folder")
+    ap.add_argument("--output", default="games/sh1/texture_packs/SH1_HD_Pack", help="Output HD texture pack folder")
     ap.add_argument("--scale", type=int, default=4, choices=(2, 4), help="Texture AI upscale factor")
     ap.add_argument("--upscale-fmv", action="store_true", help="Chain into scripts/upscale_fmvs.py after FMV extraction")
-    ap.add_argument("--fmv-output", default="games/sh1/mods/fmv", help="Output HD FMV folder")
+    ap.add_argument("--fmv-output", default="games/sh1/video_packs/SH1_HD_FMVs", help="Output HD FMV folder")
     ap.add_argument("--fmv-scale", type=int, default=2, choices=(2, 3, 4), help="FMV AI upscale factor")
     ap.add_argument("--self-test", action="store_true", help="Run built-in unit self-test and exit")
     args = ap.parse_args()

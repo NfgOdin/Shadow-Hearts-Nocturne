@@ -4,7 +4,7 @@
 Shadow Hearts: Covenant — Local Vulkan AI FMV Cutscene Upscaler & Portable FFmpeg Helper
 
 Upscales dumped PS2 FMV cutscenes from `dumps/fmv/` into Media-Foundation-ready HD `.mp4`
-replacements in `mods/fmv/` using free, local Vulkan `realesrgan-ncnn-vulkan`
+replacements in `video_packs/<PackName>/` using free, local Vulkan `realesrgan-ncnn-vulkan`
 (`realesr-animevideov3` at 2x, 3x, or 4x) and portable `ffmpeg.exe`.
 
 Key features:
@@ -20,8 +20,8 @@ Key features:
   - 100% resumable per cutscene: skips any `<hash>_<name>.mp4` already present in output.
 
 Usage:
-  python scripts/upscale_fmvs.py --input dumps/fmv --output mods/fmv --scale 2 --auto-setup
-  python scripts/upscale_fmvs.py --input dumps/fmv --output mods/fmv --scale 3 --filter DEMO
+  python scripts/upscale_fmvs.py --input dumps/fmv --output video_packs/SH2_HD_FMVs --scale 2 --auto-setup
+  python scripts/upscale_fmvs.py --input dumps/fmv --output video_packs/SH2_HD_FMVs --scale 3 --filter DEMO
   python scripts/upscale_fmvs.py --setup-ffmpeg
   python scripts/upscale_fmvs.py --self-test
 """
@@ -459,7 +459,7 @@ def run_self_test() -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Shadow Hearts: Covenant — Local Vulkan AI FMV Cutscene Upscaler")
     ap.add_argument("--input", default="games/sh2-covenant/dumps/fmv", help="Directory containing dumped FMV .mp4 files")
-    ap.add_argument("--output", default="games/sh2-covenant/mods/fmv", help="Output HD FMV directory for in-game WMF playback")
+    ap.add_argument("--output", default="games/sh2-covenant/video_packs/SH2_HD_FMVs", help="Output HD FMV directory for in-game WMF playback")
     ap.add_argument("--scale", type=int, default=2, choices=(2, 3, 4), help="AI upscale factor (default: 2)")
     ap.add_argument(
         "--preset",
