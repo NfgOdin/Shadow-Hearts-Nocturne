@@ -196,7 +196,7 @@ bool g_scale_locked = false;  // PS2_SCALE was set before the start: keys.ini do
 int g_sharp_now = 0, g_sharp_next = 0;
 bool g_sharp_locked = false;
 bool g_sharp_3d_now = false, g_sharp_3d_next = false;
-int g_preset_index = 0;  // 0 = Nocturne Turbo, 1 = Balanced 1080p, 2 = Authentic PS2, 3 = 4K Ultra
+int g_preset_index = 0;  // 0 = Nocturne Turbo, 1 = Balanced 1080p, 2 = Authentic PS2, 3 = 4K Ultra, 4 = NFG Hardware (Beta)
 // Graphics chip (PS2_GPU_ADAPTER), graphics API (PS2_GPU_BACKEND), and async GPU submit thread (PS2_GPU_SUBMIT_THREAD)
 std::string g_gpu_now = "auto", g_gpu_next = "auto";
 bool g_gpu_locked = false;
@@ -3285,7 +3285,7 @@ void do_slot_load(int slot, bool from_menu) {
 }
 
 void apply_graphics_preset(int idx) {
-    idx = std::clamp(idx, 0, 3);
+    idx = std::clamp(idx, 0, g_experimental_beta.load(std::memory_order_relaxed) ? 4 : 3);
     g_preset_index = idx;
     struct PresetDef {
         const char *name;
@@ -3306,12 +3306,14 @@ void apply_graphics_preset(int idx) {
         bool adaptive_scale;
         bool perf_hud;
     };
-    static constexpr PresetDef kPresets[4] = {
+    static constexpr PresetDef kPresets[5] = {
         {"Nocturne Turbo", "auto", "Immediate", 4, 1, true,  5, 2, false, 20,  0, 0, false,  0, 110, true,  true},
         {"Balanced 1080p", "auto", "Mailbox",   3, 1, true,  5, 2, false,  0,  0, 0, false,  0, 100, true,  false},
         {"Authentic PS2",  "auto", "Mailbox",   1, 0, false, 2, 0, false,  0,  0, 0, false,  0, 100, false, false},
         // sharp_3d stays off on every preset: it snaps the games' own bilinear textures to hard texel blocks (#21)
         {"4K Ultra",       "auto", "Mailbox",   6, 1, true,  5, 2, false, 30, 20, 0, true,  15, 105, true,  false},
+        // Our Hardware GS at 4x with 4x MSAA; the HWGS, MSAA and post-AA choices are set below (same as the launcher).
+        {"NFG Hardware",   "auto", "Mailbox",   4, 1, true,  5, 2, false,  0,  0, 0, false,  0, 100, true,  false},
     };
     const PresetDef &p = kPresets[idx];
     const bool beta_on = g_experimental_beta.load(std::memory_order_relaxed);
@@ -3383,6 +3385,21 @@ void apply_graphics_preset(int idx) {
     g_keys.perf_hud = g_perf_hud;
     g_audio_stretch = true;
     g_keys.audio_stretch = 1;
+    const bool hwgs_was = g_nfg_hwgs;
+    const int msaa_was = g_nfg_hwgs_msaa;
+    if (idx == 4) {
+        // MSAA smooths the edges, so no FXAA (it blurs text) and no FSR (the picture is already rendered at 4x).
+        g_nfg_hwgs = true;
+        g_nfg_hwgs_msaa = 4;
+        g_keys.nfg_hwgs = 1;
+        g_keys.nfg_hwgs_msaa = 4;
+        g_fsr_upscale = 0;
+        g_cas_sharpen = 25;
+        g_aa_mode = 0;
+        g_keys.fsr_upscale = 0;
+        g_keys.cas_sharpen = 25;
+        g_keys.aa_mode = 0;
+    }
     apply_video_params();
     apply_audio_settings();
     static const char *const kAspectWords[7] = {"4:3", "16:9", "stretch", "auto", "16:10", "21:9", "32:9"};
@@ -3412,10 +3429,21 @@ void apply_graphics_preset(int idx) {
         s = keymap::with_setting(s, "adaptive_scale", g_adaptive_scale ? "on" : "off");
         s = keymap::with_setting(s, "perf_hud", debug_hud::mode_config_value(g_perf_hud));
         s = keymap::with_setting(s, "audio_stretch", "on");
+        if (idx == 4) {
+            s = keymap::with_setting(s, "nfg_hwgs", "on");
+            s = keymap::with_setting(s, "nfg_hwgs_msaa", "4");
+            s = keymap::with_setting(s, "fsr_upscale", "off");
+            s = keymap::with_setting(s, "cas_sharpen", "25");
+            s = keymap::with_setting(s, "aa_mode", "off");
+        }
         return s;
     }, "performance preset");
+    bool hwgs_needs_restart = (g_nfg_hwgs != hwgs_was) || (g_nfg_hwgs_msaa != msaa_was);
+#ifdef PS2_GPU
+    if (idx == 4 && !ps2::gs::gpu::hwgs_hud_stats().enabled) hwgs_needs_restart = true;  // on in keys.ini, not running yet
+#endif
     const bool needs_restart = (g_scale_next != g_scale_now) || (g_gpu_api_next != g_gpu_api_now) ||
-                               (g_sharp_next != g_sharp_now) || (g_sharp_3d_next != g_sharp_3d_now);
+                               (g_sharp_next != g_sharp_now) || (g_sharp_3d_next != g_sharp_3d_now) || hwgs_needs_restart;
     set_notice(std::string("Applied preset: ") + p.name + (needs_restart ? " (some options apply on next start)" : " (all active now)"));
     std::fprintf(stderr, "[menu] applied preset %s (scale=%dx, api=%s, present=%s)\n",
                  p.name, g_scale_next, g_gpu_api_next.c_str(), g_present_mode.c_str());
@@ -3797,8 +3825,9 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
     }
     case Command::gfx_preset:
         if (!from_choose) {
-            g_preset_index = (g_preset_index + step % 4 + 4) % 4;
-            static const char *const kNames[4] = {"Nocturne Turbo", "Balanced 1080p", "Authentic PS2", "4K Ultra"};
+            const int n = g_experimental_beta.load(std::memory_order_relaxed) ? 5 : 4;  // NFG Hardware is Beta
+            g_preset_index = ((g_preset_index % n) + step % n + n) % n;
+            static const char *const kNames[5] = {"Nocturne Turbo", "Balanced 1080p", "Authentic PS2", "4K Ultra", "NFG Hardware"};
             set_notice(std::string("Preset selected: ") + kNames[g_preset_index] + " (press Enter to apply)");
         } else {
             apply_graphics_preset(g_preset_index);

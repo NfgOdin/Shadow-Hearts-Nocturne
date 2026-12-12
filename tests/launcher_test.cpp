@@ -759,6 +759,17 @@ void test_headless_d2d_renders(const std::string &dump_dir) {
               "Direct2D headless page render succeeded");
         if (dump_dir.empty()) std::filesystem::remove(p, ec);
     }
+    // With Beta on, the PS2 Graphics page gets a fifth one-click preset (NFG Hardware) in the same row.
+    {
+        const bool beta_was = app.global_config().experimental_beta;
+        app.global_config().experimental_beta = true;
+        app.set_page(launcher::Page::Settings);
+        const std::filesystem::path p = out_dir / "launcher_settings_beta.png";
+        check(app.render_to_png(p, 1220, 740) && std::filesystem::file_size(p, ec) > 8000u,
+              "Settings render with Beta on (NFG Hardware preset row) succeeded");
+        if (dump_dir.empty()) std::filesystem::remove(p, ec);
+        app.global_config().experimental_beta = beta_was;
+    }
     // Verify scrolled Settings NEVER registers HitRegions overlapping the titlebar (y < 46)
     app.set_page(launcher::Page::Settings);
     app.set_settings_scroll(200.0f);

@@ -491,7 +491,9 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             static const char *const kPresets[] = {"Nocturne Turbo (Vulkan)", "Balanced 1080p", "Authentic PS2", "4K Ultra"};
             r.label = "1-Click Performance Preset";
             r.kind = WidgetKind::selector;
-            r.value = kPresets[std::clamp(v.preset_index, 0, 3)];
+            r.value = (v.preset_index == 4 && v.experimental_beta)
+                ? "[BETA] " + nocturne::i18n::tr("launcher.settings.preset_nfg", "NFG Hardware (4x)")
+                : std::string(kPresets[std::clamp(v.preset_index, 0, 3)]);
             r.badge = "Enter = Apply";
             r.help = "Press Left/Right to pick a preset, or Enter to apply it immediately (Nocturne Turbo = Vulkan + 16:9 Hor+ + SSAO 20).";
             return r;

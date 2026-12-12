@@ -212,14 +212,17 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
         if (!is_ps1) {
             const float full_w = cw * 2.0f + col_gap;
             panel(lx, top_y, full_w, 78.0f, nocturne::i18n::tr("launcher.settings.presets_hdr", "ONE-CLICK PS2 GRAPHICS PRESETS"));
-            const std::string preset_labels[4] = {
+            const std::string preset_labels[5] = {
                 nocturne::i18n::tr("launcher.settings.preset_turbo", "Nocturne Turbo (4x + FSR)"),
                 nocturne::i18n::tr("launcher.settings.preset_balanced", "Balanced 1080p (3x)"),
                 nocturne::i18n::tr("launcher.settings.preset_authentic", "Authentic PS2 (4:3 1x)"),
                 nocturne::i18n::tr("launcher.settings.preset_ultra", "4K Ultra (6x + FXAA)"),
+                "[BETA] " + nocturne::i18n::tr("launcher.settings.preset_nfg", "NFG Hardware (4x)"),
             };
+            // The NFG preset runs our own Hardware GS, which is still Beta, so it shows only with Beta on.
+            const int preset_count = beta_on ? 5 : 4;
             const float pgap = 10.0f;
-            const float bw = (full_w - 28.0f - pgap * 3.0f) * 0.25f;
+            const float bw = (full_w - 28.0f - pgap * static_cast<float>(preset_count - 1)) / static_cast<float>(preset_count);
             auto apply_preset = [this](int idx) {
                 auto &s = state_.settings;
                 const bool beta = global_cfg_.experimental_beta;
@@ -246,6 +249,17 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                     s.ssao = 0; s.bloom = 0; s.filmic = false; s.vignette = 0; s.saturation = 100;
                     s.adaptive_scale = false; s.perf_hud = false;
                     persist_settings("Applied preset: Authentic PS2");
+                } else if (idx == 4) {
+                    // NFG Hardware: our Hardware GS at 4x with 4x MSAA. MSAA smooths the edges, so no FXAA (it blurs
+                    // text) and no FSR (the picture is already rendered at 4x). Adaptive scale drops the resolution on
+                    // GPUs that can't hold it. Measured on an RTX 2050: 4x MSAA costs 0.4 to 0.7 ms over 2x per vblank.
+                    s.present_mode = "Mailbox"; s.scale = 4; s.aspect = 1; s.true_widescreen = true;
+                    s.look = "sharp_edges"; s.sharp_2d = "sharpest"; s.sharp_3d = false;
+                    s.fsr_upscale = 0; s.cas_sharpen = 25; s.aa_mode = 0; s.lod_bias = -5;
+                    s.ssao = 0; s.bloom = 0; s.filmic = false; s.vignette = 0; s.saturation = 100;
+                    s.adaptive_scale = true; s.perf_hud = false;
+                    s.nfg_hwgs = true; s.nfg_hwgs_msaa = 4;
+                    persist_settings("Applied preset: NFG Hardware");
                 } else {
                     s.present_mode = "Mailbox"; s.scale = 6; s.aspect = 1; s.true_widescreen = true;
                     // Sharp-Bilinear 3D stays off: it snaps the games' own bilinear textures to hard texel blocks (#21).
@@ -256,10 +270,10 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                     persist_settings("Applied preset: 4K Ultra");
                 }
             };
-            for (int i = 0; i < 4; ++i) {
+            for (int i = 0; i < preset_count; ++i) {
                 const float bx = lx + 14.0f + static_cast<float>(i) * (bw + pgap);
                 const D2D1_RECT_F br{bx, top_y + 34.0f, bx + bw, top_y + 66.0f};
-                const bool is_turbo = (i == 0);
+                const bool is_turbo = (i == 0 || i == 4);
                 draw_button(rt, "set_preset_" + std::to_string(i), br, preset_labels[i],
                             is_turbo ? with_a(pal.accent_crimson, 0.65f) : pal.card_hover,
                             is_turbo ? pal.border_hi : pal.border,
