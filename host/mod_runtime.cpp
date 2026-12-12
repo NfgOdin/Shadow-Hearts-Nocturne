@@ -70,6 +70,7 @@ bool Engine::apply_mod_settings_live(const std::string &mod_folder,
             }
         }
     }
+    note_gameplay_changes();
     return updated_any;
 }
 
@@ -264,6 +265,7 @@ void Engine::call_named_hook(const char *hname, std::uint8_t *ram, std::size_t r
         if (!sc || (coop_gameplay_paused_ && !sc->coop_safe)) continue;
         if (sc->has_hook(hname)) sc->call_hook(hname, ctx, args);
     }
+    note_gameplay_changes();
 }
 
 void Engine::dispatch_hotkeys(std::uint8_t *ram, std::size_t ram_size) noexcept {
@@ -506,6 +508,7 @@ void Engine::run_script_event(ScriptHookEvent ev, std::uint8_t *ram, std::size_t
         if (!sc || (coop_gameplay_paused_ && !sc->coop_safe)) continue;
         sc->call_hook(hname, ctx);
     }
+    note_gameplay_changes();
 }
 
 }  // namespace mod_engine

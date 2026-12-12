@@ -577,6 +577,7 @@ struct LuaScript {
     std::filesystem::path state_path;
     std::string file_name;
     bool coop_safe = false;
+    std::string gameplay_change;  // never set: the stub runs no scripts
     std::unordered_map<std::string, double> settings_store;
     std::unordered_map<std::string, std::string> string_settings_store;
 

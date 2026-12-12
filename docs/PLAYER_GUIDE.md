@@ -146,7 +146,7 @@ Achievements come from [RetroAchievements](https://retroachievements.org), in ca
 2. In the launcher, pick the game, open **Misc** and the **RetroAchievements** tab, and log in. Your password is sent to RetroAchievements once and never saved; only the login token is kept, encrypted, in `user\`.
 3. Start the game. A note tells you how many you have unlocked, or that the disc has no set. The full list is in **F1 -> RetroAchievements**, and after you close the game the launcher shows it too, with badges.
 
-It stays off in co-op. Koudelka, Shadow Hearts and Covenant have sets; From the New World has none yet. Mods, cheats and the Director's Cut change the game, so an achievement can misbehave with them on. If one doesn't unlock the way it should, report it on our GitHub, not to RetroAchievements. **Log out** on the same page removes the saved login.
+It stays off in co-op. Koudelka, Shadow Hearts and Covenant have sets; From the New World has none yet. Cheats pause achievements while they are on. Mods only pause them when they change the game: one with `.pnach` patches or a plugin pauses them while it is on, and a script pauses them from the first time it writes game memory, presses buttons, or gives cash, EXP, HP or MP. Texture, video and model swaps and HUD-only scripts never pause anything. **F1 -> RetroAchievements** names the mod that paused them and why; turning that mod off resumes them. The Director's Cut changes the game too, so an achievement can misbehave with it on. If one doesn't unlock the way it should, report it on our GitHub, not to RetroAchievements. **Log out** on the same page removes the saved login.
 
 ## Saves
 

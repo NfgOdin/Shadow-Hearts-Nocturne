@@ -123,6 +123,10 @@ bool load_elf(std::span<const std::uint8_t> data, std::uint32_t &entry);
 void boot(std::uint32_t entry, const std::vector<std::string> &args);
 int run();
 void halt(const std::string &reason);
+// A stop the player did not ask for (code the game jumps to that is not there, an instruction the build cannot run, every thread
+// waiting forever): halts as halt() does and marks the stop, so the host can tell the player instead of closing without a word.
+void halt_fault(const std::string &reason);
+bool halt_was_fault();
 bool save_state(const std::string &path);
 bool save_state_to_memory(std::vector<std::uint8_t> &out);
 bool load_state(const std::string &path);

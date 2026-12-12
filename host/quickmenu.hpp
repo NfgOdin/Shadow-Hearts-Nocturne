@@ -15,6 +15,7 @@ namespace quickmenu {
 
 inline constexpr int kExitCodeRestart = 41;
 inline constexpr int kExitCodeExitAll = 42;
+inline constexpr int kExitCodeGameStopped = 43;  // the game stopped on its own (ps2::halt_was_fault); the player was told in a box
 
 enum class ConsoleProfile : int { ps2 = 0, ps1 = 1 };
 enum class SettingsTab : int { graphics = 0, postfx = 1, packs = 2, audio = 3, controls = 4, count = 5 };

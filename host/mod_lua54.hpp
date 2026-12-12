@@ -35,6 +35,10 @@ struct Lua54Script {
     std::filesystem::path state_path;
     std::string file_name;
     bool coop_safe = false;
+    // The first call this script made that changes the game (RAM writes, button presses or blocks, cash, EXP, HP, MP,
+    // party unlocks), by its Lua name; empty while it has only read, drawn or shown things. The engine pauses achievements
+    // for the mod from then on (Engine::note_gameplay_changes).
+    std::string gameplay_change;
 
     lua_State *L = nullptr;
     ScriptHostCtx *active_ctx = nullptr;
@@ -66,6 +70,7 @@ struct Lua54Script {
         state_path = std::move(o.state_path);
         file_name = std::move(o.file_name);
         coop_safe = o.coop_safe;
+        gameplay_change = std::move(o.gameplay_change);
         L = o.L;
         o.L = nullptr;
         active_ctx = nullptr;
@@ -287,6 +292,10 @@ struct Lua54Script {
         return 1;
     }
 
+    static void note_change(Lua54Script *s, const char *what) {
+        if (s && s->gameplay_change.empty()) s->gameplay_change = what;
+    }
+
     // ---- Semantic RPG & Host API bindings ----
     static int l_is_in_game(lua_State *ls) {
         auto *s = self_from(ls);
@@ -305,6 +314,7 @@ struct Lua54Script {
         if (!s || !s->active_ctx) { lua_pushinteger(ls, 0); return 1; }
         const int g = SemanticRam::detect_active_game(s->active_ctx->ram, s->active_ctx->ram_size);
         const auto delta = static_cast<std::int64_t>(luaL_optnumber(ls, 1, 0.0));
+        if (delta != 0) note_change(s, "add_cash");
         lua_pushinteger(ls, static_cast<lua_Integer>(SemanticRam::add_cash(s->active_ctx->ram, s->active_ctx->ram_size, g, delta)));
         return 1;
     }
@@ -335,6 +345,7 @@ struct Lua54Script {
         if (!s || !s->active_ctx) { lua_pushinteger(ls, 0); return 1; }
         const int g = SemanticRam::detect_active_game(s->active_ctx->ram, s->active_ctx->ram_size);
         const int pct = static_cast<int>(luaL_optnumber(ls, 1, 100.0));
+        if (pct > 0) note_change(s, "heal_party");
         lua_pushinteger(ls, SemanticRam::heal_party(s->active_ctx->ram, s->active_ctx->ram_size, g, pct));
         return 1;
     }
@@ -343,6 +354,7 @@ struct Lua54Script {
         if (!s || !s->active_ctx) { lua_pushinteger(ls, 0); return 1; }
         const int g = SemanticRam::detect_active_game(s->active_ctx->ram, s->active_ctx->ram_size);
         const int pct = static_cast<int>(luaL_optnumber(ls, 1, 100.0));
+        if (pct > 0) note_change(s, "restore_party_mp");
         lua_pushinteger(ls, SemanticRam::restore_party_mp(s->active_ctx->ram, s->active_ctx->ram_size, g, pct));
         return 1;
     }
@@ -351,6 +363,7 @@ struct Lua54Script {
         if (!s || !s->active_ctx) { lua_pushinteger(ls, 0); return 1; }
         const int g = SemanticRam::detect_active_game(s->active_ctx->ram, s->active_ctx->ram_size);
         const auto amt = static_cast<std::uint32_t>(std::max<double>(0.0, luaL_optnumber(ls, 1, 0.0)));
+        if (amt > 0) note_change(s, "add_party_exp");
         lua_pushinteger(ls, SemanticRam::add_party_exp(s->active_ctx->ram, s->active_ctx->ram_size, g, amt));
         return 1;
     }
@@ -358,6 +371,7 @@ struct Lua54Script {
         auto *s = self_from(ls);
         if (!s || !s->active_ctx) { lua_pushinteger(ls, 0); return 1; }
         const int g = SemanticRam::detect_active_game(s->active_ctx->ram, s->active_ctx->ram_size);
+        note_change(s, "sync_bench_exp");
         lua_pushinteger(ls, SemanticRam::sync_bench_exp(s->active_ctx->ram, s->active_ctx->ram_size, g));
         return 1;
     }
@@ -365,6 +379,7 @@ struct Lua54Script {
         auto *s = self_from(ls);
         if (!s || !s->active_ctx) { lua_pushinteger(ls, 0); return 1; }
         const int g = SemanticRam::detect_active_game(s->active_ctx->ram, s->active_ctx->ram_size);
+        note_change(s, "unlock_all_party");
         lua_pushinteger(ls, SemanticRam::unlock_all_party(s->active_ctx->ram, s->active_ctx->ram_size, g));
         return 1;
     }
@@ -412,6 +427,7 @@ struct Lua54Script {
             return 1;
         }
         if (op == 7) {
+            note_change(s, "set_hero_exp");
             const auto v = static_cast<std::uint32_t>(std::max<double>(0.0, luaL_optnumber(ls, 2, 0.0)));
             lua_pushinteger(ls, static_cast<lua_Integer>(SemanticRam::set_hero_exp(s->active_ctx->ram, s->active_ctx->ram_size, g, slot, v)));
             return 1;
@@ -420,6 +436,7 @@ struct Lua54Script {
         const bool is_max = (op == 1 || op == 4);
         const bool is_set = (op == 2 || op == 5);
         if (is_set) {
+            note_change(s, is_mp ? "set_hero_mp" : "set_hero_hp");
             const int v = static_cast<int>(luaL_optnumber(ls, 2, 0.0));
             lua_pushinteger(ls, SemanticRam::set_hero_vital(s->active_ctx->ram, s->active_ctx->ram_size, g, slot, is_mp, v));
         } else {
@@ -558,6 +575,7 @@ struct Lua54Script {
         const bool is_block = (lua_tointeger(ls, lua_upvalueindex(1)) != 0);
         if (s && s->active_ctx && lua_gettop(ls) >= 1) {
             const std::uint32_t m = mod_input::pad_mask_from_name(lua_val_to_string(ls, 1));
+            if (m != 0u) note_change(s, is_block ? "pad_block" : "pad_press");
             if (is_block && s->active_ctx->pad_block) *s->active_ctx->pad_block |= m;
             if (!is_block && s->active_ctx->pad_inject) *s->active_ctx->pad_inject |= m;
         }
@@ -735,6 +753,7 @@ struct Lua54Script {
         const auto addr = static_cast<std::uint32_t>(static_cast<std::int64_t>(luaL_optnumber(ls, 1, 0.0)));
         auto *r = s->active_ctx->ram;
         const auto sz = s->active_ctx->ram_size;
+        note_change(s, kind == 0 ? "write_u8" : kind == 1 ? "write_u16" : kind == 2 ? "write_u32" : "write_f32");
         if (kind == 0) SemanticRam::wr8(r, sz, addr, static_cast<std::uint8_t>(static_cast<std::int64_t>(luaL_optnumber(ls, 2, 0.0)) & 0xFF));
         else if (kind == 1) SemanticRam::wr16(r, sz, addr, static_cast<std::uint16_t>(static_cast<std::int64_t>(luaL_optnumber(ls, 2, 0.0)) & 0xFFFF));
         else if (kind == 2) SemanticRam::wr32(r, sz, addr, static_cast<std::uint32_t>(static_cast<std::int64_t>(luaL_optnumber(ls, 2, 0.0))));
@@ -769,6 +788,7 @@ struct Lua54Script {
         if (s && s->active_ctx && s->active_ctx->ram && s->active_ctx->ram_size > 0 && lua_gettop(ls) >= 2) {
             const auto base = static_cast<std::uint32_t>(static_cast<std::int64_t>(luaL_optnumber(ls, 1, 0.0)));
             const std::string txt = lua_val_to_string(ls, 2);
+            note_change(s, "write_str");
             const std::size_t max_len = (lua_gettop(ls) >= 3)
                 ? std::clamp<std::size_t>(
                       static_cast<std::size_t>(std::clamp(luaL_optnumber(ls, 3, 1.0), 1.0, 1024.0)),

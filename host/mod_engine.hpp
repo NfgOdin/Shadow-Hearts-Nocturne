@@ -450,6 +450,11 @@ private:
     std::vector<std::string> active_mod_names_;
     bool achievements_paused_ = false;
     std::string achievements_paused_by_;
+    // Mods whose scripts changed the game this session (folder -> the first Lua call that did), so the pause holds
+    // across a reload while the mod stays on. reset() leaves it alone; turning the mod off releases the pause.
+    std::unordered_map<std::string, std::string> gameplay_changed_;
+    void add_achievement_pause(const std::string &who);
+    void note_gameplay_changes() noexcept;
     std::unordered_map<std::string, std::filesystem::path> file_overrides_;
     std::unordered_map<std::string, std::string> file_override_owners_;
     std::unordered_map<std::string, std::filesystem::path> texture_overrides_;

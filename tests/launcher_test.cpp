@@ -456,25 +456,56 @@ void test_wave_c_packs_mods_playtime_and_save_bundle() {
           "mod_engine::Engine loads active mod layers and skips !disabled mods");
     check(!eng.resolve_file_override("DATA/BTL_PARAM.BIN").empty(),
           "mod_engine::Engine resolves Layer 1 virtual disc file override");
-    check(!eng.achievements_paused(), "Normal mods do not pause achievements by default");
+    check(eng.achievements_paused() && eng.achievements_paused_by().find(": .pnach") != std::string::npos,
+          "A mod with .pnach patches pauses achievements and says why");
 
-    // 2b. Verify pauses_achievements manifest flag (Issue #14 Judgment Ring Assist)
-    std::filesystem::create_directories(gdir / "mods" / "ring_assist_test", ec);
-    std::ofstream(gdir / "mods" / "ring_assist_test" / "mod.json")
-        << R"({"id":"ring_assist_test","name":"Judgment Ring Assist","version":"1.0.0","coop_safe":false,"pauses_achievements":true,"default_enabled":false})";
+    // 2b. Achievements follow what a mod does, not what its mod.json says. A video swap stays cosmetic even when its manifest
+    // asks to pause; a script pauses them the first time it changes the game, and the pause holds across a reload while the
+    // mod stays on.
+    std::filesystem::create_directories(gdir / "mods" / "video_swap_test" / "video", ec);
+    std::filesystem::create_directories(gdir / "mods" / "video_swap_test" / "files", ec);
+    std::ofstream(gdir / "mods" / "video_swap_test" / "mod.json")
+        << R"({"id":"video_swap_test","name":"Video Swap","version":"1.0.0","coop_safe":false,"pauses_achievements":true})";
+    std::ofstream(gdir / "mods" / "video_swap_test" / "video" / "fedcba9876543210_scene.mp4", std::ios::binary) << "MP4";
+    std::ofstream(gdir / "mods" / "video_swap_test" / "files" / "MOVIE.STR", std::ios::binary) << "STR";
+    std::filesystem::create_directories(gdir / "mods" / "hud_test" / "scripts", ec);
+    std::ofstream(gdir / "mods" / "hud_test" / "mod.json") << R"({"id":"hud_test","name":"HUD Only","version":"1.0.0"})";
+    std::ofstream(gdir / "mods" / "hud_test" / "scripts" / "hud.lua")
+        << "function on_frame()\n  local v = read_u8(0x00100204)\n  hud_set(\"v\", \"Value\", tostring(v))\nend\n";
+    std::filesystem::create_directories(gdir / "mods" / "cash_test" / "scripts", ec);
+    std::ofstream(gdir / "mods" / "cash_test" / "mod.json") << R"({"id":"cash_test","name":"Cash Writer","version":"1.0.0"})";
+    std::ofstream(gdir / "mods" / "cash_test" / "scripts" / "cash.lua")
+        << "n = 0\nfunction on_frame()\n  n = n + 1\n  if n >= 3 then write_u32(0x00100400, 5000) end\nend\n";
     {
+        std::vector<std::uint8_t> ram(0x200000u, 0u);
+        const std::string off = ",!hardcore_ring,!alt_rebalance";
         mod_engine::Engine eng_ach;
-        eng_ach.load_from_game_dir(gdir, "ring_assist_test,!hardcore_ring,!alt_rebalance", true);
-        check(eng_ach.achievements_paused() && eng_ach.achievements_paused_by().find("Judgment Ring Assist") != std::string::npos,
-              "Enabling a pauses_achievements mod pauses achievements and records mod name");
+        eng_ach.load_from_game_dir(gdir, "video_swap_test,hud_test,!cash_test" + off, true);
+        eng_ach.on_boot(ram.data(), ram.size());
+        for (int f = 0; f < 5; ++f) eng_ach.on_frame(ram.data(), ram.size());
+        check(!eng_ach.achievements_paused(),
+              "A video swap (even with pauses_achievements in mod.json) and a HUD script keep achievements on");
+
+        eng_ach.load_from_game_dir(gdir, "video_swap_test,hud_test,cash_test" + off, true);
+        eng_ach.on_boot(ram.data(), ram.size());
+        eng_ach.on_frame(ram.data(), ram.size());
+        check(!eng_ach.achievements_paused(), "A script that has not changed anything yet keeps achievements on");
+        for (int f = 0; f < 4; ++f) eng_ach.on_frame(ram.data(), ram.size());
+        check(eng_ach.achievements_paused() && eng_ach.achievements_paused_by().find("Cash Writer: write_u32") != std::string::npos &&
+                  eng_ach.achievements_paused_by().find("Video Swap") == std::string::npos,
+              "A script's first RAM write pauses achievements and names the mod and the call");
         eng_ach.set_coop_gameplay_paused(true);
-        check(!eng_ach.achievements_paused(),
-              "Suspending gameplay mods in Co-op also releases achievement pause");
-        eng_ach.load_from_game_dir(gdir, "!ring_assist_test,!hardcore_ring,!alt_rebalance", true);
-        check(!eng_ach.achievements_paused(),
-              "Disabling pauses_achievements mod resumes achievements");
+        check(!eng_ach.achievements_paused(), "Suspending gameplay mods in Co-op also releases achievement pause");
+        eng_ach.set_coop_gameplay_paused(false);
+
+        eng_ach.load_from_game_dir(gdir, "video_swap_test,hud_test,cash_test" + off, true);
+        check(eng_ach.achievements_paused(), "The pause holds across a mod reload while the mod stays on");
+        eng_ach.load_from_game_dir(gdir, "video_swap_test,hud_test,!cash_test" + off, true);
+        check(!eng_ach.achievements_paused(), "Turning the mod off releases the pause");
     }
-    std::filesystem::remove_all(gdir / "mods" / "ring_assist_test", ec);
+    std::filesystem::remove_all(gdir / "mods" / "video_swap_test", ec);
+    std::filesystem::remove_all(gdir / "mods" / "hud_test", ec);
+    std::filesystem::remove_all(gdir / "mods" / "cash_test", ec);
 
     std::vector<std::uint8_t> fake_ram(0x200000u, 0u);
     eng.on_boot(fake_ram.data(), fake_ram.size());

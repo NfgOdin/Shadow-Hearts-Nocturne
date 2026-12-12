@@ -6789,6 +6789,43 @@ void configure_coop(const coop::LaunchConfig &cfg, const std::string &game_root_
     g_coop_game_dir = game_root_dir;
 }
 
+namespace {
+std::string g_run_log_path;
+
+// The game stopped without the player asking (ps2::halt_fault: code that is not there, an instruction the build cannot run, every
+// thread waiting forever). Without this the window just closed and the launcher came back, which looks like the program crashed
+// with nothing to report. Shown after the memory card is written, with the window hidden so a fullscreen window can't cover it.
+void show_game_stopped_box() {
+    const std::string frame = std::to_string(ps2::frame_count());
+    const std::string log = g_run_log_path.empty() ? nocturne::i18n::tr("qm.stopped.no_log", "(no log file was kept for this run)") : g_run_log_path;
+    const std::string text = nocturne::i18n::tr_fmt("qm.stopped.body",
+        "The game reached something the engine can't run past, so it stopped here. Your memory card was saved first.\n\n"
+        "What happened: {0}\nFrame: {1}\n\nThe log of this run:\n{2}\n\n"
+        "If it happens again at the same spot, the launcher's Collect Stats & Report Bug (GitHub) button gathers that log for a report.",
+        {ps2::halt_reason(), frame, log});
+    const std::string title = nocturne::i18n::tr("qm.stopped.title", "The game stopped");
+#ifdef _WIN32
+    // SDL draws the text with a Windows static control, which reads one & as an underline marker ("Collect Stats & Report Bug").
+    std::string shown;
+    for (const char ch : text) { shown += ch; if (ch == '&') shown += '&'; }
+#else
+    const std::string &shown = text;
+#endif
+    if (g_window) SDL_HideWindow(g_window);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), shown.c_str(), nullptr);
+}
+
+// After the emulation ended: true (and the player told) when the game stopped on its own rather than by a close or a menu choice.
+bool tell_if_game_stopped() {
+    if (!ps2::halt_was_fault() || g_menu_exit_code.load(std::memory_order_relaxed) != 0) return false;
+    std::fprintf(stderr, "[window] the game stopped on its own (%s): telling the player\n", ps2::halt_reason().c_str());
+    show_game_stopped_box();
+    return true;
+}
+}  // namespace
+
+void set_run_log_path(const std::string &path) { g_run_log_path = path; }
+
 int run_window(const std::function<int()> &emulate) {
     if (g_coop_launch.enabled) {
         coop::SessionHooks hooks;
@@ -6912,10 +6949,12 @@ int run_window(const std::function<int()> &emulate) {
         g_achievements.flush();
         screenshot::wait_pending();
         finish_audio();
+        ps2::flush_memory_card();
+        const bool stopped = tell_if_game_stopped();
 #ifdef __APPLE__
         destroy_metal_view();
 #endif
-        return result;
+        return stopped ? quickmenu::kExitCodeGameStopped : result;
     }
     ps2::g_options.on_vblank = [] {
         stutter_emu_begin();
@@ -7006,6 +7045,7 @@ int run_window(const std::function<int()> &emulate) {
         g_coop.stop();
     }
     finish_audio();
+    const bool game_stopped = tell_if_game_stopped();
 #ifdef __APPLE__
     destroy_metal_view();
 #endif
@@ -7028,5 +7068,5 @@ int run_window(const std::function<int()> &emulate) {
     if (menu_exit == quickmenu::kExitCodeExitAll) {
         std::_Exit(quickmenu::kExitCodeExitAll);
     }
-    std::_Exit(result);
+    std::_Exit(game_stopped ? quickmenu::kExitCodeGameStopped : result);
 }

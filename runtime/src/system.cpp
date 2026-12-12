@@ -457,7 +457,7 @@ void vblank() {
 void idle(Cpu &c) {
     std::uint64_t next = next_event_time();
     if (next == UINT64_MAX && iop::idle()) {
-        halt("deadlock: every thread waits and no event is pending");
+        halt_fault("deadlock: every thread waits and no event is pending");
         return;
     }
     next = std::min(next, now() + kEeClock / 2000);
@@ -533,6 +533,18 @@ void halt(const std::string &reason) {
         std::fprintf(stderr, "[ee] halted: %s\n", reason.c_str());
     }
 }
+
+static std::atomic<bool> g_halt_fault{false};
+
+void halt_fault(const std::string &reason) {
+    {
+        std::lock_guard<std::mutex> lk(g_halt_mutex);
+        if (!g_halted.load(std::memory_order_relaxed)) g_halt_fault.store(true, std::memory_order_relaxed);
+    }
+    halt(reason);
+}
+
+bool halt_was_fault() { return g_halt_fault.load(std::memory_order_acquire); }
 
 bool halted() { return g_halted.load(std::memory_order_acquire); }
 const std::string &halt_reason() {

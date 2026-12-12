@@ -520,10 +520,14 @@ void Engine::load_from_game_dir(const std::filesystem::path &game_dir, const std
         track_watch(mdir / "mod.json");
         track_watch(mod_config_paths_[m.folder]);
 
-        if (m.pauses_achievements) {
-            achievements_paused_ = true;
-            if (!achievements_paused_by_.empty()) achievements_paused_by_ += ", ";
-            achievements_paused_by_ += m.name.empty() ? m.folder : m.name;
+        // Achievements pause for what the engine can't look into: .pnach patches and native plugins change the game's code or
+        // memory directly. A script pauses them itself the first time it changes something (note_gameplay_changes). Textures,
+        // videos, models, disc file swaps and HUD scripts never do. mod.json's pauses_achievements is no longer read for this.
+        {
+            const std::string who = m.name.empty() ? m.folder : m.name;
+            if (m.patch_count > 0) add_achievement_pause(who + ": .pnach");
+            else if (m.plugin_count > 0 && allow_native_plugins_) add_achievement_pause(who + ": .dll");
+            else if (const auto it = gameplay_changed_.find(m.folder); it != gameplay_changed_.end()) add_achievement_pause(who + ": " + it->second);
         }
         if (!m.coop_safe) {
             any_gp_mod = true;
@@ -690,6 +694,24 @@ void Engine::load_from_game_dir(const std::filesystem::path &game_dir, const std
     }
     coop_gameplay_hash_ = any_gp_mod ? gp_hash : 0u;
     coop_gameplay_summary_ = any_gp_mod ? std::move(gp_summary) : std::string("none");
+    note_gameplay_changes();  // a script's top level may already have changed something
+}
+
+void Engine::add_achievement_pause(const std::string &who) {
+    achievements_paused_ = true;
+    if (achievements_paused_by_.find(who) != std::string::npos) return;
+    if (!achievements_paused_by_.empty()) achievements_paused_by_ += "; ";
+    achievements_paused_by_ += who;
+}
+
+void Engine::note_gameplay_changes() noexcept {
+    for (const auto &sc : scripts_) {
+        if (!sc || sc->gameplay_change.empty()) continue;
+        if (!gameplay_changed_.emplace(sc->mod_folder, sc->gameplay_change).second) continue;
+        const std::string who = sc->mod_name.empty() ? sc->mod_folder : sc->mod_name;
+        std::fprintf(stderr, "[mod] %s changed the game (%s): achievements pause while it stays on\n", who.c_str(), sc->gameplay_change.c_str());
+        add_achievement_pause(who + ": " + sc->gameplay_change);
+    }
 }
 
 std::filesystem::path Engine::resolve_file_override(const std::string &rel_disc_path) const {

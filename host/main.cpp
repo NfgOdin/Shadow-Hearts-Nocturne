@@ -530,6 +530,10 @@ private:
     std::atomic<bool> active_{false};
     int read_fd_ = -1, write_fd_ = -1, saved_ = -1, err_fd_ = 2;
     std::FILE *file_ = nullptr;
+public:
+    const std::string &path() const { return path_; }
+
+private:
     std::string path_;
 #ifdef _WIN32
     std::wstring wide_path_;
@@ -1058,6 +1062,7 @@ int main(int argc, char **argv) {
             ps2::g_options.recent_log = [](std::size_t lines) { return g_log.tail(lines); };
             ps2::g_options.first_log = [](std::size_t lines) { return g_log.head(lines); };
             ps2::g_options.on_exit = [] { g_log.stop(); };
+            set_run_log_path(g_log.path());
             std::atexit([] { g_log.stop(); });  // the window run that returns from main
         }
     }

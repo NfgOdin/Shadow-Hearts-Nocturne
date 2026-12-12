@@ -2266,8 +2266,10 @@ int main(int argc, char **argv) {
         v.ach_game = kdl_list.game_title();
         v.ach_user = kdl_list.user();
         v.ach_ra_on = cfg.experimental_beta != 0 && !coop_session.active();
-        v.ach_paused = (kdl_cheat_engine.active_cheat_count() > 0);
-        if (v.ach_paused) v.ach_paused_by = "Cheats Active";
+        // Same rule and wording as the PS2 page: what kdl_ra->frame() is told to pause on.
+        v.ach_paused = kdl_mod_engine.achievements_paused() || kdl_cheat_engine.achievements_paused();
+        v.ach_paused_by = kdl_cheat_engine.achievements_paused() ? ("Cheats: " + kdl_cheat_engine.active_summary())
+                        : kdl_mod_engine.achievements_paused_by();
         // Mods page
         v.mod_rows.reserve(kdl_installed_mods.size());
         int active_mods = 0;
