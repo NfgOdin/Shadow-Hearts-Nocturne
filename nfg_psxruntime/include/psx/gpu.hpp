@@ -108,6 +108,38 @@ public:
 
     void write_gp0(std::uint32_t word) override;
     bool in_cpu_to_vram() const noexcept override { return phase_ == Phase::CpuToVram; }
+    // A GP0 word whose PGXP data the caller already looked up. The GPU thread (psx/gpu_thread.hpp) looks it up on the
+    // CPU side, in stream order, because the PGXP state moves on while the GPU works behind.
+    void write_gp0_prelooked(std::uint32_t word, const pgxp::VertexData &pv);
+
+    // Where the GP0 word stream stands. GpuStreamTracker mirrors it so GPUSTAT can be answered ahead of the GPU.
+    struct StreamState {
+        std::uint8_t phase = 0;  // 0 Command, 1 Args, 2 PolyLine, 3 CpuToVram
+        std::uint8_t cur_cmd = 0;
+        int args_needed = 0;
+        int args_have = 0;
+        std::uint32_t head[3] = {0u, 0u, 0u};  // first words of the packet being gathered
+        bool polyline_shaded = false;
+        bool polyline_expect_color = false;
+        int xfer_halfwords_left = 0;
+        std::uint32_t gpustat = 0u;
+        std::size_t read_fifo_size = 0;
+        std::size_t read_fifo_pos = 0;
+    };
+    StreamState stream_state() const noexcept;
+
+    // Model swap inputs taken from the CPU side once a frame (host psx_model_swap.hpp), applied in stream order.
+    struct SwapLive {
+        float ambient_rgb[3] = {0.0f, 0.0f, 0.0f};
+        float light_rgb[3] = {0.0f, 0.0f, 0.0f};
+        bool in_battle = false;
+        bool pad_moving = false;
+    };
+    void apply_model_swap_live(const SwapLive &l) noexcept;  // also moves the animation clock on by 1/60 s
+    using GteRing = std::array<pgxp::GteTransform, pgxp::kMaxGteXforms>;
+    // nullptr: model swaps read the live PGXP ring. The GPU thread points it at its own copy.
+    void set_gte_xform_ring(const GteRing *ring) noexcept { gte_ring_ = ring; }
+    static int command_arg_count(std::uint8_t cmd) noexcept;
     void write_gp0_words(const std::uint32_t *words, std::uint32_t count) override;
     void write_gp1(std::uint32_t word) override;
     std::uint32_t read_data() override;
@@ -190,6 +222,8 @@ private:
     int xfer_cur_x_ = 0, xfer_cur_y_ = 0;
     std::vector<std::uint16_t> read_fifo_;
     std::size_t read_fifo_pos_ = 0;
+    const pgxp::VertexData *pre_pv_ = nullptr;  // set only inside write_gp0_prelooked
+    const GteRing *gte_ring_ = nullptr;
 
     mutable std::unique_ptr<GpuHwBackend> hw_;
     texdump::Dumper *tex_dumper_ = nullptr;
@@ -275,7 +309,6 @@ private:
     void flush_pending_item_glow() const;
     void end_item_glow_frame() const;
 
-    static int command_arg_count(std::uint8_t cmd) noexcept;
     void execute_gp0_packet();
     void put_vram_pixel(int x, int y, std::uint16_t pix);
 

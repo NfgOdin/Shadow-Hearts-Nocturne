@@ -45,7 +45,7 @@ enum class Command {
     coop_pass_control, coop_resync, coop_slot_1, coop_slot_2, coop_slot_3, coop_slot_4,
     coop_auto_turn, coop_relay_combos, coop_hud_toggle, coop_ping_toggle, coop_chat_toggle,
     // PS1 (Koudelka) Console-Specific Controls (hidden on PS2)
-    ps1_renderer, ps1_scale, ps1_pgxp, ps1_seam_fill, ps1_bg_upscale, ps1_cpu_clock, ps1_filter_3d, ps1_vsync, ps1_dedither,
+    ps1_renderer, ps1_scale, ps1_pgxp, ps1_seam_fill, ps1_bg_upscale, ps1_gpu_thread, ps1_cpu_clock, ps1_filter_3d, ps1_vsync, ps1_dedither,
     ps1_visual_preset, ps1_hdr_mode, ps1_hdr_peak, ps1_hdr_paper, ps1_pad_modern, ps1_flush_memcard,
     // In-Game Bug Snapshot confirmation dialog actions
     bug_open_folder, bug_open_github,
@@ -222,6 +222,7 @@ struct Values {
     bool ps1_pgxp = false;
     bool ps1_seam_fill = false;
     bool ps1_bg_upscale = false;
+    bool ps1_gpu_thread = false;
     int ps1_cpu_clock = 0;         // [BETA] 0=1x Stock, 1=2x Smooth, 2=4x Ultra (zero-slowdown headroom)
     int ps1_filter_3d = 2;
     bool ps1_vsync = true;

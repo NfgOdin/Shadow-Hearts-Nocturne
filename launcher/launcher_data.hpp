@@ -125,6 +125,7 @@ struct Settings {
     bool pgxp = false;              // PGXP subpixel vertex precision (opt-in enhancement)
     bool seam_fill = false;         // [BETA] Koudelka: close hairline mesh gaps when upscaled
     bool bg_upscale = false;        // [BETA] Koudelka: smooth pre-rendered room backgrounds when upscaled
+    bool gpu_thread = false;        // [BETA] Koudelka: GPU commands on their own thread
     int kdl_cpu_clock = 0;          // [BETA] Koudelka CPU headroom: 0=1x Stock, 1=2x Smooth, 2=4x Ultra
     bool kdl_pad_modern = false;    // [BETA] Koudelka modernized gamepad layout (Circle=Action, Cross=Cancel)
     int filter_3d = 2;              // 0 = Nearest (stock), 1 = Bilinear, 2 = Sharp-3D (default)

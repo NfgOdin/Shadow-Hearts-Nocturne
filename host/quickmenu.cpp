@@ -88,7 +88,7 @@ constexpr Command kPs1GfxCmds[kPs1GfxEntries] = {
     Command::experimental_beta,
     Command::ps1_renderer, Command::ps1_scale, Command::ps1_vsync,
     Command::aspect, Command::fmv_upscale, Command::fmv_deblock, Command::fmv_sharpness, Command::fmv_split_preview, Command::fullscreen,
-    Command::ps1_pgxp, Command::ps1_seam_fill, Command::ps1_bg_upscale, Command::ps1_cpu_clock, Command::ps1_hdr_mode, Command::ps1_hdr_peak, Command::ps1_hdr_paper,
+    Command::ps1_pgxp, Command::ps1_seam_fill, Command::ps1_bg_upscale, Command::ps1_gpu_thread, Command::ps1_cpu_clock, Command::ps1_hdr_mode, Command::ps1_hdr_peak, Command::ps1_hdr_paper,
     Command::perf_hud, Command::reset_graphics, Command::none
 };
 
@@ -166,6 +166,7 @@ bool is_beta_command(Command c) {
     case Command::ps1_pgxp:
     case Command::ps1_seam_fill:
     case Command::ps1_bg_upscale:
+    case Command::ps1_gpu_thread:
     case Command::ps1_cpu_clock:
     case Command::ps1_hdr_mode:
     case Command::ps1_hdr_peak:
@@ -449,7 +450,7 @@ bool is_side_command(Command c) {
     case Command::coop_slot_1: case Command::coop_slot_2: case Command::coop_slot_3: case Command::coop_slot_4:
     case Command::coop_auto_turn: case Command::coop_relay_combos: case Command::coop_hud_toggle:
     case Command::coop_ping_toggle: case Command::coop_chat_toggle:
-    case Command::ps1_renderer: case Command::ps1_scale: case Command::ps1_pgxp: case Command::ps1_seam_fill: case Command::ps1_bg_upscale: case Command::ps1_cpu_clock: case Command::ps1_filter_3d:
+    case Command::ps1_renderer: case Command::ps1_scale: case Command::ps1_pgxp: case Command::ps1_seam_fill: case Command::ps1_bg_upscale: case Command::ps1_gpu_thread: case Command::ps1_cpu_clock: case Command::ps1_filter_3d:
     case Command::ps1_vsync: case Command::ps1_dedither: case Command::ps1_visual_preset:
     case Command::ps1_hdr_mode: case Command::ps1_hdr_peak: case Command::ps1_hdr_paper: case Command::ps1_pad_modern:
         return true;
@@ -1025,6 +1026,14 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             r.help = nocturne::i18n::tr(
                 "qm.ps1.bg_upscale_help",
                 "Smooths the painted room backgrounds above 1x instead of showing big square pixels. Direct3D 11 only.");
+            return r;
+        case Command::ps1_gpu_thread:
+            r.label = "[BETA] " + nocturne::i18n::tr("qm.ps1.gpu_thread", "GPU Thread");
+            r.kind = WidgetKind::toggle;
+            r.toggle_on = v.ps1_gpu_thread;
+            r.help = nocturne::i18n::tr(
+                "qm.ps1.gpu_thread_help",
+                "Draws on a second CPU core while the game runs, so Turbo goes faster and the game uses less of one core. Off in co-op.");
             return r;
         case Command::ps1_cpu_clock: {
             const int idx = std::clamp(v.ps1_cpu_clock, 0, 2);

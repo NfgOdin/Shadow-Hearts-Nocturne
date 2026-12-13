@@ -1,6 +1,7 @@
 // Written by NFG.
 #include "psx/game_dll_abi.hpp"
 #include "psx/gpu.hpp"
+#include "psx/gpu_thread.hpp"
 #include "psx/mdec.hpp"
 #include "psx/spu.hpp"
 #include "psx/state.hpp"
@@ -299,6 +300,7 @@ int main(int argc, char **argv) {
     int cli_seam_fill = -1;   // -1 = keys.ini default, 0 = off, 1 = on (forces it on even with Beta off); always on with PGXP
     int cli_cpu_clock = -1;   // -1 = keys.ini default, 0 = 1x, 1 = 2x, 2 = 4x
     int cli_bg_upscale = -1;  // -1 = keys.ini default, 0 = off, 1 = on (forces it on even with Beta off)
+    int cli_gpu_thread = -1;  // -1 = keys.ini default, 0 = off, 1 = on (forces it on even with Beta off)
     int cli_fast_load_div = 0; // 0 = default, 1..24 CD data divisor (8 = 16x, 12 = 24x)
     int cli_renderer = -1;    // -1 = keys.ini default, 0 = sw, 1 = hw (D3D11)
     int cli_filter_3d = -1;   // -1 = keys.ini default, 0 = nearest, 1 = bilinear, 2 = sharp
@@ -318,6 +320,7 @@ int main(int argc, char **argv) {
     std::string load_slot_arg;
     std::string save_state_arg;
     std::string dump_audio_path;
+    std::string dump_ram_path;
     std::string input_script_arg;
     std::string cli_ui_lang;
 
@@ -347,6 +350,10 @@ int main(int argc, char **argv) {
             cli_bg_upscale = 1;
         } else if (std::strcmp(argv[i], "--no-bg-upscale") == 0) {
             cli_bg_upscale = 0;
+        } else if (std::strcmp(argv[i], "--gpu-thread") == 0) {
+            cli_gpu_thread = 1;
+        } else if (std::strcmp(argv[i], "--no-gpu-thread") == 0) {
+            cli_gpu_thread = 0;
         } else if (std::strcmp(argv[i], "--seam-fill") == 0) {
             cli_seam_fill = 1;
         } else if (std::strcmp(argv[i], "--no-seam-fill") == 0) {
@@ -409,6 +416,8 @@ int main(int argc, char **argv) {
             save_state_arg = argv[++i];
         } else if (std::strcmp(argv[i], "--dump-audio") == 0 && i + 1 < argc) {
             dump_audio_path = argv[++i];
+        } else if (std::strcmp(argv[i], "--dump-ram") == 0 && i + 1 < argc) {
+            dump_ram_path = argv[++i];
         }
     }
     {
@@ -475,6 +484,7 @@ int main(int argc, char **argv) {
     if (cli_pgxp >= 0) vex.pgxp = (cli_pgxp != 0);
     if (cli_seam_fill >= 0) vex.seam_fill = (cli_seam_fill != 0);
     if (cli_bg_upscale >= 0) vex.bg_upscale = (cli_bg_upscale != 0);
+    if (cli_gpu_thread >= 0) vex.gpu_thread = (cli_gpu_thread != 0);
     if (cli_cpu_clock >= 0) vex.kdl_cpu_clock = cli_cpu_clock;
     if (cli_filter_3d >= 0) vex.filter_3d = cli_filter_3d;
     const int init_scale = (cli_scale > 0) ? cli_scale : vex.scale;
@@ -504,6 +514,7 @@ int main(int argc, char **argv) {
                 << "[koudelka] PGXP: " << (vex.pgxp ? 1 : 0)
                 << "  SeamFill: " << ((vex.seam_fill || vex.pgxp) ? 1 : 0)
                 << "  BgUpscale: " << (((cli_bg_upscale == 1) || (cfg.experimental_beta != 0 && vex.bg_upscale)) ? 1 : 0)
+                << "  GpuThread: " << (((cli_gpu_thread == 1) || (cfg.experimental_beta != 0 && vex.gpu_thread)) ? 1 : 0)
                 << "  HDR: " << vex.hdr_mode
                 << "  ModernPad: " << (vex.kdl_pad_modern ? 1 : 0)
                 << "  VSync: " << cfg.present_mode << "\n";
@@ -525,7 +536,9 @@ int main(int argc, char **argv) {
     spu.bgm_gain = std::clamp(cfg.bgm_volume, 0, 100) / 100.0f;
     spu.sfx_gain = std::clamp(cfg.sfx_volume, 0, 100) / 100.0f;
 
-    sys.gpu = &gpu;
+    // Every GPU command goes through gpu_link; with the GPU Thread setting it runs on a worker (psx/gpu_thread.hpp).
+    psx::GpuThread gpu_link(gpu);
+    sys.gpu = &gpu_link;
     sys.mdec = &mdec;
     sys.spu = &spu;
     auto cpu_mul_from_idx = [](int idx) -> std::uint32_t {
@@ -847,6 +860,7 @@ int main(int argc, char **argv) {
 
         const double t0 = steady_seconds();
         const int target_frames = (max_frames > 0) ? max_frames : 60;
+        gpu_link.set_threaded((cli_gpu_thread == 1) || (cfg.experimental_beta != 0 && vex.gpu_thread));
         for (int f = 0; f < target_frames && !sys.cpu.halted; ++f) {
             std::uint16_t pressed = 0;
             for (const auto &ev : script_events) {
@@ -861,22 +875,24 @@ int main(int argc, char **argv) {
                 kdl_mod_engine.automation().set_player_pad(psx_mod_pad::read(sys.hw.pads[0]));
                 kdl_mod_engine.on_frame(sys.mem.ram, psx::kRamSize);
                 psx_mod_pad::apply(kdl_mod_engine, sys.hw.pads[0]);
-                if (gpu.model_swap_active()) kdl_model_swap::update_params(sys, gpu);
-                gpu.item_glow_strength = psx_state::walking_in_room(sys.mem.ram) ? kdl_mod_engine.item_glow_strength() : 0.0f;
-                gpu.item_glow_rgb = kdl_mod_engine.item_glow_rgb();
-                gpu.item_glow_pulse_speed = kdl_mod_engine.item_glow_pulse_speed();
+                if (gpu.model_swap_active()) gpu_link.set_model_swap_live(kdl_model_swap::live_params(sys));
+                gpu_link.set_item_glow(psx_state::walking_in_room(sys.mem.ram) ? kdl_mod_engine.item_glow_strength() : 0.0f,
+                                       kdl_mod_engine.item_glow_rgb(), kdl_mod_engine.item_glow_pulse_speed());
             } else {
-                gpu.item_glow_strength = 0.0f;
+                gpu_link.set_item_glow_strength(0.0f);
             }
             sys.run_frame();
+            if (kdl_mod_engine.automation().wants_picture()) gpu_link.sync();
             psx_mod_pad::serve_picture(kdl_mod_engine, gpu);
             if (!photo_cam_arg.empty() && photo_cam_at > 0 && f + 1 == photo_cam_at) {
+                gpu_link.sync();
                 psx_freecam::headless_check(photo_cam_arg, sys, gpu, mdec, spu);
             }
             if (const int put_in = kdl_disc_prompt.on_frame(sys)) {
                 std::fprintf(stderr, "[psx-disc] insert-disc screen waiting: put disc %d in\n", put_in);
             }
             if (telemetry_interval > 0 && ((f + 1) % telemetry_interval == 0 || f == 0)) {
+                gpu_link.sync();
                 int fw = 0, fh = 0;
                 double nb = 0.0, luma = 0.0, mr = 0.0, mg = 0.0, mb = 0.0;
                 std::uint64_t fhash = 0;
@@ -901,6 +917,12 @@ int main(int argc, char **argv) {
                 std::fflush(stdout);
             }
         }
+        gpu_link.sync();
+        if (gpu_link.threaded()) {
+            std::fprintf(stderr, "[koudelka-headless] GPU thread: on, %llu waits, %.1f ms waiting\n",
+                         static_cast<unsigned long long>(gpu_link.sync_waits()), gpu_link.sync_wait_ms());
+        }
+        gpu_link.set_threaded(false);
         if (!photo_cam_arg.empty() && photo_cam_at <= 0) psx_freecam::headless_check(photo_cam_arg, sys, gpu, mdec, spu);
         std::vector<std::uint32_t> frame_rgba;
         int fw = 0, fh = 0;
@@ -912,6 +934,14 @@ int main(int argc, char **argv) {
         }
         if (!save_state_arg.empty()) {
             psx::save_state_file(save_state_arg, sys, gpu, mdec, spu);
+        }
+        // --dump-ram: raw 2 MB main RAM at the end of the headless run, for scripts/kdl_ram_diff.py
+        // (finding game flags by comparing save states). Meant for %TEMP%, deleted by the script.
+        if (!dump_ram_path.empty()) {
+            std::FILE *rf = std::fopen(dump_ram_path.c_str(), "wb");
+            const bool ok = rf && std::fwrite(sys.mem.ram, 1, psx::kRamSize, rf) == psx::kRamSize;
+            if (rf) std::fclose(rf);
+            if (!ok) std::fprintf(stderr, "[koudelka-headless] --dump-ram failed: %s\n", dump_ram_path.c_str());
         }
         if (!dump_audio_path.empty()) {
             std::FILE *wf = std::fopen(dump_audio_path.c_str(), "wb");
@@ -2135,6 +2165,7 @@ int main(int argc, char **argv) {
         v.ps1_pgxp = gpu.pgxp_enabled;
         v.ps1_seam_fill = gpu.seam_fill_active();
         v.ps1_bg_upscale = gpu.backdrop_upscale_enabled;
+        v.ps1_gpu_thread = (cfg.experimental_beta != 0) && vex.gpu_thread;
         v.ps1_cpu_clock = std::clamp(vex.kdl_cpu_clock, 0, 2);
         v.ps1_filter_3d = std::clamp(gpu.filter_3d, 0, 2);
         v.anisotropy = gpu.anisotropy;
@@ -2491,6 +2522,14 @@ int main(int argc, char **argv) {
                                                     : nocturne::i18n::tr("qm.toast.bg_upscale_off", "Background Upscaling: OFF")));
             break;
         }
+        case C::ps1_gpu_thread: {
+            vex.gpu_thread = !vex.gpu_thread;  // the main loop picks it up before the next frame
+            keys_text = keymap::with_setting(keys_text, "gpu_thread", vex.gpu_thread ? "on" : "off");
+            persist_keys();
+            show_toast("[BETA] " + (vex.gpu_thread ? nocturne::i18n::tr("qm.toast.gpu_thread_on", "GPU Thread: ON")
+                                                    : nocturne::i18n::tr("qm.toast.gpu_thread_off", "GPU Thread: OFF")));
+            break;
+        }
         case C::ps1_cpu_clock: {
             vex.kdl_cpu_clock = (std::clamp(vex.kdl_cpu_clock, 0, 2) + (dir < 0 ? 2 : 1)) % 3;
             const std::uint32_t mul = (cfg.experimental_beta != 0) ? cpu_mul_from_idx(vex.kdl_cpu_clock) : 1u;
@@ -2619,7 +2658,7 @@ int main(int argc, char **argv) {
             cfg.anisotropy = 16; cfg.dedither = 1;
             cfg.visual_preset = 0; cfg.fsr_upscale = 0; cfg.cas_sharpen = 0; cfg.aa_mode = 0;
             vex.filter_3d = 2;
-            vex.pgxp = false; vex.seam_fill = false; vex.bg_upscale = false; vex.kdl_cpu_clock = 0; vex.hdr_mode = 0; vex.hdr_peak_nits = psx::hdr::kAuto; vex.hdr_paper_white = psx::hdr::kAuto;
+            vex.pgxp = false; vex.seam_fill = false; vex.bg_upscale = false; vex.gpu_thread = false; vex.kdl_cpu_clock = 0; vex.hdr_mode = 0; vex.hdr_peak_nits = psx::hdr::kAuto; vex.hdr_paper_white = psx::hdr::kAuto;
             sys.set_cpu_clock_mul(1u);
             vex.fmv_upscale = 0; vex.fmv_deblock = 50; vex.fmv_sharpness = 50; vex.bloom = 0; vex.fxaa = false; vex.vignette = 0;
             vex.kdl_pad_modern = false;
@@ -2646,6 +2685,7 @@ int main(int argc, char **argv) {
             keys_text = keymap::with_setting(keys_text, "pgxp", "off");
             keys_text = keymap::with_setting(keys_text, "seam_fill", "off");
             keys_text = keymap::with_setting(keys_text, "bg_upscale", "off");
+            keys_text = keymap::with_setting(keys_text, "gpu_thread", "off");
             keys_text = keymap::with_setting(keys_text, "kdl_cpu_clock", "1x");
             keys_text = keymap::with_setting(keys_text, "fmv_upscale", "off");
             keys_text = keymap::with_setting(keys_text, "fmv_deblock", "50");
@@ -3636,6 +3676,10 @@ int main(int argc, char **argv) {
                 steps = 4;  // Fast-forward non-AV Form1 load frames safely while updating audio queue cleanly
             }
             const auto player_pad = sys.hw.pads[0];  // before mods touch it, so a catch-up step starts from it again
+            // GPU Thread [BETA]: GPU commands run on a worker during the steps; sync() below hands the Gpu back before
+            // anything else in this loop touches it. Off in co-op, where save-state hooks run between steps.
+            gpu_link.set_threaded(((cli_gpu_thread == 1) || (cfg.experimental_beta != 0 && vex.gpu_thread)) &&
+                                  !coop_session.active());
             const double turbo_burst_end = steady_seconds() + (gpu.is_pal() ? 1.0 / 50.0 : 1.0 / 60.0);
             for (int s = 0; s < steps && !sys.cpu.halted; ++s) {
                 if (s > 0 && kdl_mod_engine.automation().pad_override()) sys.hw.pads[0] = player_pad;
@@ -3707,17 +3751,16 @@ int main(int argc, char **argv) {
                     kdl_mod_engine.automation().set_allowed(!coop_session.active());
                     kdl_mod_engine.automation().set_player_pad(psx_mod_pad::read(sys.hw.pads[0]));
                     kdl_mod_engine.on_frame(sys.mem.ram, psx::kRamSize);
-                    if (gpu.model_swap_active()) kdl_model_swap::update_params(sys, gpu);
+                    if (gpu.model_swap_active()) gpu_link.set_model_swap_live(kdl_model_swap::live_params(sys));
                     // What mods do to the controller: plugin override first, then Lua pad_press / pad_block
                     psx_mod_pad::apply(kdl_mod_engine, sys.hw.pads[0]);
-                    gpu.item_glow_strength = psx_state::walking_in_room(sys.mem.ram) ? kdl_mod_engine.item_glow_strength() : 0.0f;
-                    gpu.item_glow_rgb = kdl_mod_engine.item_glow_rgb();
-                    gpu.item_glow_pulse_speed = kdl_mod_engine.item_glow_pulse_speed();
+                    gpu_link.set_item_glow(psx_state::walking_in_room(sys.mem.ram) ? kdl_mod_engine.item_glow_strength() : 0.0f,
+                                           kdl_mod_engine.item_glow_rgb(), kdl_mod_engine.item_glow_pulse_speed());
                     for (const auto &mt : kdl_mod_engine.take_toasts()) {
                         show_toast(mt);
                     }
                 } else {
-                    gpu.item_glow_strength = 0.0f;
+                    gpu_link.set_item_glow_strength(0.0f);
                 }
                 if (kdl_cheat_engine.active_cheat_count() > 0) {
                     kdl_cheat_engine.set_coop_paused(coop_session.active());
@@ -3726,10 +3769,12 @@ int main(int argc, char **argv) {
                     kdl_cheat_engine.apply(sys.mem.ram, psx::kRamSize, cboot);
                 }
                 sys.run_frame();
+                if (kdl_mod_engine.automation().wants_picture()) gpu_link.sync();
                 psx_mod_pad::serve_picture(kdl_mod_engine, gpu);
                 kdl_disc_prompt.on_frame(sys);
                 if (turbo_unlimited && steady_seconds() >= turbo_burst_end) break;
             }
+            gpu_link.sync();
             suppress_catchup_audio = false;
             {
                 // A disc change (automatic at a disc break, or the F1 "Active Disc" row) shows which disc went in.

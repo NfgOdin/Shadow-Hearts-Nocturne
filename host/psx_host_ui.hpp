@@ -86,6 +86,7 @@ struct PsxVideoExtras {
     bool pgxp = false;
     bool seam_fill = false;       // [BETA] close hairline mesh gaps when upscaled (psx/seam_fill.hpp)
     bool bg_upscale = false;      // [BETA] upscale pre-rendered room backgrounds (psx/backdrop_canvas.hpp)
+    bool gpu_thread = false;      // [BETA] run GPU commands on their own thread (psx/gpu_thread.hpp)
     int kdl_cpu_clock = 0;        // [BETA] 0=1x Stock, 1=2x Smooth, 2=4x Ultra
     bool kdl_pad_modern = false;  // [BETA] Swaps Circle/Cross (Circle=Action, Cross=Cancel)
     bool vsync = false;   // false = DXGI ALLOW_TEARING unlocked FPS (safe on 30Hz TVs)
@@ -137,6 +138,7 @@ inline void parse_psx_video_extras(const std::string &text, const keymap::Config
     vex.pgxp = false;
     vex.seam_fill = false;
     vex.bg_upscale = false;
+    vex.gpu_thread = false;
     vex.kdl_cpu_clock = 0;
     vex.vsync = false;
     vex.hdr_mode = 0;
@@ -179,6 +181,8 @@ inline void parse_psx_video_extras(const std::string &text, const keymap::Config
             vex.seam_fill = (v == "1" || v == "on" || v == "true");
         } else if (k == "bg_upscale") {
             vex.bg_upscale = (v == "1" || v == "on" || v == "true");
+        } else if (k == "gpu_thread") {
+            vex.gpu_thread = (v == "1" || v == "on" || v == "true");
         } else if (k == "kdl_cpu_clock") {
             if (v == "2x" || v == "1" || v == "smooth") vex.kdl_cpu_clock = 1;
             else if (v == "4x" || v == "2" || v == "ultra") vex.kdl_cpu_clock = 2;

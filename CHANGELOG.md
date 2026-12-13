@@ -4,6 +4,12 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Koudelka: GPU Thread for a much faster Turbo
+
+- **GPU Thread (Beta)** does Koudelka's drawing on a second CPU core while the game runs on the first. The picture stays exactly the same.
+- On a test laptop at 4x with model swaps loaded, the game ran about 1.9 times as fast with it on (measured without a window, so Turbo at Max is where you'll feel it).
+- Off by default. Turn it on under **F1 -> Settings -> Graphics** or in the launcher's Settings (Koudelka, with Beta on). It switches itself off in co-op.
+
 ### Turbo speeds that mean what they say
 
 - **Koudelka:** Turbo at **Max** is now unlimited. It used to run 4 frames and then wait for the screen, so with VSync on it topped out at 4 times your refresh rate. Now it runs as fast as your PC allows and shows a frame about 60 times a second.

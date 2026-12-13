@@ -990,6 +990,7 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
         else if (k == "pgxp") s.pgxp = parse_bool(v, false);
         else if (k == "seam_fill") s.seam_fill = parse_bool(v, false);
         else if (k == "bg_upscale") s.bg_upscale = parse_bool(v, false);
+        else if (k == "gpu_thread") s.gpu_thread = parse_bool(v, false);
         else if (k == "kdl_cpu_clock") {
             if (vl == "2x" || vl == "1" || vl == "smooth") s.kdl_cpu_clock = 1;
             else if (vl == "4x" || vl == "2" || vl == "ultra") s.kdl_cpu_clock = 2;
@@ -1070,6 +1071,7 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
         s.pgxp = stock.pgxp;
         s.seam_fill = stock.seam_fill;
         s.bg_upscale = stock.bg_upscale;
+        s.gpu_thread = stock.gpu_thread;
         s.filter_3d = stock.filter_3d;
         s.gpu_api = stock.gpu_api;
         s.look = stock.look;
@@ -1119,6 +1121,7 @@ bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s
     set("pgxp", s.pgxp ? "on" : "off");
     set("seam_fill", s.seam_fill ? "on" : "off");
     set("bg_upscale", s.bg_upscale ? "on" : "off");
+    set("gpu_thread", s.gpu_thread ? "on" : "off");
     {
         static const char *const kClockKeys[3] = {"1x", "2x", "4x"};
         set("kdl_cpu_clock", kClockKeys[std::clamp(s.kdl_cpu_clock, 0, 2)]);

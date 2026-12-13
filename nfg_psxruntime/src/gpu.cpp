@@ -1236,11 +1236,48 @@ void Gpu::write_gp0_words(const std::uint32_t *words, std::uint32_t count) {
     }
 }
 
+void Gpu::write_gp0_prelooked(std::uint32_t word, const pgxp::VertexData &pv) {
+    pre_pv_ = &pv;
+    write_gp0(word);
+    pre_pv_ = nullptr;
+}
+
+void Gpu::apply_model_swap_live(const SwapLive &l) noexcept {
+    auto &p = model_swap_params;
+    for (int i = 0; i < 3; ++i) {
+        p.ambient_rgb[i] = l.ambient_rgb[i];
+        p.light_rgb[i] = l.light_rgb[i];
+    }
+    p.anim_time_sec += 1.0f / 60.0f;
+    p.in_battle = l.in_battle;
+    p.pad_moving = l.pad_moving;
+}
+
+Gpu::StreamState Gpu::stream_state() const noexcept {
+    StreamState s;
+    s.phase = static_cast<std::uint8_t>(phase_);
+    s.cur_cmd = cur_cmd_;
+    s.args_needed = args_needed_;
+    s.args_have = static_cast<int>(cmd_buf_.size());
+    for (std::size_t i = 0; i < 3 && i < cmd_buf_.size(); ++i) s.head[i] = cmd_buf_[i];
+    s.polyline_shaded = polyline_shaded_;
+    s.polyline_expect_color = polyline_expect_color_;
+    if (phase_ == Phase::CpuToVram) {
+        s.xfer_halfwords_left = xfer_w_ * xfer_h_ - (xfer_cur_y_ * xfer_w_ + xfer_cur_x_);
+    }
+    s.gpustat = gpustat;
+    s.read_fifo_size = read_fifo_.size();
+    s.read_fifo_pos = read_fifo_pos_;
+    return s;
+}
+
 void Gpu::write_gp0(std::uint32_t word) {
     auto push_cmd_word = [&](std::uint32_t w) {
         cmd_buf_.push_back(w);
         pgxp::VertexData pv{};
-        if (pgxp_enabled) {
+        if (pre_pv_) {
+            pv = *pre_pv_;
+        } else if (pgxp_enabled) {
             pgxp::lookup_gp0_word(w, pv);
         }
         cmd_pgxp_.push_back(pv);

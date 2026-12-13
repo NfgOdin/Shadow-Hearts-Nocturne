@@ -1,5 +1,6 @@
 // Written by NFG.
 #include "psx/gpu.hpp"
+#include "psx/gpu_thread.hpp"
 #include "psx/hdr_levels.hpp"
 #include "psx/hdr_swap_policy.hpp"
 #include "psx/mdec.hpp"
@@ -1126,7 +1127,203 @@ void test_memcard_slot2() {
     fs::remove_all(dir, ec);
 }
 
+namespace {
+
+// A GP0/GP1 stream with every framing case the GPU thread must mirror: all packet sizes, flat and shaded polylines,
+// odd and even CPU-to-VRAM transfers (some sent as blocks), VRAM reads, IRQ, GP1 resets in the middle of packets.
+struct GpuOp {
+    enum Kind { Gp0, Block, Gp1, Vblank, Read, Glow } kind = Gp0;
+    std::vector<std::uint32_t> words;
+};
+
+std::vector<GpuOp> make_gpu_stream(std::uint32_t seed, int packets) {
+    std::uint32_t r = seed;
+    auto rnd = [&](std::uint32_t n) { r = r * 1664525u + 1013904223u; return (r >> 8) % n; };
+    auto xy = [&] { return (rnd(240) << 16) | rnd(320); };
+    std::vector<GpuOp> ops;
+    auto gp0 = [&](std::uint32_t w) { ops.push_back({GpuOp::Gp0, {w}}); };
+    for (int p = 0; p < packets; ++p) {
+        switch (rnd(12)) {
+        case 0: gp0((0xE1u + rnd(6)) << 24 | rnd(0x1000000u)); break;
+        case 1: {
+            const std::uint32_t cmd = 0x20u + rnd(32);
+            const int n = psx::Gpu::command_arg_count(static_cast<std::uint8_t>(cmd));
+            gp0(cmd << 24 | rnd(0x1000000u));
+            for (int i = 1; i < n; ++i) gp0((i % 2) ? xy() : ((rnd(16) << 16) | rnd(0x10000u)));
+            break;
+        }
+        case 2: {
+            const bool shaded = rnd(2) != 0;
+            const std::uint32_t cmd = (shaded ? 0x58u : 0x48u) | rnd(8);
+            gp0(cmd << 24 | rnd(0x1000000u));
+            const int verts = 2 + static_cast<int>(rnd(5));
+            for (int v = 0; v < verts; ++v) {
+                if (shaded && v > 0) gp0(rnd(0x1000000u));
+                gp0(xy());
+            }
+            gp0(0x55555555u);
+            break;
+        }
+        case 3: {
+            const std::uint32_t cmd = 0x60u + rnd(32);
+            const int n = psx::Gpu::command_arg_count(static_cast<std::uint8_t>(cmd));
+            gp0(cmd << 24 | rnd(0x1000000u));
+            for (int i = 1; i < n; ++i) gp0(i == 1 ? xy() : ((rnd(32) << 16) | rnd(32)));
+            break;
+        }
+        case 4: {
+            const std::uint32_t w = 1 + rnd(9), h = 1 + rnd(7);
+            gp0(0xA0000000u);
+            gp0(xy());
+            gp0((h << 16) | w);
+            const std::uint32_t words = (w * h + 1) / 2;
+            if (rnd(2)) {
+                GpuOp b{GpuOp::Block, {}};
+                for (std::uint32_t i = 0; i < words; ++i) b.words.push_back(rnd(0x10000u) * 0x10001u);
+                if (rnd(2)) b.words.push_back(0xE1000000u | rnd(0x800u));  // a command right after, same block
+                ops.push_back(b);
+            } else {
+                for (std::uint32_t i = 0; i < words; ++i) gp0(rnd(0x10000u) * 0x10001u);
+            }
+            break;
+        }
+        case 5: {
+            const std::uint32_t w = 1 + rnd(5), h = 1 + rnd(3);
+            gp0(0xC0000000u);
+            gp0(xy());
+            gp0((h << 16) | w);
+            for (std::uint32_t i = 0, n = rnd(6); i < n; ++i) ops.push_back({GpuOp::Read, {}});
+            break;
+        }
+        case 6: gp0(0x02000000u | rnd(0x1000000u)); gp0(xy() & 0x01FF03F0u); gp0((rnd(32) << 16) | rnd(64)); break;
+        case 7: gp0(0x1F000000u); break;
+        case 8: {
+            static const std::uint32_t kGp1[] = {0x02000000u, 0x03000000u, 0x03000001u, 0x04000002u, 0x05000000u,
+                                                 0x06C60260u, 0x07042018u, 0x08000001u, 0x08000037u, 0x10000003u};
+            ops.push_back({GpuOp::Gp1, {kGp1[rnd(10)]}});
+            break;
+        }
+        case 9: ops.push_back({GpuOp::Vblank, {}}); break;
+        case 10: {  // a packet cut short by GP1(01) or GP1(00)
+            gp0(0x38000000u | rnd(0x1000000u));
+            gp0(xy());
+            ops.push_back({GpuOp::Gp1, {rnd(4) == 0 ? 0x00000000u : 0x01000000u}});
+            break;
+        }
+        default:
+            if (rnd(2)) gp0(rnd(0xFFFFFFFFu));                    // anything at all
+            else ops.push_back({GpuOp::Glow, {rnd(100), rnd(0x1000000u)}});
+            break;
+        }
+    }
+    return ops;
+}
+
+void check_stream_state(const char *label, const psx::Gpu::StreamState &a, const psx::Gpu::StreamState &b) {
+    bool same = a.phase == b.phase && a.args_have == b.args_have && a.gpustat == b.gpustat &&
+                a.polyline_shaded == b.polyline_shaded && a.polyline_expect_color == b.polyline_expect_color &&
+                a.xfer_halfwords_left == b.xfer_halfwords_left && a.read_fifo_size == b.read_fifo_size &&
+                a.read_fifo_pos == b.read_fifo_pos;
+    if (a.phase != 0) same = same && a.cur_cmd == b.cur_cmd && a.args_needed == b.args_needed;
+    for (int i = 0; i < 3 && i < a.args_have; ++i) same = same && a.head[i] == b.head[i];
+    if (!same) {
+        std::fprintf(stderr, "[FAIL] %s: phase %d/%d have %d/%d stat %08X/%08X xfer %d/%d fifo %zu,%zu/%zu,%zu\n", label,
+                     a.phase, b.phase, a.args_have, b.args_have, a.gpustat, b.gpustat, a.xfer_halfwords_left,
+                     b.xfer_halfwords_left, a.read_fifo_pos, a.read_fifo_size, b.read_fifo_pos, b.read_fifo_size);
+        ++g_failures;
+    }
+}
+
+void test_gpu_stream_tracker() {
+    for (std::uint32_t seed = 1; seed <= 3; ++seed) {
+        auto gpu = std::make_unique<psx::Gpu>();
+        gpu->set_scale(1);
+        gpu->set_pgxp_enabled(false);
+        psx::GpuStreamTracker t;
+        t.load(gpu->stream_state());
+        int fails_before = g_failures;
+        for (const GpuOp &op : make_gpu_stream(seed, 3000)) {
+            switch (op.kind) {
+            case GpuOp::Gp0: gpu->write_gp0(op.words[0]); t.gp0(op.words[0]); break;
+            case GpuOp::Block: {
+                const std::uint32_t *w = op.words.data();
+                std::uint32_t n = static_cast<std::uint32_t>(op.words.size());
+                const std::uint32_t take = std::min(n, t.cpu_to_vram_words_left());
+                gpu->write_gp0_words(w, n);
+                t.gp0_transfer(take);
+                for (std::uint32_t i = take; i < n; ++i) t.gp0(w[i]);
+                break;
+            }
+            case GpuOp::Gp1: gpu->write_gp1(op.words[0]); t.gp1(op.words[0]); break;
+            case GpuOp::Vblank: gpu->on_vblank(); t.vblank(); break;
+            case GpuOp::Read: gpu->read_data(); t.load(gpu->stream_state()); break;
+            case GpuOp::Glow: break;
+            }
+            check_stream_state("GPU thread: tracker follows the GPU word for word", gpu->stream_state(), t.state());
+            check_eq("GPU thread: tracker GPUSTAT", t.read_stat(), gpu->read_stat());
+            if (g_failures > fails_before + 5) return;
+        }
+    }
+}
+
+void test_gpu_thread_matches_direct() {
+    auto direct = std::make_unique<psx::Gpu>();
+    auto queued = std::make_unique<psx::Gpu>();
+    for (psx::Gpu *g : {direct.get(), queued.get()}) {
+        g->set_scale(1);
+        g->set_pgxp_enabled(false);
+    }
+    psx::GpuThread link(*queued);
+    link.set_threaded(true);
+    psx::GpuSink &a = *direct;
+    psx::GpuSink &b = link;
+    std::uint32_t stat_mismatch = 0, read_mismatch = 0;
+    int ops = 0;
+    for (const GpuOp &op : make_gpu_stream(7, 6000)) {
+        switch (op.kind) {
+        case GpuOp::Gp0: a.write_gp0(op.words[0]); b.write_gp0(op.words[0]); break;
+        case GpuOp::Block: {
+            // As Hardware::execute_dma sends it: the transfer as a block, the rest word by word.
+            for (psx::GpuSink *s : {&a, &b}) {
+                std::size_t i = 0;
+                if (s->in_cpu_to_vram()) {
+                    s->write_gp0_words(op.words.data(), static_cast<std::uint32_t>(op.words.size()));
+                    i = op.words.size();
+                }
+                for (; i < op.words.size(); ++i) s->write_gp0(op.words[i]);
+            }
+            break;
+        }
+        case GpuOp::Gp1: a.write_gp1(op.words[0]); b.write_gp1(op.words[0]); break;
+        case GpuOp::Vblank: a.on_vblank(); b.on_vblank(); break;
+        case GpuOp::Read: if (a.read_data() != b.read_data()) ++read_mismatch; break;
+        case GpuOp::Glow:
+            direct->item_glow_strength = static_cast<float>(op.words[0]) * 0.01f;
+            direct->item_glow_rgb = op.words[1];
+            link.set_item_glow(static_cast<float>(op.words[0]) * 0.01f, op.words[1], 1.0f);
+            break;
+        }
+        if (a.read_stat() != b.read_stat()) ++stat_mismatch;
+        if (a.in_cpu_to_vram() != b.in_cpu_to_vram()) ++stat_mismatch;
+        if (++ops % 997 == 0) link.sync();  // the host syncs now and then; nothing may change when it does
+    }
+    link.sync();
+    check_eq("GPU thread: GPUSTAT never differs from the direct GPU", stat_mismatch, 0u);
+    check_eq("GPU thread: GPUREAD never differs from the direct GPU", read_mismatch, 0u);
+    check_eq("GPU thread: same VRAM as the direct GPU", direct->vram == queued->vram ? 1u : 0u, 1u);
+    check_eq("GPU thread: same glow strength", direct->item_glow_strength == queued->item_glow_strength ? 1u : 0u, 1u);
+    check_stream_state("GPU thread: same stream state after sync", direct->stream_state(), queued->stream_state());
+    link.set_threaded(false);
+    direct->write_gp0(0xE1000123u);
+    link.write_gp0(0xE1000123u);
+    check_eq("GPU thread: off again, straight through", queued->read_stat(), direct->read_stat());
+}
+
+}  // namespace
+
 int main() {
+    test_gpu_stream_tracker();
+    test_gpu_thread_matches_direct();
     test_gpu_vram_primitives_and_scaling();
     test_gpu_polygon_edge_rule();
     test_mdec_decode();

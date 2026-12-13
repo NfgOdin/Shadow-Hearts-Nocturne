@@ -85,6 +85,12 @@ Most of Koudelka's rooms are painted pictures, drawn as small 16x16 tiles. Rende
 
 Turn it on under **F1 -> Settings -> Graphics** or in the launcher's Settings with Koudelka picked (both need Beta on). It needs the D3D11 renderer and a scale above 1x. Rooms made of 3D floors, like the first one, already get the 3D filter and look the same either way.
 
+## Koudelka GPU Thread (Beta)
+
+Normally one CPU core runs the game and does all of Koudelka's drawing too. **GPU Thread** moves the drawing onto a second core, so the two run side by side. The picture is exactly the same. What you get is a much faster Turbo (Max), and a little more room on slower PCs.
+
+Turn it on under **F1 -> Settings -> Graphics** or in the launcher's Settings with Koudelka picked (both need Beta on). It works with either renderer and with model swaps. It switches itself off during co-op.
+
 ## Koudelka model swaps (Beta)
 
 You can replace Koudelka, Edward and James with your own rigged `.glb` models, in rooms, scenes and battles. It only works on the D3D11 renderer, and how good it looks depends a lot on the model's proportions and rig.

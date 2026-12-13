@@ -60,8 +60,9 @@ private:
 };
 
 // Once a frame: the room's ambient and directional light from the GTE, and what the player is doing.
-inline void update_params(const psx::System &sys, psx::Gpu &gpu) {
-    auto &p = gpu.model_swap_params;
+// Goes to the GPU through psx::GpuThread::set_model_swap_live, in step with the GPU commands.
+inline psx::Gpu::SwapLive live_params(const psx::System &sys) {
+    psx::Gpu::SwapLive p;
     const auto &gte = sys.gte;
     auto light = [](auto v, float lo, float hi) { return std::clamp(static_cast<float>(v) / 4096.0f, lo, hi); };
     p.ambient_rgb[0] = light(gte.bk[0], 0.16f, 0.85f);
@@ -70,10 +71,10 @@ inline void update_params(const psx::System &sys, psx::Gpu &gpu) {
     p.light_rgb[0] = light(gte.lr[0][0], 0.35f, 1.25f);
     p.light_rgb[1] = light(gte.lr[1][0], 0.32f, 1.25f);
     p.light_rgb[2] = light(gte.lr[2][0], 0.30f, 1.25f);
-    p.anim_time_sec += 1.0f / 60.0f;
     p.in_battle = psx_state::in_battle(sys.mem.ram);
     constexpr std::uint16_t kDpad = psx::kPadUp | psx::kPadDown | psx::kPadLeft | psx::kPadRight;
     p.pad_moving = ((~sys.hw.pads[0].buttons) & kDpad) != 0u;
+    return p;
 }
 
 }  // namespace kdl_model_swap

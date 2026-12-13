@@ -117,13 +117,14 @@ void Gpu::flush_model_swap_track(int who) const {
     //   - A foreground mask tile triggered an early flush mid-body
     model_swap::ModelDrawParams dp = model_swap_params;
     dp.standing_height = model_swap::kSwapCharacters[static_cast<std::size_t>(who)].standing_height;
-    const auto &pstate = pgxp::state();
+    // The GPU thread hands over its own copy of the GTE transform ring, kept in step with the GP0 stream.
+    const auto &xforms = gte_ring_ ? *gte_ring_ : pgxp::state().gte_xforms;
     if (model.has_skin && model.mapped_humanoid_count >= 12 &&
         tr.gte_slot_count >= 1) {
         constexpr std::uint32_t kMask = static_cast<std::uint32_t>(pgxp::kMaxGteXforms - 1u);
         auto get_xf = [&](std::uint32_t seq) -> const pgxp::GteTransform * {
             if (seq == 0u) return nullptr;
-            const auto &xf = pstate.gte_xforms[(seq - 1u) & kMask];
+            const auto &xf = xforms[(seq - 1u) & kMask];
             return (xf.seq == seq && xf.h > 0) ? &xf : nullptr;
         };
         auto same_tr = [](const pgxp::GteTransform &a, const pgxp::GteTransform &b, int tol) -> bool {
@@ -156,7 +157,7 @@ void Gpu::flush_model_swap_track(int who) const {
         for (int i = 0; i < tr.gte_slot_count; ++i) {
             const std::uint16_t sl = tr.gte_slots[i];
             if (sl >= pgxp::kMaxGteXforms) continue;
-            const auto &xf = pstate.gte_xforms[sl];
+            const auto &xf = xforms[sl];
             if (xf.seq > 0u && xf.h > 0) {
                 valid_seqs[valid_n++] = xf.seq;
                 if (xf.seq > newest_seq) newest_seq = xf.seq;

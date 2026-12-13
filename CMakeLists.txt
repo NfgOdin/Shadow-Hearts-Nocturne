@@ -183,6 +183,7 @@ if(NOT EMSCRIPTEN)
         nfg_psxruntime/src/interpreter.cpp
         nfg_psxruntime/src/system.cpp
         nfg_psxruntime/src/gpu.cpp
+        nfg_psxruntime/src/gpu_thread.cpp
         nfg_psxruntime/src/clut_census.cpp
         nfg_psxruntime/src/gpu_hw_d3d11.cpp
         nfg_psxruntime/src/model_swap.cpp
