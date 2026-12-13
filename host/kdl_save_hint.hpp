@@ -6,9 +6,10 @@
 // just above the game's banner for as long as it is up: "Press (button) to make a temporary save", where the button
 // is the icon of the controller in use or a key cap with the player's key.
 //
-// Trigger: the game's save point state byte at 0x800AE630. 0 no banner, 1 banner up (Circle saves), 2 and 3 while
-// the save screen opens. Measured on three different save rooms (headless RAM watch plus one frame grab); the banner
-// has no timeout, it stays at 1 until the player leaves or presses Circle.
+// Trigger: two bytes, both measured on three save rooms. 0x800AE630 is 1 while a Circle screen is up: the save banner,
+// but also the main menu opened with Circle (2 and 3 while the save screen opens). The u16 at 0x800B4DA8 is 0x10 only
+// while the banner shows and 0x08 in the field and the menu, so the hint needs both (2026-12-13; the first build
+// went by the state byte alone and showed the hint over the main menu).
 
 #include "button_glyphs.hpp"
 #include "ui_draw.hpp"
@@ -21,6 +22,8 @@ namespace kdl_save_hint {
 
 inline constexpr std::uint32_t kStateOffset = 0x000AE630u;  // main RAM offset of 0x800AE630
 inline constexpr std::uint8_t kBannerUp = 1u;
+inline constexpr std::uint32_t kBannerSizeOffset = 0x000B4DA8u;  // main RAM offset of 0x800B4DA8 (u16)
+inline constexpr std::uint16_t kBannerSize = 0x10u;
 
 enum class Event { None, Show, Hide };
 
@@ -28,7 +31,8 @@ class Tracker {
 public:
     // Once per emulated frame. Show when the banner comes up, Hide when it goes away.
     Event update(const std::uint8_t *ram) {
-        const bool up = ram != nullptr && ram[kStateOffset] == kBannerUp;
+        const bool up = ram != nullptr && ram[kStateOffset] == kBannerUp &&
+                        (ram[kBannerSizeOffset] | (ram[kBannerSizeOffset + 1u] << 8)) == kBannerSize;
         Event e = Event::None;
         if (up && !up_) e = Event::Show;
         else if (!up && up_) e = Event::Hide;
@@ -57,13 +61,13 @@ struct Prompt {
     bool operator!=(const Prompt &o) const { return !(*this == o); }
 };
 
-// Draw the prompt centred on a UI surface that covers the window, a little above the game's own banner (which sits
-// at about 86% of the picture's height).
+// Draw the prompt centred at the bottom of a UI surface that covers the window, under the game's own banner (its text
+// sits at about 86% of the picture's height and ends near 89%).
 inline void draw_prompt(ui_draw::Surface &s, const Prompt &p) {
     namespace glyph = ui_draw::glyph;
     using ui_draw::FontStyle;
     if (s.width <= 0 || s.height <= 0) return;
-    const int px = std::clamp(s.height * 46 / 1000, 16, 72);  // about 33 px on a 720 line UI
+    const int px = std::clamp(s.height * 40 / 1000, 14, 64);  // about 29 px on a 720 line UI
     const std::size_t at = p.text.find("{0}");
     const std::string before = at == std::string::npos ? p.text + " " : p.text.substr(0, at);
     const std::string after = at == std::string::npos ? std::string() : p.text.substr(at + 3);
@@ -85,11 +89,10 @@ inline void draw_prompt(ui_draw::Surface &s, const Prompt &p) {
     const int total = w_before + gap + btn_w + gap + w_after;
     const int text_h = ui_draw::measure_text(FontStyle::Sans, px, true, "Ag").height;
     const int row_h = std::max(cap_h, text_h);
-    const int cy = s.height * 72 / 100;
-    int x = (s.width - total) / 2;
-
-    // A soft dark band behind it so it reads in bright rooms.
+    // A soft dark band behind it so it reads in bright rooms, its bottom edge just above the bottom of the screen.
     const int pad_x = px, pad_y = px / 3;
+    const int cy = s.height - std::max(4, s.height * 12 / 1000) - pad_y - row_h / 2;
+    int x = (s.width - total) / 2;
     s.fill_rounded_rect(x - pad_x, cy - row_h / 2 - pad_y, total + pad_x * 2, row_h + pad_y * 2,
                         static_cast<float>(row_h / 2 + pad_y), ui_draw::rgba(8, 6, 12, 150));
 

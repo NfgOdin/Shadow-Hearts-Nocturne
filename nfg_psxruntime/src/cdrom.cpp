@@ -1094,6 +1094,18 @@ void Cdrom::execute_command(System &sys, std::uint8_t cmd) {
         const std::uint32_t seek_from = cur_lba_;
         if (setloc_pending_) { cur_lba_ = setloc_lba_; setloc_pending_ = false; }
         read_start_lba_ = cur_lba_;
+        // Debug only: NFG_CD_LOG=1 prints every read start (research, e.g. which file a menu loads).
+        static const bool s_cd_log = [] { const char *v = std::getenv("NFG_CD_LOG"); return v && *v && *v != '0'; }();
+        if (s_cd_log) {
+            const char *file = "?";
+            std::uint32_t at = 0;
+            if (const DiscImage *d = find_disc(active_disc_)) {
+                for (const auto &e : d->entries)
+                    if (cur_lba_ >= e.start_lba && cur_lba_ < e.end_lba) { file = e.iso_path.c_str(); at = cur_lba_ - e.start_lba; break; }
+            }
+            std::fprintf(stderr, "[cd] read lba=%u mode=%02X file=%s +%u\n", static_cast<unsigned>(cur_lba_),
+                         static_cast<unsigned>(mode_), file, static_cast<unsigned>(at));
+        }
         pending_swap_disc_ = 0;
         realtime_av_reading_ = ((mode_ & 0x60u) != 0u);
         motor_on_ = true;

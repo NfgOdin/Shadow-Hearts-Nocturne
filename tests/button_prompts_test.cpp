@@ -218,8 +218,16 @@ int main(int argc, char **argv) {
         using SH = kdl_save_hint::Event;
         std::vector<std::uint8_t> ram(0x200000u, 0u);
         std::uint8_t &banner = ram[kdl_save_hint::kStateOffset];
+        std::uint8_t &size = ram[kdl_save_hint::kBannerSizeOffset];
         kdl_save_hint::Tracker t;
         bool ok = t.update(ram.data()) == SH::None && !t.banner_up();
+        // The main menu opened with Circle also sets the state byte to 1, with the size at 0x08: no hint.
+        banner = 1;
+        size = 0x08;
+        ok = ok && t.update(ram.data()) == SH::None && !t.banner_up();
+        size = 0x10;
+        banner = 0;
+        ok = ok && t.update(ram.data()) == SH::None;
         banner = 1;
         ok = ok && t.update(ram.data()) == SH::Show && t.update(ram.data()) == SH::None && t.banner_up();
         banner = 2;
@@ -230,7 +238,7 @@ int main(int argc, char **argv) {
         ok = ok && t.update(ram.data()) == SH::Show;
         t.reset();
         ok = ok && t.update(ram.data()) == SH::Show && t.update(nullptr) == SH::Hide;
-        check(ok, "save point hint follows the game's banner byte");
+        check(ok, "save point hint follows the game's banner, not the main menu");
     }
 
     // Save Point Hint prompt: draws something for a key cap and for each pad family; with a folder it is also saved as
