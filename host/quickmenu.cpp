@@ -83,7 +83,7 @@ constexpr Command kCtlCmds[kCtlEntries] = {
 };
 
 // PS1 (Koudelka) Settings Tabs — aligned 1:1 with PS2 tab structure & shared ordering
-constexpr int kPs1GfxEntries = 20;
+constexpr int kPs1GfxEntries = 21;
 constexpr Command kPs1GfxCmds[kPs1GfxEntries] = {
     Command::experimental_beta,
     Command::ps1_renderer, Command::ps1_scale, Command::ps1_vsync,
