@@ -1206,6 +1206,7 @@ int main(int argc, char **argv) {
         bool show_debug_full = false;
         bool toast_active = false;
         std::string toast_msg;
+        bool save_prompt = false;
         double last_draw_t = -1.0;
         bool force_dirty = true;
     } full_ui_cache;
@@ -1261,6 +1262,9 @@ int main(int argc, char **argv) {
     bool prev_combo = false;
     std::string toast_msg;
     double toast_until = 0.0;
+    kdl_save_hint::Tracker kdl_save_tracker;  // [BETA] Save Point Hint (host/kdl_save_hint.hpp)
+    kdl_save_hint::Prompt kdl_save_prompt;
+    bool kdl_save_prompt_on = false;
 
     // RetroAchievements' list for Koudelka and its popups (casual only, [BETA], off in co-op). The link is made on the
     // first frame; rules: .agents/rules/retroachievements-compliance.md.
@@ -2703,7 +2707,7 @@ int main(int argc, char **argv) {
             cfg.experimental_beta = 0;
             cfg.turbo_loads = 0;
             cfg.low_latency = 0;
-            cfg.button_icons = 0;
+            cfg.button_icons = static_cast<int>(nocturne::prompts::Mode::Auto);
             cfg.brightness = 0; cfg.contrast = 100; cfg.scanlines = 0;
             cfg.anisotropy = 16; cfg.dedither = 1;
             cfg.visual_preset = 0; cfg.fsr_upscale = 0; cfg.cas_sharpen = 0; cfg.aa_mode = 0;
@@ -2728,7 +2732,7 @@ int main(int argc, char **argv) {
             keys_text = keymap::with_setting(keys_text, "experimental_beta", "off");
             keys_text = keymap::with_setting(keys_text, "turbo_loads", "off");
             keys_text = keymap::with_setting(keys_text, "low_latency", "off");
-            keys_text = keymap::with_setting(keys_text, "button_icons", "off");
+            keys_text = keymap::with_setting(keys_text, "button_icons", "auto");
             keys_text = keymap::with_setting(keys_text, "filter_3d", "sharp");
             keys_text = keymap::with_setting(keys_text, "anisotropy", "16");
             keys_text = keymap::with_setting(keys_text, "dedither", "on");
@@ -3891,6 +3895,36 @@ int main(int argc, char **argv) {
                     kdl_ra->frame(kdl_ach_paused, now_poll);
                 }
             }
+            // [BETA] Save Point Hint (host/kdl_save_hint.hpp). Every frame, outside the trophy block below (mods and cheats
+            // pause trophies). While the game's "S" banner is up, a large prompt names the button that opens the
+            // temporary save: the icon of the controller in use, or a key cap with the player's Circle key. With the
+            // Modern pad layout the game's Circle sits on the controller's bottom button (psx_host_ui.cpp); keys never swap.
+            {
+                const bool want = cfg.experimental_beta != 0 && vex.kdl_save_hint;
+                if (want) kdl_save_tracker.update(sys.mem.ram);
+                else kdl_save_tracker.reset();
+                const bool on = want && kdl_save_tracker.banner_up();
+                kdl_save_hint::Prompt np;
+                if (on) {
+                    namespace pr = nocturne::prompts;
+                    namespace glyph = ui_draw::glyph;
+                    const pr::Look look = pr::look();
+                    if (look.kind == pr::Look::Pad) {
+                        const glyph::Button b = vex.kdl_pad_modern ? glyph::Button::A : glyph::Button::B;
+                        const std::string ic = pr::icon(look.family, b);  // Nintendo by position is handled in there
+                        np.pad = glyph::at(ic, 0, np.family, np.button);
+                    }
+                    const auto &circle_keys = cfg.inputs[keymap::Circle];
+                    if (!np.pad && !circle_keys.empty()) np.key = keymap::input_name(circle_keys.front());
+                    np.word = pr::words("{circle}");
+                    np.text = nocturne::i18n::tr("prompts.save_point.hint", "Press {0} to make a temporary save");
+                }
+                if (on != kdl_save_prompt_on || (on && np != kdl_save_prompt)) {
+                    kdl_save_prompt_on = on;
+                    kdl_save_prompt = std::move(np);
+                    full_ui_cache.force_dirty = true;
+                }
+            }
             if ((sys.frame_count % 15u) == 0u && !kdl_ach_paused) {
                 const std::vector<std::string> recent_unlocks = kdl_ra ? kdl_ra->take_new_unlocks() : std::vector<std::string>{};
                 for (const auto &u : recent_unlocks) {
@@ -3965,39 +3999,6 @@ int main(int argc, char **argv) {
                                 show_toast("Hidden Card Found! [" + cards::variant_label(drop.rarity, drop.foil) + "] " + def->name);
                             }
                             break;
-                        }
-                    }
-
-                    // [BETA] Save Point Hint (host/kdl_save_hint.hpp): while the game's "S" banner is up, a toast names
-                    // the button that opens the temporary save. With the Modern pad layout the game's Circle sits on the
-                    // controller's bottom button (psx_host_ui.cpp), so a controller shows that icon; keys never swap.
-                    {
-                        static kdl_save_hint::Tracker s_save_hint;
-                        static std::string s_save_hint_msg;
-                        auto drop_save_hint_toast = [&]() {
-                            if (!s_save_hint_msg.empty() && toast_msg == s_save_hint_msg) {
-                                toast_until = 0.0;
-                                full_ui_cache.force_dirty = true;
-                            }
-                        };
-                        if (cfg.experimental_beta != 0 && vex.kdl_save_hint) {
-                            const kdl_save_hint::Event ev = s_save_hint.update(sys.mem.ram);
-                            if (ev == kdl_save_hint::Event::Show) {
-                                namespace pr = nocturne::prompts;
-                                const auto &circle_keys = cfg.inputs[keymap::Circle];
-                                const bool swapped = vex.kdl_pad_modern && pr::look().kind == pr::Look::Pad;
-                                const std::string btn = pr::game_button(
-                                    swapped ? pr::Button::A : pr::Button::B,
-                                    circle_keys.empty() ? std::string() : keymap::input_name(circle_keys.front()));
-                                s_save_hint_msg = nocturne::i18n::tr_fmt("prompts.save_point.hint", "Press {0} to make a temporary save", {btn});
-                                show_toast(s_save_hint_msg);
-                                toast_until = steady_seconds() + 3600.0;  // stays with the banner; Hide clears it
-                            } else if (ev == kdl_save_hint::Event::Hide) {
-                                drop_save_hint_toast();
-                            }
-                        } else if (s_save_hint.banner_up()) {
-                            s_save_hint.reset();
-                            drop_save_hint_toast();
                         }
                     }
 
@@ -4124,7 +4125,8 @@ int main(int argc, char **argv) {
             const bool show_coop_ov = !photo_mode && !menu_open && coop_overlay.has_visible_content(coop_session);
             const bool show_debug_full = !photo_mode && (cfg.perf_hud == 2);
             const bool toast_active = !toast_msg.empty() && now < toast_until;
-            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov || show_debug_full;
+            const bool show_save_prompt = kdl_save_prompt_on && !menu_open && !photo_mode;
+            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov || show_debug_full || show_save_prompt;
             const bool need_hud_strip = !need_full_ui && ((!photo_mode && (cfg.perf_hud == 1 || turbo_active)) || toast_active);
 
             const std::uint32_t *ui_ptr = nullptr;
@@ -4179,6 +4181,7 @@ int main(int argc, char **argv) {
                                    full_ui_cache.show_coop_ov != show_coop_ov ||
                                    full_ui_cache.show_debug_full != show_debug_full ||
                                    full_ui_cache.toast_active != toast_active ||
+                                   full_ui_cache.save_prompt != show_save_prompt ||
                                    (toast_active && full_ui_cache.toast_msg != toast_msg);
                 if (!need_redraw && show_coop_ov &&
                     (full_ui_cache.last_draw_t < 0.0 || (now - full_ui_cache.last_draw_t) >= 0.10)) {
@@ -4219,6 +4222,7 @@ int main(int argc, char **argv) {
                         }
                     }
                     if (trophy_toast) kdl_draw_toast(ui_surf);
+                    if (show_save_prompt) kdl_save_hint::draw_prompt(ui_surf, kdl_save_prompt);
                     if (show_photo_bar) {
                         draw_photo_mode_bar(ui_surf, gpu.photo_zoom, gpu.photo_roll_deg,
                                             gpu.photo_pan_x, gpu.photo_pan_y, photo_frozen, gpu.photo_hide_hud,
@@ -4248,6 +4252,7 @@ int main(int argc, char **argv) {
                     full_ui_cache.show_coop_ov = show_coop_ov;
                     full_ui_cache.show_debug_full = show_debug_full;
                     full_ui_cache.toast_active = toast_active;
+                    full_ui_cache.save_prompt = show_save_prompt;
                     full_ui_cache.toast_msg = toast_active ? toast_msg : std::string();
                     full_ui_cache.last_draw_t = now;
                     full_ui_cache.force_dirty = false;
@@ -4328,7 +4333,8 @@ int main(int argc, char **argv) {
             const bool show_coop_ov = !photo_mode && !menu_open && coop_overlay.has_visible_content(coop_session);
             const bool show_debug_full = !photo_mode && (cfg.perf_hud == 2);
             const bool toast_active = !toast_msg.empty() && now < toast_until;
-            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov || show_debug_full;
+            const bool show_save_prompt = kdl_save_prompt_on && !menu_open && !photo_mode;
+            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov || show_debug_full || show_save_prompt;
             const bool need_hud_strip = !need_full_ui && ((!photo_mode && (cfg.perf_hud == 1 || turbo_active)) || toast_active);
             if (need_hud_strip && win_w > 0 && win_h > 0) {
                 int uw = 960, uh = 720;
@@ -4391,6 +4397,7 @@ int main(int argc, char **argv) {
                                    full_ui_cache.show_coop_ov != show_coop_ov ||
                                    full_ui_cache.show_debug_full != show_debug_full ||
                                    full_ui_cache.toast_active != toast_active ||
+                                   full_ui_cache.save_prompt != show_save_prompt ||
                                    (toast_active && full_ui_cache.toast_msg != toast_msg);
                 if (!need_redraw && show_coop_ov &&
                     (full_ui_cache.last_draw_t < 0.0 || (now - full_ui_cache.last_draw_t) >= 0.10)) {
@@ -4432,6 +4439,7 @@ int main(int argc, char **argv) {
                         }
                     }
                     if (trophy_toast) kdl_draw_toast(ui_surf);
+                    if (show_save_prompt) kdl_save_hint::draw_prompt(ui_surf, kdl_save_prompt);
                     if (show_photo_bar) {
                         draw_photo_mode_bar(ui_surf, gpu.photo_zoom, gpu.photo_roll_deg,
                                             gpu.photo_pan_x, gpu.photo_pan_y, photo_frozen, gpu.photo_hide_hud,
@@ -4465,6 +4473,7 @@ int main(int argc, char **argv) {
                     full_ui_cache.show_coop_ov = show_coop_ov;
                     full_ui_cache.show_debug_full = show_debug_full;
                     full_ui_cache.toast_active = toast_active;
+                    full_ui_cache.save_prompt = show_save_prompt;
                     full_ui_cache.toast_msg = toast_active ? toast_msg : std::string();
                     full_ui_cache.last_draw_t = now;
                     full_ui_cache.force_dirty = false;

@@ -114,7 +114,7 @@ struct Values {
     bool filmic = false;
     int vignette = 0;              // 0..100
     int toast_theme = 0;
-    int button_icons = 0;          // [BETA] nocturne::prompts::Mode
+    int button_icons = 1;          // [BETA] (Auto by default) nocturne::prompts::Mode
     std::string gpu_adapter;
     bool gpu_adapter_next = false;
     bool gpu_adapter_locked = false;

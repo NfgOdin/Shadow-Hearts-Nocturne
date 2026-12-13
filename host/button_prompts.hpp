@@ -23,7 +23,7 @@ namespace nocturne::prompts {
 using ui_draw::glyph::Button;
 using ui_draw::glyph::Family;
 
-// button_icons in keys.ini. Off is the default: a Beta setting starts switched off.
+// button_icons in keys.ini. Auto is the default (follows the device used last); it still only acts with [BETA] on.
 enum class Mode : int { Off = 0, Auto, Xbox, PlayStation, Nintendo, Generic, Keyboard, Count };
 inline constexpr int kModeCount = static_cast<int>(Mode::Count);
 

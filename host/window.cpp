@@ -4459,7 +4459,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
     case Command::reset_graphics: {
         g_experimental_beta.store(false, std::memory_order_relaxed);
         g_keys.experimental_beta = 0;
-        g_keys.button_icons = 0;
+        g_keys.button_icons = static_cast<int>(nocturne::prompts::Mode::Auto);
         nocturne::prompts::configure(0, false);
         g_turbo_toggled.store(false, std::memory_order_relaxed);
         g_turbo_loads.store(false, std::memory_order_relaxed);
@@ -4562,7 +4562,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
             s = keymap::with_setting(s, "turbo_loads", "off");
             s = keymap::with_setting(s, "stutter_log", "off");
             s = keymap::with_setting(s, "low_latency", "off");
-            s = keymap::with_setting(s, "button_icons", "off");
+            s = keymap::with_setting(s, "button_icons", "auto");
             s = keymap::with_setting(s, "turbo_ring_pause", "off");
             s = keymap::with_setting(s, "force_bilinear_3d", "on");
             s = keymap::with_setting(s, "ssaa_downsample", "off");

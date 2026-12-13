@@ -233,6 +233,37 @@ int main(int argc, char **argv) {
         check(ok, "save point hint follows the game's banner byte");
     }
 
+    // Save Point Hint prompt: draws something for a key cap and for each pad family; with a folder it is also saved as
+    // save_prompt_<n>.ppm on a dark grey picture, to look at.
+    {
+        const std::string out_dir = argc > 1 ? argv[1] : "";
+        kdl_save_hint::Prompt kp;
+        kp.key = "C";
+        kp.word = "Circle";
+        kp.text = "Press {0} to make a temporary save";
+        bool drew = true;
+        const Family fams[3] = {Family::Xbox, Family::PS5, Family::Nintendo};
+        for (int n = 0; n < 4; ++n) {
+            kdl_save_hint::Prompt p = kp;
+            if (n > 0) {
+                p.pad = true;
+                p.family = fams[n - 1];
+                p.button = Button::B;
+            }
+            quickmenu::Picture pic;
+            pic.width = 1280;
+            pic.height = 720;
+            pic.rgba.assign(1280u * 720u, ui_draw::rgba(40, 36, 44, 255));
+            ui_draw::Surface s(pic.rgba.data(), pic.width, pic.height);
+            kdl_save_hint::draw_prompt(s, p);
+            std::size_t changed = 0;
+            for (std::uint32_t c : pic.rgba) changed += (c != ui_draw::rgba(40, 36, 44, 255)) ? 1u : 0u;
+            drew = drew && changed > 2000u;
+            if (!out_dir.empty()) write_ppm(out_dir + "/save_prompt_" + std::to_string(n) + ".ppm", pic);
+        }
+        check(drew, "save point prompt draws for a key and for each pad family");
+    }
+
     std::printf("%s\n", g_failed ? "FAILED" : "all button prompt checks passed");
     return g_failed ? 1 : 0;
 }

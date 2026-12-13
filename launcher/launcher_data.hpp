@@ -184,7 +184,7 @@ struct Settings {
     bool stutter_log = false;       // [BETA] PS2: record a stutter log every run (host/stutter_log.hpp)
     bool low_latency = false;       // [BETA] Low-Latency / Ring Pro mode
     bool turbo_ring_pause = false;  // Issue #13: auto-suspend F3/L3 fast-forward during Judgment Rings
-    int button_icons = 0;           // [BETA] button icons in the in-game menus: nocturne::prompts::Mode
+    int button_icons = 1;           // [BETA] (Auto by default) button icons in the in-game menus: nocturne::prompts::Mode
     int toast_theme = 0;            // 0..3 (achievements::ToastTheme)
 
     // HD Texture Packs, Video Packs, Gameplay Mods & Runtime Dumpers ([BETA] default OFF)
