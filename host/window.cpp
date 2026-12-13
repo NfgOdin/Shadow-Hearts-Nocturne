@@ -396,6 +396,9 @@ std::atomic<bool> g_ring_reset_pending{false};
 std::atomic<bool> g_mod_reload_pending{false};
 
 void set_notice(const std::string &text);
+void enter_photo_mode(const char *why);
+void exit_photo_mode(const char *why);
+void take_manual_screenshot();
 
 // [BETA] Stutter Log (host/stutter_log.hpp); defined next to FrameLog.
 std::atomic<bool> g_stutter_recording{false};
@@ -1232,6 +1235,27 @@ void poll_port(int port) {
             }
         }
 
+        // Photo mode and screenshot controller chords (hotkey_photo_pad, hotkey_screenshot_pad; default unbound = 0)
+        static bool photo_pad_was[2] = {false, false};
+        static bool shot_pad_was[2] = {false, false};
+        if (port == 0 && !g_menu.is_open()) {
+            if (g_hotkeys.photo_pad != 0u) {
+                const bool now_photo = nocturne::hotkeys::pad_chord_active(raw_pad, g_hotkeys.photo_pad);
+                if (now_photo && !photo_pad_was[port]) {
+                    if (g_photo_mode) exit_photo_mode("controller shortcut");
+                    else enter_photo_mode("controller shortcut");
+                }
+                photo_pad_was[port] = now_photo;
+                if (now_photo) suppressed_mask |= g_hotkeys.photo_pad;
+            }
+            if (g_hotkeys.screenshot_pad != 0u) {
+                const bool now_shot = nocturne::hotkeys::pad_chord_active(raw_pad, g_hotkeys.screenshot_pad);
+                if (now_shot && !shot_pad_was[port]) take_manual_screenshot();
+                shot_pad_was[port] = now_shot;
+                if (now_shot) suppressed_mask |= g_hotkeys.screenshot_pad;
+            }
+        }
+
         // Custom Quick Menu chord (when changed from default Start+Select)
         if (g_hotkeys.menu_pad != 0u && !default_menu_chord) {
             const bool cm_now = nocturne::hotkeys::pad_chord_active(raw_pad, g_hotkeys.menu_pad);
@@ -1520,10 +1544,16 @@ void poll_port(int port) {
         const card_game::NpcChallenger *npc = g_coop.active() ? nullptr : card_game::find_npc_for_map(sg, stage_code);
         if (npc && stage_code != s_last_npc_hint_stage) {
             s_last_npc_hint_stage = stage_code;
-            std::lock_guard<std::mutex> lk(g_mod_mutex);
-            if (g_mod_toast_pending.size() < 8) {
-                g_mod_toast_pending.push_back("[Square] Challenge " + npc->name + " to Judgment Ring Duel!");
-                g_mod_toast_has_pending.store(true, std::memory_order_release);
+            // On screen like the other notes (a mod toast reaches only the window title), and in the title too.
+            const auto &sq_keys = g_keys.inputs[keymap::Square];
+            const std::string sq = nocturne::prompts::game_button(
+                nocturne::prompts::Button::X, sq_keys.empty() ? std::string() : keymap::input_name(sq_keys.front()));
+            const std::string hint = nocturne::i18n::tr_fmt("prompts.duel.challenge", "{0} Challenge {1} to a Judgment Ring Duel!", {sq, npc->name});
+            set_notice(hint);
+            if (!g_menu.is_open() && !g_photo_mode) {
+                g_note_text = hint;
+                g_note_until = SDL_GetTicks() + 4000;
+                menu_paint(false);
             }
         } else if (!npc && !stage_code.empty()) {
             s_last_npc_hint_stage.clear();
@@ -2586,7 +2616,7 @@ void exit_photo_mode(const char *why) {
 }
 
 void set_notice(const std::string &text) {
-    g_notice_text = text;
+    g_notice_text = nocturne::prompts::plain(text);  // the window title can't draw button icons
     g_notice_until = SDL_GetTicks() + 5000;
     refresh_title();
 }
@@ -3584,7 +3614,8 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         if (s >= 0) {
             const auto info = ps2::quick_slot_info(s);
             if (info.exists && !g_menu.arm_slot_save()) {
-                set_notice("Press again to overwrite Slot " + std::to_string(s));
+                set_notice(nocturne::i18n::tr_fmt("qm.saves.overwrite_again", "Press {0} again to OVERWRITE this slot!",
+                                                  {nocturne::prompts::act(nocturne::prompts::Act::Save)}));
                 menu_paint();
                 return;
             }
@@ -3618,7 +3649,8 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
                 break;
             }
             if (!g_menu.arm_slot_delete()) {
-                set_notice("Press Del/Y again to delete " + lbl);
+                set_notice(nocturne::i18n::tr_fmt("qm.saves.delete_again", "Press {0} again to DELETE this slot!",
+                                                  {nocturne::prompts::act(nocturne::prompts::Act::Delete)}));
                 break;
             }
             if (ps2::quick_delete_slot(s)) {
@@ -3836,7 +3868,8 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
             const int n = g_experimental_beta.load(std::memory_order_relaxed) ? 5 : 4;  // NFG Hardware is Beta
             g_preset_index = ((g_preset_index % n) + step % n + n) % n;
             static const char *const kNames[5] = {"Nocturne Turbo", "Balanced 1080p", "Authentic PS2", "4K Ultra", "NFG Hardware"};
-            set_notice(std::string("Preset selected: ") + kNames[g_preset_index] + " (press Enter to apply)");
+            set_notice(nocturne::i18n::tr_fmt("qm.graphics.preset_selected", "Preset selected: {0} (press {1} to apply)",
+                                              {kNames[g_preset_index], nocturne::prompts::act(nocturne::prompts::Act::Enter)}));
         } else {
             apply_graphics_preset(g_preset_index);
         }
@@ -4337,7 +4370,8 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_keys.turbo_speed = next;
         const std::string word = next <= 0 ? "max" : (next == 15 ? "1.5x" : (std::to_string(next) + "x"));
         save_setting("turbo_speed", word, "turbo speed");
-        set_notice("Fast-Forward Speed (L3 Toggle / R3 Hold / F3 / Tab): " + word);
+        set_notice(nocturne::i18n::tr_fmt("qm.controls.turbo_speed_notice", "Fast-Forward Speed ({0} toggles, {1} holds): {2}",
+                                          {nocturne::prompts::turbo_toggle(), nocturne::prompts::turbo_hold(), word}));
         break;
     }
     case Command::turbo_loads: {

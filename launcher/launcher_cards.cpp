@@ -1,5 +1,6 @@
 // Written by NFG.
 #include "launcher_internal.hpp"
+#include "../host/button_prompts.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +14,16 @@
 #include <mmsystem.h>
 
 namespace launcher {
+
+namespace {
+// The key or button on a duel button: Space on the keyboard, the button the controller really uses (launcher_gamepad.cpp).
+std::string duel_key(nocturne::prompts::Act pad_act) {
+    namespace pr = nocturne::prompts;
+    if (pr::look().kind == pr::Look::Pad) return pr::act(pad_act);
+    return "[" + pr::words("{space}") + "]";
+}
+std::string duel_label(const std::string &label, nocturne::prompts::Act pad_act) { return label + "  " + duel_key(pad_act); }
+}  // namespace
 
 void LauncherApp::draw_collectible_card(ID2D1RenderTarget *rt, const cards::CardDef &def,
                                         const cards::OwnedCard *owned, int display_finish,
@@ -2037,7 +2048,7 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
             rt->DrawLine(D2D1::Point2F(rcx, rcy), deg_pt(card_duel_.live_ring_angle, lr + 8), br, 3.0f);
         }
         draw_button(rt, "duel_ring_strike", D2D1::RectF(rcx - 74, rcy + lr + 12, rcx + 74, rcy + lr + 44),
-                    "STRIKE! [Space]", col_rgba(168, 42, 54, 0.96f), col_rgba(255, 220, 128, 1.0f),
+                    duel_label(nocturne::i18n::tr("launcher.duel.strike", "STRIKE!"), nocturne::prompts::Act::Strike), col_rgba(168, 42, 54, 0.96f), col_rgba(255, 220, 128, 1.0f),
                     col_rgba(255, 250, 236), true, [this]() {
                         card_duel_.trigger_live_ring_press();
                     });
@@ -2102,9 +2113,10 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
         }
 
         const int rc_n = card_duel_.mulligan_mark_count();
-        const std::string cbtn = (rc_n > 0)
-            ? ("Confirm & Redraw " + std::to_string(rc_n) + " Card(s) [Space]")
-            : "Keep Opening Hand [Space]";
+        const std::string cbtn = duel_label(
+            (rc_n > 0) ? nocturne::i18n::tr_fmt("launcher.duel.redraw", "Confirm & Redraw {0} Card(s)", {std::to_string(rc_n)})
+                       : nocturne::i18n::tr("launcher.duel.keep_hand", "Keep Opening Hand"),
+            nocturne::prompts::Act::DuelNext);
         draw_button(rt, "mulligan_confirm",
                     D2D1::RectF(rcx - 146.0f, mr.bottom - 46.0f, rcx + 146.0f, mr.bottom - 12.0f),
                     cbtn, with_a(pal.accent_crimson, 0.88f), pal.border_hi, col_rgba(255, 250, 236), true, [this]() {
@@ -2189,7 +2201,8 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
 
         // Reward / Wager Result Panel (or Triple Triad CPU Hand Card Picker on Card Bet Victory!)
         if (npc_card_pick_pending_ && !card_duel_.initial_hand[1].empty()) {
-            draw_text(rt, "CHOOSE 1 CARD TO CLAIM FROM OPPONENT'S HAND (Click or D-Pad + A/Cross):", fmt_body_,
+            draw_text(rt, nocturne::i18n::tr_fmt("launcher.duel.claim_pick", "CHOOSE 1 CARD TO CLAIM FROM OPPONENT'S HAND ({0}):",
+                                                 {nocturne::prompts::act(nocturne::prompts::Act::PickCard)}), fmt_body_,
                       D2D1::RectF(vr.left + 20, sb_r.bottom + 8, vr.right - 20, sb_r.bottom + 30),
                       col_rgba(255, 226, 134), DWRITE_TEXT_ALIGNMENT_CENTER);
             const auto &chand = card_duel_.initial_hand[1];
@@ -2267,7 +2280,8 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
             if (!npc_card_pick_pending_) {
                 draw_button(rt, "duel_banner_return_game",
                             D2D1::RectF(vr.left + 120.0f, by_v, vr.right - 120.0f, by_v + 36.0f),
-                            "Return to Game  [A / Cross]",
+                            nocturne::prompts::tagged(nocturne::i18n::tr("launcher.duel.return_game", "Return to Game"),
+                                                      nocturne::prompts::act(nocturne::prompts::Act::PadOk)),
                             with_a(pal.accent_crimson, 0.90f), pal.border_hi, col_rgba(255, 250, 236), true, [this]() {
                                 audio_.stop_sfx();
                                 if (hwnd_) PostMessageW(hwnd_, WM_CLOSE, 0, 0);
@@ -2442,7 +2456,7 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
         if (card_duel_.phase == card_game::DuelPhase::PlayerDeploy) {
             draw_button(rt, "duel_sweep_btn",
                         D2D1::RectF(rx_b, bottom_area.top + 14.0f, rx_b + rw_b, bottom_area.top + 68.0f),
-                        "SWEEP RING [Space]",
+                        duel_label(nocturne::i18n::tr("launcher.duel.sweep", "SWEEP RING"), nocturne::prompts::Act::DuelNext),
                         with_a(pal.accent_crimson, 0.86f), pal.border_hi, col_rgba(255, 248, 232), true, [this]() {
                             card_duel_selected_hand_ = -1;
                             card_duel_.end_player_deploy();

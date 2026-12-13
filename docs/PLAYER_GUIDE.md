@@ -190,7 +190,9 @@ Quick save and quick load have no key by default. Bind them in **F1 -> Settings 
 
 Controller combos can be changed in `keys.ini`: `hotkey_menu_pad` (default `Start+Select`), `hotkey_ffw_toggle_pad` (default `L3`) and `hotkey_ffw_hold_pad` (default `R3`). Join buttons with `+`, like `L1+R1+Start`, or use `None`.
 
-**Button Icons** (needs Beta on, off by default) shows your controller's own buttons in our menus. Turn it on in **F1 -> Settings -> Controls**, or in the launcher's Settings. **Auto** follows the last device you touched. Some controllers and tools like Steam Input report themselves as an Xbox controller; if the icons are wrong, pick **Xbox**, **PlayStation**, **Nintendo** or **Generic** by hand. The button pictures inside the games themselves don't change.
+Quick save, quick load, photo mode and screenshots can get controller combos too, in `keys.ini`: `hotkey_quicksave_pad`, `hotkey_quickload_pad`, `hotkey_photo_pad` and `hotkey_screenshot_pad`. They have none by default. They don't work while the `F1` menu is open.
+
+**Button Icons** (needs Beta on, off by default) shows your controller's own buttons in our menus. Turn it on in **F1 -> Settings -> Controls**, or in the launcher's Settings. **Auto** follows the last device you touched. It covers the `F1` menu, photo mode, the messages on screen, the card duel window and the launcher, card duels included. Some controllers and tools like Steam Input report themselves as an Xbox controller; if the icons are wrong, pick **Xbox**, **PlayStation**, **Nintendo** or **Generic** by hand. The button pictures inside the games themselves don't change.
 
 ## Troubleshooting
 

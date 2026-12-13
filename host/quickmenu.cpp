@@ -397,6 +397,7 @@ int draw_selector_pill(ui_draw::Surface &surf, int right_x, int cy, int h, const
 int draw_keycap_pill(ui_draw::Surface &surf, int right_x, int cy, int h, const std::string &key, bool lit, float sc) {
     if (key.empty()) return 0;
     const std::string text = nocturne::prompts::keycap(key);
+    if (text.empty()) return 0;  // a shortcut with no controller buttons set: nothing to press
     const int pill_h = std::max(17, std::min(h - 6, static_cast<int>(22.0f * sc + 0.5f)));
     const int px_sz = std::max(9, static_cast<int>(11.0f * sc + 0.5f));
     const auto tm = ui_draw::measure_text(ui_draw::FontStyle::Sans, px_sz, true, text);
@@ -499,7 +500,7 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             r.value = (v.preset_index == 4 && v.experimental_beta)
                 ? "[BETA] " + nocturne::i18n::tr("launcher.settings.preset_nfg", "NFG Hardware (4x)")
                 : std::string(kPresets[std::clamp(v.preset_index, 0, 3)]);
-            r.badge = "Enter = Apply";
+            r.badge = nocturne::i18n::tr_fmt("qm.graphics.preset_apply", "{0} = Apply", {nocturne::prompts::act(Act::Enter)});
             r.help = "Press Left/Right to pick a preset, or Enter to apply it immediately (Nocturne Turbo = Vulkan + 16:9 Hor+ + SSAO 20).";
             return r;
         }
@@ -526,7 +527,11 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
                 r.value = scale_input + "_";
                 if (typed >= 1) r.badge = std::to_string(512 * typed) + "x" + std::to_string(448 * typed) + " (~" + Menu::format_bytes(v.vram_bytes_custom) + ")";
             } else {
-                r.value = "Enter to type  [" + std::to_string(v.scale_next) + "x]";
+                // Typing a number needs the keyboard, so a controller sees only the scale.
+                const std::string now = "[" + std::to_string(v.scale_next) + "x]";
+                r.value = nocturne::prompts::look().kind == nocturne::prompts::Look::Pad
+                    ? now
+                    : nocturne::i18n::tr_fmt("qm.graphics.scale_type", "{0} to type  {1}", {nocturne::prompts::act(Act::Enter), now});
             }
             r.help = typing_scale ? "Type digits 0-9, Backspace to erase, Enter to apply live, or Esc to cancel."
                                   : "Press Enter to type any integer scale from 1x up to your GPU's max safe multiplier.";

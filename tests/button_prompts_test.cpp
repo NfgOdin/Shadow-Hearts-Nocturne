@@ -84,8 +84,64 @@ int main(int argc, char **argv) {
     pr::configure(static_cast<int>(Mode::Xbox), true);
     check(pr::turbo_hold() == one(Family::Xbox, Button::L1) + "+" + one(Family::Xbox, Button::R1), "a changed shortcut shows as set");
     check(pr::turbo_toggle() == "F3", "a shortcut with no controller button keeps its key");
+    check(pr::keycap("Esc") == one(Family::Xbox, Button::B) && pr::keycap("Insert") == "Insert", "key caps: only keys a controller has a button for");
+
+    // The main page's shortcuts show the player's controller buttons, and nothing when none are set.
+    hk = {};
+    hk.quicksave_pad = nocturne::hotkeys::kSelect | nocturne::hotkeys::kL1;
+    hk.photo_pad = nocturne::hotkeys::kSelect | nocturne::hotkeys::kR2;
+    pr::set_bindings(hk);
+    check(pr::keycap("Ctrl+Num") == one(Family::Xbox, Button::L1) + "+" + one(Family::Xbox, Button::Select), "key cap: quicksave buttons");
+    check(pr::keycap("F4") == one(Family::Xbox, Button::R2) + "+" + one(Family::Xbox, Button::Select), "key cap: photo mode buttons");
+    check(pr::keycap("Shift+Num").empty() && pr::keycap("F12").empty(), "key cap: nothing for a shortcut with no buttons");
+    check(pr::keycap("F1") == one(Family::Xbox, Button::Select) + "+" + one(Family::Xbox, Button::Start), "key cap: the menu chord");
     pr::set_bindings({});
-    check(pr::keycap("Esc") == one(Family::Xbox, Button::B) && pr::keycap("F12") == "F12", "key caps: only keys a controller has a button for");
+    hk = {};
+    hk.menu_pad = 0u;
+    pr::set_bindings(hk);
+    check(pr::keycap("F1") == "F1", "key cap: F1 stays when the menu has no buttons");
+    pr::set_bindings({});
+    pr::configure(static_cast<int>(Mode::Keyboard), true);
+    check(pr::keycap("Ctrl+Num") == "Ctrl+Num" && pr::keycap("F12") == "F12", "key caps: keyboard keeps every key");
+
+    // The game's own buttons: keys.ini key, PlayStation name, or the icon.
+    pr::configure(static_cast<int>(Mode::Off), true);
+    check(pr::game_button(Button::X, "S") == "S / Square", "game button: key and name");
+    check(pr::game_button(Button::X, "") == "Square", "game button: name when no key is set");
+    pr::configure(static_cast<int>(Mode::Keyboard), true);
+    check(pr::game_button(Button::X, "S") == "S", "game button: keyboard shows the key");
+    pr::configure(static_cast<int>(Mode::Nintendo), true);
+    check(pr::game_button(Button::X, "S") == one(Family::Nintendo, Button::X), "game button: controller shows the icon");
+
+    // Labels with their keys, and icons as plain letters.
+    check(pr::tagged("Start Duel", pr::act(Act::Ok)) == "Start Duel  " + one(Family::Nintendo, Button::A), "tagged: icon after the label");
+    check(pr::tagged("Decline", "") == "Decline", "tagged: no keys, just the label");
+    pr::configure(static_cast<int>(Mode::Off), true);
+    check(pr::tagged("Start Duel", pr::act(Act::Ok)) == "Start Duel  [Enter / Cross]", "tagged: keys in brackets");
+    check(pr::plain("Press " + one(Family::Xbox, Button::A) + " now") == "Press A now", "plain: Xbox A");
+    check(pr::plain(one(Family::PS4, Button::A)) == ui_draw::glyph::label(Family::PS4, Button::A), "plain: PlayStation cross");
+    check(pr::plain("no icons") == "no icons", "plain: ordinary text unchanged");
+    check(std::string(ui_draw::glyph::label(Family::Xbox, Button::DPad)) == "\xE2\x86\x90\xE2\x86\x91\xE2\x86\x92\xE2\x86\x93", "plain: the D-pad as arrows");
+
+    // USB ids for the launcher and the duel window.
+    check(pr::family_for_usb(0x045E, 0x02FF) == Family::Xbox, "usb: Microsoft is Xbox");
+    check(pr::family_for_usb(0x057E, 0x2009) == Family::Nintendo, "usb: Nintendo");
+    check(pr::family_for_usb(0x054C, 0x0CE6) == Family::PS5 && pr::family_for_usb(0x054C, 0x0DF2) == Family::PS5, "usb: DualSense");
+    check(pr::family_for_usb(0x054C, 0x0268) == Family::PS3, "usb: DualShock 3");
+    check(pr::family_for_usb(0x054C, 0x09CC) == Family::PS4, "usb: DualShock 4");
+    check(pr::family_for_usb(0x1234, 0x0001) == Family::Generic, "usb: anything else");
+
+    // The duel prompts: keyboard-only ones show nothing for a controller-free look, pad-only ones nothing on keys.
+    pr::configure(static_cast<int>(Mode::Keyboard), true);
+    check(pr::act(Act::Bet250).empty() && pr::act(Act::MaxBet).empty() && pr::act(Act::PadOk).empty(), "keyboard: no pad-only prompts");
+    check(pr::act(Act::Strike) == "Space / Click" && pr::act(Act::DuelNext) == "Space", "keyboard: duel keys");
+    pr::configure(static_cast<int>(Mode::Xbox), true);
+    check(pr::act(Act::Strike) == one(Family::Xbox, Button::A) && pr::act(Act::DuelNext) == one(Family::Xbox, Button::Start),
+          "Xbox: duel buttons");
+    check(pr::act(Act::Bet250) == one(Family::Xbox, Button::L1) + one(Family::Xbox, Button::R1), "Xbox: bet with the bumpers");
+    pr::configure(static_cast<int>(Mode::Off), true);
+    check(pr::act(Act::MaxBet) == "Triangle" && pr::act(Act::Navigate) == "Arrows / D-Pad", "Off: duel names");
+    pr::configure(static_cast<int>(Mode::Xbox), true);
 
     for (int i = 0; i < pr::kModeCount; ++i) check(pr::parse_mode(pr::mode_word(i)) == i, pr::mode_word(i));
     check(pr::parse_mode("nonsense") == 0, "an unknown word means Off");

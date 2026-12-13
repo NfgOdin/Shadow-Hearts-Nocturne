@@ -93,6 +93,14 @@ inline const char *label(Family f, Button b) {
     case Button::Select: return xb ? "View" : f == Family::PS4 ? "Share" : f == Family::PS5 ? "Create" : nin ? "-" : "Select";
     case Button::LStick: return "L";
     case Button::RStick: return "R";
+    // Plain text only (the icons draw these as a cross): arrows read the same in every language.
+    case Button::Up: return "\xE2\x86\x91";
+    case Button::Down: return "\xE2\x86\x93";
+    case Button::Left: return "\xE2\x86\x90";
+    case Button::Right: return "\xE2\x86\x92";
+    case Button::UpDown: return "\xE2\x86\x91\xE2\x86\x93";
+    case Button::LeftRight: return "\xE2\x86\x90\xE2\x86\x92";
+    case Button::DPad: return "\xE2\x86\x90\xE2\x86\x91\xE2\x86\x92\xE2\x86\x93";
     default: return "";
     }
 }

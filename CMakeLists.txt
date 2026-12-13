@@ -828,7 +828,9 @@ if(PS2_GENERATED)
                 host/coop_net.cpp
                 host/coop_session.cpp
                 host/mod_engine.cpp
-                host/mod_runtime.cpp)
+                host/mod_runtime.cpp
+                host/ui_draw.cpp
+                launcher/launcher_prompts.cpp)
             # Standalone Native C++ Direct2D/DirectWrite Launcher (staged as "Shadow Hearts Nocturne.exe")
             add_executable(nocturne_launcher WIN32
                 launcher/main.cpp
@@ -962,7 +964,9 @@ if(PSX_GENERATED AND NOT EMSCRIPTEN)
                     host/coop_net.cpp
                     host/coop_session.cpp
                     host/mod_engine.cpp
-                    host/mod_runtime.cpp)
+                    host/mod_runtime.cpp
+                    host/ui_draw.cpp
+                    launcher/launcher_prompts.cpp)
                 add_executable(nocturne_launcher WIN32
                     launcher/main.cpp
                     ${NOCTURNE_LAUNCHER_CORE_SOURCES}
@@ -1043,7 +1047,9 @@ if(NOT EMSCRIPTEN)
             host/coop_net.cpp
             host/coop_session.cpp
             host/mod_engine.cpp
-            host/mod_runtime.cpp)
+            host/mod_runtime.cpp
+            host/ui_draw.cpp
+            launcher/launcher_prompts.cpp)
         add_executable(nocturne_launcher WIN32
             launcher/main.cpp
             ${NOCTURNE_LAUNCHER_CORE_SOURCES}

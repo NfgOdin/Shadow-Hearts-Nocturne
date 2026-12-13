@@ -2315,7 +2315,8 @@ int main(int argc, char **argv) {
             if (qm_slots[static_cast<std::size_t>(s)].exists && !qm.slot_save_armed()) {
                 qm.arm_slot_save();
                 kdl_chimes.trigger(ui_chimes::Kind::MenuSelect);
-                show_toast("Press again to overwrite Slot " + std::to_string(s));
+                show_toast(nocturne::i18n::tr_fmt("qm.saves.overwrite_again", "Press {0} again to OVERWRITE this slot!",
+                                                  {nocturne::prompts::act(nocturne::prompts::Act::Save)}));
                 break;
             }
             qm.clear_slot_armed();
@@ -2357,7 +2358,8 @@ int main(int argc, char **argv) {
             if (!qm.slot_delete_armed()) {
                 qm.arm_slot_delete();
                 kdl_chimes.trigger(ui_chimes::Kind::MenuSelect);
-                show_toast("Press Del/Y again to delete Slot " + std::to_string(s));
+                show_toast(nocturne::i18n::tr_fmt("qm.saves.delete_again", "Press {0} again to DELETE this slot!",
+                                                  {nocturne::prompts::act(nocturne::prompts::Act::Delete)}));
                 break;
             }
             qm.clear_slot_armed();
@@ -3471,6 +3473,15 @@ int main(int argc, char **argv) {
         }
         prev_pad_ql = pad_ql_now;
 
+        // Photo mode and screenshot controller chords (hotkey_photo_pad, hotkey_screenshot_pad; default unbound = 0)
+        static bool prev_pad_photo = false, prev_pad_shot = false;
+        const bool pad_photo_now = !menu_open && nocturne::hotkeys::pad_chord_active(g_psx_raw_pad_mask, vex.hotkeys.photo_pad);
+        if (pad_photo_now && !prev_pad_photo) set_photo_mode(!photo_mode);
+        prev_pad_photo = pad_photo_now;
+        const bool pad_shot_now = !menu_open && nocturne::hotkeys::pad_chord_active(g_psx_raw_pad_mask, vex.hotkeys.screenshot_pad);
+        if (pad_shot_now && !prev_pad_shot) take_clean_screenshot();
+        prev_pad_shot = pad_shot_now;
+
         const bool pad_turbo = nocturne::hotkeys::pad_chord_active(g_psx_raw_pad_mask, vex.hotkeys.ffw_hold_pad);
         const bool turbo_active = (cfg.experimental_beta != 0) && !coop_session.active() && !menu_open && !photo_mode && (kb[SDL_SCANCODE_TAB] || turbo_toggle || pad_turbo);
         static std::uint64_t prev_form1_sectors = 0;
@@ -3839,7 +3850,11 @@ int main(int argc, char **argv) {
                             : nullptr;
                         if (room_npc && csnap.room_id != s_last_npc_hint_room) {
                             s_last_npc_hint_room = csnap.room_id;
-                            show_toast("[Square] Challenge " + room_npc->name + " to Judgment Ring Duel!");
+                            const auto &sq_keys = cfg.inputs[keymap::Square];
+                            const std::string sq = nocturne::prompts::game_button(
+                                nocturne::prompts::Button::X, sq_keys.empty() ? std::string() : keymap::input_name(sq_keys.front()));
+                            show_toast(nocturne::i18n::tr_fmt("prompts.duel.challenge", "{0} Challenge {1} to a Judgment Ring Duel!",
+                                                              {sq, room_npc->name}));
                         }
                         if (room_npc && sq_now && !s_prev_square) {
                             if (audio_dev != 0) {

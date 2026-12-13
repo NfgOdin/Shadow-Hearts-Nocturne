@@ -1,5 +1,6 @@
 // Written by NFG.
 #include "launcher_internal.hpp"
+#include "../host/button_prompts.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +14,18 @@
 #include <mmsystem.h>
 
 namespace launcher {
+
+namespace {
+// The reader's page turning hint: the D-pad for a controller, otherwise the keys, the wheel and the page edges.
+std::string reader_turn_hint() {
+    namespace pr = nocturne::prompts;
+    const pr::Look l = pr::look();
+    if (l.kind == pr::Look::Pad) {
+        return nocturne::i18n::tr_fmt("launcher.reader.turn_pad", "{0} to turn pages", {pr::icon(l.family, pr::Button::LeftRight)});
+    }
+    return nocturne::i18n::tr_fmt("launcher.reader.turn_keys", "{0} or click the edges to turn pages", {pr::words("{arrows} / {wheel}")});
+}
+}  // namespace
 
 std::filesystem::path LauncherApp::pick_book_file_dialog(const std::wstring &title) {
     wchar_t path_buf[4096] = {};
@@ -564,7 +577,7 @@ void LauncherApp::render_reader_overlay(ID2D1RenderTarget *rt, float w, float h,
 
     draw_text(rt, reader_title_, fmt_card_title_, D2D1::RectF(16, 6, w - 664.0f, 26), pal.accent);
     draw_text(rt, page_lbl + "   •   " + (reader_rtl_ ? "RTL (Manga)" : "LTR (Book)") +
-                  "   •   Arrows / Wheel / Click Edges to turn pages",
+                  "   •   " + reader_turn_hint(),
               fmt_small_, D2D1::RectF(16, 26, w - 664.0f, 46), pal.text_dim);
 
     float bx = w - 654.0f;
@@ -601,7 +614,12 @@ void LauncherApp::render_reader_overlay(ID2D1RenderTarget *rt, float w, float h,
     bar_btn("rdr_ext", 104, "Open External", false, [this]() {
         ShellExecuteW(nullptr, L"open", reader_file_path_.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     });
-    bar_btn("rdr_close", 98, "Close (Esc)", true, [this]() { close_library_reader(); });
+    {
+        namespace pr = nocturne::prompts;
+        const std::string close = nocturne::i18n::tr("launcher.reader.close", "Close");
+        bar_btn("rdr_close", 98, pr::look().kind == pr::Look::Pad ? pr::tagged(close, pr::act(pr::Act::Back)) : close + " (Esc)", true,
+                [this]() { close_library_reader(); });
+    }
 
     // Page viewport
     const D2D1_RECT_F vp{16.0f, bar_h + 10.0f, w - 16.0f, h - 16.0f};

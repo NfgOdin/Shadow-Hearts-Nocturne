@@ -1223,7 +1223,8 @@ void LauncherApp::render_launcher_settings_modal(ID2D1RenderTarget *rt, float w,
     draw_button(rt, "lset_close", r_close, "✕", pal.card_bg, pal.border, pal.text, false, [this]() {
         launcher_settings_open_ = false;
     });
-    register_tooltip(r_close, nocturne::i18n::tr("launcher.tooltip.close_modal", "Close Launcher Settings (Esc / Circle / B)."));
+    register_tooltip(r_close, nocturne::i18n::tr_fmt("launcher.tooltip.close_modal", "Close Launcher Settings ({0}).",
+                                                                {nocturne::prompts::act(nocturne::prompts::Act::Back)}));
 
     float cy = box.top + 52.0f;
     const float ix = box.left + 20.0f;

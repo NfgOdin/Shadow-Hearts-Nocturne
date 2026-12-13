@@ -1,6 +1,8 @@
 // Written by NFG.
 #include "launcher_internal.hpp"
+#include "launcher_prompts.hpp"
 #include "../host/build_stamp.hpp"
+#include "../host/button_prompts.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -202,6 +204,7 @@ bool LauncherApp::init_factories() {
 }
 
 void LauncherApp::clear_bitmap_caches() {
+    prompt_icons::release();
     if (solid_brush_) {
         solid_brush_->Release();
         solid_brush_ = nullptr;
@@ -793,6 +796,8 @@ void LauncherApp::draw_text(ID2D1RenderTarget *rt, const std::string &utf8, IDWr
     }
     fmt->SetTrimming(&trim, trim_obj);
     if (ID2D1SolidColorBrush *br = solid_brush(rt, col)) {
+        // Button Icons (Beta) need a text layout; everything else keeps the plain, cheaper call.
+        if (prompt_icons::has_icons(w) && prompt_icons::draw(rt, dwrite_factory_, fmt, w, rect, br)) return;
         rt->DrawText(w.c_str(), static_cast<UINT32>(w.size()), fmt, rect, br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
 }
@@ -922,7 +927,7 @@ std::string tooltip_for_control_id(const std::string &id) {
     else if (id == "home_restore_cover") fallback = "Restore the default procedural Gothic Crest cover artwork.";
     else if (id.rfind("play_slot_", 0) == 0) m("play_slot", "Boot the game straight into this save state slot.");
     else if (id.rfind("del_slot_", 0) == 0) m("del_slot", "Delete this save state slot (click Confirm? again to erase).");
-    else if (id == "dojo_spin_btn") fallback = "Start or strike the practice Judgment Ring (Space / Click / A button).";
+    else if (id == "dojo_spin_btn") fallback = "Start or strike the practice Judgment Ring ({0}).";
     else if (id.rfind("dojo_mode_", 0) == 0) m("dojo_mode", "Switch practice Judgment Ring speed and hit-zone difficulty.");
     else if (id == "dojo_reset_btn") fallback = "Reset current Dojo session hit-rate and streak counters.";
     else if (id == "coop_tog_public") fallback = "List this waiting room in the Public Room Browser or keep it Private (Code Only).";
@@ -958,7 +963,7 @@ std::string tooltip_for_control_id(const std::string &id) {
     else if (id == "rdr_zoom") fallback = "Cycle zoom level (Fit, 125%, 150%, 200%). Drag while zoomed to pan.";
     else if (id == "rdr_anim") fallback = "Toggle 3D page-turn animations inside the reader.";
     else if (id == "rdr_ext") fallback = "Open this document in your default Windows PDF/CBZ viewer.";
-    else if (id == "rdr_close") fallback = "Close the Tome Reader and return to the Library (Esc).";
+    else if (id == "rdr_close") fallback = "Close the Tome Reader and return to the Library ({0}).";
     else if (id == "tool_tab_health") fallback = "Check disc hashes, game DLL status, save backups, and runtime caches.";
     else if (id == "tool_tab_updates") fallback = "Open Unified Updates & Release Channel controls in Settings.";
     else if (id == "tool_refresh") fallback = "Rescan discs, packs, mods, and cache status on disk.";
@@ -984,7 +989,7 @@ std::string tooltip_for_control_id(const std::string &id) {
     else if (id == "mod_dir_vidpacks") fallback = "Open video_packs/ in File Explorer.";
     else if (id == "mod_dir_mods") fallback = "Open mods/ (or dumps/) in File Explorer.";
     else if (id == "mod_new_scaffold") fallback = "Create a starter Lua/file-override mod template inside mods/.";
-    else if (id == "cred_rules_close") fallback = "Close the Credits Rules & Badges modal (Esc).";
+    else if (id == "cred_rules_close") fallback = "Close the Credits Rules & Badges modal ({0}).";
     else if (id == "cred_rules_req") fallback = "Open the GitHub Issue Form to request Credits recognition or link Reddit/GitHub handles.";
     else if (id == "cred_rules_reddit") fallback = "Open r/ShadowHeartsNocturne on Reddit.";
     else if (id == "cred_rules_gh") fallback = "Open Shadow Hearts: Nocturne GitHub Issues & PRs.";
@@ -1010,7 +1015,7 @@ std::string tooltip_for_control_id(const std::string &id) {
     else if (id == "duel_live_ring") fallback = "Toggle live Judgment Ring attack timing challenges during combat.";
     else if (id == "duel_rules_btn") fallback = "View Soul Tarot Card Duel rules, node lanes, and Judgment Ring bonuses.";
     else if (id == "duel_restart") fallback = "Restart the current Card Duel match.";
-    else if (id == "duel_ring_strike") fallback = "Strike the Card Duel Judgment Ring! (Space / Click)";
+    else if (id == "duel_ring_strike") fallback = "Strike the Card Duel Judgment Ring! ({0})";
     else if (id == "mulligan_confirm") fallback = "Keep selected starting cards and begin Turn 1.";
     else if (id == "duel_channel_btn") fallback = "Channel Soul Energy to draw an extra card or empower your hand.";
     else if (id == "duel_sweep_btn") fallback = "Advance combat / sweep surviving lane attackers.";
@@ -1019,7 +1024,7 @@ std::string tooltip_for_control_id(const std::string &id) {
     else if (id == "duel_banner_next") fallback = "Challenge the next Soul Tarot opponent.";
     else if (id == "duel_banner_binder") fallback = "Open your Soul Tarot Collector Binder to inspect new cards.";
     else if (id == "card_insp_flip_btn") fallback = "Flip card between front artwork and lore/effect details.";
-    else if (id == "card_insp_close") fallback = "Close Card Inspector (Esc).";
+    else if (id == "card_insp_close") fallback = "Close Card Inspector ({0}).";
     else if (id.rfind("card_fin_", 0) == 0) m("card_fin", "Preview unlocked finish variants (Standard, Silver, Foil, Prismatic).");
     else if (id == "card_insp_add_deck") fallback = "Add or remove this card in your active Duel deck.";
     else if (id == "card_packs_btn") fallback = "Manage installed .nctp / .zip card art packs, artist credits, and the 1-Click .nctp Pack Builder.";
@@ -1030,9 +1035,14 @@ std::string tooltip_for_control_id(const std::string &id) {
     else if (id.rfind("cpack_up_", 0) == 0) m("cpack_up", "Move this card art pack higher in load priority.");
     else if (id.rfind("cpack_down_", 0) == 0) m("cpack_down", "Move this card art pack lower in load priority.");
     else if (id.rfind("cpack_toggle_", 0) == 0) m("cpack_toggle", "Enable or disable this card art pack.");
-    else if (id == "cpack_close") fallback = "Close the Card Art Packs modal (Esc).";
+    else if (id == "cpack_close") fallback = "Close the Card Art Packs modal ({0}).";
     if (!fallback) return {};
-    return nocturne::i18n::tr("launcher.tooltip." + key, fallback);
+    const std::string text = nocturne::i18n::tr("launcher.tooltip." + key, fallback);
+    if (text.find("{0}") == std::string::npos) return text;
+    // The key or button it names, as Button Icons has it (tooltips show the letters on the buttons, not icons).
+    namespace pr = nocturne::prompts;
+    const bool strike = key == "dojo_spin_btn" || key == "duel_ring_strike";
+    return nocturne::i18n::tr_fmt("launcher.tooltip." + key, fallback, {pr::act(strike ? pr::Act::Strike : pr::Act::Back)});
 }
 }  // namespace
 
@@ -1578,7 +1588,7 @@ void LauncherApp::register_tooltip(D2D1_RECT_F rect, const std::string &text) {
             return;
         }
     }
-    hover_tooltip_text_ = text;
+    hover_tooltip_text_ = nocturne::prompts::plain(text);  // the tooltip box draws plain text only
 }
 
 void LauncherApp::render_hover_tooltip(ID2D1RenderTarget *rt, float w, float h, const Palette &pal) {
@@ -1737,7 +1747,9 @@ void LauncherApp::render_lightbox(ID2D1RenderTarget *rt, float w, float h, const
             rt->DrawRectangle(D2D1::RectF(dx, dy, dx + dw, dy + dh), b, 1.8f);
         }
     }
-    draw_text(rt, lightbox_title_ + "   (Click anywhere or press Esc to close)", fmt_body_,
+    draw_text(rt, lightbox_title_ + "   " + nocturne::i18n::tr_fmt("launcher.lightbox.close_hint", "(Click anywhere or press {0} to close)",
+                                                                    {nocturne::prompts::act(nocturne::prompts::Act::Back)}),
+              fmt_body_,
               D2D1::RectF(box.left, box.bottom - 34, box.right, box.bottom), pal.accent,
               DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     hits_.push_back({"lightbox_close", D2D1::RectF(0, 0, w, h), [this]() { lightbox_image_.clear(); }, nullptr, false});
@@ -1749,6 +1761,8 @@ void LauncherApp::render_frame(ID2D1RenderTarget *rt, float w, float h) {
     hover_credit_active_ = false;
     has_clip_rect_ = false;
     const Palette pal = current_palette();
+    // Button Icons follow the selected game's setting and the Beta switch, like the in-game menus.
+    nocturne::prompts::configure(state_.settings.button_icons, global_cfg_.experimental_beta);
     rt->BeginDraw();
     rt->Clear(pal.bg_top);
     rt->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, w, h), D2D1_ANTIALIAS_MODE_ALIASED);
@@ -2372,6 +2386,7 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_LBUTTONDOWN: {
+        if (nocturne::prompts::used_keyboard()) InvalidateRect(hwnd, nullptr, FALSE);
         const D2D1_POINT_2F d = to_logical(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
         HitRegion matched;
         bool found = false;
@@ -2420,6 +2435,7 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_RBUTTONDOWN: {
+        if (nocturne::prompts::used_keyboard()) InvalidateRect(hwnd, nullptr, FALSE);
         if (any_modal_open()) {
             return 0;
         }
@@ -2487,6 +2503,7 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_MOUSEWHEEL: {
+        if (nocturne::prompts::used_keyboard()) InvalidateRect(hwnd, nullptr, FALSE);
         const int delta = GET_WHEEL_DELTA_WPARAM(wp);
         if (reader_open_) {
             reader_turn_page(delta > 0 ? -1 : 1);
@@ -2580,6 +2597,7 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_KEYDOWN:
+        if (nocturne::prompts::used_keyboard()) InvalidateRect(hwnd, nullptr, FALSE);
         if (page_ == Page::Trophies && ra_edit_field_ != 0) {
             return 0;  // the RetroAchievements login boxes take the keys (WM_CHAR)
         }

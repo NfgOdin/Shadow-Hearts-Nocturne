@@ -1,6 +1,7 @@
 // Written by NFG.
 // Shadow Hearts: Nocturne Launcher - XInput/WinMM HID Gamepad Navigation (extracted from launcher_app.cpp)
 #include "launcher_internal.hpp"
+#include "../host/button_prompts.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -69,6 +70,7 @@ struct GamepadSample {
     bool is_sony = false;
     bool is_winmm = false;
     std::uint32_t mask = 0;
+    nocturne::prompts::Family family = nocturne::prompts::Family::Generic;  // for Button Icons on Auto
 };
 
 GamepadSample sample_system_gamepad() {
@@ -81,6 +83,7 @@ GamepadSample sample_system_gamepad() {
                 out.connected = true;
                 out.is_sony = false;
                 out.is_winmm = false;
+                out.family = nocturne::prompts::Family::Xbox;
                 const WORD b = st.Gamepad.wButtons;
                 if ((b & 0x0001u) || st.Gamepad.sThumbLY > 16000) out.mask |= GP_UP;
                 if ((b & 0x0002u) || st.Gamepad.sThumbLY < -16000) out.mask |= GP_DOWN;
@@ -108,10 +111,12 @@ GamepadSample sample_system_gamepad() {
         out.connected = true;
         out.is_winmm = true;
         out.is_sony = has_caps && (caps.wMid == 0x054Cu);       // Sony Interactive Entertainment (DS4 / DualSense)
+        out.family = has_caps ? nocturne::prompts::family_for_usb(caps.wMid, caps.wPid) : nocturne::prompts::Family::Generic;
         const bool is_nintendo = has_caps && (caps.wMid == 0x057Eu);  // Nintendo (Switch Pro / Joy-Con / Switch-mode pads)
         const bool is_switch_wired_hid =
             has_caps && caps.wNumButtons == 14u &&
             (caps.wMid == 0x0E6Fu || caps.wMid == 0x0F0Du || caps.wMid == 0x20D6u);  // PDP / HORI / PowerA Switch USB HID
+        if (is_switch_wired_hid) out.family = nocturne::prompts::Family::Nintendo;
         (void)id;
 
         const DWORD btn = ji.dwButtons;
@@ -840,6 +845,8 @@ void LauncherApp::poll_gamepad() {
 
     const std::uint32_t pressed = m & ~gp_prev_mask_;
     gp_prev_mask_ = m;
+    // Button Icons on Auto: the launcher's prompts follow the controller once a button is pressed.
+    if (pressed != 0u && nocturne::prompts::used_controller(sample.family) && hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 
     // Dedicated Controller-Friendly Judgment Ring Duel navigation!
     if (page_ == Page::CardAlbum && card_view_mode_ == 2) {
