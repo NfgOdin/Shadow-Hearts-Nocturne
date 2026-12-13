@@ -4,6 +4,19 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Koudelka: item descriptions in the item list
+
+- **Item Descriptions (Beta)** shows the highlighted item's description right next to the item list, in the field and in battle. Before, you only saw it after **Use -> Examine**.
+- The text is read from your own disc and redrawn in a parchment box, so it stays in English.
+- Off by default. Turn it on under **F1 -> Settings -> Controls** or on the launcher's **Gameplay & Audio** tab (Koudelka, with Beta on).
+
+### Koudelka: the game tells you how to save
+
+- **Save Point Hint (Beta)**: when the circled S banner shows up in a save room, a prompt at the bottom of the screen says "Press (button) to make a temporary save", with your key or your controller's own button.
+- It stays up as long as the banner does, and stays out of the way of the main menu, the `F1` menu and photo mode.
+- Off by default. Turn it on under **F1 -> Settings -> Controls** or on the launcher's **Gameplay & Audio** tab (Koudelka, with Beta on).
+- The Koudelka QoL mod drops its old guessed save hint (it named the wrong button) and keeps the room indicator.
+
 ### Koudelka: GPU Thread for a much faster Turbo
 
 - **GPU Thread (Beta)** does Koudelka's drawing on a second CPU core while the game runs on the first. The picture stays exactly the same.
@@ -26,7 +39,7 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 ### Button icons for your controller
 
 - **Button Icons (Beta)** shows your own controller's buttons in the `F1` menu, photo mode, the messages on screen, the card duel window and the launcher (card duels included), instead of keyboard keys and PlayStation names. There are sets for Xbox, PlayStation, Nintendo and generic controllers.
-- It's off by default. Turn it on under **F1 -> Settings -> Controls**, or in the launcher's Settings. **Auto** follows whatever you touched last, controller or keyboard.
+- It starts on **Auto**, which follows whatever you touched last, controller or keyboard. Like every Beta setting it only shows with Beta on. Change it under **F1 -> Settings -> Controls**, or in the launcher's Settings. If yours says Off from an earlier build, set it to Auto there.
 - The hints in the `F1` menu and photo mode are now translated into all 10 languages, and the Turbo Speed row names the buttons you really have set.
 - New `keys.ini` controller combos for quick save, quick load, photo mode and screenshots: `hotkey_quicksave_pad`, `hotkey_quickload_pad`, `hotkey_photo_pad` and `hotkey_screenshot_pad`. Photo mode and screenshot combos used to be read and then ignored. With Button Icons on, the `F1` menu shows your combo next to each of those rows.
 - In Shadow Hearts, Covenant and From the New World, the "challenge to a card duel" hint now shows on screen, not just in the window title.

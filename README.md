@@ -80,3 +80,18 @@ powershell -ExecutionPolicy Bypass -File scripts/verify_all.ps1
 - *Koudelka*, *Shadow Hearts*, *Shadow Hearts: Covenant* and *Shadow Hearts: From the New World* are trademarks of their respective owners (Sacnoth / Nautilus / Aruze / Midway / XSEED). This is an independent project and contains no game assets.
 - Contributors, testers and translators are listed in the launcher's Notable Mentions. How that works: [docs/CREDITS.md](docs/CREDITS.md).
 - An optional [PayPal tip jar](https://www.paypal.com/donate/?hosted_button_id=JDKMLHCTTYAGE) helps cover relay hosting and dev time. It doesn't buy builds, features or perks.
+
+### Why CC BY-NC-SA 4.0
+
+Nocturne started out under MIT, same as the upstream recompiler. We switched our own work to CC BY-NC-SA 4.0 so it stays free for the community. Nobody gets to take what we built, put it behind a paywall, a Patreon tier or a store page, and sell it back to the people it was made for.
+
+What that means in practice:
+
+- **Free to use, share and change.** Fork it, mod it, port it, learn from it.
+- **No selling it.** You can't use NFG code, tools or assets commercially. That includes paid builds, paid early access and bundling it into something you charge for.
+- **Changes stay open.** If you share a modified version, it has to carry the same license, so it stays free too.
+- **Credit the people who made it.** Keep the NfgOdin and NfgAnarchy credit and the upstream MIT notices, link the license, and say what you changed.
+
+Some parts don't fall under this. The upstream pieces from `exoteric33/ps2-native-recomp` (`eerecomp`, `vurecomp`, `chdunpack` and the `ps2runtime` core) are still MIT, as their authors released them, and that license allows commercial use. Third-party libraries in `third_party/` keep their own licenses.
+
+Nocturne will never charge for builds, features or perks. The tip jar is optional and buys nothing.
