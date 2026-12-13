@@ -56,7 +56,9 @@ enum class Command {
     // [BETA] Stutter Log (host/stutter_log.hpp)
     stutter_log,
     // [BETA] Button Icons (host/button_prompts.hpp)
-    button_icons
+    button_icons,
+    // [BETA] Koudelka Save Point Hint (host/kdl_save_hint.hpp)
+    ps1_save_hint
 };
 
 struct Values {
@@ -235,6 +237,7 @@ struct Values {
     int ps1_hdr_peak_used = 0;     // what HDR output is using right now (0 = HDR off / not known yet)
     int ps1_hdr_paper_used = 0;
     bool ps1_pad_modern = false;
+    bool ps1_save_hint = false;
 };
 
 struct Picture {

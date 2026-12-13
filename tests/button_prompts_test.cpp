@@ -5,6 +5,7 @@
 // nocturne_button_prompts_test <folder> also writes the menu pages as .ppm pictures, to look at.
 
 #include "button_prompts.hpp"
+#include "kdl_save_hint.hpp"
 #include "quickmenu.hpp"
 #include "screenshot.hpp"
 
@@ -210,6 +211,27 @@ int main(int argc, char **argv) {
         }
     }
     check(pages, "every page draws for every device and language");
+
+    // Save Point Hint (host/kdl_save_hint.hpp): Show once when the banner byte turns 1, Hide when it leaves 1 (2 and 3
+    // are the save screen opening), and Show again after reset() if the banner is still up.
+    {
+        using SH = kdl_save_hint::Event;
+        std::vector<std::uint8_t> ram(0x200000u, 0u);
+        std::uint8_t &banner = ram[kdl_save_hint::kStateOffset];
+        kdl_save_hint::Tracker t;
+        bool ok = t.update(ram.data()) == SH::None && !t.banner_up();
+        banner = 1;
+        ok = ok && t.update(ram.data()) == SH::Show && t.update(ram.data()) == SH::None && t.banner_up();
+        banner = 2;
+        ok = ok && t.update(ram.data()) == SH::Hide;
+        banner = 3;
+        ok = ok && t.update(ram.data()) == SH::None;
+        banner = 1;
+        ok = ok && t.update(ram.data()) == SH::Show;
+        t.reset();
+        ok = ok && t.update(ram.data()) == SH::Show && t.update(nullptr) == SH::Hide;
+        check(ok, "save point hint follows the game's banner byte");
+    }
 
     std::printf("%s\n", g_failed ? "FAILED" : "all button prompt checks passed");
     return g_failed ? 1 : 0;

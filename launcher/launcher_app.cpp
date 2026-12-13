@@ -852,6 +852,7 @@ std::string tooltip_for_control_id(const std::string &id) {
     else if (id == "set_kdl_fsr") fallback = "AMD FSR 1.0 EASU edge-adaptive spatial upscaling for crisper fullscreen D3D11 presentation.";
     else if (id == "set_kdl_cas") fallback = "AMD Contrast Adaptive Sharpening to bring out surface detail without halo artifacts.";
     else if (id == "set_kdl_fxaa") fallback = "Post-process FXAA anti-aliasing to smooth jagged polygon edges on Koudelka 3D models.";
+    else if (id == "set_kdl_save_hint") fallback = "[BETA] When the circled S shows up in a Koudelka save room, a message names the button that opens the temporary save: your controller's icon, or your key.";
     else if (id == "set_kdl_pad_modern") fallback = "[BETA] Swaps A/Cross (Confirm) and B/Circle (Cancel) on Koudelka controllers.";
     else if (id == "set_hud_anchor") fallback = "Keeps 2D menus, battle HUD, and the Judgment Ring centered in a clean 4:3/16:9 safe zone on widescreen/ultrawide displays.";
     else if (id == "set_lod_bias") fallback = "Adjusts PS2 mipmap sharpness. Slightly negative values (-0.5) sharpen distant textures; too low can cause shimmering.";

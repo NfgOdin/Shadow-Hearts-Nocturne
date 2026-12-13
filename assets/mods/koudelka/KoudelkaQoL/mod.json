@@ -1,20 +1,14 @@
 {
   "name": "Koudelka QoL HUD",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "The NfgBro's — NfgOdin & NfgAnarchy",
   "game": "koudelka",
   "coop_safe": true,
-  "description": "Opt-in [BETA] Nemeton Monastery Quality-of-Life HUD: shows a subtle Save-Room [Triangle / Menu] reminder and current room indicator without altering gameplay or pausing achievements.",
+  "description": "Opt-in [BETA] Quality-of-Life HUD: shows a small current room indicator without altering gameplay or pausing achievements. The save room hint is now the Save Point Hint setting in F1 Controls.",
   "scripts": [
     "scripts/koudelka_qol.lua"
   ],
   "settings": [
-    {
-      "key": "show_save_hint",
-      "label": "Save-Room Prompt Hint",
-      "type": "bool",
-      "default": true
-    },
     {
       "key": "show_room_id",
       "label": "Show Subtle Room Indicator",

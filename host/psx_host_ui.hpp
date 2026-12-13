@@ -89,6 +89,7 @@ struct PsxVideoExtras {
     bool gpu_thread = false;      // [BETA] run GPU commands on their own thread (psx/gpu_thread.hpp)
     int kdl_cpu_clock = 0;        // [BETA] 0=1x Stock, 1=2x Smooth, 2=4x Ultra
     bool kdl_pad_modern = false;  // [BETA] Swaps Circle/Cross (Circle=Action, Cross=Cancel)
+    bool kdl_save_hint = false;   // [BETA] toast naming the save button while a save point banner is up (kdl_save_hint.hpp)
     bool vsync = false;   // false = DXGI ALLOW_TEARING unlocked FPS (safe on 30Hz TVs)
     int hdr_mode = 0;     // 0=Off, 1=Auto (Windows HDR), 2=On (scRGB R16G16B16A16F)
     int hdr_peak_nits = psx::hdr::kAuto;    // 0 = Auto (display peak), else 200..1600 nits (psx/hdr_levels.hpp)
@@ -139,6 +140,7 @@ inline void parse_psx_video_extras(const std::string &text, const keymap::Config
     vex.seam_fill = false;
     vex.bg_upscale = false;
     vex.gpu_thread = false;
+    vex.kdl_save_hint = false;
     vex.kdl_cpu_clock = 0;
     vex.vsync = false;
     vex.hdr_mode = 0;
@@ -187,6 +189,8 @@ inline void parse_psx_video_extras(const std::string &text, const keymap::Config
             if (v == "2x" || v == "1" || v == "smooth") vex.kdl_cpu_clock = 1;
             else if (v == "4x" || v == "2" || v == "ultra") vex.kdl_cpu_clock = 2;
             else vex.kdl_cpu_clock = 0;
+        } else if (k == "kdl_save_hint") {
+            vex.kdl_save_hint = (v == "1" || v == "on" || v == "true");
         } else if (k == "kdl_pad_modern") {
             vex.kdl_pad_modern = !(v == "0" || v == "off" || v == "false");
         } else if (k == "vsync") {

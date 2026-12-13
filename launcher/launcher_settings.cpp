@@ -183,7 +183,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
     const bool fmv_sliders = beta_on && state_.settings.fmv_upscale > 0;
     const float content_h = (settings_subtab_ == 0) ? (is_ps1 ? (beta_on ? (fmv_sliders ? 638.0f : 538.0f) : 282.0f) : (beta_on ? (fmv_sliders ? 1038.0f : 938.0f) : 640.0f))
                           : (settings_subtab_ == 1) ? (is_ps1 ? 474.0f : 680.0f)
-                          : (settings_subtab_ == 2) ? (beta_on ? 448.0f : 380.0f)
+                          : (settings_subtab_ == 2) ? (beta_on ? (is_ps1 ? 494.0f : 448.0f) : 380.0f)
                           : (is_ps1 ? std::max(260.0f, 64.0f + static_cast<float>(version_content_button_count() + 1) * 44.0f) : 440.0f);
     settings_max_scroll_ = std::max(0.0f, content_h - view_h);
     settings_scroll_ = std::clamp(settings_scroll_, 0.0f, settings_max_scroll_);
@@ -893,7 +893,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
         }
     } else if (settings_subtab_ == 2) {
         // ---- TAB 2: GAMEPLAY & AUDIO (Per-Game only; Launcher settings live in the Soul Chronicle Gear modal!) ----
-        panel(lx, top_y, cw, is_ps1 ? (beta_on ? 400.0f : 186.0f) : (beta_on ? 424.0f : 210.0f),
+        panel(lx, top_y, cw, is_ps1 ? (beta_on ? 446.0f : 186.0f) : (beta_on ? 424.0f : 210.0f),
               nocturne::i18n::tr("launcher.settings.game_behav_hdr", "TURBO, AUTOSAVE & DISC BEHAVIOR"));
         float cy = top_y + 34.0f;
         draw_toggle_row(rt, "set_fast", lx + 6, cy, cw - 12,
@@ -954,6 +954,11 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                  nocturne::i18n::tr("launcher.settings.kdl_pad_modern_tip",
                                                     "[BETA] Optional modern Western controller layout for Koudelka: swaps A/B so bottom button (A/Cross) confirms & interacts and right button (B/Circle) cancels."));
                 cy += 48.0f;
+                draw_toggle_row(rt, "set_kdl_save_hint", lx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_save_hint", "Save Point Hint"),
+                                nocturne::i18n::tr("launcher.settings.kdl_save_hint_sub", "Names the save button while the circled S is up"),
+                                state_.settings.kdl_save_hint, pal, [this](bool v) { state_.settings.kdl_save_hint = v; persist_settings(); });
+                cy += 46.0f;
             }
             std::vector<std::string> icon_modes;
             for (int i = 0; i < nocturne::prompts::kModeCount; ++i) icon_modes.push_back(nocturne::prompts::mode_name(i));

@@ -11,6 +11,7 @@
 #include "card_album.hpp"
 #include "ingame_bug_snapshot.hpp"
 #include "npc_duel_prompt.hpp"
+#include "kdl_save_hint.hpp"
 #include "coop_overlay.hpp"
 #include "coop_session.hpp"
 #include "debug_hud.hpp"
@@ -321,6 +322,7 @@ int main(int argc, char **argv) {
     std::string save_state_arg;
     std::string dump_audio_path;
     std::string dump_ram_path;
+    std::string watch_ram_arg;
     std::string input_script_arg;
     std::string cli_ui_lang;
 
@@ -418,6 +420,8 @@ int main(int argc, char **argv) {
             dump_audio_path = argv[++i];
         } else if (std::strcmp(argv[i], "--dump-ram") == 0 && i + 1 < argc) {
             dump_ram_path = argv[++i];
+        } else if (std::strcmp(argv[i], "--watch-ram") == 0 && i + 1 < argc) {
+            watch_ram_arg = argv[++i];
         }
     }
     {
@@ -858,6 +862,39 @@ int main(int argc, char **argv) {
             hash = h;
         };
 
+        // --watch-ram ADDR[:WIDTH],...: print watched RAM values on frame 1 and whenever one changes.
+        // Used with scripts/kdl_ram_diff.py candidates to see which byte follows an on-screen event.
+        struct RamWatch { std::uint32_t off = 0; int width = 1; std::uint32_t last = 0; };
+        std::vector<RamWatch> ram_watch;
+        for (std::size_t p = 0; p < watch_ram_arg.size();) {
+            std::size_t c = watch_ram_arg.find(',', p);
+            if (c == std::string::npos) c = watch_ram_arg.size();
+            const std::string tok = watch_ram_arg.substr(p, c - p);
+            const std::size_t colon = tok.find(':');
+            RamWatch w;
+            w.off = static_cast<std::uint32_t>(std::strtoul(tok.substr(0, colon).c_str(), nullptr, 0)) & 0x1FFFFFu;
+            if (colon != std::string::npos) w.width = std::atoi(tok.c_str() + colon + 1);
+            if (w.width != 2 && w.width != 4) w.width = 1;
+            w.off &= ~static_cast<std::uint32_t>(w.width - 1);
+            if (w.off + static_cast<std::uint32_t>(w.width) <= psx::kRamSize) ram_watch.push_back(w);
+            p = c + 1;
+        }
+        auto report_ram_watch = [&](int frame, bool force) {
+            bool changed = force;
+            for (auto &w : ram_watch) {
+                std::uint32_t v = 0;
+                std::memcpy(&v, sys.mem.ram + w.off, static_cast<std::size_t>(w.width));
+                if (v != w.last) changed = true;
+                w.last = v;
+            }
+            if (!changed) return;
+            std::printf("[ram f=%4d]", frame);
+            for (const auto &w : ram_watch) std::printf(" %08X=%0*X", 0x80000000u | w.off, w.width * 2, w.last);
+            std::printf("\n");
+            std::fflush(stdout);
+        };
+
+        kdl_save_hint::Tracker headless_save_hint;  // logs the save point banner (host/kdl_save_hint.hpp)
         const double t0 = steady_seconds();
         const int target_frames = (max_frames > 0) ? max_frames : 60;
         gpu_link.set_threaded((cli_gpu_thread == 1) || (cfg.experimental_beta != 0 && vex.gpu_thread));
@@ -882,6 +919,10 @@ int main(int argc, char **argv) {
                 gpu_link.set_item_glow_strength(0.0f);
             }
             sys.run_frame();
+            if (!ram_watch.empty()) report_ram_watch(f + 1, f == 0);
+            if (const kdl_save_hint::Event sh = headless_save_hint.update(sys.mem.ram); sh != kdl_save_hint::Event::None) {
+                std::fprintf(stderr, "[kdl-save-hint] f=%d banner %s\n", f + 1, sh == kdl_save_hint::Event::Show ? "up" : "gone");
+            }
             if (kdl_mod_engine.automation().wants_picture()) gpu_link.sync();
             psx_mod_pad::serve_picture(kdl_mod_engine, gpu);
             if (!photo_cam_arg.empty() && photo_cam_at > 0 && f + 1 == photo_cam_at) {
@@ -2221,6 +2262,7 @@ int main(int argc, char **argv) {
         v.turbo_loads = (cfg.turbo_loads != 0);
         v.low_latency = (cfg.low_latency != 0);
         v.ps1_pad_modern = vex.kdl_pad_modern;
+        v.ps1_save_hint = (cfg.experimental_beta != 0) && vex.kdl_save_hint;
         v.coop_active = coop_session.active();
         v.coop_is_host = coop_session.is_host();
         v.coop_room_code = coop::format_room_code_pretty(coop_session.room_code());
@@ -2520,6 +2562,14 @@ int main(int argc, char **argv) {
             persist_keys();
             show_toast("[BETA] " + (vex.bg_upscale ? nocturne::i18n::tr("qm.toast.bg_upscale_on", "Background Upscaling: ON")
                                                     : nocturne::i18n::tr("qm.toast.bg_upscale_off", "Background Upscaling: OFF")));
+            break;
+        }
+        case C::ps1_save_hint: {
+            vex.kdl_save_hint = !vex.kdl_save_hint;  // the save point watch follows it from the next frame
+            keys_text = keymap::with_setting(keys_text, "kdl_save_hint", vex.kdl_save_hint ? "on" : "off");
+            persist_keys();
+            show_toast("[BETA] " + (vex.kdl_save_hint ? nocturne::i18n::tr("qm.toast.save_hint_on", "Save Point Hint: ON")
+                                                       : nocturne::i18n::tr("qm.toast.save_hint_off", "Save Point Hint: OFF")));
             break;
         }
         case C::ps1_gpu_thread: {
@@ -3915,6 +3965,39 @@ int main(int argc, char **argv) {
                                 show_toast("Hidden Card Found! [" + cards::variant_label(drop.rarity, drop.foil) + "] " + def->name);
                             }
                             break;
+                        }
+                    }
+
+                    // [BETA] Save Point Hint (host/kdl_save_hint.hpp): while the game's "S" banner is up, a toast names
+                    // the button that opens the temporary save. With the Modern pad layout the game's Circle sits on the
+                    // controller's bottom button (psx_host_ui.cpp), so a controller shows that icon; keys never swap.
+                    {
+                        static kdl_save_hint::Tracker s_save_hint;
+                        static std::string s_save_hint_msg;
+                        auto drop_save_hint_toast = [&]() {
+                            if (!s_save_hint_msg.empty() && toast_msg == s_save_hint_msg) {
+                                toast_until = 0.0;
+                                full_ui_cache.force_dirty = true;
+                            }
+                        };
+                        if (cfg.experimental_beta != 0 && vex.kdl_save_hint) {
+                            const kdl_save_hint::Event ev = s_save_hint.update(sys.mem.ram);
+                            if (ev == kdl_save_hint::Event::Show) {
+                                namespace pr = nocturne::prompts;
+                                const auto &circle_keys = cfg.inputs[keymap::Circle];
+                                const bool swapped = vex.kdl_pad_modern && pr::look().kind == pr::Look::Pad;
+                                const std::string btn = pr::game_button(
+                                    swapped ? pr::Button::A : pr::Button::B,
+                                    circle_keys.empty() ? std::string() : keymap::input_name(circle_keys.front()));
+                                s_save_hint_msg = nocturne::i18n::tr_fmt("prompts.save_point.hint", "Press {0} to make a temporary save", {btn});
+                                show_toast(s_save_hint_msg);
+                                toast_until = steady_seconds() + 3600.0;  // stays with the banner; Hide clears it
+                            } else if (ev == kdl_save_hint::Event::Hide) {
+                                drop_save_hint_toast();
+                            }
+                        } else if (s_save_hint.banner_up()) {
+                            s_save_hint.reset();
+                            drop_save_hint_toast();
                         }
                     }
 
