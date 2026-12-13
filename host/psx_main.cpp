@@ -11,6 +11,7 @@
 #include "card_album.hpp"
 #include "ingame_bug_snapshot.hpp"
 #include "npc_duel_prompt.hpp"
+#include "kdl_item_desc.hpp"
 #include "kdl_save_hint.hpp"
 #include "coop_overlay.hpp"
 #include "coop_session.hpp"
@@ -895,6 +896,8 @@ int main(int argc, char **argv) {
         };
 
         kdl_save_hint::Tracker headless_save_hint;  // logs the save point banner (host/kdl_save_hint.hpp)
+        kdl_item_desc::Finder headless_item_finder;  // logs the highlighted item's description (host/kdl_item_desc.hpp)
+        kdl_item_desc::Selection headless_item_sel;
         const double t0 = steady_seconds();
         const int target_frames = (max_frames > 0) ? max_frames : 60;
         gpu_link.set_threaded((cli_gpu_thread == 1) || (cfg.experimental_beta != 0 && vex.gpu_thread));
@@ -922,6 +925,14 @@ int main(int argc, char **argv) {
             if (!ram_watch.empty()) report_ram_watch(f + 1, f == 0);
             if (const kdl_save_hint::Event sh = headless_save_hint.update(sys.mem.ram); sh != kdl_save_hint::Event::None) {
                 std::fprintf(stderr, "[kdl-save-hint] f=%d banner %s\n", f + 1, sh == kdl_save_hint::Event::Show ? "up" : "gone");
+            }
+            if (const kdl_item_desc::Selection is = headless_item_finder.update(sys.mem.ram, psx::kRamSize); is != headless_item_sel) {
+                headless_item_sel = is;
+                const kdl_item_desc::Description d = kdl_item_desc::read(sys.cdrom, is.picture);
+                const kdl_item_desc::Layout lf = kdl_item_desc::lay_out(d, 76), lb = kdl_item_desc::lay_out(d, 212);
+                std::fprintf(stderr, "[kdl-item-desc] f=%d %s picture %d: %zu words, field %dx%d, battle %dx%d\n", f + 1,
+                             is.where == kdl_item_desc::Where::Field ? "field" : is.where == kdl_item_desc::Where::Battle ? "battle" : "none",
+                             is.picture, d.words.size(), lf.w, lf.h, lb.w, lb.h);
             }
             if (kdl_mod_engine.automation().wants_picture()) gpu_link.sync();
             psx_mod_pad::serve_picture(kdl_mod_engine, gpu);
@@ -1207,6 +1218,7 @@ int main(int argc, char **argv) {
         bool toast_active = false;
         std::string toast_msg;
         bool save_prompt = false;
+        int item_desc = 0;  // (where << 16) | picture of the item description drawn, 0 = none
         double last_draw_t = -1.0;
         bool force_dirty = true;
     } full_ui_cache;
@@ -1264,6 +1276,13 @@ int main(int argc, char **argv) {
     double toast_until = 0.0;
     kdl_save_hint::Tracker kdl_save_tracker;  // [BETA] Save Point Hint (host/kdl_save_hint.hpp)
     kdl_save_hint::Prompt kdl_save_prompt;
+    // [BETA] Item Descriptions (host/kdl_item_desc.hpp): the highlighted item and its description from the disc.
+    kdl_item_desc::Finder kdl_item_finder;
+    kdl_item_desc::Selection kdl_item_sel;
+    kdl_item_desc::Description kdl_item_text;
+    int kdl_item_text_pic = 0;   // picture index kdl_item_text came from (0 = none read yet)
+    int kdl_item_text_disc = 0;  // and the disc it was read from
+    bool kdl_item_desc_on = false;
     bool kdl_save_prompt_on = false;
 
     // RetroAchievements' list for Koudelka and its popups (casual only, [BETA], off in co-op). The link is made on the
@@ -2267,6 +2286,7 @@ int main(int argc, char **argv) {
         v.low_latency = (cfg.low_latency != 0);
         v.ps1_pad_modern = vex.kdl_pad_modern;
         v.ps1_save_hint = (cfg.experimental_beta != 0) && vex.kdl_save_hint;
+        v.ps1_item_desc = (cfg.experimental_beta != 0) && vex.kdl_item_desc;
         v.coop_active = coop_session.active();
         v.coop_is_host = coop_session.is_host();
         v.coop_room_code = coop::format_room_code_pretty(coop_session.room_code());
@@ -2574,6 +2594,14 @@ int main(int argc, char **argv) {
             persist_keys();
             show_toast("[BETA] " + (vex.kdl_save_hint ? nocturne::i18n::tr("qm.toast.save_hint_on", "Save Point Hint: ON")
                                                        : nocturne::i18n::tr("qm.toast.save_hint_off", "Save Point Hint: OFF")));
+            break;
+        }
+        case C::ps1_item_desc: {
+            vex.kdl_item_desc = !vex.kdl_item_desc;  // the item menu watch follows it from the next frame
+            keys_text = keymap::with_setting(keys_text, "kdl_item_desc", vex.kdl_item_desc ? "on" : "off");
+            persist_keys();
+            show_toast("[BETA] " + (vex.kdl_item_desc ? nocturne::i18n::tr("qm.toast.item_desc_on", "Item Descriptions: ON")
+                                                       : nocturne::i18n::tr("qm.toast.item_desc_off", "Item Descriptions: OFF")));
             break;
         }
         case C::ps1_gpu_thread: {
@@ -3925,6 +3953,25 @@ int main(int argc, char **argv) {
                     full_ui_cache.force_dirty = true;
                 }
             }
+            // [BETA] Item Descriptions (host/kdl_item_desc.hpp). While an item list has the focus, the highlighted
+            // item's description picture is read from the disc once and drawn next to the list.
+            {
+                const bool want = cfg.experimental_beta != 0 && vex.kdl_item_desc;
+                kdl_item_desc::Selection ns;
+                if (want) ns = kdl_item_finder.update(sys.mem.ram, psx::kRamSize);
+                else kdl_item_finder.reset();
+                if (ns.picture > 0 && (ns.picture != kdl_item_text_pic || sys.cdrom.active_disc() != kdl_item_text_disc)) {
+                    kdl_item_text = kdl_item_desc::read(sys.cdrom, ns.picture);
+                    kdl_item_text_pic = ns.picture;
+                    kdl_item_text_disc = sys.cdrom.active_disc();
+                }
+                const bool on = ns.where != kdl_item_desc::Where::None && !kdl_item_text.empty();
+                if (on != kdl_item_desc_on || (on && ns != kdl_item_sel)) {
+                    kdl_item_desc_on = on;
+                    kdl_item_sel = ns;
+                    full_ui_cache.force_dirty = true;
+                }
+            }
             if ((sys.frame_count % 15u) == 0u && !kdl_ach_paused) {
                 const std::vector<std::string> recent_unlocks = kdl_ra ? kdl_ra->take_new_unlocks() : std::vector<std::string>{};
                 for (const auto &u : recent_unlocks) {
@@ -4126,7 +4173,10 @@ int main(int argc, char **argv) {
             const bool show_debug_full = !photo_mode && (cfg.perf_hud == 2);
             const bool toast_active = !toast_msg.empty() && now < toast_until;
             const bool show_save_prompt = kdl_save_prompt_on && !menu_open && !photo_mode;
-            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov || show_debug_full || show_save_prompt;
+            const int show_item_desc = (kdl_item_desc_on && !menu_open && !photo_mode)
+                ? (static_cast<int>(kdl_item_sel.where) << 16) | kdl_item_sel.picture : 0;
+            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov || show_debug_full || show_save_prompt ||
+                                      show_item_desc != 0;
             const bool need_hud_strip = !need_full_ui && ((!photo_mode && (cfg.perf_hud == 1 || turbo_active)) || toast_active);
 
             const std::uint32_t *ui_ptr = nullptr;
@@ -4182,6 +4232,7 @@ int main(int argc, char **argv) {
                                    full_ui_cache.show_debug_full != show_debug_full ||
                                    full_ui_cache.toast_active != toast_active ||
                                    full_ui_cache.save_prompt != show_save_prompt ||
+                                   full_ui_cache.item_desc != show_item_desc ||
                                    (toast_active && full_ui_cache.toast_msg != toast_msg);
                 if (!need_redraw && show_coop_ov &&
                     (full_ui_cache.last_draw_t < 0.0 || (now - full_ui_cache.last_draw_t) >= 0.10)) {
@@ -4223,6 +4274,11 @@ int main(int argc, char **argv) {
                     }
                     if (trophy_toast) kdl_draw_toast(ui_surf);
                     if (show_save_prompt) kdl_save_hint::draw_prompt(ui_surf, kdl_save_prompt);
+                    if (show_item_desc != 0 && win_w > 0 && win_h > 0) {
+                        // The game picture's place on the UI surface (the UI covers the whole window).
+                        kdl_item_desc::draw(ui_surf, kdl_item_text, kdl_item_sel.where, dst.x * uw / win_w, dst.y * uh / win_h,
+                                            dst.w * uw / win_w, dst.h * uh / win_h);
+                    }
                     if (show_photo_bar) {
                         draw_photo_mode_bar(ui_surf, gpu.photo_zoom, gpu.photo_roll_deg,
                                             gpu.photo_pan_x, gpu.photo_pan_y, photo_frozen, gpu.photo_hide_hud,
@@ -4253,6 +4309,7 @@ int main(int argc, char **argv) {
                     full_ui_cache.show_debug_full = show_debug_full;
                     full_ui_cache.toast_active = toast_active;
                     full_ui_cache.save_prompt = show_save_prompt;
+                    full_ui_cache.item_desc = show_item_desc;
                     full_ui_cache.toast_msg = toast_active ? toast_msg : std::string();
                     full_ui_cache.last_draw_t = now;
                     full_ui_cache.force_dirty = false;
@@ -4334,7 +4391,10 @@ int main(int argc, char **argv) {
             const bool show_debug_full = !photo_mode && (cfg.perf_hud == 2);
             const bool toast_active = !toast_msg.empty() && now < toast_until;
             const bool show_save_prompt = kdl_save_prompt_on && !menu_open && !photo_mode;
-            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov || show_debug_full || show_save_prompt;
+            const int show_item_desc = (kdl_item_desc_on && !menu_open && !photo_mode)
+                ? (static_cast<int>(kdl_item_sel.where) << 16) | kdl_item_sel.picture : 0;
+            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov || show_debug_full || show_save_prompt ||
+                                      show_item_desc != 0;
             const bool need_hud_strip = !need_full_ui && ((!photo_mode && (cfg.perf_hud == 1 || turbo_active)) || toast_active);
             if (need_hud_strip && win_w > 0 && win_h > 0) {
                 int uw = 960, uh = 720;
@@ -4398,6 +4458,7 @@ int main(int argc, char **argv) {
                                    full_ui_cache.show_debug_full != show_debug_full ||
                                    full_ui_cache.toast_active != toast_active ||
                                    full_ui_cache.save_prompt != show_save_prompt ||
+                                   full_ui_cache.item_desc != show_item_desc ||
                                    (toast_active && full_ui_cache.toast_msg != toast_msg);
                 if (!need_redraw && show_coop_ov &&
                     (full_ui_cache.last_draw_t < 0.0 || (now - full_ui_cache.last_draw_t) >= 0.10)) {
@@ -4440,6 +4501,11 @@ int main(int argc, char **argv) {
                     }
                     if (trophy_toast) kdl_draw_toast(ui_surf);
                     if (show_save_prompt) kdl_save_hint::draw_prompt(ui_surf, kdl_save_prompt);
+                    if (show_item_desc != 0 && win_w > 0 && win_h > 0) {
+                        // The game picture's place on the UI surface (the UI covers the whole window).
+                        kdl_item_desc::draw(ui_surf, kdl_item_text, kdl_item_sel.where, dst.x * uw / win_w, dst.y * uh / win_h,
+                                            dst.w * uw / win_w, dst.h * uh / win_h);
+                    }
                     if (show_photo_bar) {
                         draw_photo_mode_bar(ui_surf, gpu.photo_zoom, gpu.photo_roll_deg,
                                             gpu.photo_pan_x, gpu.photo_pan_y, photo_frozen, gpu.photo_hide_hud,
@@ -4474,6 +4540,7 @@ int main(int argc, char **argv) {
                     full_ui_cache.show_debug_full = show_debug_full;
                     full_ui_cache.toast_active = toast_active;
                     full_ui_cache.save_prompt = show_save_prompt;
+                    full_ui_cache.item_desc = show_item_desc;
                     full_ui_cache.toast_msg = toast_active ? toast_msg : std::string();
                     full_ui_cache.last_draw_t = now;
                     full_ui_cache.force_dirty = false;

@@ -112,10 +112,10 @@ constexpr Command kPs1AudCmds[kPs1AudEntries] = {
     Command::audio_stretch, Command::chime_volume, Command::bgm_volume, Command::sfx_volume, Command::none
 };
 
-constexpr int kPs1CtlEntries = 20;
+constexpr int kPs1CtlEntries = 21;
 constexpr Command kPs1CtlCmds[kPs1CtlEntries] = {
     Command::fast_disc, Command::switch_disc, Command::turbo_speed, Command::turbo_loads, Command::low_latency,
-    Command::ps1_pad_modern, Command::button_icons, Command::ps1_save_hint, Command::change_keys, Command::ps1_flush_memcard,
+    Command::ps1_pad_modern, Command::button_icons, Command::ps1_save_hint, Command::ps1_item_desc, Command::change_keys, Command::ps1_flush_memcard,
     Command::coop_pass_control, Command::coop_resync,
     Command::coop_slot_1, Command::coop_slot_2, Command::coop_slot_3,
     Command::coop_auto_turn, Command::coop_hud_toggle, Command::coop_ping_toggle,
@@ -173,6 +173,7 @@ bool is_beta_command(Command c) {
     case Command::ps1_hdr_paper:
     case Command::ps1_pad_modern:
     case Command::ps1_save_hint:
+    case Command::ps1_item_desc:
         return true;
     default:
         return false;
@@ -454,7 +455,7 @@ bool is_side_command(Command c) {
     case Command::ps1_renderer: case Command::ps1_scale: case Command::ps1_pgxp: case Command::ps1_seam_fill: case Command::ps1_bg_upscale: case Command::ps1_gpu_thread: case Command::ps1_cpu_clock: case Command::ps1_filter_3d:
     case Command::ps1_vsync: case Command::ps1_dedither: case Command::ps1_visual_preset:
     case Command::ps1_hdr_mode: case Command::ps1_hdr_peak: case Command::ps1_hdr_paper: case Command::ps1_pad_modern:
-    case Command::ps1_save_hint:
+    case Command::ps1_save_hint: case Command::ps1_item_desc:
         return true;
     default:
         return false;
@@ -1226,6 +1227,14 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
         r.help = nocturne::i18n::tr(
             "qm.ps1.save_hint_help",
             "When the circled S shows up in a save room, a message names the button that opens the temporary save.");
+        return r;
+    case Command::ps1_item_desc:
+        r.label = "[BETA] " + nocturne::i18n::tr("qm.ps1.item_desc", "Item Descriptions");
+        r.kind = WidgetKind::toggle;
+        r.toggle_on = v.ps1_item_desc;
+        r.help = nocturne::i18n::tr(
+            "qm.ps1.item_desc_help",
+            "Shows the description of the highlighted item next to the item list, in the field and in battle.");
         return r;
     case Command::ps1_flush_memcard:
         r.label = "Flush Memory Card to Disk";

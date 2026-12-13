@@ -893,7 +893,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
         }
     } else if (settings_subtab_ == 2) {
         // ---- TAB 2: GAMEPLAY & AUDIO (Per-Game only; Launcher settings live in the Soul Chronicle Gear modal!) ----
-        panel(lx, top_y, cw, is_ps1 ? (beta_on ? 446.0f : 186.0f) : (beta_on ? 424.0f : 210.0f),
+        panel(lx, top_y, cw, is_ps1 ? (beta_on ? 492.0f : 186.0f) : (beta_on ? 424.0f : 210.0f),
               nocturne::i18n::tr("launcher.settings.game_behav_hdr", "TURBO, AUTOSAVE & DISC BEHAVIOR"));
         float cy = top_y + 34.0f;
         draw_toggle_row(rt, "set_fast", lx + 6, cy, cw - 12,
@@ -958,6 +958,11 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                 "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_save_hint", "Save Point Hint"),
                                 nocturne::i18n::tr("launcher.settings.kdl_save_hint_sub", "Names the save button while the circled S is up"),
                                 state_.settings.kdl_save_hint, pal, [this](bool v) { state_.settings.kdl_save_hint = v; persist_settings(); });
+                cy += 46.0f;
+                draw_toggle_row(rt, "set_kdl_item_desc", lx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_item_desc", "Item Descriptions"),
+                                nocturne::i18n::tr("launcher.settings.kdl_item_desc_sub", "Describes the highlighted item next to the item list"),
+                                state_.settings.kdl_item_desc, pal, [this](bool v) { state_.settings.kdl_item_desc = v; persist_settings(); });
                 cy += 46.0f;
             }
             std::vector<std::string> icon_modes;

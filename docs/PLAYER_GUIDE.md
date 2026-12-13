@@ -206,6 +206,8 @@ Quick save, quick load, photo mode and screenshots can get controller combos too
 
 **Button Icons** (needs Beta on) shows your controller's own buttons in our menus. It starts on **Auto**, which follows the last device you touched: a controller gets its own button pictures, the keyboard gets your keys. Change it in **F1 -> Settings -> Controls**, or in the launcher's Settings. It covers the `F1` menu, photo mode, the messages on screen, the card duel window and the launcher, card duels included. Some controllers and tools like Steam Input report themselves as an Xbox controller; if the icons are wrong, pick **Xbox**, **PlayStation**, **Nintendo** or **Generic** by hand. The button pictures inside the games themselves don't change.
 
+**Item Descriptions** (Koudelka, needs Beta on) tells you what the highlighted item does while you move through the item list: in the free space beside the list in the field, and above the list in battle. The words come from the game's own Examine pages on your disc, so they stay in English. Turn it on in **F1 -> Settings -> Controls**, or in the launcher's Settings on the Gameplay & Audio tab.
+
 ## Troubleshooting
 
 ### Windows says "Windows protected your PC"

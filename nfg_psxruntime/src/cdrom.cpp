@@ -734,6 +734,30 @@ std::uint32_t Cdrom::disc_total_sectors(int disc_num) const {
     return d ? d->total_sectors : 0u;
 }
 
+bool Cdrom::find_file(int disc_num, const std::string &iso_path, std::uint32_t &start_lba, std::uint32_t &size_bytes) const {
+    const auto norm = [](const std::string &p) {
+        std::string s = p;
+        if (const std::size_t semi = s.find(';'); semi != std::string::npos) s.resize(semi);
+        while (!s.empty() && (s.front() == '/' || s.front() == '\\')) s.erase(s.begin());
+        for (char &c : s) {
+            if (c == '\\') c = '/';
+            else if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+        }
+        return s;
+    };
+    const DiscImage *d = find_disc(disc_num);
+    if (!d) return false;
+    const std::string want = norm(iso_path);
+    for (const auto &e : d->entries) {
+        if (e.kind == StorageKind::Meta || e.kind == StorageKind::Fill) continue;
+        if (norm(e.iso_path) != want) continue;
+        start_lba = e.start_lba;
+        size_bytes = e.size_bytes ? e.size_bytes : (e.end_lba - e.start_lba) * 2048u;
+        return true;
+    }
+    return false;
+}
+
 bool Cdrom::set_active_disc_immediate(int disc_num) {
     if (!find_disc(disc_num)) return false;
     active_disc_ = disc_num;

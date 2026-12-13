@@ -2,15 +2,20 @@
 // Button Icons (host/button_prompts.hpp, host/button_glyphs.hpp): what each prompt says for each device, that an icon
 // measures, fits and draws like the text around it, and that every menu page draws with icons in all languages.
 //
-// nocturne_button_prompts_test <folder> also writes the menu pages as .ppm pictures, to look at.
+// nocturne_button_prompts_test <folder> also writes the menu pages, the save prompt and the item description panels as
+// .ppm pictures, to look at.
 
 #include "button_prompts.hpp"
+#include "kdl_item_desc.hpp"
 #include "kdl_save_hint.hpp"
 #include "quickmenu.hpp"
 #include "screenshot.hpp"
 
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -270,6 +275,103 @@ int main(int argc, char **argv) {
             if (!out_dir.empty()) write_ppm(out_dir + "/save_prompt_" + std::to_string(n) + ".ppm", pic);
         }
         check(drew, "save point prompt draws for a key and for each pad family");
+    }
+
+    // Item Descriptions (host/kdl_item_desc.hpp): a made-up TX4 record in the measured layout (name block, then lines
+    // every 14 rows, words 5 columns apart, letters 2 apart, stray pixels of other colours on the last row).
+    {
+        const std::string out_dir_any = argc > 1 ? argv[1] : "";
+        std::vector<std::uint8_t> rec(0x30u + 256u * 128u / 2u, 0u);
+        std::memcpy(rec.data(), "TX41", 4);
+        rec[4] = 0x30; rec[5] = 0x40;          // 0x4030 bytes
+        rec[8] = 0x00; rec[9] = 0x01;          // 256 wide
+        rec[10] = 0x80; rec[11] = 0x00;        // 128 high
+        rec[12] = 4;
+        rec[0x12] = 0x00; rec[0x13] = 0x80;    // index 1: black
+        rec[0x14] = 0x33; rec[0x15] = 0xB6;    // index 2: light brown
+        auto put = [&](int x, int y, int v) {
+            std::uint8_t &b = rec[0x30u + static_cast<std::size_t>(y * 128 + x / 2)];
+            b = (x & 1) ? static_cast<std::uint8_t>((b & 0x0F) | (v << 4)) : static_cast<std::uint8_t>((b & 0xF0) | v);
+        };
+        auto block = [&](int x0, int x1, int y0, int y1) {
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) put(x, y, (x + y) % 3 == 0 ? 2 : 1);
+        };
+        block(2, 40, 4, 14);                                       // the name
+        block(2, 10, 32, 42); block(16, 60, 32, 42); block(66, 140, 32, 42);  // line 0: three words
+        block(2, 30, 46, 56);                                      // line 1: one short word, then a new sentence
+        block(2, 20, 60, 70); block(23, 50, 60, 70);               // line 2: one word with a 2-column letter gap
+        for (int x = 160; x < 250; x += 3) put(x, 127, 7);         // stray last-row pixels
+        const kdl_item_desc::Description d = kdl_item_desc::parse(rec.data(), rec.size());
+        check(d.words.size() == 5u, "item description: name dropped, five words cut out");
+        check(d.line_of == std::vector<int>({0, 0, 0, 1, 2}), "item description: words keep their source lines");
+        check(d.hard_break.size() == 3u && !d.hard_break[0] && d.hard_break[1], "item description: a short line keeps its break");
+        check(d.words.size() == 5u && d.words[4].w == 49, "item description: letters 2 apart stay one word");
+        const kdl_item_desc::Layout wide = kdl_item_desc::lay_out(d, 212), narrow = kdl_item_desc::lay_out(d, 76);
+        check(wide.h == 2 * 14 && narrow.w <= 76 && narrow.h == 4 * 14, "item description: rewraps to a narrow column");
+        check(kdl_item_desc::parse(rec.data(), 0x30u).empty() && kdl_item_desc::parse(nullptr, 0u).empty(),
+              "item description: short or missing data gives nothing");
+
+        // The highlighted item, from a made-up RAM: the item list controller, its label and the bag record.
+        std::vector<std::uint8_t> ram(0x00200000u, 0u);
+        auto w32 = [&](std::uint32_t va, std::uint32_t v) { std::memcpy(&ram[va & 0x1FFFFFu], &v, 4); };
+        const std::uint32_t ctrl = 0x80150000u, list = 0x80150100u, entry = 0x80150200u, label = 0x80150300u;
+        const std::uint32_t inv = 0x80160000u;
+        w32(ctrl + 0x1Cu, ctrl + 0x28u); w32(ctrl + 0x24u, ctrl + 0x28u);
+        w32(ctrl + 0x30u, 0x31u); w32(ctrl + 0x08u, 1u); w32(ctrl + 0x3Cu, 0x80150400u);
+        w32(ctrl + 0x0Cu, (82u << 16) | 8u); w32(ctrl + 0x20u, 0u); w32(ctrl + 0x28u, list);
+        w32(list, entry); w32(entry + 0x10u, label);
+        const char *name = "High_Listel";
+        for (int i = 0; name[i]; ++i) {
+            ram[(label & 0x1FFFFFu) + 2u + i * 2u] = static_cast<std::uint8_t>(0x40 + (name[i] & 15));
+            ram[(label & 0x1FFFFFu) + 3u + i * 2u] = static_cast<std::uint8_t>(0x40 + (name[i] >> 4));
+        }
+        w32(0x800B4DD0u, inv);
+        const std::uint32_t r3 = (inv + 0x238u + 3u * 0x94u) & 0x1FFFFFu;
+        std::memcpy(&ram[r3 + 0x0Au], name, std::strlen(name));
+        ram[r3 + 0x07u] = 8;
+        ram[kdl_item_desc::kMenuStateOffset] = kdl_item_desc::kItemListFocused;
+        kdl_item_desc::Finder f;
+        const kdl_item_desc::Selection s1 = f.update(ram.data(), ram.size());
+        ram[kdl_item_desc::kMenuStateOffset] = 4;  // Use/Discard/Examine list up
+        const kdl_item_desc::Selection s2 = f.update(ram.data(), ram.size());
+        ram[kdl_item_desc::kMenuStateOffset] = kdl_item_desc::kItemListFocused;
+        w32(ctrl + 0x0Cu, (77u << 16) | 8u);
+        const kdl_item_desc::Selection s3 = f.update(ram.data(), ram.size());
+        check(s1.where == kdl_item_desc::Where::Field && s1.picture == 8 && s2.where == kdl_item_desc::Where::None &&
+                  s3.where == kdl_item_desc::Where::Battle && s3.picture == 8,
+              "item description: follows the item list, not the command list, field and battle");
+
+        // Draws inside its box; with a folder, item_desc_<field|battle>.ppm on a 4:3 picture. NFG_ITEM_DESC_TX4 can name a
+        // real record (a local file, never committed) to draw instead.
+        kdl_item_desc::Description shown = d;
+        if (const char *path = std::getenv("NFG_ITEM_DESC_TX4"); path && *path) {
+            std::ifstream in(path, std::ios::binary);
+            std::vector<std::uint8_t> real((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (!kdl_item_desc::parse(real.data(), real.size()).empty()) shown = kdl_item_desc::parse(real.data(), real.size());
+        }
+        bool inside = true;
+        for (int k = 0; k < 2; ++k) {
+            const kdl_item_desc::Where where = k ? kdl_item_desc::Where::Battle : kdl_item_desc::Where::Field;
+            quickmenu::Picture pic;
+            pic.width = 960;
+            pic.height = 720;
+            const std::uint32_t bg = ui_draw::rgba(40, 36, 44, 255);
+            pic.rgba.assign(960u * 720u, bg);
+            ui_draw::Surface s(pic.rgba.data(), pic.width, pic.height);
+            kdl_item_desc::draw(s, shown, where, 0, 0, 960, 720);
+            const kdl_item_desc::Box b = kdl_item_desc::box_for(where);
+            std::size_t in_box = 0, out_box = 0;
+            for (int y = 0; y < 720; ++y)
+                for (int x = 0; x < 960; ++x) {
+                    if (pic.rgba[static_cast<std::size_t>(y * 960 + x)] == bg) continue;
+                    const bool inb = x >= b.x * 3 - 1 && x <= (b.x + b.w) * 3 + 1 && y >= b.y * 3 - 1 && y <= (b.y + b.h) * 3 + 1;
+                    (inb ? in_box : out_box) += 1u;
+                }
+            inside = inside && in_box > 1000u && out_box == 0u;
+            if (!out_dir_any.empty()) write_ppm(out_dir_any + (k ? "/item_desc_battle.ppm" : "/item_desc_field.ppm"), pic);
+        }
+        check(inside, "item description: draws in the field column and the battle band, nothing outside");
     }
 
     std::printf("%s\n", g_failed ? "FAILED" : "all button prompt checks passed");

@@ -91,6 +91,8 @@ public:
     bool read_sector_raw2352(int disc_num, std::uint32_t lba, std::uint8_t out[2352]) const;
     bool read_sector_user2048(int disc_num, std::uint32_t lba, std::uint8_t out[2048]) const;
     std::uint32_t disc_total_sectors(int disc_num) const;
+    // Where a file sits on a disc, by its ISO path ("MENU/ITEMS/001.TX4", any case, ";1" and a leading "/" ignored).
+    bool find_file(int disc_num, const std::string &iso_path, std::uint32_t &start_lba, std::uint32_t &size_bytes) const;
 
     // Register interface at 0x1F801800..0x1F801803.
     std::uint8_t read_reg(std::uint32_t offset);

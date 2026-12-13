@@ -129,6 +129,7 @@ struct Settings {
     int kdl_cpu_clock = 0;          // [BETA] Koudelka CPU headroom: 0=1x Stock, 1=2x Smooth, 2=4x Ultra
     bool kdl_pad_modern = false;    // [BETA] Koudelka modernized gamepad layout (Circle=Action, Cross=Cancel)
     bool kdl_save_hint = false;     // [BETA] Koudelka: name the save button while a save point banner is up
+    bool kdl_item_desc = false;     // [BETA] Koudelka: highlighted item's description next to the item list
     int filter_3d = 2;              // 0 = Nearest (stock), 1 = Bilinear, 2 = Sharp-3D (default)
     // Wave G: Expert Engine & GPU Controls (persisted in keys.ini & exported to PS2_* env vars)
     int vram_budget = 0;            // 0 = Auto, 512, 1024, 2048, 4096 MB

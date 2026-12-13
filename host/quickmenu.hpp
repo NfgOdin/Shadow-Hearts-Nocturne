@@ -58,7 +58,9 @@ enum class Command {
     // [BETA] Button Icons (host/button_prompts.hpp)
     button_icons,
     // [BETA] Koudelka Save Point Hint (host/kdl_save_hint.hpp)
-    ps1_save_hint
+    ps1_save_hint,
+    // [BETA] Koudelka Item Descriptions (host/kdl_item_desc.hpp)
+    ps1_item_desc
 };
 
 struct Values {
@@ -238,6 +240,7 @@ struct Values {
     int ps1_hdr_paper_used = 0;
     bool ps1_pad_modern = false;
     bool ps1_save_hint = false;
+    bool ps1_item_desc = false;
 };
 
 struct Picture {
