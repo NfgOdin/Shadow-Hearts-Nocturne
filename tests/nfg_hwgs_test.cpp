@@ -1,4 +1,5 @@
 // Written by NFG.
+#include "native_scale.hpp"
 #include "nfg_hwgs.hpp"
 #include "scene_depth.hpp"
 
@@ -48,10 +49,79 @@ std::array<std::uint32_t, 40> make_setup(std::uint32_t fpsm = 0x01u,
     return w;
 }
 
+std::uint32_t fbits(float f) {
+    std::uint32_t u;
+    std::memcpy(&u, &f, 4);
+    return u;
+}
+
+// One FST sprite in gpu.cpp's prim layout: pixel box x0..x1 (inclusive), corner floats, UVs in 1/16 texels.
+std::array<std::uint32_t, 28> make_sprite(int x0, int y0, int x1, int y1, float u0, float v0, float u1, float v1) {
+    std::array<std::uint32_t, 28> r{};
+    r[0] = 0u;
+    r[1] = 1u;
+    r[2] = static_cast<std::uint32_t>(x0) | (static_cast<std::uint32_t>(y0) << 16);
+    r[3] = static_cast<std::uint32_t>(x1) | (static_cast<std::uint32_t>(y1) << 16);
+    r[4] = fbits(static_cast<float>(x0));
+    r[5] = fbits(static_cast<float>(y0));
+    r[6] = fbits(static_cast<float>(x1 + 1 - x0));
+    r[7] = fbits(static_cast<float>(y1 + 1 - y0));
+    r[15] = fbits(u0 * 16.0f);
+    r[16] = fbits(v0 * 16.0f);
+    r[17] = fbits(1.0f);
+    r[18] = fbits(u1 * 16.0f);
+    r[19] = fbits(v1 * 16.0f);
+    r[20] = fbits(1.0f);
+    return r;
+}
+
+void census_tests() {
+    using namespace ps2::gs::gpu;
+
+    namespace ns = native_scale;
+    check(ns::classify(512, 448, 512.0f, 448.0f) == ns::Kind::Copy, "same size is a copy");
+    check(ns::classify(256, 224, 512.0f, 448.0f) == ns::Kind::Downscale, "half size is a downscale");
+    check(ns::classify(512, 448, 128.0f, 112.0f) == ns::Kind::Upscale, "4x larger is an upscale");
+    check(ns::classify(500, 448, 512.0f, 448.0f) == ns::Kind::Other, "a slight zoom is neither");
+    check(ns::classify(0, 448, 512.0f, 448.0f) == ns::Kind::Other, "an empty draw is other");
+
+    auto st = make_setup();
+    st[0] |= 16u;                // FST
+    st[15] = 9u | (9u << 8);     // 512x512 texture
+    // Covenant's exact copy: texels from 0.5, the filter lands on texel centres.
+    auto exact = make_sprite(0, 0, 511, 447, 0.5f, 0.5f, 512.5f, 448.5f);
+    ns::Bounds b = ns::sprite_bounds(exact.data(), 1u, 28u, st.data(), 40u);
+    check(b.ok && b.sprites == 1u, "an FST sprite gives bounds");
+    check(b.frac_u == 0.0f && b.frac_v == 0.0f, "a texel exact copy has filter fraction 0");
+    check(ns::classify(b.x1 - b.x0 + 1, b.y1 - b.y0 + 1, b.u1 - b.u0, b.v1 - b.v0) == ns::Kind::Copy, "the exact copy classifies as a copy");
+    // FTNW's display copy: texels from 0, the filter lands halfway between two texels.
+    auto soft = make_sprite(0, 0, 511, 447, 0.0f, 0.0f, 512.0f, 448.0f);
+    b = ns::sprite_bounds(soft.data(), 1u, 28u, st.data(), 40u);
+    check(b.ok && b.frac_u == 0.5f && b.frac_v == 0.5f, "a copy from texel 0 has filter fraction 0.5");
+    // A shrink to a quarter, two sprites side by side.
+    std::array<std::uint32_t, 56> two{};
+    auto l = make_sprite(0, 0, 63, 111, 0.0f, 0.0f, 256.0f, 448.0f);
+    auto r = make_sprite(64, 0, 127, 111, 256.0f, 0.0f, 512.0f, 448.0f);
+    std::copy(l.begin(), l.end(), two.begin());
+    std::copy(r.begin(), r.end(), two.begin() + 28);
+    b = ns::sprite_bounds(two.data(), 2u, 28u, st.data(), 40u);
+    check(b.ok && b.sprites == 2u && b.x1 == 127 && b.u1 == 512.0f, "bounds cover both sprites");
+    check(ns::classify(b.x1 - b.x0 + 1, b.y1 - b.y0 + 1, b.u1 - b.u0, b.v1 - b.v0) == ns::Kind::Downscale, "the quarter shrink is a downscale");
+    // A triangle, or an untextured sprite, makes the batch unusable.
+    auto tri = exact;
+    tri[1] = 0u;
+    check(!ns::sprite_bounds(tri.data(), 1u, 28u, st.data(), 40u).ok, "a non sprite batch is skipped");
+    auto flat = st;
+    flat[0] &= ~2u;
+    check(!ns::sprite_bounds(exact.data(), 1u, 28u, flat.data(), 40u).ok, "an untextured sprite is skipped");
+}
+
 }  // namespace
 
 int main() {
     using namespace ps2::gs::gpu::nfg_hwgs;
+
+    census_tests();
 
     // 1. Default opt-in gate stays OFF when NFG_HWGS is unset.
     if (!std::getenv("NFG_HWGS")) {

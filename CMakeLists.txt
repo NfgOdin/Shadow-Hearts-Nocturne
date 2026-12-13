@@ -386,7 +386,7 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
         list(APPEND PS2_HW_SOURCES "${PS2_HW_WGSL}" "${PS2_HW_SYNC_WGSL}" "${PS2_CACHE_WGSL}" "${PS2_NFG_HWGS_WGSL}" "${PS2_NFG_HWGS_SYNC_WGSL}")
     endif()
     if(NOT PS2_PREBUILT)
-        target_sources(ps2runtime PRIVATE runtime/src/gs/gpu/gpu.cpp runtime/src/gs/gpu/tex_pack.cpp runtime/src/gs/gpu/tex_census.cpp runtime/src/gs/gpu/arachno.cpp runtime/src/gs/gpu/tiles.cpp "${PS2_GS_WGSL}" "${PS2_BLIT_WGSL}" ${PS2_HW_SOURCES})
+        target_sources(ps2runtime PRIVATE runtime/src/gs/gpu/gpu.cpp runtime/src/gs/gpu/tex_pack.cpp runtime/src/gs/gpu/tex_census.cpp runtime/src/gs/gpu/arachno.cpp runtime/src/gs/gpu/native_scale.cpp runtime/src/gs/gpu/tiles.cpp "${PS2_GS_WGSL}" "${PS2_BLIT_WGSL}" ${PS2_HW_SOURCES})
     endif()
     target_compile_definitions(ps2runtime ${PS2_API} PS2_GPU)
     if(EMSCRIPTEN)
@@ -1263,6 +1263,7 @@ if(NOT EMSCRIPTEN)
             runtime/src/gs/gpu/nfg_hwgs_prof.cpp
             runtime/src/gs/gpu/nfg_hwgs_census.cpp
             runtime/src/gs/gpu/nfg_hwgs_depth.cpp
+            runtime/src/gs/gpu/native_scale.cpp
             runtime/src/os.cpp)
         target_include_directories(nfg_hwgs_test PRIVATE runtime/src/gs/gpu runtime/include)
         target_compile_options(nfg_hwgs_test PRIVATE -Wall -Wextra)

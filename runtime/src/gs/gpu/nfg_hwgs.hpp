@@ -199,6 +199,8 @@ void on_vram_read(std::uint32_t cmd_pos);
 // 512-line texture runs on into the next buffer. enqueue_batch stores the target at fbp first, so those rows still read
 // what it holds when the batch starts.
 bool reads_other_target(std::uint32_t tbp, std::uint32_t tbw, std::uint32_t tpsm, std::uint32_t fbp);
+// True when a live Hardware GS colour target starts at block bp (what is_upscaled in enqueue_batch also checks).
+bool has_target(std::uint32_t bp) noexcept;
 void on_vram_write(std::uint32_t cmd_pos, std::uint32_t bp, std::uint32_t psm, bool invalidate_all = false, std::uint64_t write_lo = 0, std::uint64_t write_hi = 0);
 
 // Live resolution switch (gpu::set_live_scale). Call on_vram_read first and submit, so dirty targets are stored into

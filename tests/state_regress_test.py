@@ -37,6 +37,18 @@ def test_force_ini_value() -> None:
     assert sr.force_ini_value("a = 1", "adaptive_scale", "off") == "a = 1\nadaptive_scale = off\n"
 
 
+def test_parse_overrides() -> None:
+    assert sr.parse_overrides([]) == {}
+    assert sr.parse_overrides(["scale=1", " nfg_hwgs = on ", "scale=4"]) == {"scale": "4", "nfg_hwgs": "on"}
+    assert sr.parse_overrides(["post_fx="]) == {"post_fx": ""}
+    for bad in ("scale", "=1"):
+        try:
+            sr.parse_overrides([bad])
+        except ValueError:
+            continue
+        raise AssertionError(f"{bad!r} should be refused")
+
+
 def test_picture_metrics() -> None:
     w, h, pix = sr.read_ppm(ppm(64, 48, lambda x, y: (200, 100, 50) if x < 32 else (0, 0, 0)))
     m = sr.picture_metrics(w, h, pix)

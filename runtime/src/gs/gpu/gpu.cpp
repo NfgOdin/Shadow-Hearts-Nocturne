@@ -6,6 +6,7 @@
 #include "scene_depth.hpp"
 #include "tex_census.hpp"
 #include "arachno.hpp"
+#include "native_scale.hpp"
 #include "overlay.hpp"
 #include "setup.hpp"
 #include "tex_pack.hpp"
@@ -2586,6 +2587,16 @@ void flush_batch() {
         return;
     }
     const std::uint32_t prims = static_cast<std::uint32_t>(b.prims.size() / kPrimWords);
+    if (native_scale::census_on()) {  // PS2_SCALE_CENSUS=1: which sprite batches shrink, stretch or copy a drawn picture (native_scale.hpp)
+        const native_scale::Bounds nb = native_scale::sprite_bounds(b.prims.data(), prims, kPrimWords, b.setups.data(), kSetupWords);
+        if (nb.ok) {
+            const std::uint32_t *st = b.setups.data() + static_cast<std::size_t>(b.prims[0]) * kSetupWords;
+            const int tw = 1 << std::min(st[15] & 0xFFu, 10u), th = 1 << std::min(st[15] >> 8, 10u);
+            const bool src_target = (b.prims[1] & kUpscaledSource) != 0u || nfg_hwgs::has_target(st[12]) ||
+                                    rendered(pages(st[12], st[13], st[14], 0, 0, tw - 1, th - 1), st[14]);
+            native_scale::census_batch(nb, st, b.fbp, b.fbw, b.fpsm, src_target, frame_count());
+        }
+    }
     save_depth_before_clear();
     if (g_live) {  // the card takes the batch, or the painter does and the card's pictures are told what it reads and writes
         static_assert(sizeof(Range) == 16, "the card path reads the texture ranges as pairs of 64-bit numbers");
@@ -6151,6 +6162,7 @@ void stats() {
         nfg_hwgs::census::report();
         nfg_hwgs::shutdown();
     }
+    native_scale::census_report();
     if (tiles::owner()) finish_tiles(true);  // the lists of the batches that were flushed but not submitted yet count in the fingerprint below; not from the emulation thread,
                                              // which calls this at the end of a run while the window thread may still be placing jobs (a crash at the end, 2026-11-11)
     tiles::report();

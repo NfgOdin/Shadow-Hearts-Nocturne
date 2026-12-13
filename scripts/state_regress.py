@@ -145,6 +145,17 @@ def force_ini_value(text: str, key: str, value: str) -> str:
     return text.rstrip("\r\n") + f"\n{key} = {value}\n"
 
 
+def parse_overrides(specs: list[str]) -> dict[str, str]:
+    """--set KEY=VALUE arguments as a dict, later ones winning."""
+    out: dict[str, str] = {}
+    for spec in specs:
+        k, sep, v = spec.partition("=")
+        if not sep or not k.strip():
+            raise ValueError(f"--set wants KEY=VALUE, got {spec!r}")
+        out[k.strip()] = v.strip()
+    return out
+
+
 def settings_digest(*parts: str) -> str:
     h = hashlib.sha1()
     for p in parts:
@@ -439,6 +450,7 @@ class Ctx:
     report_dir: Path | None = None
     launcher_ini: dict[str, str] = field(default_factory=dict)
     launcher_text: str = ""
+    overrides: dict[str, str] = field(default_factory=dict)  # --set: keys.ini values changed for these runs
 
 
 def state_label(p: Path) -> str:
@@ -511,7 +523,11 @@ def run_ps2(ctx: Ctx, job: Job, tmp: Path) -> tuple[dict, str]:
     keys = parse_ini(keys_text)
     quick = tmp / "quick"
     quick.mkdir()
-    (quick / "keys.ini").write_text(force_ini_value(keys_text, "adaptive_scale", "off"), encoding="utf-8")
+    run_keys = force_ini_value(keys_text, "adaptive_scale", "off")
+    for k, v in ctx.overrides.items():
+        run_keys = force_ini_value(run_keys, k, v)
+    keys = parse_ini(run_keys)
+    (quick / "keys.ini").write_text(run_keys, encoding="utf-8")
     env = base_env(ctx, job.slug)
     env.update(launcher_env(ctx.launcher_ini, keys))
     env["PS2_KEYS"] = str(quick / "keys.ini")
@@ -560,7 +576,7 @@ def run_ps2(ctx: Ctx, job: Job, tmp: Path) -> tuple[dict, str]:
         "hwgs_line": info["hwgs_line"],
         "start_frame": start,
         "env": {k: v for k, v in env.items() if k.startswith(("NFG_HWGS", "PS2_GPU", "PS2_VRAM", "PS2_ACTIVE"))},
-        "settings": settings_digest(keys_text, ctx.launcher_text),
+        "settings": settings_digest(run_keys, ctx.launcher_text),
     }
     return res, out
 
@@ -624,6 +640,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--strict", action="store_true", help="check: CHANGED counts as a failure too")
     ap.add_argument("--keep-frames", action="store_true", help="keep PS2 checkpoint pictures in the report folder")
     ap.add_argument("--verbose", action="store_true", help="print each run's engine log on failure")
+    ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                    help="PS2: change one keys.ini setting in the temp copy for this run (e.g. scale=1); repeatable")
     a = ap.parse_args(argv)
 
     games = [g.strip() for g in a.games.split(",") if g.strip()]
@@ -655,8 +673,12 @@ def main(argv: list[str] | None = None) -> int:
     report_dir = store / "reports" / f"{stamp}-{a.command}"
     report_dir.mkdir(parents=True, exist_ok=True)
     launcher_text = (root / "launcher.ini").read_text(encoding="utf-8", errors="replace") if (root / "launcher.ini").is_file() else ""
+    try:
+        overrides = parse_overrides(a.set)
+    except ValueError as e:
+        ap.error(str(e))
     ctx = Ctx(root, a.engine_dir.resolve(), store, checkpoints, a.timeout, a.verbose, a.keep_frames,
-              report_dir, parse_ini(launcher_text), launcher_text)
+              report_dir, parse_ini(launcher_text), launcher_text, overrides)
     head = git_head()
     report = {"command": a.command, "commit": head, "engine_dir": str(ctx.engine_dir),
               "checkpoints": checkpoints, "states": []}

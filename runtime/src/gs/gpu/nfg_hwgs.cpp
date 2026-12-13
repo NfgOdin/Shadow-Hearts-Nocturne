@@ -2167,6 +2167,12 @@ bool reads_other_target(std::uint32_t tbp, std::uint32_t tbw, std::uint32_t tpsm
     return reads_other_target_locked(tbp, tbw, tpsm, fbp);
 }
 
+bool has_target(std::uint32_t bp) noexcept {
+    if (!active() || !takeover_enabled()) return false;
+    std::lock_guard<std::mutex> qlk(g_gpu.queue_mutex);
+    return find_target(bp) != nullptr;
+}
+
 void on_vram_write(std::uint32_t cmd_pos, std::uint32_t bp, std::uint32_t psm, bool invalidate_all,
                    std::uint64_t write_lo, std::uint64_t write_hi) {
     if (!active() || !takeover_enabled()) return;
