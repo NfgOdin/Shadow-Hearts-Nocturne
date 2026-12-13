@@ -129,3 +129,6 @@ dc_en_cache.json
 /collected_game_saves/
 /screenshots/
 /third_party/nvidia/
+
+# Save state regression baselines and reports: numbers and pictures from the player's own games (scripts/state_regress.py)
+/regress/

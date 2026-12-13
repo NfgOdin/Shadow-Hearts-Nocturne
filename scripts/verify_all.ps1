@@ -127,7 +127,8 @@ try {
         "psx_disc_unpack_test",
         "koudelka_versions_test",
         "ra_hash_test",
-        "kdl_ram_diff_test"
+        "kdl_ram_diff_test",
+        "state_regress_test"
     )) {
         if (Test-Path "tests/$pt.py") {
             Invoke-Step "Python test: tests/$pt.py" {
