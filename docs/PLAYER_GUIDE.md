@@ -79,6 +79,12 @@ For testing, the `DirectorsCutWarpQA` mod (in `assets/mods/sh2-covenant/`, copy 
 
 Please report script, dialogue, audio or dungeon transition bugs on [GitHub Issues](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues).
 
+## Koudelka background upscaling (Beta)
+
+Most of Koudelka's rooms are painted pictures, drawn as small 16x16 tiles. Rendering above 1x can't add detail to a painting, so each of its pixels just becomes a big square. **Background Upscaling** draws those tiles smoothly instead, as one picture across the tile edges. Characters, the HUD, menus and text stay as they are, and parts of the room that stand in front of the characters stay in front.
+
+Turn it on under **F1 -> Settings -> Graphics** or in the launcher's Settings with Koudelka picked (both need Beta on). It needs the D3D11 renderer and a scale above 1x. Rooms made of 3D floors, like the first one, already get the 3D filter and look the same either way.
+
 ## Koudelka model swaps (Beta)
 
 You can replace Koudelka, Edward and James with your own rigged `.glb` models, in rooms, scenes and battles. It only works on the D3D11 renderer, and how good it looks depends a lot on the model's proportions and rig.

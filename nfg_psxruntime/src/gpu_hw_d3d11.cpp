@@ -1,5 +1,6 @@
 // Written by NFG.
 #include "psx/gpu_hw.hpp"
+#include "psx/backdrop_canvas.hpp"
 #include "psx/hdr_swap_policy.hpp"
 #include "psx/hdr_levels.hpp"
 #include "psx/gpu.hpp"
@@ -41,6 +42,9 @@ cbuffer Constants : register(b0) {
 };
 
 Texture2D<uint> VramTex : register(t0);
+// [BETA] Background Upscaling canvas: 1024 x 1024, layer 0 in rows 0..511, layer 1 in rows 512..1023.
+// Each texel: low 16 bits = 15-bit colour (0 = transparent), high 16 bits = the vblank stamp it was written in.
+Texture2D<uint> BackdropTex : register(t1);
 
 struct VSIn {
     float3 pos        : POSITION;
@@ -165,6 +169,55 @@ float3 sample_psx_bilinear(float2 uv2, float2 fw, uint tp_x, uint tp_y, uint dep
         : unpack_rgb555(center);
 }
 
+// Written in the same vblank as the centre texel, or one apart either way.
+bool backdrop_current(uint t, uint centre_stamp) {
+    uint d = ((t >> 16) - centre_stamp) & 0xFFFFu;
+    return d <= 1u || d == 0xFFFFu;
+}
+
+// [BETA] Background Upscaling: Catmull-Rom over the 1x screen-space backdrop canvas, clamped to the four nearest
+// texels so edges get no halo. Transparent neighbours, and ones from an older frame, count as the centre colour.
+float3 sample_backdrop(float2 p, uint centre, int layer_y) {
+    uint cst = centre >> 16;
+    float3 ccol = unpack_rgb555(centre & 0xFFFFu);
+    float2 c = p - 0.5f;
+    float2 b = floor(c);
+    float2 f = c - b;
+    float2 w0 = f * (-0.5f + f * (1.0f - 0.5f * f));
+    float2 w1 = 1.0f + f * f * (-2.5f + 1.5f * f);
+    float2 w2 = f * (0.5f + f * (2.0f - 1.5f * f));
+    float2 w3 = f * f * (-0.5f + 0.5f * f);
+    float wx[4] = {w0.x, w1.x, w2.x, w3.x};
+    float wy[4] = {w0.y, w1.y, w2.y, w3.y};
+    float3 acc = float3(0.0f, 0.0f, 0.0f);
+    float3 mn = ccol;
+    float3 mx = ccol;
+    int bx = int(b.x);
+    int by = int(b.y);
+    [unroll] for (int j = 0; j < 4; ++j) {
+        [unroll] for (int k = 0; k < 4; ++k) {
+            int qx = (bx + k - 1) & 1023;
+            int qy = ((by + j - 1) & 511) + layer_y;
+            uint t = BackdropTex.Load(int3(qx, qy, 0));
+            bool cur = backdrop_current(t, cst);
+            if (!cur && layer_y != 0) {
+                // No scenery tile drawn over the characters here this frame: the room tile below is what shows.
+                t = BackdropTex.Load(int3(qx, qy - 512, 0));
+                cur = backdrop_current(t, cst);
+            }
+            // Transparent texels never blend in, so nothing behind a cut-out edge bleeds over a character.
+            bool ok = cur && (t & 0xFFFFu) != 0u;
+            float3 col = ok ? unpack_rgb555(t & 0xFFFFu) : ccol;
+            acc += col * (wx[k] * wy[j]);
+            if (ok && j >= 1 && j <= 2 && k >= 1 && k <= 2) {
+                mn = min(mn, col);
+                mx = max(mx, col);
+            }
+        }
+    }
+    return clamp(acc, mn, mx);
+}
+
 float4 ps_main(PSIn i) : SV_Target {
     uint flags = i.dw_fl.z;
 
@@ -200,7 +253,17 @@ float4 ps_main(PSIn i) : SV_Target {
         int max_u  = int((uvb >> 16u) & 0xFFu);
         int max_v  = int((uvb >> 24u) & 0xFFu);
 
-        if (is_3d_poly && u_filter_mode > 0) {
+        if ((flags & 0x200u) != 0u) {
+            // Coverage stays the game's own: the centre texel is the one nearest sampling would pick.
+            int layer_y = ((flags & 0x400u) != 0u) ? 512 : 0;
+            float2 p = i.pos.xy / float(max(u_scale, 1));
+            int2 cp = int2(floor(p));
+            uint centre = BackdropTex.Load(int3(cp.x & 1023, (cp.y & 511) + layer_y, 0));
+            if ((centre & 0xFFFFu) == 0u) discard;
+            tex_semi_bit = (centre & 0x8000u) != 0u;
+            float3 tcol = sample_backdrop(p, centre, layer_y);
+            col = raw_tex ? tcol : clamp(tcol * (i.color * (255.0f / 128.0f)), 0.0f, 1.0f);
+        } else if (is_3d_poly && u_filter_mode > 0) {
             float2 duv_dx = ddx(i.uv);
             float2 duv_dy = ddy(i.uv);
             float2 fw = max(abs(duv_dx) + abs(duv_dy), float2(1e-4f, 1e-4f));
@@ -759,6 +822,7 @@ struct GpuHwBackend::Impl {
         staging_w = 0; staging_h = 0; staging_primed = false;
         rt_srv.Reset(); rt_rtv.Reset(); rt_tex.Reset();
         vram_srv.Reset(); vram_tex.Reset();
+        bd_srv.Reset(); bd_tex.Reset();
         blend_opaque.Reset();
         for (auto &b : blend_semi) b.Reset();
         rs.Reset(); cbo.Reset(); vbo.Reset(); layout.Reset(); ps.Reset(); vs.Reset();
@@ -781,6 +845,51 @@ struct GpuHwBackend::Impl {
 
     ComPtr<ID3D11Texture2D> vram_tex;
     ComPtr<ID3D11ShaderResourceView> vram_srv;
+
+    // [BETA] Background Upscaling canvas (R32_UINT, 1024 x 1024), made on first upload.
+    backdrop::Canvas *bd_canvas = nullptr;
+    ComPtr<ID3D11Texture2D> bd_tex;
+    ComPtr<ID3D11ShaderResourceView> bd_srv;
+
+    void upload_backdrop() {
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        if (!bd_canvas) return;
+        if (!bd_tex) {
+            D3D11_TEXTURE2D_DESC td{};
+            td.Width = static_cast<UINT>(backdrop::kW);
+            td.Height = static_cast<UINT>(backdrop::kH * backdrop::kLayers);
+            td.MipLevels = 1;
+            td.ArraySize = 1;
+            td.Format = DXGI_FORMAT_R32_UINT;
+            td.SampleDesc.Count = 1;
+            td.Usage = D3D11_USAGE_DEFAULT;
+            td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            if (FAILED(device->CreateTexture2D(&td, nullptr, &bd_tex)) ||
+                FAILED(device->CreateShaderResourceView(bd_tex.Get(), nullptr, &bd_srv))) {
+                bd_tex.Reset();
+                bd_srv.Reset();
+                return;
+            }
+            // New texture (first use or a new device): send all of it and bind it with the draw pipeline.
+            bd_canvas->mark_all_dirty();
+            invalidate_draw_state();
+        }
+        constexpr UINT kRowBytes = static_cast<UINT>(backdrop::kW) * static_cast<UINT>(sizeof(std::uint32_t));
+        for (int layer = 0; layer < backdrop::kLayers; ++layer) {
+            if (!bd_canvas->dirty(layer, x0, y0, x1, y1)) continue;
+            const int top = layer * backdrop::kH;
+            D3D11_BOX box{};
+            box.left = static_cast<UINT>(x0);
+            box.top = static_cast<UINT>(top + y0);
+            box.right = static_cast<UINT>(x1);
+            box.bottom = static_cast<UINT>(top + y1);
+            box.front = 0;
+            box.back = 1;
+            const std::uint32_t *src = bd_canvas->data() + static_cast<std::size_t>(top + y0) * backdrop::kW + x0;
+            ctx->UpdateSubresource(bd_tex.Get(), 0, &box, src, kRowBytes, 0);
+        }
+        bd_canvas->mark_uploaded();
+    }
 
     ComPtr<ID3D11Texture2D> rt_tex;
     ComPtr<ID3D11RenderTargetView> rt_rtv;
@@ -1041,6 +1150,7 @@ struct GpuHwBackend::Impl {
         if (vram_dirty && !batch_has_3d_textured && pending_vram_ptr) {
             upload_vram_now(pending_vram_ptr);
         }
+        upload_backdrop();
 
         // #4: NO_OVERWRITE ring buffer — only DISCARD on wrap to avoid driver buffer-renaming stalls.
         const std::size_t count = batch.size();
@@ -1094,8 +1204,8 @@ struct GpuHwBackend::Impl {
             ctx->PSSetShader(ps.Get(), nullptr, 0);
             ID3D11Buffer *cbos[1] = {cbo.Get()};
             ctx->PSSetConstantBuffers(0, 1, cbos);
-            ID3D11ShaderResourceView *srvs[1] = {vram_srv.Get()};
-            ctx->PSSetShaderResources(0, 1, srvs);
+            ID3D11ShaderResourceView *srvs[2] = {vram_srv.Get(), bd_srv.Get()};
+            ctx->PSSetShaderResources(0, 2, srvs);
             draw_pipeline_bound = true;
         }
 
@@ -1204,6 +1314,21 @@ void GpuHwBackend::set_disable_dithering(bool disable) noexcept {
 #endif
         impl_->disable_dithering = disable;
     }
+}
+
+void GpuHwBackend::set_backdrop_canvas(backdrop::Canvas *canvas) noexcept {
+#ifdef _WIN32
+    impl_->flush_batch();
+    impl_->bd_canvas = canvas;
+#else
+    (void)canvas;
+#endif
+}
+
+void GpuHwBackend::flush_draws() {
+#ifdef _WIN32
+    impl_->flush_batch();
+#endif
 }
 
 void GpuHwBackend::notify_vram_dirty(int x, int y, int w, int h) noexcept {
@@ -2178,7 +2303,7 @@ bool present_composite_impl(ID3D11Device *dev, ID3D11DeviceContext *ctx,
                             ComPtr<ID3D11Texture2D> &ui_tex, ComPtr<ID3D11ShaderResourceView> &ui_srv,
                             int &ui_tex_w, int &ui_tex_h,
                             const std::uint32_t *ui_rgba, int ui_w, int ui_h, int ui_dst_h, bool ui_dirty) {
-    if (p.low_latency && p.vsync && waitable_active && waitable_obj) {
+    if (p.low_latency && p.vsync && !p.no_wait && waitable_active && waitable_obj) {
         WaitForSingleObjectEx(waitable_obj, 16, TRUE);
     }
     if (p.win_w > 0 && p.win_h > 0 && (p.win_w != sc_w || p.win_h != sc_h)) {
@@ -2313,7 +2438,7 @@ bool present_composite_impl(ID3D11Device *dev, ID3D11DeviceContext *ctx,
     ID3D11ShaderResourceView *null_srv[1] = {nullptr};
     ctx->PSSetShaderResources(0, 1, null_srv);
     HRESULT hr_present = S_OK;
-    if (p.vsync) {
+    if (p.vsync && !p.no_wait) {
         hr_present = sc->Present(1, 0);
     } else {
         hr_present = sc->Present(0, allow_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0u);

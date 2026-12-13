@@ -1,5 +1,6 @@
 // Written by NFG.
 #include "psx/gpu.hpp"
+#include "psx/backdrop_canvas.hpp"
 #include "psx/gpu_hw.hpp"
 #include "psx/hdr_levels.hpp"
 #include "psx/pgxp.hpp"
@@ -1014,9 +1015,23 @@ void Gpu::draw_rectangle(const Vertex &v0, int w, int h, bool textured, bool sem
     const int hw = kVramWidth * s;
 
     if (use_hw) {
-        const std::uint32_t flags = (textured ? 1u : 0u) |
-                                    (raw_tex ? 2u : 0u) |
-                                    (semi_trans ? 4u : 0u);
+        std::uint32_t flags = (textured ? 1u : 0u) |
+                              (raw_tex ? 2u : 0u) |
+                              (semi_trans ? 4u : 0u);
+        // [BETA] Background Upscaling: decode the backdrop tile into the screen-space canvas the shader upscales from.
+        if (backdrop_upscale_enabled && hw_->scale() > 1 &&
+            backdrop::is_backdrop_tile(textured, w, h, tex_depth, semi_trans, tex_window, v0.x, v0.y)) {
+            if (!backdrop_canvas_) {
+                backdrop_canvas_ = std::make_unique<backdrop::Canvas>();
+                hw_->set_backdrop_canvas(backdrop_canvas_.get());
+            }
+            backdrop::Canvas &bc = *backdrop_canvas_;
+            const int layer = bc.pick_layer(v0.x, v0.y);
+            // An unflushed draw may still read this cell: draw it before the cell changes.
+            if (bc.pending(layer, v0.x, v0.y)) hw_->flush_draws();
+            bc.write_tile(vram.data(), layer, v0.x, v0.y, v0.u, v0.v, texpage_x, texpage_y, clut_x, clut_y);
+            flags |= 0x200u | (layer != 0 ? 0x400u : 0u);
+        }
         const std::uint32_t r_min_u = static_cast<std::uint32_t>(std::clamp(v0.u, 0, 255));
         const std::uint32_t r_min_v = static_cast<std::uint32_t>(std::clamp(v0.v, 0, 255));
         const std::uint32_t r_max_u = static_cast<std::uint32_t>(std::clamp(v0.u + w - 1, static_cast<int>(r_min_u), 255));
@@ -1799,6 +1814,7 @@ std::uint32_t Gpu::read_stat() const {
 }
 
 void Gpu::on_vblank() {
+    if (backdrop_canvas_) backdrop_canvas_->begin_frame();
     // Toggle even/odd interlace field bit 31
     gpustat ^= (1u << 31);
 }
@@ -2068,6 +2084,7 @@ bool Gpu::present_direct(int dst_x, int dst_y, int dst_w, int dst_h, int win_w, 
     p.cas_sharpening = cas_sharpening;
     p.fsr_upscale = fsr_upscale;
     p.vsync = vsync;
+    p.no_wait = present_no_wait;
     p.hdr_mode = std::clamp(hdr_mode, 0, 2);
     p.hdr_peak_nits = static_cast<float>(psx::hdr::peak_setting(hdr_peak_nits));        // 0 = Auto
     p.hdr_paper_white = static_cast<float>(psx::hdr::paper_setting(hdr_paper_white));  // 0 = Auto

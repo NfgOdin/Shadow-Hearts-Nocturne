@@ -181,6 +181,9 @@ namespace {
 
 namespace fs = std::filesystem;
 
+// Most frames Max fast-forward runs before it must show one, even when the time budget isn't used up.
+constexpr int kTurboBurstMaxFrames = 32;
+
 double steady_seconds() {
     using Clock = std::chrono::steady_clock;
     static const auto t0 = Clock::now();
@@ -295,6 +298,7 @@ int main(int argc, char **argv) {
     int cli_pgxp = -1;        // -1 = keys.ini default, 0 = off, 1 = on
     int cli_seam_fill = -1;   // -1 = keys.ini default, 0 = off, 1 = on (forces it on even with Beta off); always on with PGXP
     int cli_cpu_clock = -1;   // -1 = keys.ini default, 0 = 1x, 1 = 2x, 2 = 4x
+    int cli_bg_upscale = -1;  // -1 = keys.ini default, 0 = off, 1 = on (forces it on even with Beta off)
     int cli_fast_load_div = 0; // 0 = default, 1..24 CD data divisor (8 = 16x, 12 = 24x)
     int cli_renderer = -1;    // -1 = keys.ini default, 0 = sw, 1 = hw (D3D11)
     int cli_filter_3d = -1;   // -1 = keys.ini default, 0 = nearest, 1 = bilinear, 2 = sharp
@@ -339,6 +343,10 @@ int main(int argc, char **argv) {
             cli_pgxp = 1;
         } else if (std::strcmp(argv[i], "--no-pgxp") == 0) {
             cli_pgxp = 0;
+        } else if (std::strcmp(argv[i], "--bg-upscale") == 0) {
+            cli_bg_upscale = 1;
+        } else if (std::strcmp(argv[i], "--no-bg-upscale") == 0) {
+            cli_bg_upscale = 0;
         } else if (std::strcmp(argv[i], "--seam-fill") == 0) {
             cli_seam_fill = 1;
         } else if (std::strcmp(argv[i], "--no-seam-fill") == 0) {
@@ -466,6 +474,7 @@ int main(int argc, char **argv) {
     if (cli_renderer >= 0) vex.hw_renderer = (cli_renderer != 0);
     if (cli_pgxp >= 0) vex.pgxp = (cli_pgxp != 0);
     if (cli_seam_fill >= 0) vex.seam_fill = (cli_seam_fill != 0);
+    if (cli_bg_upscale >= 0) vex.bg_upscale = (cli_bg_upscale != 0);
     if (cli_cpu_clock >= 0) vex.kdl_cpu_clock = cli_cpu_clock;
     if (cli_filter_3d >= 0) vex.filter_3d = cli_filter_3d;
     const int init_scale = (cli_scale > 0) ? cli_scale : vex.scale;
@@ -494,6 +503,7 @@ int main(int argc, char **argv) {
                 << "  ExperimentalBeta: " << cfg.experimental_beta << "\n"
                 << "[koudelka] PGXP: " << (vex.pgxp ? 1 : 0)
                 << "  SeamFill: " << ((vex.seam_fill || vex.pgxp) ? 1 : 0)
+                << "  BgUpscale: " << (((cli_bg_upscale == 1) || (cfg.experimental_beta != 0 && vex.bg_upscale)) ? 1 : 0)
                 << "  HDR: " << vex.hdr_mode
                 << "  ModernPad: " << (vex.kdl_pad_modern ? 1 : 0)
                 << "  VSync: " << cfg.present_mode << "\n";
@@ -508,6 +518,7 @@ int main(int argc, char **argv) {
     gpu.hw_renderer = vex.hw_renderer;
     gpu.set_pgxp_enabled((cli_pgxp == 1) ? true : (cfg.experimental_beta != 0 && vex.pgxp));
     gpu.seam_fill_enabled = (cli_seam_fill == 1) || (cfg.experimental_beta != 0 && vex.seam_fill);
+    gpu.backdrop_upscale_enabled = (cli_bg_upscale == 1) || (cfg.experimental_beta != 0 && vex.bg_upscale);
     gpu.set_filter_3d(vex.filter_3d);
     gpu.set_anisotropy(cfg.anisotropy);
     gpu.set_scale(init_scale);
@@ -1396,6 +1407,7 @@ int main(int argc, char **argv) {
         gpu.set_hw_renderer(vex.hw_renderer);
         gpu.set_pgxp_enabled((cli_pgxp == 1) ? true : (beta_on && vex.pgxp));
         gpu.seam_fill_enabled = (cli_seam_fill == 1) || (beta_on && vex.seam_fill);
+        gpu.backdrop_upscale_enabled = (cli_bg_upscale == 1) || (beta_on && vex.bg_upscale);
         sys.set_cpu_clock_mul((cli_cpu_clock >= 0) ? cpu_mul_from_idx(cli_cpu_clock) : (beta_on ? cpu_mul_from_idx(vex.kdl_cpu_clock) : 1u));
         gpu.set_filter_3d(vex.filter_3d);
     gpu.set_anisotropy(cfg.anisotropy);
@@ -1521,6 +1533,7 @@ int main(int argc, char **argv) {
         nocturne::prompts::configure(cfg.button_icons, now_beta);
         gpu.set_pgxp_enabled((cli_pgxp == 1) ? true : (now_beta && vex.pgxp));
         gpu.seam_fill_enabled = (cli_seam_fill == 1) || (now_beta && vex.seam_fill);
+        gpu.backdrop_upscale_enabled = (cli_bg_upscale == 1) || (now_beta && vex.bg_upscale);
         sys.set_cpu_clock_mul(now_beta ? cpu_mul_from_idx(vex.kdl_cpu_clock) : 1u);
         gpu.hdr_mode = now_beta ? std::clamp(vex.hdr_mode, 0, 2) : 0;
         gpu.fmv_upscale = now_beta ? std::clamp(vex.fmv_upscale, 0, 3) : 0;
@@ -2121,6 +2134,7 @@ int main(int argc, char **argv) {
         v.ps1_scale = gpu.scale;
         v.ps1_pgxp = gpu.pgxp_enabled;
         v.ps1_seam_fill = gpu.seam_fill_active();
+        v.ps1_bg_upscale = gpu.backdrop_upscale_enabled;
         v.ps1_cpu_clock = std::clamp(vex.kdl_cpu_clock, 0, 2);
         v.ps1_filter_3d = std::clamp(gpu.filter_3d, 0, 2);
         v.anisotropy = gpu.anisotropy;
@@ -2468,6 +2482,15 @@ int main(int argc, char **argv) {
                                                    : nocturne::i18n::tr("qm.toast.seam_fill_off", "Seam Fill: OFF")));
             break;
         }
+        case C::ps1_bg_upscale: {
+            vex.bg_upscale = !vex.bg_upscale;
+            gpu.backdrop_upscale_enabled = (cfg.experimental_beta != 0) && vex.bg_upscale;
+            keys_text = keymap::with_setting(keys_text, "bg_upscale", vex.bg_upscale ? "on" : "off");
+            persist_keys();
+            show_toast("[BETA] " + (vex.bg_upscale ? nocturne::i18n::tr("qm.toast.bg_upscale_on", "Background Upscaling: ON")
+                                                    : nocturne::i18n::tr("qm.toast.bg_upscale_off", "Background Upscaling: OFF")));
+            break;
+        }
         case C::ps1_cpu_clock: {
             vex.kdl_cpu_clock = (std::clamp(vex.kdl_cpu_clock, 0, 2) + (dir < 0 ? 2 : 1)) % 3;
             const std::uint32_t mul = (cfg.experimental_beta != 0) ? cpu_mul_from_idx(vex.kdl_cpu_clock) : 1u;
@@ -2596,13 +2619,14 @@ int main(int argc, char **argv) {
             cfg.anisotropy = 16; cfg.dedither = 1;
             cfg.visual_preset = 0; cfg.fsr_upscale = 0; cfg.cas_sharpen = 0; cfg.aa_mode = 0;
             vex.filter_3d = 2;
-            vex.pgxp = false; vex.seam_fill = false; vex.kdl_cpu_clock = 0; vex.hdr_mode = 0; vex.hdr_peak_nits = psx::hdr::kAuto; vex.hdr_paper_white = psx::hdr::kAuto;
+            vex.pgxp = false; vex.seam_fill = false; vex.bg_upscale = false; vex.kdl_cpu_clock = 0; vex.hdr_mode = 0; vex.hdr_peak_nits = psx::hdr::kAuto; vex.hdr_paper_white = psx::hdr::kAuto;
             sys.set_cpu_clock_mul(1u);
             vex.fmv_upscale = 0; vex.fmv_deblock = 50; vex.fmv_sharpness = 50; vex.bloom = 0; vex.fxaa = false; vex.vignette = 0;
             vex.kdl_pad_modern = false;
             cfg.tex_dump = 0;
             gpu.set_pgxp_enabled(false);
             gpu.seam_fill_enabled = false;
+            gpu.backdrop_upscale_enabled = false;
             gpu.set_filter_3d(2);
             gpu.set_anisotropy(16);
             gpu.set_disable_dithering(true);
@@ -2621,6 +2645,7 @@ int main(int argc, char **argv) {
             keys_text = keymap::with_setting(keys_text, "dedither", "on");
             keys_text = keymap::with_setting(keys_text, "pgxp", "off");
             keys_text = keymap::with_setting(keys_text, "seam_fill", "off");
+            keys_text = keymap::with_setting(keys_text, "bg_upscale", "off");
             keys_text = keymap::with_setting(keys_text, "kdl_cpu_clock", "1x");
             keys_text = keymap::with_setting(keys_text, "fmv_upscale", "off");
             keys_text = keymap::with_setting(keys_text, "fmv_deblock", "50");
@@ -3500,6 +3525,11 @@ int main(int argc, char **argv) {
         const bool any_turbo_active = turbo_active || load_turbo_active;
         turbo_audio_active = any_turbo_active;
         const int turbo_mul = (cfg.turbo_speed <= 0) ? 4 : (cfg.turbo_speed == 15 ? 15 : std::clamp(cfg.turbo_speed, 2, 4));
+        // Max fast-forward is unlimited: it runs frames for one native frame time, then shows the last one.
+        // Fixed speeds are paced by the clock below, so 2x means 2x on a 60 Hz or a 144 Hz screen alike.
+        // Either way the present never waits for VSync while fast-forwarding (systems/fast-forward-speed.md).
+        const bool turbo_unlimited = turbo_active && cfg.turbo_speed <= 0;
+        gpu.present_no_wait = turbo_active;
 
         if (photo_mode && !menu_open) {
             const Uint32 now_ms = SDL_GetTicks();
@@ -3594,6 +3624,8 @@ int main(int argc, char **argv) {
             } else if (coop_session.active() && coop_session.wants_catchup_step()) {
                 steps = coop_session.catchup_steps(); // Exact frame-locked catch-up (2x normal, 4x after checkpoint)
                 did_coop_catchup = true;
+            } else if (turbo_unlimited) {
+                steps = kTurboBurstMaxFrames;  // cut short by the time budget at the end of each step
             } else if (turbo_active) {
                 if (turbo_mul == 15) {
                     steps = ((turbo_half_phase++ & 1) == 0) ? 2 : 1;  // 1.5x average (3 emulated frames per 2 display presents)
@@ -3604,6 +3636,7 @@ int main(int argc, char **argv) {
                 steps = 4;  // Fast-forward non-AV Form1 load frames safely while updating audio queue cleanly
             }
             const auto player_pad = sys.hw.pads[0];  // before mods touch it, so a catch-up step starts from it again
+            const double turbo_burst_end = steady_seconds() + (gpu.is_pal() ? 1.0 / 50.0 : 1.0 / 60.0);
             for (int s = 0; s < steps && !sys.cpu.halted; ++s) {
                 if (s > 0 && kdl_mod_engine.automation().pad_override()) sys.hw.pads[0] = player_pad;
                 suppress_catchup_audio = did_coop_catchup && (s + 1 < steps);
@@ -3695,6 +3728,7 @@ int main(int argc, char **argv) {
                 sys.run_frame();
                 psx_mod_pad::serve_picture(kdl_mod_engine, gpu);
                 kdl_disc_prompt.on_frame(sys);
+                if (turbo_unlimited && steady_seconds() >= turbo_burst_end) break;
             }
             suppress_catchup_audio = false;
             {
@@ -4350,6 +4384,17 @@ int main(int argc, char **argv) {
         if (idle_minimized) {
             next_frame_deadline = steady_seconds();
             host_pace::sleep_seconds_hires(0.016);
+        } else if (turbo_active && !turbo_unlimited) {
+            // Fixed fast-forward speeds: turbo_mul frames per loop, one loop per native frame time.
+            next_frame_deadline += 1.0 / native_fps;
+            const double now_ff = steady_seconds();
+            if (now_ff < next_frame_deadline) {
+                const double rem = next_frame_deadline - now_ff;
+                if (rem > 0.0008) host_pace::sleep_seconds_hires(rem - 0.0005);
+                while (steady_seconds() < next_frame_deadline) std::this_thread::yield();
+            } else {
+                next_frame_deadline = now_ff;  // a slow loop never turns into a catch-up burst
+            }
         } else if (!any_turbo_active && (!menu_open || coop_session.active())) {
             const double target_fps = (idle_unfocused && !coop_session.active()) ? 15.0 : native_fps;
             const double wait_t0 = steady_seconds();

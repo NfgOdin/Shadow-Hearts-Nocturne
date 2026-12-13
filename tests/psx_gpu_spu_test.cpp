@@ -5,6 +5,7 @@
 #include "psx/mdec.hpp"
 #include "psx/pgxp.hpp"
 #include "psx/seam_fill.hpp"
+#include "psx/backdrop_canvas.hpp"
 #include "psx/spu.hpp"
 #include "psx/state.hpp"
 #include "psx/system.hpp"
@@ -864,6 +865,61 @@ void test_pgxp_watertight_snap() {
     P::snap_new_frame();
 }
 
+void test_backdrop_canvas() {
+    namespace B = psx::backdrop;
+    // Which sprites count as backdrop tiles (measured 2026-12-12: 16x16, 8-bit, grid, no window).
+    check_eq("Backdrop: grid 8-bit 16x16 tile", B::is_backdrop_tile(true, 16, 16, 1, false, 0u, 144, 32) ? 1u : 0u, 1u);
+    check_eq("Backdrop: other draw buffer (x 320+)", B::is_backdrop_tile(true, 16, 16, 1, false, 0u, 320, 0) ? 1u : 0u, 1u);
+    check_eq("Backdrop: 4-bit HUD glyph is not", B::is_backdrop_tile(true, 16, 16, 0, false, 0u, 16, 16) ? 1u : 0u, 0u);
+    check_eq("Backdrop: off-grid sprite is not", B::is_backdrop_tile(true, 16, 16, 1, false, 0u, 22, 16) ? 1u : 0u, 0u);
+    check_eq("Backdrop: texture window is not", B::is_backdrop_tile(true, 16, 16, 1, false, 0x40000u, 16, 16) ? 1u : 0u, 0u);
+    check_eq("Backdrop: semi-transparent is not", B::is_backdrop_tile(true, 16, 16, 1, true, 0u, 16, 16) ? 1u : 0u, 0u);
+    check_eq("Backdrop: 8x8 sprite is not", B::is_backdrop_tile(true, 8, 8, 1, false, 0u, 16, 16) ? 1u : 0u, 0u);
+    check_eq("Backdrop: untextured is not", B::is_backdrop_tile(false, 16, 16, 1, false, 0u, 16, 16) ? 1u : 0u, 0u);
+
+    // Decode: an 8-bit page at (256, 256) with CLUT row at (0, 246).
+    std::vector<std::uint16_t> vram(1024 * 512, 0);
+    for (int i = 0; i < 256; ++i) vram[246 * 1024 + i] = static_cast<std::uint16_t>(i == 0 ? 0 : 0x1000 + i);
+    for (int y = 0; y < 16; ++y)
+        for (int x = 0; x < 8; ++x) {  // 16 texels = 8 halfwords per row; texel index = row * 16 + column
+            const int t0 = y * 16 + x * 2, t1 = t0 + 1;
+            vram[(256 + y) * 1024 + 256 + x] = static_cast<std::uint16_t>(t0 | (t1 << 8));
+        }
+    auto c = std::make_unique<B::Canvas>();
+    const int l0 = c->pick_layer(32, 48);
+    check_eq("Backdrop: first draw of a cell is the room layer", static_cast<std::uint32_t>(l0), 0u);
+    c->write_tile(vram.data(), l0, 32, 48, 0, 0, 256, 256, 0, 246);
+    check_eq("Backdrop: transparent texel stays 0", c->at(0, 32, 48) & 0xFFFFu, 0u);
+    check_eq("Backdrop: texel (5,2) decoded through the CLUT", c->at(0, 37, 50) & 0xFFFFu, 0x1000u + 37u);
+    check_eq("Backdrop: carries the vblank stamp", c->at(0, 37, 50) >> 16, c->stamp());
+    check_eq("Backdrop: written cell is pending", c->pending(0, 32, 48) ? 1u : 0u, 1u);
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    c->mark_uploaded();
+    check_eq("Backdrop: upload clears pending", c->pending(0, 32, 48) ? 1u : 0u, 0u);
+    check_eq("Backdrop: upload clears dirty", c->dirty(0, x0, y0, x1, y1) ? 1u : 0u, 0u);
+
+    // Scenery drawn again over the characters in the same frame goes to layer 1, and only dirties layer 1.
+    const int l1 = c->pick_layer(32, 48);
+    check_eq("Backdrop: redraw in the same vblank is the front layer", static_cast<std::uint32_t>(l1), 1u);
+    c->write_tile(vram.data(), l1, 32, 48, 0, 0, 256, 256, 0, 246);
+    check_eq("Backdrop: front layer dirty", c->dirty(1, x0, y0, x1, y1) ? 1u : 0u, 1u);
+    check_eq("Backdrop: front layer dirty rect", static_cast<std::uint32_t>(x0 + y0 * 1000 + x1 * 7 + y1 * 13),
+             static_cast<std::uint32_t>(32 + 48 * 1000 + 48 * 7 + 64 * 13));
+    check_eq("Backdrop: room layer untouched", c->dirty(0, x0, y0, x1, y1) ? 1u : 0u, 0u);
+
+    // One vblank later still counts as the same frame (a frame drawn across a vblank); two later is a new frame.
+    c->begin_frame();
+    check_eq("Backdrop: next vblank still front layer", static_cast<std::uint32_t>(c->pick_layer(32, 48)), 1u);
+    c->begin_frame();
+    c->begin_frame();
+    check_eq("Backdrop: two vblanks on is a new frame", static_cast<std::uint32_t>(c->pick_layer(32, 48)), 0u);
+
+    // Stamps wrap without ever being 0.
+    for (int i = 0; i < 70000; ++i) c->begin_frame();
+    check_eq("Backdrop: stamp never 0", c->stamp() != 0 ? 1u : 0u, 1u);
+    check_eq("Backdrop: stamp diff wraps", B::stamp_diff(2, 65535), 3u);
+}
+
 void test_seam_fill_expand() {
     namespace S = psx::seam_fill;
     using psx::HwVertex;
@@ -1081,6 +1137,7 @@ int main() {
     test_hdr_levels();
     test_pgxp_watertight_snap();
     test_seam_fill_expand();
+    test_backdrop_canvas();
     {
         auto g = std::make_unique<psx::Gpu>();
         g->set_pgxp_enabled(false);

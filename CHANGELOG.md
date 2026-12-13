@@ -4,6 +4,19 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Turbo speeds that mean what they say
+
+- **Koudelka:** Turbo at **Max** is now unlimited. It used to run 4 frames and then wait for the screen, so with VSync on it topped out at 4 times your refresh rate. Now it runs as fast as your PC allows and shows a frame about 60 times a second.
+- **Koudelka:** the fixed Turbo speeds (1.5x, 2x, 3x, 4x) are now timed by the clock, so 2x is 2x whatever your screen's refresh rate or VSync setting. Before, with VSync off they ran close to Max. If you want the fastest turbo, pick Max.
+- Turbo never waits for VSync in Koudelka, so the picture can tear a little while it's on.
+- **Shadow Hearts games:** Turbo at Max and the turbo on load screens now show a frame about 60 times a second, picked by the clock, instead of 1 frame in every 4.
+
+### Koudelka: smoother room backgrounds when upscaled
+
+- **Background Upscaling (Beta)** draws Koudelka's painted room backgrounds smoothly above 1x, instead of turning every one of their pixels into a big square. Characters, menus and text are not touched, and scenery that stands in front of the characters stays in front.
+- It's off by default. Turn it on under **F1 -> Settings -> Graphics** or in the launcher's Settings (Koudelka, with Beta on). It needs the D3D11 renderer and does nothing at 1x.
+- At 4x on an RTX 2050 laptop it costs about 0.9 ms per frame.
+
 ### Button icons for your controller
 
 - **Button Icons (Beta)** shows your own controller's buttons in the `F1` menu, photo mode, the messages on screen, the card duel window and the launcher (card duels included), instead of keyboard keys and PlayStation names. There are sets for Xbox, PlayStation, Nintendo and generic controllers.

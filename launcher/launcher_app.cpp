@@ -839,6 +839,7 @@ std::string tooltip_for_control_id(const std::string &id) {
     else if (id == "set_kdl_vsync") fallback = "Synchronizes Koudelka frames to your monitor refresh rate. Turn Off for lowest input lag or VRR/G-Sync displays.";
     else if (id == "set_kdl_pgxp") fallback = "Sub-pixel vertex snapping that eliminates classic PS1 polygon wobble and texture swimming.";
     else if (id == "set_kdl_seam_fill") fallback = "[BETA] Some of Koudelka's character models have tiny gaps between triangles. They are invisible at 1x but show as see-through spots when upscaled. This grows small opaque triangles by a fraction of a pixel to cover them. Direct3D 11 renderer only.";
+    else if (id == "set_kdl_bg_upscale") fallback = "[BETA] Most of Koudelka's rooms are painted pictures made of small tiles. Above 1x each of their pixels becomes a big square. This draws them smoothly instead, while characters, menus and text stay as they are. Needs the D3D11 renderer. Also in F1, Graphics.";
     else if (id == "set_kdl_cpu_clock") fallback = "[BETA] Gives Koudelka's R3000A extra CPU cycle headroom per frame while keeping VBlank, timers, audio, and FMVs locked at 1x speed.";
     else if (id == "set_kdl_dedither") fallback = "Reconstructs smooth 24-bit color gradients instead of classic PS1 15-bit checkerboard dithering.";
     else if (id == "set_kdl_s2d") fallback = "Chooses Linear smooth or Nearest crisp scaling on Koudelka 2D menus and portraits.";

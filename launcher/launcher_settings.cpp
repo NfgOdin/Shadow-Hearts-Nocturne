@@ -181,7 +181,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
     const float rx = view.left + cw + col_gap;
 
     const bool fmv_sliders = beta_on && state_.settings.fmv_upscale > 0;
-    const float content_h = (settings_subtab_ == 0) ? (is_ps1 ? (beta_on ? (fmv_sliders ? 542.0f : 442.0f) : 282.0f) : (beta_on ? (fmv_sliders ? 1038.0f : 938.0f) : 640.0f))
+    const float content_h = (settings_subtab_ == 0) ? (is_ps1 ? (beta_on ? (fmv_sliders ? 590.0f : 490.0f) : 282.0f) : (beta_on ? (fmv_sliders ? 1038.0f : 938.0f) : 640.0f))
                           : (settings_subtab_ == 1) ? (is_ps1 ? 474.0f : 680.0f)
                           : (settings_subtab_ == 2) ? (beta_on ? 448.0f : 380.0f)
                           : (is_ps1 ? std::max(260.0f, 64.0f + static_cast<float>(version_content_button_count() + 1) * 44.0f) : 440.0f);
@@ -384,7 +384,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
         }
 
         // Right column: strictly PS1 or strictly PS2 GPU panel
-        panel(rx, by, cw, is_ps1 ? (beta_on ? (fmv_sliders ? 518.0f : 418.0f) : 104.0f) : (beta_on ? (fmv_sliders ? 974.0f : 878.0f) : 574.0f),
+        panel(rx, by, cw, is_ps1 ? (beta_on ? (fmv_sliders ? 566.0f : 466.0f) : 104.0f) : (beta_on ? (fmv_sliders ? 974.0f : 878.0f) : 574.0f),
               is_ps1
                   ? nocturne::i18n::tr("launcher.settings.kdl_hdr", "KOUDELKA PS1 GPU REMASTER")
                   : nocturne::i18n::tr("launcher.settings.ps2_hdr", "PS2 GS & PRESENTATION TUNING"));
@@ -415,6 +415,11 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                     state_.settings.seam_fill = v;
                                     persist_settings();
                                 });
+                cy += 48.0f;
+                draw_toggle_row(rt, "set_kdl_bg_upscale", rx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_bg_upscale", "Background Upscaling"),
+                                nocturne::i18n::tr("launcher.settings.kdl_bg_upscale_sub", "Smooth painted room backgrounds above 1x"),
+                                state_.settings.bg_upscale, pal, [this](bool v) { state_.settings.bg_upscale = v; persist_settings(); });
                 cy += 48.0f;
                 draw_segmented_row(rt, "set_kdl_cpu_clock", rx + 6, cy, cw - 12,
                                    "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_cpu_clock", "CPU Headroom (Zero-Slowdown)"),

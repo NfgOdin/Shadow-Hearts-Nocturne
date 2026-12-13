@@ -14,6 +14,7 @@ namespace psx {
 
 class GpuHwBackend;
 namespace texdump { class Dumper; }
+namespace backdrop { class Canvas; }
 
 // PlayStation 1 Graphics Processing Unit (GP0 / GP1).
 // Owns 1024x512 16-bit VRAM plus a 1x..4x scaled RGBA8888 software canvas and an
@@ -32,6 +33,7 @@ public:
     int anisotropy = 16;                 // 1 = Off, 4, 8, 16 (D3D11 3D anisotropic filtering)
     bool pgxp_enabled = true;            // PGXP GTE->GPU subpixel precision + perspective-correct UVs
     bool seam_fill_enabled = false;      // [BETA] close hairline mesh gaps when upscaled (D3D11, scale > 1; psx/seam_fill.hpp)
+    bool backdrop_upscale_enabled = false; // [BETA] upscale pre-rendered room backdrops (D3D11, scale > 1; psx/backdrop_canvas.hpp)
     bool hw_renderer = true;             // Direct3D 11 hardware rasterizer (falls back to software if false/unavailable)
     // Wave D: Visual Suite Parity & Photo Mode
     bool disable_dithering = true;       // true = 24-Bit Smooth De-Dither, false = Authentic PS1 4x4 Bayer Dither
@@ -39,6 +41,7 @@ public:
     bool cas_sharpening = false;         // Contrast-Adaptive Sharpening post-pass
     bool fsr_upscale = false;            // Optional AMD FSR 1.0 (EASU) edge-directed spatial upscaling (D3D11)
     bool vsync = false;                  // D3D11 VSync (false = ALLOW_TEARING unlocked FPS, safe on 30Hz TVs)
+    bool present_no_wait = false;        // fast-forward: present without waiting for the display, whatever vsync says
     int hdr_mode = 0;                    // 0 = Off, 1 = Auto (Windows HDR display), 2 = On (scRGB R16G16B16A16F)
     int hdr_peak_nits = 0;               // 0 = Auto, else 200 .. 1600 peak HDR nits (psx/hdr_levels.hpp)
     int hdr_paper_white = 0;             // 0 = Auto, else 80 .. 400 SDR/UI paper-white nits
@@ -190,6 +193,7 @@ private:
 
     mutable std::unique_ptr<GpuHwBackend> hw_;
     texdump::Dumper *tex_dumper_ = nullptr;
+    std::unique_ptr<backdrop::Canvas> backdrop_canvas_;  // made on first use
 
     struct GlowTri {
         float x[3], y[3], z[3], u[3], v[3];

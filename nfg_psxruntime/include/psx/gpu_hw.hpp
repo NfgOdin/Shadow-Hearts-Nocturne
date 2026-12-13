@@ -9,6 +9,8 @@
 
 namespace psx {
 
+namespace backdrop { class Canvas; }
+
 struct HwVertex {
     float x = 0.0f;
     float y = 0.0f;
@@ -24,7 +26,7 @@ struct HwVertex {
     std::uint32_t clut_y = 0;
     std::uint32_t tex_depth = 0;
     std::uint32_t tex_window = 0;
-    std::uint32_t flags = 0;  // bit0=textured, bit1=raw_tex, bit2=semi_trans, bit3=pass_only_semi, bit4=pass_only_opaq, bit5=3d_poly, bit6=force_additive_glow
+    std::uint32_t flags = 0;  // bit0=textured, bit1=raw_tex, bit2=semi_trans, bit3=pass_only_semi, bit4=pass_only_opaq, bit5=3d_poly, bit6=force_additive_glow, bit8=vram_blit, bit9=backdrop_tile, bit10=backdrop_layer_1
     std::uint32_t uv_bounds = 0xFFFF0000u;  // packed [min_u | (min_v<<8) | (max_u<<16) | (max_v<<24)] for zero-bleed UV clamping
 };
 
@@ -40,6 +42,12 @@ public:
     void set_filter_mode(int mode) noexcept;  // 0=Nearest, 1=Bilinear, 2=Sharp-3D
     void set_anisotropy(int aniso) noexcept;  // 1=Off, 4, 8, 16
     void set_disable_dithering(bool disable) noexcept;
+
+    // [BETA] Background Upscaling: the screen-space backdrop canvas (owned by Gpu) that draws flagged 0x200 sample.
+    // Its dirty rect is uploaded before each batch is drawn.
+    void set_backdrop_canvas(backdrop::Canvas *canvas) noexcept;
+    // Draw everything queued now.
+    void flush_draws();
 
     // Mark 1x VRAM dirty (will upload to GPU R16_UINT texture before next textured draw or blit)
     void notify_vram_dirty(int x, int y, int w, int h) noexcept;
@@ -99,6 +107,7 @@ public:
         float vignette = 0.0f;      // 0.0 .. 1.0 (Filmic Gothic Vignette)
         bool display_disabled = false;
         bool low_latency = false;
+        bool no_wait = false;       // fast-forward: never block on VSync or the waitable object
     };
 
     bool init_swapchain(void *hwnd, int win_w, int win_h);

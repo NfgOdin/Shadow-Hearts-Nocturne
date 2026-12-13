@@ -6301,19 +6301,29 @@ void stutter_emu_end(double hand_over_ms) {
     g_stutter_emu_end = now;
 }
 
+// Unlimited fast-forward (Max, turbo load screens) shows at most one frame per 60th of a second, picked by the clock,
+// so the speed is never tied to a fixed 1-in-4 ratio or to how fast the screen refreshes (systems/fast-forward-speed.md).
+bool skip_present_by_clock() {
+    static std::uint64_t last_shown = 0;
+    const std::uint64_t now = SDL_GetPerformanceCounter();
+    const std::uint64_t period = SDL_GetPerformanceFrequency() / 60u;
+    if (last_shown != 0 && now - last_shown < period) return true;
+    last_shown = now;
+    return false;
+}
+
 bool should_skip_turbo_present(std::uint64_t frame) {
     if (g_menu.is_open() || g_photo_mode) return false;
     if (!turbo_active_now()) {
-        if (g_load_turbo_active.load(std::memory_order_relaxed)) {
-            return (frame % 4u) != 0u;
-        }
+        if (g_load_turbo_active.load(std::memory_order_relaxed)) return skip_present_by_clock();
         return false;
     }
     const int mult = g_turbo_speed.load(std::memory_order_relaxed);
+    if (mult <= 0) return skip_present_by_clock();  // Max: unlimited speed
     if (mult == 15) return (frame % 3u) == 1u;      // 1.5x: display 2 of every 3 frames
     if (mult == 2)  return (frame % 2u) != 0u;      // 2x:   display 1 of every 2 frames
     if (mult == 3)  return (frame % 3u) != 0u;      // 3x:   display 1 of every 3 frames
-    return (frame % 4u) != 0u;                      // 4x / Max: display 1 of every 4 frames
+    return (frame % 4u) != 0u;                      // 4x: display 1 of every 4 frames
 }
 
 void set_turbo_skip_flag(bool skip) {
