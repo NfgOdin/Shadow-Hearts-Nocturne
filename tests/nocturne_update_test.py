@@ -25,6 +25,8 @@ def test_sync_bundled_mods_uses_slugs() -> None:
         assert slug_map["sh3"] == "sh3-ftnw", f"unexpected sh3 slug: {slug_map['sh3']}"
 
         # Test public catalog mods across per-game dirs + shared dir (including legacy per-game sh2-covenant copy)
+        catalog = json.loads((ROOT / "assets" / "mods" / "catalog.json").read_text(encoding="utf-8"))
+        public = {m["folder"] for m in catalog["mods"]}
         tested: list[str] = []
         for gid in ("koudelka", "sh1", "sh2", "sh3"):
             slug = slug_map[gid]
@@ -40,7 +42,7 @@ def test_sync_bundled_mods_uses_slugs() -> None:
                     continue
                 for src_mod in sorted(src_root.iterdir()):
                     src_json = src_mod / "mod.json"
-                    if not src_json.is_file():
+                    if src_mod.name not in public or not src_json.is_file():
                         continue
                     dst_mod = install_dir / "games" / slug / "mods" / src_mod.name
                     dst_mod.mkdir(parents=True, exist_ok=True)

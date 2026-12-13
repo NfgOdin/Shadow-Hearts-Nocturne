@@ -2,6 +2,7 @@
 #include "launcher_internal.hpp"
 #include "../host/build_stamp.hpp"
 #include "../nfg_psxruntime/include/psx/hdr_levels.hpp"
+#include "../host/button_prompts.hpp"
 
 #include <cstdio>
 
@@ -182,7 +183,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
     const bool fmv_sliders = beta_on && state_.settings.fmv_upscale > 0;
     const float content_h = (settings_subtab_ == 0) ? (is_ps1 ? (beta_on ? (fmv_sliders ? 542.0f : 442.0f) : 282.0f) : (beta_on ? (fmv_sliders ? 1038.0f : 938.0f) : 640.0f))
                           : (settings_subtab_ == 1) ? (is_ps1 ? 474.0f : 680.0f)
-                          : (settings_subtab_ == 2) ? 380.0f
+                          : (settings_subtab_ == 2) ? (beta_on ? 448.0f : 380.0f)
                           : (is_ps1 ? std::max(260.0f, 64.0f + static_cast<float>(version_content_button_count() + 1) * 44.0f) : 440.0f);
     settings_max_scroll_ = std::max(0.0f, content_h - view_h);
     settings_scroll_ = std::clamp(settings_scroll_, 0.0f, settings_max_scroll_);
@@ -882,7 +883,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
         }
     } else if (settings_subtab_ == 2) {
         // ---- TAB 2: GAMEPLAY & AUDIO (Per-Game only; Launcher settings live in the Soul Chronicle Gear modal!) ----
-        panel(lx, top_y, cw, is_ps1 ? (beta_on ? 332.0f : 186.0f) : (beta_on ? 356.0f : 210.0f),
+        panel(lx, top_y, cw, is_ps1 ? (beta_on ? 400.0f : 186.0f) : (beta_on ? 424.0f : 210.0f),
               nocturne::i18n::tr("launcher.settings.game_behav_hdr", "TURBO, AUTOSAVE & DISC BEHAVIOR"));
         float cy = top_y + 34.0f;
         draw_toggle_row(rt, "set_fast", lx + 6, cy, cw - 12,
@@ -944,6 +945,16 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                                     "[BETA] Optional modern Western controller layout for Koudelka: swaps A/B so bottom button (A/Cross) confirms & interacts and right button (B/Circle) cancels."));
                 cy += 48.0f;
             }
+            std::vector<std::string> icon_modes;
+            for (int i = 0; i < nocturne::prompts::kModeCount; ++i) icon_modes.push_back(nocturne::prompts::mode_name(i));
+            draw_segmented_row(rt, "set_button_icons", lx + 6, cy, cw - 12,
+                               "[BETA] " + nocturne::i18n::tr("launcher.settings.button_icons", "Button Icons"),
+                               icon_modes, state_.settings.button_icons, pal,
+                               [this](int idx) { state_.settings.button_icons = idx; persist_settings(); });
+            register_tooltip(D2D1::RectF(lx + 6, cy, lx + cw - 6, cy + 50.0f),
+                             nocturne::i18n::tr("launcher.settings.button_icons_tip",
+                                                "[BETA] Shows your controller's own buttons in the in-game menus. Auto follows the last device you used. Pick one by hand if Auto guesses wrong."));
+            cy += 56.0f;
         }
         draw_toggle_row(rt, "set_power_save", lx + 6, cy, cw - 12,
                         nocturne::i18n::tr("launcher.settings.power_save", "Idle / Minimized Power-Save"),

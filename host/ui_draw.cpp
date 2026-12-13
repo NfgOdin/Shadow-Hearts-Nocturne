@@ -1,5 +1,6 @@
 // Written by NFG.
 #include "ui_draw.hpp"
+#include "button_glyphs.hpp"
 
 #include <algorithm>
 #include <array>
@@ -805,7 +806,7 @@ void Surface::blit_rgba_fit(int dst_x, int dst_y, int dst_w, int dst_h,
     }
 }
 
-TextMetrics measure_text(FontStyle style, int px_size, bool bold, const std::string &text) {
+static TextMetrics measure_plain(FontStyle style, int px_size, bool bold, const std::string &text) {
 #ifdef _WIN32
     std::lock_guard<std::mutex> lk(g_text_mutex);
     return text_engine().measure(style, px_size, bold, text);
@@ -815,6 +816,16 @@ TextMetrics measure_text(FontStyle style, int px_size, bool bold, const std::str
     const int s = std::max(1, (px_size + 4) / 8);
     return {static_cast<int>(text.size()) * 6 * s, 8 * s};
 #endif
+}
+
+// Text with button icons in it (host/button_glyphs.hpp): the words between the icons keep their own cached pictures.
+TextMetrics measure_text(FontStyle style, int px_size, bool bold, const std::string &text) {
+    if (!glyph::any(text)) return measure_plain(style, px_size, bold, text);
+    TextMetrics out{2, measure_plain(style, px_size, bold, "Ag").height};
+    glyph::split(
+        text, [&](const std::string &t) { out.width += measure_plain(style, px_size, bold, t).width - 2; },
+        [&](glyph::Family f, glyph::Button b) { out.width += glyph::advance(f, b, px_size); });
+    return out;
 }
 
 std::string fit_text_px(FontStyle style, int px_size, bool bold, const std::string &text, int max_width) {
@@ -848,8 +859,8 @@ std::string fit_text_px(FontStyle style, int px_size, bool bold, const std::stri
     return text.substr(0, lo) + ell;
 }
 
-void draw_text(Surface &s, int x, int y, FontStyle style, int px_size, bool bold,
-               const std::string &text, std::uint32_t color, bool shadow) {
+static void draw_plain(Surface &s, int x, int y, FontStyle style, int px_size, bool bold,
+                       const std::string &text, std::uint32_t color, bool shadow) {
     if (text.empty() || !s.pixels) return;
 #ifdef _WIN32
     std::lock_guard<std::mutex> lk(g_text_mutex);
@@ -895,6 +906,26 @@ void draw_text(Surface &s, int x, int y, FontStyle style, int px_size, bool bold
         cx += 6 * sc;
     }
 #endif
+}
+
+void draw_text(Surface &s, int x, int y, FontStyle style, int px_size, bool bold,
+               const std::string &text, std::uint32_t color, bool shadow) {
+    if (!glyph::any(text)) {
+        draw_plain(s, x, y, style, px_size, bold, text, color, shadow);
+        return;
+    }
+    const int cy = y + measure_plain(style, px_size, bold, "Ag").height / 2;
+    const int alpha = static_cast<int>((color >> 24) & 255u);
+    glyph::split(
+        text,
+        [&](const std::string &t) {
+            draw_plain(s, x, y, style, px_size, bold, t, color, shadow);
+            x += measure_plain(style, px_size, bold, t).width - 2;
+        },
+        [&](glyph::Family f, glyph::Button b) {
+            glyph::draw(s, x + 1, cy, px_size, f, b, alpha);
+            x += glyph::advance(f, b, px_size);
+        });
 }
 
 int draw_wrapped_text(Surface &s, int x, int y, int max_width, int max_lines, int line_gap,

@@ -779,6 +779,12 @@ void test_headless_d2d_renders(const std::string &dump_dir) {
         check(app.render_to_png(p, 1220, 740) && std::filesystem::file_size(p, ec) > 8000u,
               "Settings render with Beta on (NFG Hardware preset row) succeeded");
         if (dump_dir.empty()) std::filesystem::remove(p, ec);
+        app.set_settings_subtab(2);
+        const std::filesystem::path gp = out_dir / "launcher_settings_gameplay_beta.png";
+        check(app.render_to_png(gp, 1220, 740) && std::filesystem::file_size(gp, ec) > 8000u,
+              "Gameplay settings render with Beta on (Button Icons row) succeeded");
+        if (dump_dir.empty()) std::filesystem::remove(gp, ec);
+        app.set_settings_subtab(0);
         app.global_config().experimental_beta = beta_was;
     }
     // Verify scrolled Settings NEVER registers HitRegions overlapping the titlebar (y < 46)
@@ -1855,12 +1861,14 @@ void test_turbo_ring_pause() {
     check(!s.turbo_ring_pause, "turbo_ring_pause defaults to OFF");
     check(!s.turbo_loads, "turbo_loads defaults to OFF");
     check(!s.low_latency, "low_latency defaults to OFF");
+    check(s.button_icons == 0, "button_icons defaults to OFF");
     check(!s.stutter_log, "stutter_log defaults to OFF");
     check(s.fmv_upscale == 0 && s.fmv_deblock == 50 && s.fmv_sharpness == 50,
           "FMV Enhancer v2 defaults to Off (0), Deblock 50%, Sharpness 50%");
     s.turbo_ring_pause = true;
     s.turbo_loads = true;
     s.low_latency = true;
+    s.button_icons = 4;
     s.stutter_log = true;
     s.fmv_upscale = 3;
     s.fmv_deblock = 75;
@@ -1869,6 +1877,7 @@ void test_turbo_ring_pause() {
     const launcher::Settings loaded = launcher::load_settings(ini);
     check(loaded.turbo_ring_pause, "load_settings round-trips turbo_ring_pause = on");
     check(loaded.turbo_loads, "load_settings round-trips turbo_loads = on");
+    check(loaded.button_icons == 4, "load_settings round-trips button_icons = nintendo");
     check(loaded.low_latency, "load_settings round-trips low_latency = on");
     check(loaded.stutter_log, "load_settings round-trips stutter_log = on");
     check(loaded.fmv_upscale == 3 && loaded.fmv_deblock == 75 && loaded.fmv_sharpness == 40,

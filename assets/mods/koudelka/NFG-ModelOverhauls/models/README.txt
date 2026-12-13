@@ -1,11 +1,17 @@
-Drop your high-poly .glb model from Meshy.ai or Blender right here as:
+Drop your high-poly .glb models from Meshy.ai or Blender right here as:
 
   koudelka.glb
+  edward.glb
+  james.glb
+
+Use one, two or all three. Anyone without a file keeps the original model.
 
 Requirements:
 - Enable Experimental / Beta Features, Direct3D 11 Hardware Renderer, and [BETA] PGXP Subpixel Precision
   in Launcher Settings -> Graphics or in-game F1 -> Settings -> Graphics.
-- Enable Koudelka HD 3D Model Swap (Drop-In .glb) in Launcher -> Tools -> HD Packs & Mods or F1 -> MODS.
+- Enable NFG Model Overhauls in the launcher under Mods & Packs -> Mods, or in game under F1 -> [BETA] Gameplay Mods.
+
+Coming from the older KoudelkaModelSwap mod? Copy your .glb files here and turn the old mod off.
 
 Tips:
 - Export as .glb (glTF 2.0 binary) with textures embedded (Albedo + Normal supported automatically).

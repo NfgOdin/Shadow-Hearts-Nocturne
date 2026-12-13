@@ -38,7 +38,7 @@ MyCustomMod/
 │                     replaced PS1 .STR files get their MSF headers fixed for you)
 ├── textures/         HD texture PNGs (PS2)
 ├── video/            HD MP4 cutscenes (PS2: <16hex>.mp4; Koudelka: <stem>/<iso_path>/disc<N>/<stem>.mp4)
-├── models/           glTF 2.0 .glb character models (Koudelka, D3D11)
+├── models/           glTF 2.0 .glb character models (Koudelka, D3D11: koudelka.glb, edward.glb, james.glb)
 ├── audio/            .wav files for play_sfx()
 ├── patches/
 │   └── custom.pnach  memory and code patches
@@ -223,6 +223,17 @@ tools\portable\llvm-mingw\bin\clang++.exe -shared -O2 -std=c++20 -I sdk my_plugi
 ```
 
 Put `my_plugin.dll` in `games/<slug>/mods/<YourMod>/plugins/` and set `allow_native_plugins = 1` in `games/<slug>/keys.ini`.
+
+### API v2: the controller and pictures
+
+Export `NocturneModInitV2` instead to get `NocturneModApiV2`. It has everything in v1 (in `api->v1`), plus:
+
+- `set_pad_override(api->host, &pad, frames)` holds controller port 1 for 1 to 600 game frames, starting with the current one. Call it again to change or extend it. When it runs out the player has the controller back, so a plugin that stops can't leave a button held. `clear_pad_override` lets go early.
+- `get_player_pad` gives what the player is really pressing, never your override.
+- `request_frame` and `take_frame` give you a small RGBA copy of the game picture, without menus or overlays, fitted to a 4:3 box. The engine makes at most two a second. Koudelka only for now: on the PS2 games `request_frame` returns false.
+- `on_shutdown` runs right before the plugin is unloaded (mod turned off, mods reloaded, game closing). Stop your threads there.
+
+The engine looks for `NocturneModInitV2` first and falls back to `NocturneModInitV1`, so v1 plugins keep working. Call the v2 functions only from inside a callback. In online co-op the override and the pictures are off. Like any plugin, a v2 plugin pauses achievements.
 
 ## Memory addresses
 

@@ -555,9 +555,51 @@ void test_cheat_engine_ps2_and_ps1() {
     std::filesystem::remove_all(tmp, ec);
 }
 
+// Plugin API v2: the controller override ends by itself, the player's pad stays readable, pictures are small and rare.
+void test_automation() {
+    static_assert(offsetof(NocturneModApiV2, v1) == 0 && sizeof(NocturneModApiV1) == 80, "v1 plugins rely on this layout");
+    static_assert(NOCTURNE_PAD_RIGHT == mod_engine::mod_input::kPadRight && NOCTURNE_PAD_L2 == mod_engine::mod_input::kPadL2);
+    mod_engine::Automation a;
+    const NocturnePadState up{NOCTURNE_PAD_UP, 128, 0, 128, 128};
+    a.begin_frame(1);
+    check(a.set_override(&up, 2) && a.pad_override() && a.pad_override()->buttons == NOCTURNE_PAD_UP, "override holds on its first frame");
+    a.begin_frame(2);
+    check(a.pad_override() != nullptr, "override holds on its second frame");
+    a.begin_frame(3);
+    check(a.pad_override() == nullptr, "override lets go when its frames run out");
+    a.set_override(&up, 0xFFFFFFFFu);
+    for (std::uint64_t f = 0; f < mod_engine::Automation::kMaxTtlFrames; ++f) a.begin_frame(f);
+    check(a.pad_override() == nullptr, "no plugin can hold the controller for ever");
+
+    a.set_player_pad({NOCTURNE_PAD_CROSS, 1, 2, 3, 4});
+    a.set_override(&up, 5);
+    NocturnePadState p{};
+    check(a.player_pad(&p) && p.buttons == NOCTURNE_PAD_CROSS && p.ry == 4, "the player's own pad is readable during an override");
+
+    check(!a.request_picture(320, 240), "no pictures where the host can't make them");
+    a.set_pictures_supported(true);
+    check(a.request_picture(64, 64) && a.wants_picture(), "a picture is wanted after a request");
+    const std::vector<std::uint32_t> src(640 * 480, 0xFF102030u);
+    a.deliver_picture(src.data(), 640, 480);
+    std::uint32_t w = 0, h = 0;
+    std::uint64_t frame = 0;
+    const std::uint32_t need = a.take_picture(nullptr, 0, &w, &h, &frame);
+    check(w == 64 && h == 48 && need == 64u * 48u * 4u, "the picture fits the box at 4:3");
+    std::vector<std::uint8_t> out(need);
+    check(a.take_picture(out.data(), need, &w, &h, &frame) == need && out[0] == 0x30 && out[1] == 0x20 && out[2] == 0x10 && out[3] == 255,
+          "the picture keeps its colours");
+    check(a.take_picture(out.data(), need, &w, &h, &frame) == 0, "a picture is handed over once");
+    a.request_picture(64, 64);
+    check(!a.wants_picture(), "the next picture waits its turn");
+
+    a.set_allowed(false);
+    check(a.pad_override() == nullptr && !a.set_override(&up, 5) && !a.request_picture(64, 64), "nothing works in co-op");
+}
+
 }  // namespace
 
 int main() {
+    test_automation();
     test_short_circuit_and_or();
     test_lua54_tables_closures_and_sandbox();
     test_lua54_instruction_cap();

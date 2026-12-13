@@ -147,7 +147,13 @@ public:
     }
 
     // Layer 1d: High-Poly Skinned .glb Model Swap (pure client-side D3D11 visual replacement)
-    const model_swap::GlbModel *model_swap_koudelka = nullptr;
+    // One slot per model_swap::kSwapCharacters entry, null when that character keeps the original model.
+    std::array<const model_swap::GlbModel *, model_swap::kSwapCharacterCount> model_swap_models{};
+    bool model_swap_active() const noexcept {
+        for (const auto *model : model_swap_models)
+            if (model && model->valid()) return true;
+        return false;
+    }
     model_swap::ModelDrawParams model_swap_params{};
     bool model_swap_hide_original = true;
 
@@ -212,24 +218,11 @@ private:
     mutable int pending_glow_clip_x2_ = 1023, pending_glow_clip_y2_ = 511;
     mutable bool glow_frame_dirty_ = false;
     mutable float glow_anim_phase_ = 0.0f;
-    // Per-frame tracked 3D bounds & live GTE bone slots of Koudelka's PS1 character mesh
-    mutable float ms_min_x_ = 1e9f, ms_max_x_ = -1e9f;
-    mutable float ms_min_y_ = 1e9f, ms_max_y_ = -1e9f;
-    mutable float ms_z_sum_ = 0.0f;
-    mutable float ms_r_sum_ = 0.0f, ms_g_sum_ = 0.0f, ms_b_sum_ = 0.0f;
-    mutable int ms_tri_count_ = 0;
-    mutable int ms_clip_x1_ = 0, ms_clip_y1_ = 0, ms_clip_x2_ = 320, ms_clip_y2_ = 240;
-    mutable int ms_off_x_ = 0, ms_off_y_ = 0;
-    mutable std::uint16_t ms_gte_slots_[64]{};
-    mutable int ms_gte_slot_count_ = 0;
-    mutable bool ms_flushed_this_frame_ = false;
-    // Per-frame 8bpp VRAM CLUT hash cache to uniquely identify Koudelka at ANY texpage/CLUT slot
+    // Palette hashes of this frame by VRAM place, so a palette is hashed once and not once a triangle.
     struct ClutCacheEntry { std::uint32_t key; std::uint32_t hash; };
     mutable ClutCacheEntry ms_clut_cache_[16]{};
     mutable int ms_clut_cache_n_ = 0;
     mutable bool ms_clut_verified_ = false;
-    mutable int ms_kdl_tp_x_ = -1;
-    mutable int ms_other_3d_tris_ = 0;
     struct FgWeapTri {
         float x[3], y[3], z[3], r[3], g[3], b[3], u[3], v[3];
         std::uint32_t texpage_x = 0, texpage_y = 0, clut_x = 0, clut_y = 0;
@@ -237,27 +230,43 @@ private:
         int clip_x1 = 0, clip_y1 = 0, clip_x2 = 1023, clip_y2 = 511;
     };
     static constexpr int kMaxFgWeapTris = 192;
-    mutable FgWeapTri ms_fg_weap_tris_[kMaxFgWeapTris]{};
-    mutable int ms_fg_weap_count_ = 0;
-    bool is_koudelka_clut(int clut_x, int clut_y, int tex_depth) const noexcept;
-    // Last valid 16-bone PS1 skeleton (used if 1 frame clips a limb)
-    mutable bool ms_have_last_skel_ = false;
-    mutable std::array<model_swap::Ps1BonePose, 16> ms_last_skel_{};
-    mutable float ms_last_cam_h_ = 246.0f, ms_last_cam_ofx_ = 160.0f, ms_last_cam_ofy_ = 120.0f;
-    // Battle enemy cluster centroid (used so Koudelka faces the enemy in battle!)
+    // What one swapped character drew this frame, and what the swap remembers about them between frames.
+    struct SwapTrack {
+        float min_x = 1e9f, max_x = -1e9f, min_y = 1e9f, max_y = -1e9f;
+        float z_sum = 0.0f, r_sum = 0.0f, g_sum = 0.0f, b_sum = 0.0f;
+        int tri_count = 0;
+        int clip_x1 = 0, clip_y1 = 0, clip_x2 = 320, clip_y2 = 240;
+        int off_x = 0, off_y = 0;
+        std::uint16_t gte_slots[64]{};
+        int gte_slot_count = 0;
+        bool flushed = false;
+        FgWeapTri fg_weap_tris[kMaxFgWeapTris]{};
+        int fg_weap_count = 0;
+        // The last good skeleton, used when one frame clips a limb
+        bool have_last_skel = false;
+        std::array<model_swap::Ps1BonePose, 16> last_skel{};
+        float last_cam_h = 246.0f, last_cam_ofx = 160.0f, last_cam_ofy = 120.0f;
+        bool have_prev = false;
+        bool prev_in_battle = false;
+        float prev_rel_cx = 0.0f, prev_rel_feet_y = 0.0f, prev_z = 0.0f;
+        float smooth_k = 0.0f;   // smoothed perspective constant (height * depth_z)
+        float smooth_bh = 0.0f;  // smoothed screen height, so the model does not grow and shrink
+        float vel_x = 0.0f, vel_z = 0.0f;
+        float live_yaw = 0.0f;
+        float live_speed = 0.0f;
+        float idle_blend = 1.0f;
+        float stride_phase = 0.0f;
+    };
+    mutable std::array<SwapTrack, model_swap::kSwapCharacterCount> ms_tracks_{};
+    // Where the enemies stand, so a swapped character without a skeleton can face them
     mutable float ms_enemy_x_sum_ = 0.0f, ms_enemy_z_sum_ = 0.0f;
     mutable int ms_enemy_tri_count_ = 0;
-    // Temporal smoothing & live camera-relative motion tracking across frames
-    mutable bool ms_have_prev_ = false;
-    mutable bool ms_prev_in_battle_ = false;
-    mutable float ms_prev_rel_cx_ = 0.0f, ms_prev_rel_feet_y_ = 0.0f, ms_prev_z_ = 0.0f;
-    mutable float ms_smooth_k_ = 0.0f;      // smoothed perspective constant (height * depth_z)
-    mutable float ms_smooth_bh_ = 0.0f;     // smoothed screen height (prevents grow/shrink jitter)
-    mutable float ms_vel_x_ = 0.0f, ms_vel_z_ = 0.0f;
-    mutable float ms_live_yaw_ = 0.0f;
-    mutable float ms_live_speed_ = 0.0f;
-    mutable float ms_idle_blend_ = 1.0f;
-    mutable float ms_stride_phase_ = 0.0f;
+    // Index into model_swap::kSwapCharacters, or -1 when the palette is nobody's.
+    int swap_character_of_clut(int clut_x, int clut_y, int tex_depth) const noexcept;
+    bool model_swap_pending(int min_tris) const noexcept;
+    void reset_model_swap_frame() const noexcept;
+    void flush_model_swap_track(int who) const;
+    void replay_weapon_tris(SwapTrack &tr) const;
     void flush_model_swap() const;
     void flush_pending_item_glow() const;
     void end_item_glow_frame() const;

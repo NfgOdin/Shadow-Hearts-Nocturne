@@ -80,6 +80,7 @@ public:
     void set_page(Page p);
     void set_trophy_tier(int tier_filter);
     void set_saves_subtab(int subtab);  // 0 = Save States, 1 = Screenshots
+    void set_settings_subtab(int subtab) { settings_subtab_ = subtab < 0 ? 0 : subtab > 3 ? 3 : subtab; }  // see settings_subtab_
     void set_tools_subtab(int subtab);  // 0 = System Health, 1 = HD Packs & Mods, 2 = Updates
     void set_packs_view_mode(int mode) { packs_view_mode_ = (mode >= 0 && mode <= 3) ? mode : 0; }
     void set_settings_scroll(float s) { settings_scroll_ = s; }

@@ -4,6 +4,21 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Button icons for your controller
+
+- **Button Icons (Beta)** shows your own controller's buttons in the `F1` menu, photo mode and the card duel prompt, instead of keyboard keys and PlayStation names. There are sets for Xbox, PlayStation, Nintendo and generic controllers.
+- It's off by default. Turn it on under **F1 -> Settings -> Controls**, or in the launcher's Settings. **Auto** follows whatever you touched last, controller or keyboard.
+- The hints in the `F1` menu and photo mode are now translated into all 10 languages, and the Turbo Speed row names the buttons you really have set.
+
+### Koudelka: the organ room black screen, and model swaps for Edward and James
+
+- Fixed the black screen with the music still playing on disc 4, after a fight in the organ room, playing the organ and walking away. The game ran out of memory while it loaded the next view. Saves that are already stuck there load again.
+- **Model swaps (Beta)** work for Edward and James too. They use a new catalog mod, `NFG-ModelOverhauls`, which replaces `KoudelkaModelSwap`: put your own `koudelka.glb`, `edward.glb` or `james.glb` in its `models` folder. The old mod keeps working if you have it.
+
+### For mod makers: plugin API v2
+
+- Native plugins can export `NocturneModInitV2` to hold controller port 1 for up to 10 seconds at a time, read what the player is pressing, and on Koudelka ask for small pictures of the game. v1 plugins keep working. It's off in online co-op. See the [modding guide](docs/MODDING_GUIDE.md#api-v2-the-controller-and-pictures).
+
 ### SSAO and SSGI work with the Hardware GS
 
 - **Hardware GS (Beta):** SSAO and SSGI now use the depth of the scene you see. Before, with the Hardware GS on, they had no depth in Shadow Hearts and wrong depth in Covenant and From the New World, so they did nothing or shaded the wrong spots.

@@ -3,6 +3,7 @@
 
 #include "psx_host_ui.hpp"
 #include "win_perf.hpp"
+#include "button_prompts.hpp"
 #include "i18n.hpp"
 
 #include "psx/state.hpp"
@@ -374,13 +375,13 @@ debug_hud::Snapshot build_psx_debug_hud_snapshot(
             : 100.0;
         if (!sys.aot_enabled) {
             std::snprintf(buf, sizeof(buf), "INTERPRETER (AOT OFF)  •  GLB %s",
-                          gpu.model_swap_koudelka ? "ON" : "OFF");
+                          gpu.model_swap_active() ? "ON" : "OFF");
         } else {
             std::snprintf(buf, sizeof(buf), "AOT %.1f%%  •  GLB %s",
-                          aot_pct, gpu.model_swap_koudelka ? "ON" : "OFF");
+                          aot_pct, gpu.model_swap_active() ? "ON" : "OFF");
         }
         sec.rows.push_back({"AOT / Models", buf,
-                            gpu.model_swap_koudelka ? debug_hud::Tone::Accent
+                            gpu.model_swap_active() ? debug_hud::Tone::Accent
                                                     : (aot_pct < 90.0 ? debug_hud::Tone::Warn : debug_hud::Tone::Normal)});
 
         if (gpu.pgxp_enabled) {
@@ -660,13 +661,10 @@ void draw_photo_mode_bar(ui_draw::Surface &surf, float zoom, float roll_deg,
     const std::string line1 = fit_text_px(FontStyle::Sans, top_px, true, stat_buf, bar_w - pad_x * 2);
     std::string help;
     if (free_cam == 2) {
-        help = nocturne::i18n::tr("photo.freecam_help",
-                                  "WASD/L-Stick: Move  •  E-Q/R2-L2: Up/Down  •Arrows/Drag/R-Stick: Orbit  •  "
-                                  "Wheel/+-/D-Pad: Dolly  •  R-Drag: Slide  •  R/L3: Reset  •  C/Select: Free Camera Off  •  "
-                                  "Tab/Sq: HUD  •  F12/Cross: Capture  •  F4/Circle: Exit");
+        help = nocturne::prompts::hint({{nocturne::prompts::Act::Shot, "shot", "Capture"}, {nocturne::prompts::Act::Exit, "exit", "Exit"}, {nocturne::prompts::Act::Move, "move", "Move"}, {nocturne::prompts::Act::UpDown, "updown", "Up/Down"}, {nocturne::prompts::Act::Orbit, "orbit", "Orbit"}, {nocturne::prompts::Act::Dolly, "dolly", "Dolly"}, {nocturne::prompts::Act::Slide, "slide", "Slide"}, {nocturne::prompts::Act::Reset, "reset", "Reset"}, {nocturne::prompts::Act::FreeCam, "freecam_off", "Free Camera Off"}, {nocturne::prompts::Act::Hud, "hud", "HUD"}}, "  •  ");
     } else {
-        help = "WASD/Drag/L-Stick: Pan  •  Wheel/L2-R2: Zoom  •  Q-E/R-Drag/R-Stick: Tilt  •  Space/R1: +1 Frame  •  P/Start: Live  •  Tab/Sq: HUD  •  R/L3: Reset  •  H/Tri: Bar  •  F12/Cross: Capture  •  F4/Circle: Exit";
-        if (free_cam == 1) help = nocturne::i18n::tr("photo.freecam_hint", "C/Select: Free Camera [BETA]") + "  •  " + help;
+        help = nocturne::prompts::hint({{nocturne::prompts::Act::Shot, "shot", "Capture"}, {nocturne::prompts::Act::Exit, "exit", "Exit"}, {nocturne::prompts::Act::Pan, "pan", "Pan"}, {nocturne::prompts::Act::Zoom, "zoom", "Zoom"}, {nocturne::prompts::Act::Tilt, "tilt", "Tilt"}, {nocturne::prompts::Act::Step, "step", "+1 Frame"}, {nocturne::prompts::Act::Live, "live", "Live"}, {nocturne::prompts::Act::Hud, "hud", "HUD"}, {nocturne::prompts::Act::Reset, "reset", "Reset"}, {nocturne::prompts::Act::Bar, "bar", "Bar"}}, "  •  ");
+        if (free_cam == 1) help = nocturne::prompts::hint({{nocturne::prompts::Act::FreeCam, "freecam", "Free Camera [BETA]"}}) + "  •  " + help;
     }
     const std::string line2 = fit_text_px(FontStyle::Sans, bot_px, false, help, bar_w - pad_x * 2);
 

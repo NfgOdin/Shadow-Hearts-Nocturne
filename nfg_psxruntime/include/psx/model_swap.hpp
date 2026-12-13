@@ -40,6 +40,20 @@ enum class HumanoidBone : std::int8_t {
     Count
 };
 
+// The party members a .glb can replace. The order is the game's own character id.
+struct SwapCharacter {
+    const char *stem;            // models/<stem>.glb
+    const char *name;
+    std::uint32_t clut_hash;     // FNV-1a of the 256-colour palette their PS1 model is drawn with
+    float standing_height;       // in PS1 units, scales the .glb to the character's own size
+};
+constexpr int kSwapCharacterCount = 3;
+inline constexpr std::array<SwapCharacter, kSwapCharacterCount> kSwapCharacters{{
+    {"koudelka", "Koudelka", 0x63B05CF3u, 1725.0f},
+    {"edward", "Edward", 0xAE4E3E6Cu, 1863.0f},
+    {"james", "James", 0x977346FCu, 1808.0f},
+}};
+
 struct GlbVertex {
     float px = 0.0f, py = 0.0f, pz = 0.0f;
     float nx = 0.0f, ny = 1.0f, nz = 0.0f;
@@ -139,6 +153,7 @@ struct ModelDrawParams {
     float cam_ofy = 120.0f;   // VRAM-space projection center Y (clip_y1 + gte.ofy)
     float cam_h = 246.0f;     // exact GTE focal length H
     std::array<Ps1BonePose, 16> ps1_bones{};
+    float standing_height = kSwapCharacters[0].standing_height;
 };
 
 // Load a .glb / .gltf file from disk, decode embedded textures, classify humanoid skeleton,

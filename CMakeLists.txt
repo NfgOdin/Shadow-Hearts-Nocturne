@@ -179,12 +179,14 @@ if(NOT EMSCRIPTEN)
         nfg_psxruntime/src/cdrom.cpp
         nfg_psxruntime/src/hw.cpp
         nfg_psxruntime/src/bios.cpp
+        nfg_psxruntime/src/heap_rescue.cpp
         nfg_psxruntime/src/interpreter.cpp
         nfg_psxruntime/src/system.cpp
         nfg_psxruntime/src/gpu.cpp
         nfg_psxruntime/src/clut_census.cpp
         nfg_psxruntime/src/gpu_hw_d3d11.cpp
         nfg_psxruntime/src/model_swap.cpp
+        nfg_psxruntime/src/gpu_model_swap.cpp
         nfg_psxruntime/src/mdec.cpp
         nfg_psxruntime/src/spu.cpp
         nfg_psxruntime/src/state.cpp
@@ -1181,6 +1183,14 @@ if(NOT EMSCRIPTEN)
             target_link_libraries(nocturne_debug_hud_test PRIVATE gdi32 ole32 windowscodecs uuid psapi)
         endif()
 
+        # Button Icons: which device a prompt speaks to, and the icons in our own text: ninja nocturne_button_prompts_test
+        add_executable(nocturne_button_prompts_test EXCLUDE_FROM_ALL tests/button_prompts_test.cpp host/quickmenu.cpp host/ui_draw.cpp)
+        target_include_directories(nocturne_button_prompts_test PRIVATE host runtime/include runtime/src)
+        target_compile_options(nocturne_button_prompts_test PRIVATE -Wall -Wextra)
+        if(WIN32)
+            target_link_libraries(nocturne_button_prompts_test PRIVATE gdi32 ole32 windowscodecs uuid psapi)
+        endif()
+
         # RetroAchievements (casual only): disc hash, memory maps, login and unlock against a fake server, saved login,
         # the engine link, the achievement list, its popups and the launcher's metadata-only copy: ninja nocturne_ra_test
         if(TARGET nocturne_rcheevos)
@@ -1220,6 +1230,7 @@ if(NOT EMSCRIPTEN)
         add_test(NAME nocturne_stutter_test COMMAND nocturne_stutter_test)
         add_test(NAME nocturne_i18n_test COMMAND nocturne_i18n_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
         add_test(NAME nocturne_debug_hud_test COMMAND nocturne_debug_hud_test)
+        add_test(NAME nocturne_button_prompts_test COMMAND nocturne_button_prompts_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
         add_test(NAME nocturne_gamedll_test COMMAND nocturne_gamedll_test)
         if(TARGET nocturne_ra_test)
             add_test(NAME nocturne_ra_test COMMAND nocturne_ra_test)

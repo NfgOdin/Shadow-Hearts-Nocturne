@@ -43,7 +43,21 @@ def test_catalog_and_offline_install() -> None:
         listed = nm.list_catalog_mods(inst, "koudelka", "main", offline=True)
         assert listed["ok"] is True
         ids = {m["id"] for m in listed["mods"]}
-        assert "kdl_model_swap_template" in ids
+        assert "nfg_model_overhauls" in ids
+        assert "kdl_model_swap_template" not in ids, "the old Koudelka-only model mod left the catalog"
+        # A catalog mod lists every file it ships, and never a character model
+        assert not any(f.lower().endswith(".glb") for m in listed["mods"] for f in m["files"])
+
+        # Installing the model mod, also over an older copy, leaves the player's own models and the old mod alone
+        mods_dir = inst / "games" / "koudelka" / "mods"
+        mine = [mods_dir / "NFG-ModelOverhauls" / "models" / "koudelka.glb", mods_dir / "KoudelkaModelSwap" / "models" / "koudelka.glb"]
+        for f in mine:
+            f.parent.mkdir(parents=True)
+            f.write_bytes(b"my model")
+            (f.parent.parent / "mod.json").write_text('{"id": "kdl_model_swap_template", "version": "1.0.0"}', encoding="utf-8")
+        r0 = nm.install_catalog_mod(inst, "koudelka", "nfg_model_overhauls", "main", offline=True)
+        assert r0["ok"] is True and r0["updated"] is True
+        assert all(f.read_bytes() == b"my model" for f in mine)
         assert "kdl_nemeton_lantern" in ids
         assert "kdl_nocturne_durability" in ids
 

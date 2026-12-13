@@ -3,6 +3,8 @@
 
 #include "clut_census.hpp"
 
+#include "psx/model_swap.hpp"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -13,7 +15,12 @@ namespace psx::clut_census {
 
 namespace {
 
-constexpr std::uint32_t kKoudelkaClutHash = 0x63B05CF3u;  // Gpu::is_koudelka_clut
+const char *party_member(std::uint32_t hash, int depth) {
+    if (depth == 1)
+        for (const auto &c : model_swap::kSwapCharacters)
+            if (c.clut_hash == hash) return c.name;
+    return nullptr;
+}
 
 struct Entry {
     int depth = 0;
@@ -51,7 +58,7 @@ void ensure_init() {
 }
 
 std::uint32_t palette_hash(const std::uint16_t *vram, int clut_x, int clut_y, int depth) {
-    // The same FNV-1a over the low and high byte of each entry as Gpu::is_koudelka_clut, so the numbers compare.
+    // The same FNV-1a over the low and high byte of each entry as Gpu::swap_character_of_clut, so the numbers compare.
     const std::uint32_t cx = static_cast<std::uint32_t>(clut_x & 1023);
     const std::uint32_t cy = static_cast<std::uint32_t>(clut_y & 511);
     const std::uint32_t count = depth == 1 ? 256u : 16u;
@@ -99,12 +106,12 @@ void print() {
         for (int i = 0; i < e->n_pages; ++i)
             pg += std::snprintf(pages + pg, sizeof pages - static_cast<std::size_t>(pg), "%s%u,%u", i ? " " : "",
                                 e->pages[i] & 1023u, e->pages[i] >> 10);
-        std::fprintf(stderr, "[clut-census]   %08X %3d %9.1f %10.1f %5.1f %7llu  %5.0f,%-5.0f %4d,%-4d-%4d,%-4d  %-16s %s%s\n",
+        std::fprintf(stderr, "[clut-census]   %08X %3d %9.1f %10.1f %5.1f %7llu  %5.0f,%-5.0f %4d,%-4d-%4d,%-4d  %-16s %s%s%s\n",
                      hash, e->depth == 1 ? 8 : 4, static_cast<double>(e->gte_tris) / static_cast<double>(frames),
                      static_cast<double>(e->tris) / static_cast<double>(frames),
                      e->tris ? 100.0 * static_cast<double>(e->semi_tris) / static_cast<double>(e->tris) : 0.0,
                      static_cast<unsigned long long>(e->frames), cx, cy, bx0, by0, bx1, by1, places, pages,
-                     hash == kKoudelkaClutHash && e->depth == 1 ? "  <- Koudelka" : "");
+                     party_member(hash, e->depth) ? "  <- " : "", party_member(hash, e->depth) ? party_member(hash, e->depth) : "");
     }
     g.entries.clear();
     g.since = g.frame;

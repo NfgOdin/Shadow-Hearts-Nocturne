@@ -2,6 +2,7 @@
 #include "launcher_data.hpp"
 #include "../host/achievements.hpp"
 #include "../host/build_stamp.hpp"
+#include "../host/button_prompts.hpp"
 #include "../nfg_psxruntime/include/psx/hdr_levels.hpp"
 #include "launcher_data_internal.hpp"
 #include "nfg_memcard_slots.hpp"
@@ -1014,6 +1015,7 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
         }
         else if (k == "turbo_loads") s.turbo_loads = parse_bool(v, false);
         else if (k == "stutter_log") s.stutter_log = parse_bool(v, false);
+        else if (k == "button_icons") s.button_icons = nocturne::prompts::parse_mode(v);
         else if (k == "low_latency") s.low_latency = parse_bool(v, false);
         else if (k == "turbo_ring_pause") s.turbo_ring_pause = parse_bool(v, false);
         else if (k == "experimental_beta") s.experimental_beta = parse_bool(v, false);
@@ -1171,6 +1173,7 @@ bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s
     set("turbo_speed", s.turbo_speed <= 0 ? "max" : (s.turbo_speed == 15 ? "1.5x" : (std::to_string(s.turbo_speed) + "x")));
     set("turbo_loads", s.turbo_loads ? "on" : "off");
     set("stutter_log", s.stutter_log ? "on" : "off");
+    set("button_icons", nocturne::prompts::mode_word(s.button_icons));
     set("low_latency", s.low_latency ? "on" : "off");
     set("turbo_ring_pause", s.turbo_ring_pause ? "on" : "off");
     set("experimental_beta", s.experimental_beta ? "on" : "off");

@@ -81,14 +81,14 @@ Please report script, dialogue, audio or dungeon transition bugs on [GitHub Issu
 
 ## Koudelka model swaps (Beta)
 
-You can replace Koudelka's character model with your own rigged `.glb`. It only works on the D3D11 renderer, and how good it looks depends a lot on the model's proportions and rig.
+You can replace Koudelka, Edward and James with your own rigged `.glb` models, in rooms, scenes and battles. It only works on the D3D11 renderer, and how good it looks depends a lot on the model's proportions and rig.
 
 1. Pick Koudelka in the launcher and make sure **Renderer** is set to D3D11 in Settings.
-2. Install the `KoudelkaModelSwap` template from **Mods & Packs -> Catalog** (needs Beta on).
-3. Put your glTF 2.0 `.glb` (from Meshy.ai, Blender, Mixamo, Rigify and so on, up to 96 bones) at `games\koudelka\mods\KoudelkaModelSwap\models\koudelka.glb`.
+2. Install `NFG-ModelOverhauls` from **Mods & Packs -> Catalog** (needs Beta on).
+3. Put your glTF 2.0 `.glb` (from Meshy.ai, Blender, Mixamo, Rigify and so on, up to 96 bones) in `games\koudelka\mods\NFG-ModelOverhauls\models\`, named `koudelka.glb`, `edward.glb` or `james.glb`. Anyone without a file keeps the original model.
 4. Turn the mod on in **Mods & Packs -> Mods**, or in game under **F1 -> [BETA] Gameplay Mods**.
 
-When running with `--mod-dev`, `F9` reloads the model without restarting. The swap is visual only, so it's safe in co-op.
+When running with `--mod-dev`, `F9` reloads the model without restarting. The swap is visual only, so it's safe in co-op. `NFG-ModelOverhauls` replaces the older `KoudelkaModelSwap`. If you have that one it keeps working. To move over, copy your `.glb` files to the new folder and turn the old mod off.
 
 ## HD texture packs
 
@@ -113,7 +113,7 @@ The mod engine works on all four games and has four layers:
 3. Lua 5.4 scripts in `scripts/`, with hooks like `on_boot`, `on_frame`, `on_battle_win` and `on_ring_result`, a 2D drawing canvas, saved data per mod, and settings that show up in the menus.
 4. Native C++ plugins built against [`sdk/nocturne_mod_api.h`](../sdk/nocturne_mod_api.h). These are off unless you set `allow_native_plugins = 1`.
 
-To install mods, open **Mods & Packs** (needs Beta on). The **Catalog** tab has the 4 official mods: `KoudelkaModelSwap`, `NemetonLantern` and `NocturneDurabilityMod` for Koudelka, and `Judgment Ring Assist` for the PS2 games. **Import `.zip / .nocturne-mod`** installs anything else. There are more experimental mods in `assets/mods/` (`NemetonTracker`, `ChronicleUnleashed`, `DirectorsCutWarpQA`, `CrimsonFlow`, `EclipseChallenge`, `PartyVitalsHUD`, `NocturneQoL`) that you can import by hand. You can turn mods on and off, reorder them and change their settings in the launcher or in game under **F1 -> [BETA] Gameplay Mods**.
+To install mods, open **Mods & Packs** (needs Beta on). The **Catalog** tab has the 4 official mods: `NFG-ModelOverhauls`, `NemetonLantern` and `NocturneDurabilityMod` for Koudelka, and `Judgment Ring Assist` for the PS2 games. **Import `.zip / .nocturne-mod`** installs anything else. There are more experimental mods in `assets/mods/` (`NemetonTracker`, `ChronicleUnleashed`, `DirectorsCutWarpQA`, `CrimsonFlow`, `EclipseChallenge`, `PartyVitalsHUD`, `NocturneQoL`) that you can import by hand. You can turn mods on and off, reorder them and change their settings in the launcher or in game under **F1 -> [BETA] Gameplay Mods**.
 
 To make mods, start with the [modding guide](MODDING_GUIDE.md) and the [Mod Studio README](../tools/mod_studio/README.md), then run `Launch Mod Studio.cmd`.
 
@@ -189,6 +189,8 @@ The function keys are for the engine and launcher, `Ctrl`/`Shift` + numpad is fo
 Quick save and quick load have no key by default. Bind them in **F1 -> Settings -> Controls -> Remap Keyboard & Mouse Controls**.
 
 Controller combos can be changed in `keys.ini`: `hotkey_menu_pad` (default `Start+Select`), `hotkey_ffw_toggle_pad` (default `L3`) and `hotkey_ffw_hold_pad` (default `R3`). Join buttons with `+`, like `L1+R1+Start`, or use `None`.
+
+**Button Icons** (needs Beta on, off by default) shows your controller's own buttons in our menus. Turn it on in **F1 -> Settings -> Controls**, or in the launcher's Settings. **Auto** follows the last device you touched. Some controllers and tools like Steam Input report themselves as an Xbox controller; if the icons are wrong, pick **Xbox**, **PlayStation**, **Nintendo** or **Generic** by hand. The button pictures inside the games themselves don't change.
 
 ## Troubleshooting
 

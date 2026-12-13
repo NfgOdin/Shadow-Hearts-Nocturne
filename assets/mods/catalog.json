@@ -3,19 +3,19 @@
   "repository": "NfgOdin/Shadow-Hearts-Nocturne",
   "mods": [
     {
-      "id": "kdl_model_swap_template",
-      "folder": "KoudelkaModelSwap",
-      "name": "Koudelka HD 3D Model Swap (Drop-In .glb)",
-      "version": "1.0.0",
-      "author": "Nocturne",
+      "id": "nfg_model_overhauls",
+      "folder": "NFG-ModelOverhauls",
+      "name": "NFG Model Overhauls",
+      "version": "2.0.0",
+      "author": "NFG",
       "game": "koudelka",
       "install_scope": "game",
       "coop_safe": true,
       "optional": true,
       "default_enabled": false,
       "category": "Visual",
-      "description": "Optional Layer 1d .glb 3D character replacement template for Koudelka (OFF by default). Install and drop your rigged koudelka.glb into models/, then enable in Launcher or F1 -> MODS.",
-      "repo_path": "assets/mods/koudelka/KoudelkaModelSwap",
+      "description": "Swap the 3D models of Koudelka, Edward and James. The mod comes without models: put your own rigged koudelka.glb, edward.glb or james.glb in its models folder. Anyone without a file keeps the original look. Needs the Direct3D 11 renderer and PGXP.",
+      "repo_path": "assets/mods/koudelka/NFG-ModelOverhauls",
       "files": [
         "mod.json",
         "models/README.txt"

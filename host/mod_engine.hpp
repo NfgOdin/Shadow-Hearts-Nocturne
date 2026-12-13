@@ -26,35 +26,12 @@
 
 #include <memory>
 
-extern "C" {
-
-// Layer 4 Stable C-API v1 for native .dll plugins (exported entry point: NocturneModInitV1)
-struct NocturneModApiV1 {
-    std::uint32_t api_version;  // 1
-    const char *game_slug;      // "koudelka", "sh1", "sh2-covenant", "sh3-ftnw"
-    std::uint8_t *guest_ram;    // Base pointer to guest RAM (2 MB PS1 or 32 MB PS2 EE)
-    std::uint32_t guest_ram_size;
-
-    std::uint8_t  (*read_u8)(std::uint8_t *ram, std::uint32_t ram_size, std::uint32_t addr);
-    std::uint16_t (*read_u16)(std::uint8_t *ram, std::uint32_t ram_size, std::uint32_t addr);
-    std::uint32_t (*read_u32)(std::uint8_t *ram, std::uint32_t ram_size, std::uint32_t addr);
-    void          (*write_u8)(std::uint8_t *ram, std::uint32_t ram_size, std::uint32_t addr, std::uint8_t val);
-    void          (*write_u16)(std::uint8_t *ram, std::uint32_t ram_size, std::uint32_t addr, std::uint16_t val);
-    void          (*write_u32)(std::uint8_t *ram, std::uint32_t ram_size, std::uint32_t addr, std::uint32_t val);
-};
-
-struct NocturneModCallbacksV1 {
-    void (*on_boot)(const NocturneModApiV1 *api);
-    void (*on_frame)(const NocturneModApiV1 *api, std::uint64_t frame_index);
-    void (*on_battle_start)(const NocturneModApiV1 *api, std::uint32_t battle_id);
-    void (*on_turn_begin)(const NocturneModApiV1 *api, std::uint32_t actor_slot);
-    void (*on_ring_result)(const NocturneModApiV1 *api, std::uint32_t actor_slot, std::uint32_t hits, std::uint32_t perfects);
-    void (*on_area_load)(const NocturneModApiV1 *api, const char *area_code);
-};
+// Layer 4: the C API for native .dll plugins. The header mod authors build against is the only definition of it.
+#include "../sdk/nocturne_mod_api.h"
+#include "mod_automation.hpp"
 
 using NocturneModInitFn = bool (*)(const NocturneModApiV1 *api, NocturneModCallbacksV1 *out_callbacks);
-
-}  // extern "C"
+using NocturneModInitV2Fn = bool (*)(const NocturneModApiV2 *api, NocturneModCallbacksV2 *out_callbacks);
 
 namespace mod_engine {
 
@@ -424,6 +401,9 @@ public:
     std::size_t patch_count() const noexcept { return patches_.size(); }
     std::size_t script_op_count() const noexcept;
 
+    // Plugins taking over the controller and asking for pictures (API v2). The host feeds and applies it.
+    Automation &automation() noexcept { return automation_; }
+
     static NocturneModApiV1 make_c_api(const char *slug, std::uint8_t *ram, std::uint32_t ram_size) noexcept;
 
 private:
@@ -436,6 +416,8 @@ private:
         std::string file_name;
         void *handle = nullptr;
         NocturneModCallbacksV1 callbacks{};
+        bool v2 = false;
+        NocturneModCallbacksV2 callbacks2{};
     };
 
     std::string game_slug_;
@@ -470,6 +452,7 @@ private:
     std::vector<ModConflict> conflicts_;
     std::vector<std::unique_ptr<detail::LuaScript>> scripts_;
     std::vector<LoadedPlugin> native_plugins_;
+    Automation automation_;
     std::vector<std::string> toast_queue_;
     std::vector<HudWidget> hud_widgets_;
     std::vector<CanvasCmd> canvas_cmds_;
@@ -515,6 +498,10 @@ private:
     void dispatch_hotkeys(std::uint8_t *ram, std::size_t ram_size) noexcept;
     void unload_native_plugins() noexcept;
     void load_native_plugin(const std::string &mod_name, const std::filesystem::path &dll_path);
+    NocturneModApiV2 make_c_api_v2(std::uint8_t *ram, std::uint32_t ram_size) noexcept;
+    // Calls one callback on every plugin, v1 or v2, whichever it was built for.
+    template <class V1, class V2, class... Args>
+    void call_plugins(V1 v1, V2 v2, std::uint8_t *ram, std::size_t ram_size, Args... args) noexcept;
     void dispatch_native_boot(std::uint8_t *ram, std::size_t ram_size) noexcept;
     void dispatch_native_frame(std::uint8_t *ram, std::size_t ram_size) noexcept;
     void dispatch_native_battle_start(std::uint8_t *ram, std::size_t ram_size, std::uint32_t battle_id) noexcept;

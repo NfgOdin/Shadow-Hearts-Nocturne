@@ -54,7 +54,9 @@ enum class Command {
     // [BETA] Standalone NFG-HWGS hardware PS2 GS rasterizer takeover + MSAA (next start)
     nfg_hwgs, nfg_hwgs_msaa,
     // [BETA] Stutter Log (host/stutter_log.hpp)
-    stutter_log
+    stutter_log,
+    // [BETA] Button Icons (host/button_prompts.hpp)
+    button_icons
 };
 
 struct Values {
@@ -110,6 +112,7 @@ struct Values {
     bool filmic = false;
     int vignette = 0;              // 0..100
     int toast_theme = 0;
+    int button_icons = 0;          // [BETA] nocturne::prompts::Mode
     std::string gpu_adapter;
     bool gpu_adapter_next = false;
     bool gpu_adapter_locked = false;

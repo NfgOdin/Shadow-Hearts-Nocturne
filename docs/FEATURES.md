@@ -76,7 +76,7 @@ What real hardware does better: it's accurate by definition, with no recompilati
 
 - The D3D11 renderer goes from 1x to 8x, recovers from a lost device, and has nearest, bilinear and sharp bilinear filtering for 3D. VSync off really is off. PGXP keeps vertex positions below a pixel and corrects textures for perspective, which removes most of the PS1 wobble. Seam Fill is always on with it, to cover the small gaps in character models. In the software renderer and at 1x, where Seam Fill doesn't draw, small polygons (6 native pixels or less) keep whole-pixel corners so faces stay closed, and they still wobble.
 - **F1 -> Settings -> Graphics** and **Post-FX** have FXAA, AMD FSR 1.0, AMD CAS, bloom, vignette, 24-bit de-dithering, scanlines, and five presets (Raw PS1, Gothic Noir, Crisp Classic, Vibrant HD, Candlelight).
-- Model swaps (Beta) take a glTF 2.0 `.glb` with up to 96 bones and drive it from the game's 16-bone skeleton. They use the game's camera and room lighting, find the character by its palette even in battles, and draw battle weapons at the right depth. Koudelka only, D3D11 only, safe in co-op.
+- Model swaps (Beta) take a glTF 2.0 `.glb` with up to 96 bones and drive it from the game's 16-bone skeleton. They use the game's camera and room lighting, find Koudelka, Edward and James by their palettes even in battles, and draw battle weapons at the right depth. Koudelka only, D3D11 only, safe in co-op.
 - The SPU runs at its native 44.1 kHz with the hardware Gaussian interpolation, pitch modulation, the noise generator, and the reverb unit driven by the game's own presets. XA voice survives co-op checkpoints. Time-stretching is there for frame drops. There are 50 trophies and 10 save state slots, the memory card is written safely in the background, and disc swaps happen on their own.
 
 ### Shadow Hearts, Covenant and From the New World
@@ -106,7 +106,7 @@ Koudelka supports up to 3 players and has been played live with 2. It's good eno
 
 The four layers are covered in the [player guide](PLAYER_GUIDE.md#mods-beta) and the [modding guide](MODDING_GUIDE.md). The catalog (`assets/mods/catalog.json`) has 4 official mods:
 
-- `KoudelkaModelSwap`: a template for swapping in your own `.glb` (Koudelka, off by default).
+- `NFG-ModelOverhauls` (2.0.0): for swapping in your own `.glb` for Koudelka, Edward or James (off by default).
 - `NemetonLantern` (Nocturne Item Glow Mod 1.2.4, WIP): makes pickups glow. `*` toggles it. Koudelka. It stays off in battles and scripted scenes. Some small room objects that aren't items may still glow.
 - `NocturneDurabilityMod` (1.0.3): shows weapon durability and warns when it's low. `8` toggles it. Koudelka.
 - `Judgment Ring Assist` (`trilogy_judgment_ring_assist` 1.0.0): optional timing help for the ring in all three PS2 games.
@@ -120,6 +120,7 @@ Mod Studio (`Launch Mod Studio.cmd`) is a separate desktop tool with 8 tabs: rul
 - The Ring Dojo in the launcher has 6 practice modes: Standard, Tight, Blind, Fake, Gamble and Relay Combo. In game, Covenant and From the New World have a live ring HUD and a strict ring challenge.
 - The `F1` menu (or `Start+Select`, or `Guide`) works the same on PS1 and PS2: graphics, audio (master, BGM, SFX, chimes, output device, time-stretch), controls and co-op, mods, a save state browser with thumbnails, photo mode and the RetroAchievements list. On Koudelka the menu buttons don't reach the game, so `Start+Select` doesn't soft-reset it.
 - Achievements come from [RetroAchievements](https://retroachievements.org), in casual mode only (Beta, off in co-op). Log in once on the launcher's RetroAchievements page; the password goes to RetroAchievements and only the login token is kept, encrypted on your PC. Koudelka, Shadow Hearts and Covenant have sets; From the New World has none yet. Unlocks pop up in game with a chime and a screenshot, and the launcher shows your list with RetroAchievements' badges and points. If one doesn't unlock the way it should, report it on our GitHub, not to RetroAchievements: their set makers can't fix problems in this port.
+- **Button Icons** (Beta) shows Xbox, PlayStation, Nintendo or generic buttons in our in-game menus, depending on the controller you use.
 - Every game has 10 save state slots. `F12` saves a PNG of just the game to `games\<slug>\screenshots\`.
 
 ## Background

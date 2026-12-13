@@ -81,6 +81,10 @@ inline bool walking_in_room(const std::uint8_t *ram) noexcept {
     return detail::rd32(ram, 0x800B6DF0u) == 4u && detail::in_ram(gm, 0x37Cu) && detail::rd32(ram, gm + 0x378u) == 1u;
 }
 
+// A battle is loaded. The sub-overlay word at 0x800D5DAC is 9 only while an effect plays and 10 for the rest of the
+// fight, so it can't tell battles apart on its own.
+inline bool in_battle(const std::uint8_t *ram) noexcept { return detail::rd32(ram, 0x800B6DF0u) == 5u; }
+
 // Read live Koudelka party/stat snapshot from 2 MiB PS1 RAM (`SLUS_010.51`).
 inline PartySnapshot inspect_ram(const std::uint8_t *ram) {
     PartySnapshot snap;

@@ -23,6 +23,8 @@
 #include "mod_overlays.hpp"
 #include "achievements.hpp"
 #include "psx_game_state.hpp"
+#include "psx_mod_pad.hpp"
+#include "psx_model_swap.hpp"
 #include "ra_engine.hpp"
 #include "ra_memory.hpp"
 #include "quickmenu.hpp"
@@ -36,6 +38,7 @@
 #include "psx_host_ui.hpp"
 #include "psx_photo_freecam.hpp"
 #include "psx_disc_prompt.hpp"
+#include "button_prompts_sdl.hpp"
 #include "psx_tex_dump.hpp"
 #ifdef PSX_HAS_GENERATED
 #include "psx_units.hpp"
@@ -457,6 +460,8 @@ int main(int argc, char **argv) {
     PsxVideoExtras vex;
     parse_psx_video_extras(keys_text, cfg, vex);
     g_psx_hotkeys = vex.hotkeys;
+    nocturne::prompts::configure(cfg.button_icons, cfg.experimental_beta != 0);
+    nocturne::prompts::set_bindings(vex.hotkeys);
     if (cli_fullscreen >= 0) cfg.fullscreen = cli_fullscreen;
     if (cli_renderer >= 0) vex.hw_renderer = (cli_renderer != 0);
     if (cli_pgxp >= 0) vex.pgxp = (cli_pgxp != 0);
@@ -627,41 +632,9 @@ int main(int argc, char **argv) {
     bool kdl_cheat_boot_done = false;
     bool kdl_mod_inspector_open = false;
     std::vector<mod_engine::InstalledMod> kdl_installed_mods;
-    psx::model_swap::GlbModel kdl_swap_model;
-    std::filesystem::path kdl_swap_model_path;
-    auto kdl_model_swap_missing_hint = [&]() -> std::string {
-        if (!gpu.model_swap_koudelka || !gpu.model_swap_koudelka->valid()) return {};
-        const bool need_hw = !gpu.is_hw_renderer_active();
-        const bool need_pgxp = !gpu.pgxp_enabled;
-        if (!need_hw && !need_pgxp) return {};
-        if (need_hw && need_pgxp) {
-            return "Model Swap inactive: enable Direct3D 11 + PGXP in F1 -> Settings -> Graphics";
-        }
-        if (need_hw) {
-            return "Model Swap inactive: enable Direct3D 11 Renderer in F1 -> Settings -> Graphics";
-        }
-        return "Model Swap inactive: enable [BETA] PGXP Subpixel Precision in F1 -> Settings -> Graphics";
-    };
-    auto refresh_kdl_model_swap = [&](bool force = false) {
-        const auto mp = kdl_mod_engine.resolve_model_override("koudelka");
-        if (!force && mp == kdl_swap_model_path) return;
-        kdl_swap_model_path = mp;
-        kdl_swap_model = psx::model_swap::GlbModel{};
-        gpu.model_swap_koudelka = nullptr;
-        if (!mp.empty()) {
-            std::string merr;
-            if (psx::model_swap::load_glb_file(mp, kdl_swap_model, &merr)) {
-                gpu.model_swap_koudelka = &kdl_swap_model;
-                std::fprintf(stderr, "[koudelka][model_swap] %s\n", kdl_swap_model.diagnostic_summary.c_str());
-                const std::string hint = kdl_model_swap_missing_hint();
-                if (!hint.empty()) {
-                    std::fprintf(stderr, "[koudelka][model_swap] NOTE: %s\n", hint.c_str());
-                }
-            } else {
-                std::fprintf(stderr, "[koudelka][model_swap] ERROR: %s\n", merr.c_str());
-            }
-        }
-    };
+    kdl_model_swap::Swapper kdl_swap;
+    auto kdl_model_swap_missing_hint = [&]() { return kdl_model_swap::missing_hint(gpu); };
+    auto refresh_kdl_model_swap = [&](bool force = false) { kdl_swap.refresh(kdl_mod_engine, gpu, force); };
     auto refresh_kdl_fmv_overrides = [&]() {
         const bool allow_beta = (cfg.experimental_beta != 0) || kdl_mod_engine.dev_mode();
         const auto mod_vid_dirs = allow_beta ? kdl_mod_engine.video_override_dirs() : std::vector<fs::path>{};
@@ -679,6 +652,7 @@ int main(int argc, char **argv) {
         const char *env_mods = std::getenv("PS2_ACTIVE_MODS");
         const std::string mods_spec = (env_mods && *env_mods) ? std::string(env_mods) : cfg.active_mods;
         kdl_mod_engine.set_game_slug("koudelka");
+        kdl_mod_engine.automation().set_pictures_supported(true);
         kdl_installed_mods = mod_engine::Engine::scan_installed_mods(game_dir, mods_spec);
         if (cfg.experimental_beta != 0 || dev_on) {
             kdl_mod_engine.load_from_game_dir(game_dir, mods_spec, true);
@@ -873,35 +847,10 @@ int main(int argc, char **argv) {
                     kdl_mod_boot_done = true;
                     kdl_mod_engine.on_boot(sys.mem.ram, psx::kRamSize);
                 }
+                kdl_mod_engine.automation().set_player_pad(psx_mod_pad::read(sys.hw.pads[0]));
                 kdl_mod_engine.on_frame(sys.mem.ram, psx::kRamSize);
-                if (gpu.model_swap_koudelka && gpu.model_swap_koudelka->valid()) {
-                    const auto &gte = sys.gte;
-                    gpu.model_swap_params.ambient_rgb[0] = std::clamp(static_cast<float>(gte.bk[0]) / 4096.0f, 0.16f, 0.85f);
-                    gpu.model_swap_params.ambient_rgb[1] = std::clamp(static_cast<float>(gte.bk[1]) / 4096.0f, 0.14f, 0.85f);
-                    gpu.model_swap_params.ambient_rgb[2] = std::clamp(static_cast<float>(gte.bk[2]) / 4096.0f, 0.14f, 0.85f);
-                    gpu.model_swap_params.light_rgb[0] = std::clamp(static_cast<float>(gte.lr[0][0]) / 4096.0f, 0.35f, 1.25f);
-                    gpu.model_swap_params.light_rgb[1] = std::clamp(static_cast<float>(gte.lr[1][0]) / 4096.0f, 0.32f, 1.25f);
-                    gpu.model_swap_params.light_rgb[2] = std::clamp(static_cast<float>(gte.lr[2][0]) / 4096.0f, 0.30f, 1.25f);
-                    gpu.model_swap_params.anim_time_sec += (1.0f / 60.0f);
-                    auto rd32_ram = [&](std::uint32_t addr) -> std::uint32_t {
-                        const std::uint32_t off = addr & 0x1FFFFFu;
-                        if (off + 4u > psx::kRamSize) return 0u;
-                        std::uint32_t v = 0u;
-                        std::memcpy(&v, sys.mem.ram + off, 4u);
-                        return v;
-                    };
-                    const std::uint32_t ovl_id = rd32_ram(0x000B6DF0u);
-                    const std::uint32_t sub_ovl = rd32_ram(0x000D5DACu);
-                    const std::uint32_t gm = rd32_ram(0x000AF470u);
-                    bool in_b = (ovl_id == 5u && sub_ovl == 9u);
-                    if (gm >= 0x80010000u && gm < 0x801FF000u) {
-                        const std::uint32_t bflag = rd32_ram(gm + 0x36Cu);
-                        if (bflag == 1u) in_b = true;
-                    }
-                    gpu.model_swap_params.in_battle = in_b;
-                    constexpr std::uint16_t kDpadMask = psx::kPadUp | psx::kPadDown | psx::kPadLeft | psx::kPadRight;
-                    gpu.model_swap_params.pad_moving = ((~sys.hw.pads[0].buttons) & kDpadMask) != 0u;
-                }
+                psx_mod_pad::apply(kdl_mod_engine, sys.hw.pads[0]);
+                if (gpu.model_swap_active()) kdl_model_swap::update_params(sys, gpu);
                 gpu.item_glow_strength = psx_state::walking_in_room(sys.mem.ram) ? kdl_mod_engine.item_glow_strength() : 0.0f;
                 gpu.item_glow_rgb = kdl_mod_engine.item_glow_rgb();
                 gpu.item_glow_pulse_speed = kdl_mod_engine.item_glow_pulse_speed();
@@ -909,6 +858,7 @@ int main(int argc, char **argv) {
                 gpu.item_glow_strength = 0.0f;
             }
             sys.run_frame();
+            psx_mod_pad::serve_picture(kdl_mod_engine, gpu);
             if (!photo_cam_arg.empty() && photo_cam_at > 0 && f + 1 == photo_cam_at) {
                 psx_freecam::headless_check(photo_cam_arg, sys, gpu, mdec, spu);
             }
@@ -1441,6 +1391,8 @@ int main(int argc, char **argv) {
         has_keys_mtime = true;
 
         const bool beta_on = (cfg.experimental_beta != 0);
+        nocturne::prompts::configure(cfg.button_icons, beta_on);
+        nocturne::prompts::set_bindings(vex.hotkeys);
         gpu.set_hw_renderer(vex.hw_renderer);
         gpu.set_pgxp_enabled((cli_pgxp == 1) ? true : (beta_on && vex.pgxp));
         gpu.seam_fill_enabled = (cli_seam_fill == 1) || (beta_on && vex.seam_fill);
@@ -1566,6 +1518,7 @@ int main(int argc, char **argv) {
     auto apply_kdl_beta_runtime = [&](bool prev_low_lat) {
         const bool now_beta = (cfg.experimental_beta != 0);
         const bool new_low_lat = now_beta && (cfg.low_latency != 0);
+        nocturne::prompts::configure(cfg.button_icons, now_beta);
         gpu.set_pgxp_enabled((cli_pgxp == 1) ? true : (now_beta && vex.pgxp));
         gpu.seam_fill_enabled = (cli_seam_fill == 1) || (now_beta && vex.seam_fill);
         sys.set_cpu_clock_mul(now_beta ? cpu_mul_from_idx(vex.kdl_cpu_clock) : 1u);
@@ -1958,7 +1911,9 @@ int main(int argc, char **argv) {
             gpu.photo_zoom = 1.0f;
             gpu.photo_roll_deg = 0.0f;
             sound_pipe.set_paused(true);
-            show_toast("Photo Mode Active (H/Triangle: Bar, F12/Cross: Capture, F4/Circle: Exit)");
+            show_toast(nocturne::i18n::tr("photo.active", "Photo Mode") + "  •  " +
+                       nocturne::prompts::hint({{nocturne::prompts::Act::Bar, "bar", "Bar"}, {nocturne::prompts::Act::Shot, "shot", "Capture"},
+                                                {nocturne::prompts::Act::Exit, "exit", "Exit"}}, "  •  "));
         } else {
             gpu.photo_hide_hud = false;
             gpu.photo_pan_x = 0.0f;
@@ -2203,6 +2158,7 @@ int main(int argc, char **argv) {
         v.vignette = vex.vignette;
         v.scanlines = cfg.scanlines;
         v.toast_theme = std::clamp(cfg.toast_theme, 0, 3);
+        v.button_icons = cfg.button_icons;
         // Audio
         v.master_volume = cfg.master_volume;
         v.volume_boost = (cfg.volume_boost != 0);
@@ -2633,6 +2589,7 @@ int main(int argc, char **argv) {
             cfg.experimental_beta = 0;
             cfg.turbo_loads = 0;
             cfg.low_latency = 0;
+            cfg.button_icons = 0;
             cfg.brightness = 0; cfg.contrast = 100; cfg.scanlines = 0;
             cfg.anisotropy = 16; cfg.dedither = 1;
             cfg.visual_preset = 0; cfg.fsr_upscale = 0; cfg.cas_sharpen = 0; cfg.aa_mode = 0;
@@ -2656,6 +2613,7 @@ int main(int argc, char **argv) {
             keys_text = keymap::with_setting(keys_text, "experimental_beta", "off");
             keys_text = keymap::with_setting(keys_text, "turbo_loads", "off");
             keys_text = keymap::with_setting(keys_text, "low_latency", "off");
+            keys_text = keymap::with_setting(keys_text, "button_icons", "off");
             keys_text = keymap::with_setting(keys_text, "filter_3d", "sharp");
             keys_text = keymap::with_setting(keys_text, "anisotropy", "16");
             keys_text = keymap::with_setting(keys_text, "dedither", "on");
@@ -2762,6 +2720,14 @@ int main(int argc, char **argv) {
         case C::turbo_speed:   step_menu_item(5, 4, dir); break;
         case C::turbo_loads:   step_menu_item(5, 6, dir); break;
         case C::low_latency:   step_menu_item(5, 7, dir); break;
+        case C::button_icons: {
+            constexpr int n = nocturne::prompts::kModeCount;
+            cfg.button_icons = (std::clamp(cfg.button_icons, 0, n - 1) + (dir < 0 ? n - 1 : 1)) % n;
+            nocturne::prompts::configure(cfg.button_icons, cfg.experimental_beta != 0);
+            keys_text = keymap::with_setting(keys_text, "button_icons", nocturne::prompts::mode_word(cfg.button_icons));
+            persist_keys();
+            break;
+        }
         case C::ps1_pad_modern:step_menu_item(5, 5, dir); break;
         case C::ps1_flush_memcard: activate_menu_item(2, 5); break;
         case C::coop_pass_control:
@@ -2866,6 +2832,7 @@ int main(int argc, char **argv) {
     while (running && !sys.cpu.halted) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
+            if (nocturne::prompts::note_event(ev)) full_ui_cache.force_dirty = true;
             if ((ev.type == SDL_KEYDOWN || ev.type == SDL_KEYUP || ev.type == SDL_MOUSEMOTION ||
                  ev.type == SDL_MOUSEBUTTONDOWN || ev.type == SDL_MOUSEBUTTONUP || ev.type == SDL_MOUSEWHEEL ||
                  ev.type == SDL_CONTROLLERBUTTONDOWN || ev.type == SDL_CONTROLLERAXISMOTION) &&
@@ -3625,7 +3592,9 @@ int main(int argc, char **argv) {
             } else if (load_turbo_active) {
                 steps = 4;  // Fast-forward non-AV Form1 load frames safely while updating audio queue cleanly
             }
+            const auto player_pad = sys.hw.pads[0];  // before mods touch it, so a catch-up step starts from it again
             for (int s = 0; s < steps && !sys.cpu.halted; ++s) {
+                if (s > 0 && kdl_mod_engine.automation().pad_override()) sys.hw.pads[0] = player_pad;
                 suppress_catchup_audio = did_coop_catchup && (s + 1 < steps);
                 if (s > 0 && coop_session.active()) {
                     coop::PadSample lp2{};
@@ -3691,63 +3660,12 @@ int main(int argc, char **argv) {
                         kdl_mod_engine.on_boot(sys.mem.ram, psx::kRamSize);
                     }
                     kdl_mod_engine.set_coop_gameplay_paused(coop_session.active() && coop_session.mod_mismatch());
+                    kdl_mod_engine.automation().set_allowed(!coop_session.active());
+                    kdl_mod_engine.automation().set_player_pad(psx_mod_pad::read(sys.hw.pads[0]));
                     kdl_mod_engine.on_frame(sys.mem.ram, psx::kRamSize);
-                    if (gpu.model_swap_koudelka && gpu.model_swap_koudelka->valid()) {
-                        // Feed live Koudelka GTE 1898 room ambient + directional light into .glb renderer
-                        const auto &gte = sys.gte;
-                        gpu.model_swap_params.ambient_rgb[0] = std::clamp(static_cast<float>(gte.bk[0]) / 4096.0f, 0.16f, 0.85f);
-                        gpu.model_swap_params.ambient_rgb[1] = std::clamp(static_cast<float>(gte.bk[1]) / 4096.0f, 0.14f, 0.85f);
-                        gpu.model_swap_params.ambient_rgb[2] = std::clamp(static_cast<float>(gte.bk[2]) / 4096.0f, 0.14f, 0.85f);
-                        gpu.model_swap_params.light_rgb[0] = std::clamp(static_cast<float>(gte.lr[0][0]) / 4096.0f, 0.35f, 1.25f);
-                        gpu.model_swap_params.light_rgb[1] = std::clamp(static_cast<float>(gte.lr[1][0]) / 4096.0f, 0.32f, 1.25f);
-                        gpu.model_swap_params.light_rgb[2] = std::clamp(static_cast<float>(gte.lr[2][0]) / 4096.0f, 0.30f, 1.25f);
-                        gpu.model_swap_params.anim_time_sec += (1.0f / 60.0f);
-                        // Live battle mode detection from Koudelka GameManager (0x000AF470 -> +0x32C battle scene ptr)
-                        auto rd32_ram = [&](std::uint32_t addr) -> std::uint32_t {
-                            const std::uint32_t off = addr & 0x1FFFFFu;
-                            if (off + 4u > psx::kRamSize) return 0u;
-                            std::uint32_t v = 0u;
-                            std::memcpy(&v, sys.mem.ram + off, 4u);
-                            return v;
-                        };
-                        const std::uint32_t ovl_id = rd32_ram(0x000B6DF0u);
-                        const std::uint32_t sub_ovl = rd32_ram(0x000D5DACu);
-                        const std::uint32_t gm = rd32_ram(0x000AF470u);
-                        bool in_b = (ovl_id == 5u && sub_ovl == 9u);
-                        if (gm >= 0x80010000u && gm < 0x801FF000u) {
-                            const std::uint32_t bflag = rd32_ram(gm + 0x36Cu);
-                            if (bflag == 1u) in_b = true;
-                        }
-                        gpu.model_swap_params.in_battle = in_b;
-                        // Active-low PS1 D-pad buttons (any direction held)
-                        constexpr std::uint16_t kDpadMask = psx::kPadUp | psx::kPadDown | psx::kPadLeft | psx::kPadRight;
-                        gpu.model_swap_params.pad_moving = ((~sys.hw.pads[0].buttons) & kDpadMask) != 0u;
-                    }
-                    // Apply optional mod controller input injection / blocking (PS1 buttons are active-low)
-                    const std::uint32_t pinj = kdl_mod_engine.pad_inject_mask();
-                    const std::uint32_t pblk = kdl_mod_engine.pad_block_mask();
-                    if (pinj || pblk) {
-                        auto to_psx_mask = [](std::uint32_t m) -> std::uint16_t {
-                            std::uint16_t r = 0;
-                            if (m & mod_engine::mod_input::kPadCross)    r |= psx::kPadCross;
-                            if (m & mod_engine::mod_input::kPadCircle)   r |= psx::kPadCircle;
-                            if (m & mod_engine::mod_input::kPadSquare)   r |= psx::kPadSquare;
-                            if (m & mod_engine::mod_input::kPadTriangle) r |= psx::kPadTriangle;
-                            if (m & mod_engine::mod_input::kPadL1)       r |= psx::kPadL1;
-                            if (m & mod_engine::mod_input::kPadR1)       r |= psx::kPadR1;
-                            if (m & mod_engine::mod_input::kPadL2)       r |= psx::kPadL2;
-                            if (m & mod_engine::mod_input::kPadR2)       r |= psx::kPadR2;
-                            if (m & mod_engine::mod_input::kPadSelect)   r |= psx::kPadSelect;
-                            if (m & mod_engine::mod_input::kPadStart)    r |= psx::kPadStart;
-                            if (m & mod_engine::mod_input::kPadUp)       r |= psx::kPadUp;
-                            if (m & mod_engine::mod_input::kPadDown)     r |= psx::kPadDown;
-                            if (m & mod_engine::mod_input::kPadLeft)     r |= psx::kPadLeft;
-                            if (m & mod_engine::mod_input::kPadRight)    r |= psx::kPadRight;
-                            return r;
-                        };
-                        sys.hw.pads[0].buttons |= to_psx_mask(pblk);
-                        sys.hw.pads[0].buttons &= static_cast<std::uint16_t>(~to_psx_mask(pinj));
-                    }
+                    if (gpu.model_swap_active()) kdl_model_swap::update_params(sys, gpu);
+                    // What mods do to the controller: plugin override first, then Lua pad_press / pad_block
+                    psx_mod_pad::apply(kdl_mod_engine, sys.hw.pads[0]);
                     gpu.item_glow_strength = psx_state::walking_in_room(sys.mem.ram) ? kdl_mod_engine.item_glow_strength() : 0.0f;
                     gpu.item_glow_rgb = kdl_mod_engine.item_glow_rgb();
                     gpu.item_glow_pulse_speed = kdl_mod_engine.item_glow_pulse_speed();
@@ -3764,6 +3682,7 @@ int main(int argc, char **argv) {
                     kdl_cheat_engine.apply(sys.mem.ram, psx::kRamSize, cboot);
                 }
                 sys.run_frame();
+                psx_mod_pad::serve_picture(kdl_mod_engine, gpu);
                 kdl_disc_prompt.on_frame(sys);
             }
             suppress_catchup_audio = false;

@@ -542,8 +542,7 @@ void evaluate_skin_matrices(const GlbModel &model, const ModelDrawParams &p,
             };
         }
 
-        // Physical PS1 standing height of Koudelka (~1725 PS1 units in both exploration & battle)
-        const float world_scale = 1725.0f * model.norm_scale * std::clamp(p.user_scale, 0.25f, 3.0f);
+        const float world_scale = p.standing_height * model.norm_scale * std::clamp(p.user_scale, 0.25f, 3.0f);
 
         // Anchor HD Hips right at the 3D midpoint of PS1's Left & Right hip sockets (#10 & #13)
         const float hips_cam[3] = {

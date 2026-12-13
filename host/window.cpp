@@ -84,6 +84,7 @@
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
 #include "ps2/video.hpp"
+#include "button_prompts_sdl.hpp"
 #include "stretch.hpp"
 #include "stutter_log.hpp"
 #include "ui_chimes.hpp"
@@ -715,6 +716,8 @@ void load_keys() {
     g_color_temp = std::clamp(config.color_temp, -50, 50);
     const bool beta_on = (config.experimental_beta != 0);
     g_experimental_beta.store(beta_on, std::memory_order_relaxed);
+    nocturne::prompts::configure(config.button_icons, beta_on);
+    nocturne::prompts::set_bindings(g_hotkeys);
     if (!beta_on) g_turbo_toggled.store(false, std::memory_order_relaxed);
     g_film_grain = beta_on ? std::clamp(config.film_grain, 0, 100) : 0;
     g_crt_mask = beta_on ? std::clamp(config.crt_mask, 0, 2) : 0;
@@ -1314,30 +1317,32 @@ void poll_port(int port) {
                 mix_bytes(&c.alpha, sizeof(c.alpha));
                 mix_str(c.text);
             }
-            const std::uint32_t pinj = g_mod_engine.pad_inject_mask();
-            const std::uint32_t pblk = g_mod_engine.pad_block_mask();
-            if (pinj || pblk) {
-                auto to_ps2_mask = [](std::uint32_t m) -> std::uint16_t {
-                    std::uint16_t r = 0;
-                    if (m & mod_engine::mod_input::kPadCross)    r |= kCross;
-                    if (m & mod_engine::mod_input::kPadCircle)   r |= kCircle;
-                    if (m & mod_engine::mod_input::kPadSquare)   r |= kSquare;
-                    if (m & mod_engine::mod_input::kPadTriangle) r |= kTriangle;
-                    if (m & mod_engine::mod_input::kPadL1)       r |= kL1;
-                    if (m & mod_engine::mod_input::kPadR1)       r |= kR1;
-                    if (m & mod_engine::mod_input::kPadL2)       r |= kL2;
-                    if (m & mod_engine::mod_input::kPadR2)       r |= kR2;
-                    if (m & mod_engine::mod_input::kPadSelect)   r |= kSelect;
-                    if (m & mod_engine::mod_input::kPadStart)    r |= kStart;
-                    if (m & mod_engine::mod_input::kPadUp)       r |= kUp;
-                    if (m & mod_engine::mod_input::kPadDown)     r |= kDown;
-                    if (m & mod_engine::mod_input::kPadLeft)     r |= kLeft;
-                    if (m & mod_engine::mod_input::kPadRight)    r |= kRight;
-                    return r;
-                };
-                pressed &= static_cast<std::uint16_t>(~to_ps2_mask(pblk));
-                pressed |= to_ps2_mask(pinj);
+            // What mods do to the controller: a plugin's override first, then Lua pad_press / pad_block.
+            static constexpr struct { std::uint32_t mod; std::uint16_t ps2; } kModButtons[] = {
+                {NOCTURNE_PAD_CROSS, kCross}, {NOCTURNE_PAD_CIRCLE, kCircle}, {NOCTURNE_PAD_SQUARE, kSquare},
+                {NOCTURNE_PAD_TRIANGLE, kTriangle}, {NOCTURNE_PAD_L1, kL1}, {NOCTURNE_PAD_R1, kR1}, {NOCTURNE_PAD_L2, kL2},
+                {NOCTURNE_PAD_R2, kR2}, {NOCTURNE_PAD_SELECT, kSelect}, {NOCTURNE_PAD_START, kStart}, {NOCTURNE_PAD_UP, kUp},
+                {NOCTURNE_PAD_DOWN, kDown}, {NOCTURNE_PAD_LEFT, kLeft}, {NOCTURNE_PAD_RIGHT, kRight},
+            };
+            auto to_ps2_mask = [](std::uint32_t m) {
+                std::uint16_t r = 0;
+                for (const auto &b : kModButtons) if (m & b.mod) r |= b.ps2;
+                return r;
+            };
+            auto &automation = g_mod_engine.automation();
+            NocturnePadState player{0, lx, ly, rx, ry};
+            for (const auto &b : kModButtons) if (pressed & b.ps2) player.buttons |= b.mod;
+            automation.set_player_pad(player);
+            if (const NocturnePadState *bot = automation.pad_override()) {
+                pressed = to_ps2_mask(bot->buttons);
+                lx = bot->lx;
+                ly = bot->ly;
+                rx = bot->rx;
+                ry = bot->ry;
+                l2 = r2 = 0xFF;
             }
+            pressed &= static_cast<std::uint16_t>(~to_ps2_mask(g_mod_engine.pad_block_mask()));
+            pressed |= to_ps2_mask(g_mod_engine.pad_inject_mask());
             dev_open = g_mod_engine.dev_mode() && g_mod_dev_inspector_open;
         }
         const Uint32 now_ms = SDL_GetTicks();
@@ -2189,6 +2194,7 @@ void menu_paint(bool show_again) {
         v.filmic = g_filmic;
         v.vignette = g_vignette;
         v.toast_theme = g_toast_theme;
+        v.button_icons = g_keys.button_icons;
         v.gpu_adapter = gpu_adapter_label(g_gpu_next);
         v.gpu_adapter_next = g_gpu_next != g_gpu_now;
         v.gpu_adapter_locked = g_gpu_locked;
@@ -2818,6 +2824,7 @@ void poll_achievements_emulation() {
                 g_mod_engine.on_boot(ps2::g_ram, ps2::kRamSize);
             }
             g_mod_engine.set_coop_gameplay_paused(g_coop.active() && g_coop.mod_mismatch());
+            g_mod_engine.automation().set_allowed(!g_coop.active());
             g_mod_engine.on_frame(ps2::g_ram, ps2::kRamSize);
             auto toasts = g_mod_engine.take_toasts();
             for (auto &t : toasts) {
@@ -3782,6 +3789,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         if (!next || g_fmv_upscale == 0) g_fmv_split_pos = 0;
         g_gameplay_60fps.store(next && (g_keys.gameplay_60fps != 0), std::memory_order_relaxed);
         g_ssaa_downsample = next && (g_keys.ssaa_downsample != 0);
+        nocturne::prompts::configure(g_keys.button_icons, next);
         g_nfg_hwgs = next && (g_keys.nfg_hwgs != 0);
         g_crt_mask = next ? std::clamp(g_keys.crt_mask, 0, 2) : 0;
         g_scanlines = next ? std::clamp(g_keys.scanlines, 0, 100) : 0;
@@ -4368,6 +4376,13 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         set_notice(std::string("[BETA] Low-Latency / Ring Pro: ") + (next ? "ON" : "OFF"));
         break;
     }
+    case Command::button_icons: {
+        constexpr int n = nocturne::prompts::kModeCount;
+        g_keys.button_icons = (std::clamp(g_keys.button_icons, 0, n - 1) + (step < 0 ? n - 1 : 1)) % n;
+        nocturne::prompts::configure(g_keys.button_icons, g_experimental_beta.load(std::memory_order_relaxed));
+        save_setting("button_icons", nocturne::prompts::mode_word(g_keys.button_icons), "button icons");
+        break;
+    }
     case Command::turbo_ring_pause: {
         const bool next = !g_turbo_ring_pause.load(std::memory_order_relaxed);
         g_turbo_ring_pause.store(next, std::memory_order_relaxed);
@@ -4410,6 +4425,8 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
     case Command::reset_graphics: {
         g_experimental_beta.store(false, std::memory_order_relaxed);
         g_keys.experimental_beta = 0;
+        g_keys.button_icons = 0;
+        nocturne::prompts::configure(0, false);
         g_turbo_toggled.store(false, std::memory_order_relaxed);
         g_turbo_loads.store(false, std::memory_order_relaxed);
         g_load_turbo_active.store(false, std::memory_order_relaxed);
@@ -4511,6 +4528,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
             s = keymap::with_setting(s, "turbo_loads", "off");
             s = keymap::with_setting(s, "stutter_log", "off");
             s = keymap::with_setting(s, "low_latency", "off");
+            s = keymap::with_setting(s, "button_icons", "off");
             s = keymap::with_setting(s, "turbo_ring_pause", "off");
             s = keymap::with_setting(s, "force_bilinear_3d", "on");
             s = keymap::with_setting(s, "ssaa_downsample", "off");
@@ -5401,6 +5419,7 @@ void poll() {
             exit_photo_mode("window closed");
             close_menu("the window was closed");  // a game that waits for the menu must go on to see the halt
         }
+        if (nocturne::prompts::note_event(e) && (g_menu.is_open() || g_photo_mode)) menu_paint();
         if (photo_mode_event(e)) continue;
         if (menu_event(e)) continue;
         {

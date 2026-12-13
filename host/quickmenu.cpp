@@ -1,6 +1,7 @@
 #include "game_profile.hpp"
 #include "i18n.hpp"
 #include "quickmenu.hpp"
+#include "button_prompts.hpp"
 #include "screenshot.hpp"
 #include "ui_draw.hpp"
 
@@ -11,6 +12,8 @@
 #include <unordered_map>
 
 namespace quickmenu {
+
+using nocturne::prompts::Act;
 namespace {
 
 const char *game_display_title(ConsoleProfile prof = ConsoleProfile::ps2) {
@@ -67,11 +70,11 @@ constexpr Command kAudCmds[kAudEntries] = {
     Command::bgm_volume, Command::sfx_volume, Command::none
 };
 
-// Settings > Controls & Co-op Tab (9 core + 11 Wave E Co-op + Back = 21; Numpad 0-9 / Shift+Numpad 0-9 handle save/load directly)
-constexpr int kCtlEntries = 21;
+// Settings > Controls & Co-op Tab (10 core + 11 Wave E Co-op + Back = 22; Numpad 0-9 / Shift+Numpad 0-9 handle save/load directly)
+constexpr int kCtlEntries = 22;
 constexpr Command kCtlCmds[kCtlEntries] = {
     Command::fast_disc, Command::switch_disc, Command::autosave,
-    Command::turbo_speed, Command::turbo_loads, Command::low_latency, Command::turbo_ring_pause, Command::keys, Command::change_keys,
+    Command::turbo_speed, Command::turbo_loads, Command::low_latency, Command::turbo_ring_pause, Command::button_icons, Command::keys, Command::change_keys,
     Command::coop_pass_control, Command::coop_resync,
     Command::coop_slot_1, Command::coop_slot_2, Command::coop_slot_3, Command::coop_slot_4,
     Command::coop_auto_turn, Command::coop_relay_combos, Command::coop_hud_toggle, Command::coop_ping_toggle,
@@ -109,10 +112,10 @@ constexpr Command kPs1AudCmds[kPs1AudEntries] = {
     Command::audio_stretch, Command::chime_volume, Command::bgm_volume, Command::sfx_volume, Command::none
 };
 
-constexpr int kPs1CtlEntries = 18;
+constexpr int kPs1CtlEntries = 19;
 constexpr Command kPs1CtlCmds[kPs1CtlEntries] = {
     Command::fast_disc, Command::switch_disc, Command::turbo_speed, Command::turbo_loads, Command::low_latency,
-    Command::ps1_pad_modern, Command::change_keys, Command::ps1_flush_memcard,
+    Command::ps1_pad_modern, Command::button_icons, Command::change_keys, Command::ps1_flush_memcard,
     Command::coop_pass_control, Command::coop_resync,
     Command::coop_slot_1, Command::coop_slot_2, Command::coop_slot_3,
     Command::coop_auto_turn, Command::coop_hud_toggle, Command::coop_ping_toggle,
@@ -148,6 +151,7 @@ bool is_beta_command(Command c) {
     case Command::turbo_loads:
     case Command::low_latency:
     case Command::turbo_ring_pause:
+    case Command::button_icons:
     case Command::coop_pass_control:
     case Command::coop_resync:
     case Command::coop_slot_1:
@@ -390,8 +394,9 @@ int draw_selector_pill(ui_draw::Surface &surf, int right_x, int cy, int h, const
     return pw;
 }
 
-int draw_keycap_pill(ui_draw::Surface &surf, int right_x, int cy, int h, const std::string &text, bool lit, float sc) {
-    if (text.empty()) return 0;
+int draw_keycap_pill(ui_draw::Surface &surf, int right_x, int cy, int h, const std::string &key, bool lit, float sc) {
+    if (key.empty()) return 0;
+    const std::string text = nocturne::prompts::keycap(key);
     const int pill_h = std::max(17, std::min(h - 6, static_cast<int>(22.0f * sc + 0.5f)));
     const int px_sz = std::max(9, static_cast<int>(11.0f * sc + 0.5f));
     const auto tm = ui_draw::measure_text(ui_draw::FontStyle::Sans, px_sz, true, text);
@@ -438,7 +443,7 @@ bool is_side_command(Command c) {
     case Command::fullscreen: case Command::perf_hud: case Command::stutter_log: case Command::ring_hud: case Command::strict_ring: case Command::title_perf:
     case Command::master_volume: case Command::volume_boost: case Command::mute: case Command::audio_device: case Command::audio_stretch:
     case Command::chime_volume: case Command::bgm_volume: case Command::sfx_volume:
-    case Command::fast_disc: case Command::switch_disc: case Command::autosave: case Command::turbo_speed: case Command::turbo_loads: case Command::low_latency: case Command::turbo_ring_pause:
+    case Command::fast_disc: case Command::switch_disc: case Command::autosave: case Command::turbo_speed: case Command::turbo_loads: case Command::low_latency: case Command::button_icons: case Command::turbo_ring_pause:
     case Command::coop_slot_1: case Command::coop_slot_2: case Command::coop_slot_3: case Command::coop_slot_4:
     case Command::coop_auto_turn: case Command::coop_relay_combos: case Command::coop_hud_toggle:
     case Command::coop_ping_toggle: case Command::coop_chat_toggle:
@@ -1201,7 +1206,8 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
         r.help = "Automatically writes a rolling Autosave (separate from Slots 0-9) when entering a new area.";
         return r;
     case Command::turbo_speed:
-        r.label = "Turbo Speed (Hold Tab / F3 / Sel+R2)";
+        r.label = nocturne::i18n::tr_fmt("qm.controls.turbo_speed", "Turbo Speed (Hold {0}, Toggle {1})",
+                                         {nocturne::prompts::turbo_hold(), nocturne::prompts::turbo_toggle()});
         r.kind = WidgetKind::selector;
         r.value = v.turbo_speed <= 0 ? "Max (Uncapped)" : (v.turbo_speed == 15 ? "1.5x Speed" : (std::to_string(v.turbo_speed) + "x Speed"));
         r.help = "Fast-forward multiplier with selective non-displayed frame-skipping (1.5x, 2x, 3x, 4x, or Max).";
@@ -1221,6 +1227,14 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
         r.help = nocturne::i18n::tr(
             "qm.controls.low_latency_help",
             "[BETA] Cuts swapchain queue depth to 1, tightens the audio buffer (~20 ms / 256 samples), and reduces input polling interval for ultra-crisp Judgment Ring timing.");
+        return r;
+    case Command::button_icons:
+        r.label = "[BETA] " + nocturne::i18n::tr("qm.controls.button_icons", "Button Icons");
+        r.kind = WidgetKind::selector;
+        r.value = nocturne::prompts::mode_name(v.button_icons);
+        r.help = nocturne::i18n::tr(
+            "qm.controls.button_icons_help",
+            "[BETA] Shows your controller's own buttons in these menus. Auto follows the last device you used. Pick one by hand if Auto guesses wrong.");
         return r;
     case Command::turbo_ring_pause:
         r.label = "Auto-Pause Turbo on Judgment Ring";
@@ -2106,17 +2120,17 @@ void Menu::draw_main(int window_width, int window_height, const Values &values, 
         case Command::open_settings:     label = nocturne::i18n::tr("qm.main.settings", "Settings"); right_badge = ">"; break;
         case Command::restart_game:
             label = (armed_main_cmd_ == Command::restart_game)
-                ? nocturne::i18n::tr("qm.main.confirm_restart", "Confirm Restart?  Press Enter / Cross")
+                ? nocturne::i18n::tr_fmt("qm.main.confirm_restart", "Confirm Restart?  Press {0}", {nocturne::prompts::act(Act::Ok)})
                 : nocturne::i18n::tr("qm.main.restart", "Restart Game");
             break;
         case Command::quit:
             label = (armed_main_cmd_ == Command::quit)
-                ? nocturne::i18n::tr("qm.main.confirm_quit", "Confirm Return?  Press Enter / Cross")
+                ? nocturne::i18n::tr_fmt("qm.main.confirm_quit", "Confirm Return?  Press {0}", {nocturne::prompts::act(Act::Ok)})
                 : nocturne::i18n::tr("qm.main.quit", "Return to Launcher");
             break;
         case Command::exit_all:
             label = (armed_main_cmd_ == Command::exit_all)
-                ? nocturne::i18n::tr("qm.main.confirm_exit_all", "Confirm Exit All?  Press Enter / Cross")
+                ? nocturne::i18n::tr_fmt("qm.main.confirm_exit_all", "Confirm Exit All?  Press {0}", {nocturne::prompts::act(Act::Ok)})
                 : nocturne::i18n::tr("qm.main.exit_all", "Exit Everything");
             break;
         default: break;
@@ -2158,7 +2172,7 @@ void Menu::draw_main(int window_width, int window_height, const Values &values, 
     // Footer hint
     const int fy = panel_h - pad - footer_h + spx(6.0f, 3);
     surf.fill_rect(ix, fy - spx(8.0f, 4), iw, 1, pal::kDivider);
-    const std::string hint = "Enter / Cross: Select   •   F1 / Esc / Circle: Resume";
+    const std::string hint = nocturne::prompts::hint({{Act::Ok, "select", "Select"}, {Act::Resume, "resume", "Resume"}});
     const int hpx = spx(11.5f, 9);
     const auto hm = ui_draw::measure_text(ui_draw::FontStyle::Sans, hpx, false, hint);
     ui_draw::draw_text(surf, ix + std::max(0, (iw - hm.width) / 2), fy, ui_draw::FontStyle::Sans, hpx, false, hint, pal::kDim, false);
@@ -2362,8 +2376,8 @@ void Menu::draw_settings(int window_width, int window_height, const Values &valu
     const int hint_y = fy + desc_box_h + spx(8.0f, 5);
     const int fpx = spx(11.0f, 8);
     const std::string hint = typing_scale_
-        ? "0-9: Type Scale   •   Backspace: Erase   •   Enter: Apply Live   •   Esc: Cancel"
-        : "Q / E or L1 / R1: Switch Tab   •   Left / Right: Adjust   •   Enter / Click: Toggle   •   Esc / Circle: Back";
+        ? nocturne::prompts::hint({{Act::Digits, "type_scale", "Type Scale"}, {Act::Erase, "erase", "Erase"}, {Act::Enter, "apply", "Apply Live"}, {Act::Escape, "cancel", "Cancel"}})
+        : nocturne::prompts::hint({{Act::Tab, "switch_tab", "Switch Tab"}, {Act::Adjust, "adjust", "Adjust"}, {Act::Click, "toggle", "Toggle"}, {Act::Back, "back", "Back"}});
     const std::string fit_hint = ui_draw::fit_text_px(ui_draw::FontStyle::Sans, fpx, false, hint, iw);
     ui_draw::draw_text(surf, ix, hint_y, ui_draw::FontStyle::Sans, fpx, false, fit_hint, pal::kDim, false);
 }
@@ -2474,7 +2488,7 @@ void Menu::draw_keys(int window_width, int window_height, const Values &values, 
     {
         const bool lit = (selected_ == n);
         draw_nocturne_row(surf, ix, fy_rows, list_w, row_h, sc, lit, defaults_armed_, false);
-        const std::string txt = defaults_armed_ ? "Confirm Reset to Default Keys?  Press Enter / Cross again" : "Restore Default Keyboard Bindings";
+        const std::string txt = defaults_armed_ ? nocturne::i18n::tr_fmt("qm.keys.confirm_reset", "Confirm Reset to Default Keys?  Press {0} again", {nocturne::prompts::act(Act::Ok)}) : nocturne::i18n::tr("qm.keys.reset", "Restore Default Keyboard Bindings");
         const auto tm = ui_draw::measure_text(ui_draw::FontStyle::Sans, lbl_px, lit || defaults_armed_, txt);
         ui_draw::draw_text(surf, ix + spx(14.0f, 9), fy_rows + (row_h - tm.height) / 2, ui_draw::FontStyle::Sans, lbl_px,
                            lit || defaults_armed_, txt,
@@ -2501,7 +2515,7 @@ void Menu::draw_keys(int window_width, int window_height, const Values &values, 
                            ui_draw::fit_text_px(ui_draw::FontStyle::Sans, npx, true, values.key_note, iw), pal::kTitle, false);
     }
     ui_draw::draw_text(surf, ix, ny + spx(19.0f, 14), ui_draw::FontStyle::Sans, spx(11.0f, 8), false,
-                       "Enter / Click: Rebind Action   •   Esc / Circle: Back", pal::kTextSoft, false);
+                       nocturne::prompts::hint({{Act::Click, "rebind", "Rebind Action"}, {Act::Back, "back", "Back"}}), pal::kTextSoft, false);
     ui_draw::draw_text(surf, ix, ny + spx(35.0f, 26), ui_draw::FontStyle::Sans, spx(10.5f, 8), false,
                        "Reserved hotkeys: F1 (Menu), F2, F3 (Turbo), F4 (Photo), F6/F7 (Co-op), F10 (HUD), F11 (Fullscreen), F12 (Shot), Ctrl/Shift+Num 0-9 (Save/Load)", pal::kDim, false);
 }
@@ -2625,7 +2639,7 @@ void Menu::draw_achievements(int window_width, int window_height, const Values &
     int rx = inner_x + inner_w;
     const bool back_lit = selected_ >= n;
     {
-        const std::string blbl = "Back (Esc)";
+        const std::string blbl = nocturne::i18n::tr("prompts.do.back", "Back") + " (" + nocturne::prompts::act(Act::Escape) + ")";
         const int bw = ui_draw::measure_text(ui_draw::FontStyle::Sans, pill_px, true, blbl).width + spx(20.0f, 12);
         rx -= bw;
         const std::uint32_t bg = back_lit ? ui_draw::rgba(232, 184, 78, 250) : ui_draw::rgba(46, 30, 44, 235);
@@ -3021,7 +3035,12 @@ void Menu::draw_achievements(int window_width, int window_height, const Values &
         : (n > 0 ? ("Back  (" + std::to_string(n) + " achievements)") : std::string("0 matching achievements"));
     ui_draw::draw_text(surf, inner_x, fy + spx(4.0f, 2), ui_draw::FontStyle::Sans, foot_px, true,
                        pos_str, ui_draw::rgba(218, 194, 134, 240), false);
-    const std::string hint = nocturne::i18n::tr("qm.ra.hint", "Up/Down/Wheel: Browse  |  PgUp/PgDn: Jump  |  Q/E or Click: Type  |  L/R: Status  |  Esc: Back");
+    std::string hint = nocturne::i18n::tr("qm.ra.hint", "Up/Down/Wheel: Browse  |  PgUp/PgDn: Jump  |  Q/E or Click: Type  |  L/R: Status  |  Esc: Back");
+    if (nocturne::prompts::look().kind == nocturne::prompts::Look::Pad) {
+        // The two engines use the D-pad and the shoulder buttons the other way round on this page.
+        const bool ps1 = values.profile == ConsoleProfile::ps1;
+        hint = nocturne::prompts::hint({{ps1 ? Act::Adjust : Act::Tab, "type", "Type"}, {ps1 ? Act::Tab : Act::Adjust, "status", "Status"}, {Act::Back, "back", "Back"}});
+    }
     const std::string fit_hint = ui_draw::fit_text_px(ui_draw::FontStyle::Sans, foot_px, false, hint, inner_w - spx(230.0f, 140));
     const int hw = ui_draw::measure_text(ui_draw::FontStyle::Sans, foot_px, false, fit_hint).width;
     ui_draw::draw_text(surf, inner_x + inner_w - hw, fy + spx(4.0f, 2), ui_draw::FontStyle::Sans, foot_px, false,
@@ -3228,8 +3247,8 @@ void Menu::draw_save_states(int window_width, int window_height, const Values &v
 
         if (slot_delete_armed_ || slot_save_armed_) {
             const std::string warn = slot_delete_armed_
-                ? "Press Del / Triangle again to DELETE this slot!"
-                : "Press X again to OVERWRITE this slot!";
+                ? nocturne::i18n::tr_fmt("qm.saves.delete_again", "Press {0} again to DELETE this slot!", {nocturne::prompts::act(Act::Delete)})
+                : nocturne::i18n::tr_fmt("qm.saves.overwrite_again", "Press {0} again to OVERWRITE this slot!", {nocturne::prompts::act(Act::Save)});
             const int wh = spx(32.0f, 24);
             surf.fill_gradient_rounded_rect(cx0, cy_pos, cw, wh, static_cast<float>(spx(6.0f, 4)),
                                             pal::kDangerLeft, pal::kDangerRight, 0.15f, true);
@@ -3241,7 +3260,7 @@ void Menu::draw_save_states(int window_width, int window_height, const Values &v
         }
     } else {
         ui_draw::draw_wrapped_text(surf, cx0, cy_pos, cw, 3, spx(4.0f, 2), ui_draw::FontStyle::Sans, spx(13.0f, 10), false,
-                                   "No save state stored in this slot yet. Press X (or Ctrl+Numpad 0-9 in-game) to capture your position and screenshot.",
+                                   nocturne::i18n::tr_fmt("qm.saves.empty_slot", "No save state stored in this slot yet. Press {0} (or Ctrl+Numpad 0-9 in-game) to capture your position and screenshot.", {nocturne::prompts::act(Act::Save)}),
                                    pal::kDim, false);
     }
 
@@ -3249,10 +3268,10 @@ void Menu::draw_save_states(int window_width, int window_height, const Values &v
     const int fy = panel_h - pad - footer_h + spx(6.0f, 3);
     surf.fill_rect(ix, fy - spx(6.0f, 3), iw, 1, pal::kDivider);
     const std::string hint = save_mode_ == SavePickerMode::save_pick
-        ? "Enter / 0–9 / Cross: Save to Slot   •   Esc / Circle: Cancel"
+        ? nocturne::prompts::hint({{Act::PickSlot, "save_slot", "Save to Slot"}, {Act::Back, "cancel", "Cancel"}})
         : (save_mode_ == SavePickerMode::load_pick
-            ? "Enter / 0–9 / Cross: Load Slot   •   Esc / Circle: Cancel"
-            : "Enter / L: Load   •   X: Save   •   Del / Y: Delete   •   0–9: Jump   •   Esc: Back");
+            ? nocturne::prompts::hint({{Act::PickSlot, "load_slot", "Load Slot"}, {Act::Back, "cancel", "Cancel"}})
+            : nocturne::prompts::hint({{Act::Load, "load", "Load"}, {Act::Save, "save", "Save"}, {Act::Delete, "delete", "Delete"}, {Act::Jump, "jump", "Jump"}, {Act::Back, "back", "Back"}}));
     ui_draw::draw_text(surf, ix, fy, ui_draw::FontStyle::Sans, spx(11.5f, 9), false,
                        ui_draw::fit_text_px(ui_draw::FontStyle::Sans, spx(11.5f, 9), false, hint, iw), pal::kDim, false);
 }
@@ -3330,7 +3349,7 @@ void Menu::draw_mods(int window_width, int window_height, const Values &values, 
             ui_draw::draw_text(surf, ix + spx(12.0f, 8), ry + spx(6.0f, 4), ui_draw::FontStyle::Sans, spx(13.5f, 11), lit,
                                ui_draw::fit_text_px(ui_draw::FontStyle::Sans, spx(13.5f, 11), lit, sd.label, text_max),
                                lit ? ui_draw::rgba(255, 244, 206, 255) : pal::kText, lit);
-            const std::string desc = sd.description.empty() ? "Left/Right or Enter to adjust" : sd.description;
+            const std::string desc = sd.description.empty() ? nocturne::prompts::hint({{Act::Adjust, "adjust", "Adjust"}}) : sd.description;
             ui_draw::draw_text(surf, ix + spx(12.0f, 8), ry + spx(25.0f, 19), ui_draw::FontStyle::Sans, spx(10.5f, 8), false,
                                ui_draw::fit_text_px(ui_draw::FontStyle::Sans, spx(10.5f, 8), false, desc, text_max),
                                pal::kDim, false);
@@ -3356,7 +3375,7 @@ void Menu::draw_mods(int window_width, int window_height, const Values &values, 
         const int fy = ph - pad - spx(14.0f, 10);
         surf.fill_rect(ix, fy - spx(6.0f, 3), iw, 1, pal::kDivider);
         ui_draw::draw_text(surf, ix, fy, ui_draw::FontStyle::Sans, spx(11.0f, 9), false,
-                           "Left / Right / Enter: Change Setting Live   •   Esc / Circle: Back to Mods",
+                           nocturne::prompts::hint({{Act::Adjust, "change", "Change Setting Live"}, {Act::Back, "back_mods", "Back to Mods"}}),
                            pal::kDim, false);
         return;
     }
@@ -3447,7 +3466,7 @@ void Menu::draw_mods(int window_width, int window_height, const Values &values, 
     const int fy = ph - pad - spx(14.0f, 10);
     surf.fill_rect(ix, fy - spx(6.0f, 3), iw, 1, pal::kDivider);
     ui_draw::draw_text(surf, ix, fy, ui_draw::FontStyle::Sans, spx(11.0f, 9), false,
-                       "Enter / Cross: Toggle Mod   •   Right: Mod Settings   •   Esc / Circle: Back",
+                       nocturne::prompts::hint({{Act::Ok, "toggle_mod", "Toggle Mod"}, {Act::ModSettings, "mod_settings", "Mod Settings"}, {Act::Back, "back", "Back"}}),
                        pal::kDim, false);
 }
 
@@ -3590,7 +3609,7 @@ void Menu::draw_bug_snapshot_done(int window_width, int window_height, Picture &
 
     const int fy = panel_h - pad - spx(18.0f, 12);
     surf.fill_rect(ix, fy - spx(8.0f, 4), iw, 1, pal::kDivider);
-    const std::string hint = "Enter / Cross: Select   •   Esc / Circle: Back to Menu";
+    const std::string hint = nocturne::prompts::hint({{Act::Ok, "select", "Select"}, {Act::Back, "back_menu", "Back to Menu"}});
     const int hpx = spx(11.5f, 9);
     const auto hm = ui_draw::measure_text(ui_draw::FontStyle::Sans, hpx, false, hint);
     ui_draw::draw_text(surf, ix + std::max(0, (iw - hm.width) / 2), fy, ui_draw::FontStyle::Sans, hpx, false, hint, pal::kDim, false);
@@ -3690,7 +3709,7 @@ void Menu::draw_photo_mode_bar(int window_width, int window_height, float zoom, 
     const std::string line1 = ui_draw::fit_text_px(ui_draw::FontStyle::Sans, top_px, true, stat_buf, bar_w - pad_x * 2);
     const std::string line2 = ui_draw::fit_text_px(
         ui_draw::FontStyle::Sans, bot_px, false,
-        "WASD/L-Stick: Pan  •  Wheel/L2-R2: Zoom  •  Q-E/L1: Tilt  •  Space/R1: +1 Frame  •  P/Start: Live  •  Tab/Square: Hide HUD  •  R/L3: Reset  •  H/Tri: Bar  •  F12/Cross: Capture  •  Esc/F4: Exit",
+        nocturne::prompts::hint({{Act::Shot, "shot", "Capture"}, {Act::Exit, "exit", "Exit"}, {Act::Pan, "pan", "Pan"}, {Act::Zoom, "zoom", "Zoom"}, {Act::Tilt, "tilt", "Tilt"}, {Act::Step, "step", "+1 Frame"}, {Act::Live, "live", "Live"}, {Act::Hud, "hud", "HUD"}, {Act::Reset, "reset", "Reset"}, {Act::Bar, "bar", "Bar"}}, "  •  "),
         bar_w - pad_x * 2);
 
     ui_draw::draw_text(surf, pad_x, spx(10.0f, 6), ui_draw::FontStyle::Sans, top_px, true, line1, pal::kTitle, true);

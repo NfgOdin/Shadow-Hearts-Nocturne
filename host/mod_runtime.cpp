@@ -94,6 +94,7 @@ void Engine::on_frame(std::uint8_t *ram, std::size_t ram_size) noexcept {
         canvas_cmds_.clear();
         pad_inject_ = 0;
         pad_block_ = 0;
+        automation_.begin_frame(frame_counter_);
         if (dev_mode_ && (frame_counter_ % 30u) == 0u) {
             poll_hot_reload(ram, ram_size);
         }
@@ -286,53 +287,48 @@ void Engine::dispatch_hotkeys(std::uint8_t *ram, std::size_t ram_size) noexcept 
     }
 }
 
-void Engine::dispatch_native_boot(std::uint8_t *ram, std::size_t ram_size) noexcept {
+template <class V1, class V2, class... Args>
+void Engine::call_plugins(V1 v1, V2 v2, std::uint8_t *ram, std::size_t ram_size, Args... args) noexcept {
     if (native_plugins_.empty()) return;
-    NocturneModApiV1 api = make_c_api(game_slug_.c_str(), ram, static_cast<std::uint32_t>(ram_size));
+    const auto size = static_cast<std::uint32_t>(ram_size);
+    const NocturneModApiV1 api1 = make_c_api(game_slug_.c_str(), ram, size);
+    const NocturneModApiV2 api2 = make_c_api_v2(ram, size);
     for (const auto &pl : native_plugins_) {
-        if (pl.callbacks.on_boot) pl.callbacks.on_boot(&api);
+        if (pl.v2) {
+            if (pl.callbacks2.*v2) (pl.callbacks2.*v2)(&api2, args...);
+        } else if (pl.callbacks.*v1) {
+            (pl.callbacks.*v1)(&api1, args...);
+        }
     }
+}
+
+void Engine::dispatch_native_boot(std::uint8_t *ram, std::size_t ram_size) noexcept {
+    call_plugins(&NocturneModCallbacksV1::on_boot, &NocturneModCallbacksV2::on_boot, ram, ram_size);
 }
 
 void Engine::dispatch_native_frame(std::uint8_t *ram, std::size_t ram_size) noexcept {
-    if (native_plugins_.empty()) return;
-    NocturneModApiV1 api = make_c_api(game_slug_.c_str(), ram, static_cast<std::uint32_t>(ram_size));
-    for (const auto &pl : native_plugins_) {
-        if (pl.callbacks.on_frame) pl.callbacks.on_frame(&api, frame_counter_);
-    }
+    call_plugins(&NocturneModCallbacksV1::on_frame, &NocturneModCallbacksV2::on_frame, ram, ram_size, frame_counter_);
 }
 
 void Engine::dispatch_native_battle_start(std::uint8_t *ram, std::size_t ram_size, std::uint32_t battle_id) noexcept {
-    if (coop_gameplay_paused_ || native_plugins_.empty()) return;
-    NocturneModApiV1 api = make_c_api(game_slug_.c_str(), ram, static_cast<std::uint32_t>(ram_size));
-    for (const auto &pl : native_plugins_) {
-        if (pl.callbacks.on_battle_start) pl.callbacks.on_battle_start(&api, battle_id);
-    }
+    if (coop_gameplay_paused_) return;
+    call_plugins(&NocturneModCallbacksV1::on_battle_start, &NocturneModCallbacksV2::on_battle_start, ram, ram_size, battle_id);
 }
 
 void Engine::dispatch_native_turn_begin(std::uint8_t *ram, std::size_t ram_size, std::uint32_t actor_slot) noexcept {
-    if (coop_gameplay_paused_ || native_plugins_.empty()) return;
-    NocturneModApiV1 api = make_c_api(game_slug_.c_str(), ram, static_cast<std::uint32_t>(ram_size));
-    for (const auto &pl : native_plugins_) {
-        if (pl.callbacks.on_turn_begin) pl.callbacks.on_turn_begin(&api, actor_slot);
-    }
+    if (coop_gameplay_paused_) return;
+    call_plugins(&NocturneModCallbacksV1::on_turn_begin, &NocturneModCallbacksV2::on_turn_begin, ram, ram_size, actor_slot);
 }
 
 void Engine::dispatch_native_ring_result(std::uint8_t *ram, std::size_t ram_size,
                                  std::uint32_t actor_slot, std::uint32_t hits, std::uint32_t perfects) noexcept {
-    if (coop_gameplay_paused_ || native_plugins_.empty()) return;
-    NocturneModApiV1 api = make_c_api(game_slug_.c_str(), ram, static_cast<std::uint32_t>(ram_size));
-    for (const auto &pl : native_plugins_) {
-        if (pl.callbacks.on_ring_result) pl.callbacks.on_ring_result(&api, actor_slot, hits, perfects);
-    }
+    if (coop_gameplay_paused_) return;
+    call_plugins(&NocturneModCallbacksV1::on_ring_result, &NocturneModCallbacksV2::on_ring_result, ram, ram_size, actor_slot, hits, perfects);
 }
 
 void Engine::dispatch_native_area_load(std::uint8_t *ram, std::size_t ram_size, const char *area_code) noexcept {
-    if (coop_gameplay_paused_ || native_plugins_.empty()) return;
-    NocturneModApiV1 api = make_c_api(game_slug_.c_str(), ram, static_cast<std::uint32_t>(ram_size));
-    for (const auto &pl : native_plugins_) {
-        if (pl.callbacks.on_area_load) pl.callbacks.on_area_load(&api, area_code);
-    }
+    if (coop_gameplay_paused_) return;
+    call_plugins(&NocturneModCallbacksV1::on_area_load, &NocturneModCallbacksV2::on_area_load, ram, ram_size, area_code);
 }
 
 void Engine::poll_semantic_events(std::uint8_t *ram, std::size_t ram_size) noexcept {

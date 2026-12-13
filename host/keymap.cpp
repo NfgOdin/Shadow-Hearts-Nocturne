@@ -1,4 +1,5 @@
 #include "keymap.hpp"
+#include "button_prompts.hpp"
 
 #include "ps2/pace.hpp"
 
@@ -728,6 +729,10 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
         if (name == "turboloads") {
             const std::string v = squash(value);
             config.turbo_loads = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
+        if (name == "buttonicons") {
+            config.button_icons = nocturne::prompts::parse_mode(value);
             continue;
         }
         if (name == "lowlatency") {

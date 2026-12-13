@@ -13,6 +13,7 @@
 //       * Hard:   +75% Bonus (Win: get bet back + 175% profit; Lose: lose bet)
 //   - True Triple Triad Card Bet: Winner picks 1 card from Loser's match hand!
 
+#include "button_prompts.hpp"
 #include "card_album.hpp"
 #include "card_game.hpp"
 
@@ -482,17 +483,31 @@ inline void draw_gothic_prompt(HWND hwnd, HDC hdc, GothicPromptState *st) {
         RECT tr = brc;
         DrawTextW(mem, lbl, -1, &tr, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
     };
-    draw_action_btn(st->rc_start, L"Start Duel  [A / Enter]", st->can_start(), true,
+    // Plain letters here: this window draws with GDI, not with ui_draw.
+    namespace pr = nocturne::prompts;
+    const pr::Look look = pr::look();
+    const auto named = [&look](pr::Button b, const wchar_t *both, const wchar_t *key) -> std::wstring {
+        if (look.kind == pr::Look::Both) return both;
+        if (look.kind == pr::Look::Keys) return key;
+        wchar_t buf[16] = {};
+        MultiByteToWideChar(CP_UTF8, 0, ui_draw::glyph::label(look.family, b), -1, buf, 16);
+        return buf;
+    };
+    const std::wstring ok = named(pr::Button::A, L"A / Enter", L"Enter"), no = named(pr::Button::B, L"B / Esc", L"Esc");
+    draw_action_btn(st->rc_start, (L"Start Duel  [" + ok + L"]").c_str(), st->can_start(), true,
                     st->hovered_id == 20 || (st->focus_row == 2 && st->action_col == 0));
-    draw_action_btn(st->rc_decline, L"Decline  [B / Esc]", true, false,
+    draw_action_btn(st->rc_decline, (L"Decline  [" + no + L"]").c_str(), true, false,
                     st->hovered_id == 21 || (st->focus_row == 2 && st->action_col == 1));
 
     // Bottom Controller & Keyboard Legend
     SelectObject(mem, f_small);
     SetTextColor(mem, RGB(156, 146, 168));
     RECT r_hint{16, H - 26, W - 16, H - 8};
-    DrawTextW(mem, L"[D-Pad] Select / Adjust Bet   •   [LB/RB] ±250   •   [Y] Max Bet   •   [A/Enter] Start   •   [B/Esc] Back",
-              -1, &r_hint, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    std::wstring legend = L"[D-Pad] Select / Adjust Bet   •   [LB/RB] ±250   •   [Y] Max Bet   •   [A/Enter] Start   •   [B/Esc] Back";
+    if (look.kind == pr::Look::Pad)
+        legend = L"[D-Pad] Select / Adjust Bet   •   [" + named(pr::Button::L1, L"", L"") + L"/" + named(pr::Button::R1, L"", L"") +
+                 L"] ±250   •   [" + named(pr::Button::Y, L"", L"") + L"] Max Bet   •   [" + ok + L"] Start   •   [" + no + L"] Back";
+    DrawTextW(mem, legend.c_str(), -1, &r_hint, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
 
     BitBlt(hdc, 0, 0, W, H, mem, 0, 0, SRCCOPY);
 

@@ -774,13 +774,35 @@ NocturneModApiV1 Engine::make_c_api(const char *slug, std::uint8_t *ram, std::ui
     return api;
 }
 
+NocturneModApiV2 Engine::make_c_api_v2(std::uint8_t *ram, std::uint32_t ram_size) noexcept {
+    NocturneModApiV2 api{};
+    api.v1 = make_c_api(game_slug_.c_str(), ram, ram_size);
+    api.v1.api_version = NOCTURNE_MOD_API_VERSION_2;
+    api.struct_size = sizeof(NocturneModApiV2);
+    api.host = &automation_;
+    api.set_pad_override = [](void *h, const NocturnePadState *pad, std::uint32_t ttl) -> bool {
+        return h && static_cast<Automation *>(h)->set_override(pad, ttl);
+    };
+    api.clear_pad_override = [](void *h) { if (h) static_cast<Automation *>(h)->clear_override(); };
+    api.get_player_pad = [](void *h, NocturnePadState *out) -> bool { return h && static_cast<Automation *>(h)->player_pad(out); };
+    api.request_frame = [](void *h, std::uint32_t w, std::uint32_t ht) -> bool {
+        return h && static_cast<Automation *>(h)->request_picture(w, ht);
+    };
+    api.take_frame = [](void *h, std::uint8_t *rgba, std::uint32_t cap, std::uint32_t *w, std::uint32_t *ht, std::uint64_t *frame) -> std::uint32_t {
+        return h ? static_cast<Automation *>(h)->take_picture(rgba, cap, w, ht, frame) : 0u;
+    };
+    return api;
+}
+
 void Engine::unload_native_plugins() noexcept {
 #ifdef _WIN32
     for (auto &pl : native_plugins_) {
+        if (pl.v2 && pl.callbacks2.on_shutdown) pl.callbacks2.on_shutdown();
         if (pl.handle) FreeLibrary(static_cast<HMODULE>(pl.handle));
     }
 #endif
     native_plugins_.clear();
+    automation_.reset();
 }
 
 void Engine::load_native_plugin(const std::string &mod_name, const std::filesystem::path &dll_path) {
@@ -790,10 +812,22 @@ void Engine::load_native_plugin(const std::string &mod_name, const std::filesyst
         push_log("[" + mod_name + "] Failed to load native plugin " + dll_path.filename().string());
         return;
     }
+    if (auto init2 = reinterpret_cast<NocturneModInitV2Fn>(GetProcAddress(h, "NocturneModInitV2"))) {
+        const NocturneModApiV2 api2 = make_c_api_v2(nullptr, 0);
+        LoadedPlugin pl{mod_name, dll_path.filename().string(), static_cast<void *>(h), {}, true, {}};
+        if (!init2(&api2, &pl.callbacks2)) {
+            FreeLibrary(h);
+            push_log("[" + mod_name + "] NocturneModInitV2 returned false for " + dll_path.filename().string());
+            return;
+        }
+        native_plugins_.push_back(std::move(pl));
+        push_log("[" + mod_name + "] Loaded native plugin " + dll_path.filename().string() + " (API v2)");
+        return;
+    }
     auto init_fn = reinterpret_cast<NocturneModInitFn>(GetProcAddress(h, "NocturneModInitV1"));
     if (!init_fn) {
         FreeLibrary(h);
-        push_log("[" + mod_name + "] Missing NocturneModInitV1 export in " + dll_path.filename().string());
+        push_log("[" + mod_name + "] Missing NocturneModInitV1 or V2 export in " + dll_path.filename().string());
         return;
     }
     NocturneModApiV1 api = make_c_api(game_slug_.c_str(), nullptr, 0);
@@ -803,7 +837,7 @@ void Engine::load_native_plugin(const std::string &mod_name, const std::filesyst
         push_log("[" + mod_name + "] NocturneModInitV1 returned false for " + dll_path.filename().string());
         return;
     }
-    native_plugins_.push_back(LoadedPlugin{mod_name, dll_path.filename().string(), static_cast<void *>(h), cbs});
+    native_plugins_.push_back(LoadedPlugin{mod_name, dll_path.filename().string(), static_cast<void *>(h), cbs, false, {}});
     push_log("[" + mod_name + "] Loaded native plugin " + dll_path.filename().string());
 #else
     (void)mod_name; (void)dll_path;

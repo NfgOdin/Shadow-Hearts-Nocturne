@@ -1,4 +1,5 @@
 // Written by NFG.
+#include "psx/heap_rescue.hpp"
 #include "psx/recomp_helpers.hpp"
 #include "psx/system.hpp"
 #include "analysis.hpp"
@@ -444,10 +445,59 @@ void test_wave4_inline_fastpath_and_cpu_headroom() {
 
 }  // namespace
 
+// Koudelka's out of memory handler calls A(3Ah) _exit. Four uploaded textures wait for a delayed task to free them.
+void test_heap_rescue() {
+    psx::System sys;
+    sys.reset();
+    auto put = [&](std::uint32_t addr, std::uint32_t v) { sys.mem.write32(sys, addr, v); };
+    // The code and tables the rescue checks for, with a cleanup that only clears the buffer pointer.
+    put(0x800A0CDCu, 0x27BDFFE8u);
+    put(0x800A0CE4u, 0x0C02833Fu);
+    const std::uint32_t cleanup[] = {0x27BDFFE8u, 0xAFB00010u, 0x00808021u, 0xAFBF0014u, 0x8E040018u, 0u, 0u, 0u, 0u, 0u,
+                                     0xAE000018u, 0x8FBF0014u, 0x8FB00010u, 0u, 0x03E00008u, 0x27BD0018u};
+    for (std::uint32_t i = 0; i < 16u; ++i) put(0x80024FA8u + i * 4u, cleanup[i]);
+    put(0x80010894u, 0x80024FA8u);
+
+    auto add_task = [&](std::uint32_t at, std::uint32_t next, std::uint32_t texture_vtable) {
+        put(at, 0x80010338u); put(at + 4u, next); put(at + 8u, at + 0x20u);
+        put(at + 0x20u, 0x80010118u); put(at + 0x24u, at + 0x48u);
+        put(at + 0x40u, texture_vtable); put(at + 0x48u, 0x80010888u); put(at + 0x58u, 0x80140000u);
+    };
+    add_task(0x80180000u, 0x80180100u, 0x800108A0u);
+    add_task(0x80180100u, 0x80180200u, 0x80012345u);  // not a texture, must be left alone
+    add_task(0x80180200u, 0u, 0x800108A0u);
+    put(0x800AC678u, 0x80180000u);
+
+    auto exit_call = [&](std::uint64_t frame, std::uint32_t ra) {
+        sys.frame_count = frame;
+        sys.cpu.r[4] = 0xFFFFFFFFu;
+        sys.cpu.r[16] = 0x000080C0u;
+        sys.cpu.r[29] = 0x801FF000u;
+        sys.cpu.r[31] = ra;
+        return static_cast<std::uint32_t>(psx::heap_rescue::on_exit_call(sys));
+    };
+    check_eq("Heap rescue ignores other _exit callers", exit_call(100u, 0x80020000u), 0u);
+    check_eq("Heap rescue waits for the upload (frame 0)", exit_call(100u, 0x000A0CECu), 0u);
+    check_eq("Heap rescue waits for the upload (frame 1)", exit_call(101u, 0x000A0CECu), 0u);
+    check_eq("Heap rescue frees both textures", exit_call(102u, 0x000A0CECu), 2u);
+    check_eq("First texture pointer cleared", sys.mem.ram32(0x80180058u), 0u);
+    check_eq("Other task left alone", sys.mem.ram32(0x80180158u), 0x80140000u);
+    check_eq("Last texture pointer cleared", sys.mem.ram32(0x80180258u), 0u);
+    check_eq("Caller's $s0 kept", sys.cpu.r[16], 0x000080C0u);
+    check_eq("Caller's $sp kept", sys.cpu.r[29], 0x801FF000u);
+    check_eq("Caller's $ra kept", sys.cpu.r[31], 0x000A0CECu);
+    check_eq("Nothing left to free", exit_call(103u, 0x000A0CECu), 0u);
+
+    put(0x80180058u, 0x80140000u);
+    put(0x80024FB0u, 0u);  // another build of the game
+    check_eq("Heap rescue checks the game's code", exit_call(104u, 0x000A0CECu), 0u);
+}
+
 int main() {
     test_load_delay_unaligned_and_div();
     test_bios_events_memcard_and_otc_dma();
     test_wave4_inline_fastpath_and_cpu_headroom();
+    test_heap_rescue();
 
     if (g_failures != 0) {
         std::fprintf(stderr, "nfg_psxrecomp_test FAILED (%d failure(s))\n", g_failures);

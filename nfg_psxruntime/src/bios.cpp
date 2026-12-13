@@ -1,5 +1,6 @@
 // Written by NFG.
 #include "psx/bios.hpp"
+#include "psx/heap_rescue.hpp"
 #include "psx/interpreter.hpp"
 #include "psx/pgxp.hpp"
 #include "psx/system.hpp"
@@ -658,7 +659,8 @@ void Bios::call_a0(System &sys, std::uint32_t fn) {
         heap_cur_ = r[4];
         heap_end_ = r[4] + r[5];
         break;
-    case 0x3Au:  // _96_init (ISO9660 CD filesystem init)
+    case 0x3Au:  // _exit(exitcode). We return to the caller, and Koudelka then retries the memory it ran out of.
+        heap_rescue::on_exit_call(sys);
         r[2] = 1u;
         break;
     case 0x3Cu:  // putchar(ch)
