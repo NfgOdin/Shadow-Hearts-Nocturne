@@ -1347,7 +1347,9 @@ option(NOCTURNE_RTX "Build native D3D12 + NVIDIA RTX / Streamline / DXR subsyste
 if(WIN32 AND NOT EMSCRIPTEN AND NOCTURNE_RTX)
     add_library(nocturne_rtx STATIC
         rtx/src/rtx_device.cpp
-        rtx/src/streamline_host.cpp)
+        rtx/src/streamline_host.cpp
+        rtx/src/motion_vectors.cpp
+        rtx/src/rtx_presenter.cpp)
     target_include_directories(nocturne_rtx PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/rtx/include")
     target_compile_options(nocturne_rtx PRIVATE -Wall -Wextra)
     target_link_libraries(nocturne_rtx PUBLIC d3d12 dxgi dxguid)
@@ -1365,6 +1367,10 @@ if(WIN32 AND NOT EMSCRIPTEN AND NOCTURNE_RTX)
         add_executable(rtx_probe_test EXCLUDE_FROM_ALL tests/rtx_probe_test.cpp)
         target_link_libraries(rtx_probe_test PRIVATE nocturne_rtx)
         target_compile_options(rtx_probe_test PRIVATE -Wall -Wextra)
+
+        add_executable(rtx_presenter_test EXCLUDE_FROM_ALL tests/rtx_presenter_test.cpp)
+        target_link_libraries(rtx_presenter_test PRIVATE nocturne_rtx)
+        target_compile_options(rtx_presenter_test PRIVATE -Wall -Wextra)
     endif()
 endif()
 

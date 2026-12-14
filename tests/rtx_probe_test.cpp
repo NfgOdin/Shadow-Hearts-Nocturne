@@ -110,6 +110,7 @@ int main(int argc, char **argv) {
             std::printf("[Streamline] DLSS RR (Ray Reconstruct):  %s\n", st.dlss_rr ? "SUPPORTED" : "UNSUPPORTED");
             std::printf("[Streamline] DLSS-G  (Frame Gen RTX40+): %s\n", st.dlss_g ? "SUPPORTED" : "UNSUPPORTED (requires RTX 40+)");
             std::printf("[Streamline] NVIDIA Reflex Low Latency:  %s\n", st.reflex ? "SUPPORTED" : "UNSUPPORTED");
+            std::printf("[Streamline] NVIDIA Image Scaling (NIS): %s\n", st.nis ? "SUPPORTED" : "UNSUPPORTED");
         }
     }
 #endif

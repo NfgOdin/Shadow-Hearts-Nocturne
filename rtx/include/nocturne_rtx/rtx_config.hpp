@@ -34,7 +34,10 @@ struct RtxConfig {
     float rt_roughness_bias = 0.0f;
     bool remix_capture = false;
     bool debug_layer = false;
-    std::uint32_t vram_budget_mb = 0;  // 0 = auto (80% of OS DXGI budget)
+    bool nis_sharpen = false;          // Optional NIS sharpen-only pass after DLSS (sl.nis)
+    float nis_sharpness = 0.25f;       // [0.0, 1.0]
+    std::uint32_t vram_budget_mb = 0;  // 0 = auto (uses vram_budget_pct of OS DXGI budget)
+    std::uint32_t vram_budget_pct = 85u;
 };
 
 struct RtxCapabilities {
@@ -54,7 +57,34 @@ struct RtxCapabilities {
     bool dlss_rr_supported = false;
     bool dlss_g_supported = false;
     bool reflex_supported = false;
+    bool nis_supported = false;
     std::string last_error;
+};
+
+struct DlssRenderSize {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::uint32_t min_width = 0;
+    std::uint32_t min_height = 0;
+    std::uint32_t max_width = 0;
+    std::uint32_t max_height = 0;
+    float optimal_sharpness = 0.0f;
+    bool valid = false;
+};
+
+struct RtxFrameStats {
+    std::uint64_t frame_index = 0;
+    std::uint32_t render_w = 0;
+    std::uint32_t render_h = 0;
+    std::uint32_t output_w = 0;
+    std::uint32_t output_h = 0;
+    bool dlss_ran = false;
+    bool nis_ran = false;
+    bool cut_reset = false;
+    bool vram_capped = false;
+    std::uint64_t vram_usage_mb = 0;
+    std::uint64_t vram_budget_mb = 0;
+    float mean_luma_delta = 0.0f;
 };
 
 inline const char *dlss_mode_name(DlssMode m) noexcept {

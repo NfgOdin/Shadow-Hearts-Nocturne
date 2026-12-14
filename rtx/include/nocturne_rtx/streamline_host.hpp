@@ -7,6 +7,8 @@
 #include <string>
 
 struct ID3D12Device;
+struct ID3D12GraphicsCommandList;
+struct ID3D12Resource;
 struct IDXGIFactory;
 struct IDXGISwapChain;
 
@@ -18,8 +20,51 @@ struct StreamlineFeatureStatus {
     bool dlss_rr = false;
     bool dlss_g = false;
     bool reflex = false;
+    bool nis = false;
     std::string interposer_path;
     std::string last_error;
+};
+
+enum class PclMarkerKind : int {
+    SimEnd = 0,
+    RenderSubmitStart = 1,
+    RenderSubmitEnd = 2,
+    PresentStart = 3,
+    PresentEnd = 4,
+};
+
+struct DlssEvalDesc {
+    ID3D12Resource *color_in = nullptr;
+    std::uint32_t color_in_state = 0;
+    std::uint32_t color_in_format = 0;
+    ID3D12Resource *color_out = nullptr;
+    std::uint32_t color_out_state = 0;
+    std::uint32_t color_out_format = 0;
+    ID3D12Resource *depth = nullptr;
+    std::uint32_t depth_state = 0;
+    std::uint32_t depth_format = 0;
+    ID3D12Resource *mvec = nullptr;
+    std::uint32_t mvec_state = 0;
+    std::uint32_t mvec_format = 0;
+    std::uint32_t render_w = 0;
+    std::uint32_t render_h = 0;
+    std::uint32_t output_w = 0;
+    std::uint32_t output_h = 0;
+    float jitter_x = 0.0f;
+    float jitter_y = 0.0f;
+    bool depth_inverted = false;
+    bool reset = false;
+};
+
+struct NisEvalDesc {
+    ID3D12Resource *color_in = nullptr;
+    std::uint32_t color_in_state = 0;
+    std::uint32_t color_in_format = 0;
+    ID3D12Resource *color_out = nullptr;
+    std::uint32_t color_out_state = 0;
+    std::uint32_t color_out_format = 0;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
 };
 
 // Dynamic runtime host for NVIDIA Streamline SDK (sl.interposer.dll).
@@ -41,8 +86,31 @@ public:
     // Register an existing D3D12 device with Streamline and query supported features on the adapter.
     bool bind_d3d12_device(ID3D12Device *device, std::uint32_t adapter_luid_low, std::int32_t adapter_luid_high);
 
-    // Query Streamline feature support (DLSS SR, DLSS RR, DLSS-G, Reflex) for the given adapter LUID.
+    // Upgrade a native COM pointer (IDXGIFactory / IDXGISwapChain) to its Streamline proxy.
+    bool upgrade_interface(void **base_interface);
+    bool get_native_interface(void *proxy_interface, void **base_interface);
+
+    // Query Streamline feature support (DLSS SR, DLSS RR, DLSS-G, Reflex, NIS) for the given adapter LUID.
     StreamlineFeatureStatus query_features(std::uint32_t adapter_luid_low, std::int32_t adapter_luid_high);
+
+    // DLSS / NIS / Reflex configuration & evaluation helpers.
+    DlssRenderSize query_dlss_optimal_size(DlssMode mode, std::uint32_t output_w, std::uint32_t output_h) const;
+    bool set_dlss_options(std::uint32_t viewport_id, DlssMode mode, std::uint32_t output_w, std::uint32_t output_h, bool hdr = false);
+    bool set_nis_sharpen_options(std::uint32_t viewport_id, bool enabled, float sharpness, bool hdr = false);
+    bool set_reflex_options(ReflexMode mode, std::uint32_t frame_limit_us = 0);
+
+    // Per-frame token, Reflex sleep, PCL latency markers, and feature evaluation.
+    bool begin_frame(std::uint32_t frame_index, void **out_frame_token);
+    void mark_pcl(PclMarkerKind kind, void *frame_token);
+    bool evaluate_dlss(ID3D12GraphicsCommandList *cmd_list,
+                       void *frame_token,
+                       std::uint32_t viewport_id,
+                       const DlssEvalDesc &desc);
+    bool evaluate_nis_sharpen(ID3D12GraphicsCommandList *cmd_list,
+                              void *frame_token,
+                              std::uint32_t viewport_id,
+                              const NisEvalDesc &desc);
+    void free_viewport_resources(std::uint32_t viewport_id);
 
     const StreamlineFeatureStatus &status() const noexcept;
     bool is_initialized() const noexcept;
