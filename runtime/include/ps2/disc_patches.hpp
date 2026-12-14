@@ -17,6 +17,9 @@ struct ReadPatch {
     std::size_t at;                 // where in the guard the change starts
     const std::uint8_t *replace;    // the new bytes
     std::size_t size;
+    std::size_t fill = 0;           // when set: `replace` repeated over this many bytes from `at`; may run past the guard
+                                    // but must stay inside the same read, or the patch is skipped
+    bool multi_disc = false;        // built-in list only: applied only while more than one disc is mounted
 };
 
 // Applies every built-in patch whose guard lies wholly inside the read `[offset, offset + size)` and matches. Returns how

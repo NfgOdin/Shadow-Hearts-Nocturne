@@ -704,6 +704,81 @@ void read_patch_tests() {
     check(disc::apply_read_patches(static_cast<std::uint64_t>(89654) * disc::kSector, zeros.data(), zeros.size()) == 0 &&
               std::all_of(zeros.begin(), zeros.end(), [](std::uint8_t b) { return b == 0; }),
           "read patch: built-in list ignores a sector that does not hold the release's bytes");
+
+    // A fill patch: the pattern repeated past the guard, but only when all of it is inside the read.
+    const std::uint8_t black[] = {0, 0, 0, 0x80};
+    const disc::ReadPatch f[] = {{"fill", 4100, guard, sizeof guard, 4, black, sizeof black, 64}};
+    copy = buf;
+    check(disc::apply_read_patches(f, 1, 4096, copy.data(), copy.size()) == 1, "fill patch: applies on a match");
+    bool filled = copy[4 + 3] == 4;
+    for (std::size_t n = 0; n < 64; ++n) filled = filled && copy[4 + 4 + n] == black[n % 4];
+    check(filled && copy[4 + 4 + 64] == 0, "fill patch: exactly the fill range changes");
+    check(disc::apply_read_patches(f, 1, 4096, copy.data(), copy.size()) == 0, "fill patch: a patched read does not match again");
+    copy = buf;
+    check(disc::apply_read_patches(f, 1, 4096, copy.data(), 4 + 4 + 63) == 0 && copy[4 + 4] == 5,
+          "fill patch: a read that ends inside the fill is left alone");
+
+    // Covenant's insert-disc-2 picture (disc 1 FIELD.PKB): its palette turns black only while two discs are mounted.
+    const std::uint8_t dskchg2[] = {
+        0x05, 0x05, 0x03, 0x05, 0x0b, 0x0e, 0x05, 0x07, 0x0b, 0x05, 0x0b, 0x0e, 0x0b, 0x08, 0x0e, 0x0e,
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x80, 0x01, 0x02, 0x01, 0x80, 0x03, 0x03, 0x03, 0x80,
+        0x04, 0x04, 0x04, 0x80, 0x05, 0x05, 0x04, 0x80, 0x05, 0x05, 0x05, 0x80, 0x05, 0x08, 0x06, 0x80,
+    };
+    const std::uint64_t at = 4237ull * 2048u + 234496ull * 16u + 0x38000u;  // the sector holding the palette
+    std::vector<std::uint8_t> pic(disc::kSector, 0x11);
+    std::memcpy(pic.data(), dskchg2, sizeof dskchg2);
+    auto one = pic;
+    disc::set_discs({});
+    check(disc::apply_read_patches(at, one.data(), one.size()) == 0 && one == pic, "insert-disc picture: kept with one disc");
+    disc::set_discs({"disc1", "disc2"});
+    check(disc::apply_read_patches(at, one.data(), one.size()) == 1, "insert-disc picture: patched with two discs");
+    bool black_ok = std::memcmp(one.data(), dskchg2, 16) == 0;
+    for (std::size_t n = 0; n < 1024; ++n) black_ok = black_ok && one[16 + n] == black[n % 4];
+    check(black_ok && one[16 + 1024] == 0x11, "insert-disc picture: the whole palette and nothing else turns opaque black");
+    disc::set_discs({});
+}
+
+// Covenant's SSHSys::DiskChange: state 3 with a wanted disc mounts that disc at once, whether the game next polls the
+// status or reads the PVD; any other state, the disc already in, or another game leaves the discs alone.
+void disc_change_tests() {
+    const auto dir = std::filesystem::temp_directory_path() / "ps2-disc-change-test";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    std::vector<std::string> paths;
+    for (int i = 0; i < 2; ++i) {
+        auto img = image(20, disc::kSector);
+        dots(img, 20 * disc::kSector, 20, 20);
+        const auto path = dir / (i ? "two.iso" : "one.iso");
+        std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char *>(img.data()), static_cast<std::streamsize>(img.size()));
+        paths.push_back(path.string());
+    }
+    disc::set_discs(paths);
+    check(disc::switch_disc(0) && disc::active_disc() == 0, "disc change: disc 1 mounts");
+    while (disc::tray_open()) disc::tray_vblank_tick();
+    const auto put32 = [](std::uint32_t a, std::uint32_t v) { std::memcpy(ps2::g_ram + a, &v, 4); };
+    std::memset(ps2::g_ram + 0x00435000u, 0, 32);
+    put32(0x0043FC68u, 3);
+    put32(0x0043FC70u, 1);
+    check(!iop::kernel::cdvdfsv_follow_disc_change() && disc::active_disc() == 0, "disc change: another game is left alone");
+    std::memcpy(ps2::g_ram + 0x00435000u, "##SSHSys::DiskChange", 20);
+    put32(0x0043FC68u, 2);
+    check(!iop::kernel::cdvdfsv_follow_disc_change() && disc::active_disc() == 0, "disc change: only state 3 swaps");
+    put32(0x0043FC68u, 3);
+    put32(0x0043FC70u, 2);
+    check(!iop::kernel::cdvdfsv_follow_disc_change() && disc::active_disc() == 0, "disc change: a disc that is not there is refused");
+    put32(0x0043FC70u, 1);
+    check(iop::kernel::cdvdfsv_follow_disc_change() && disc::active_disc() == 1 && disc::tray_open(),
+          "disc change: state 3 mounts the wanted disc and opens the tray");
+    check(!iop::kernel::cdvdfsv_follow_disc_change() && disc::active_disc() == 1, "disc change: the disc already in is left alone");
+    put32(0x0043FC70u, 0);
+    check(iop::kernel::cdvdfsv_follow_disc_change() && disc::active_disc() == 0, "disc change: and back to disc 1");
+    while (disc::tray_open()) disc::tray_vblank_tick();
+    std::memset(ps2::g_ram + 0x00435000u, 0, 32);
+    put32(0x0043FC68u, 0);
+    put32(0x0043FC70u, 0);
+    disc::set_discs({});
+    open_image(image(1, disc::kSector), "close-change.iso");
+    std::filesystem::remove_all(dir, ec);
 }
 
 int main() {
@@ -713,6 +788,7 @@ int main() {
     disc_folder_hot_cache_and_gap_tests();
     disc_bundle_tests();
     read_patch_tests();
+    disc_change_tests();
     irx_tests();
     elf_tests();
     boot_disc_tests();

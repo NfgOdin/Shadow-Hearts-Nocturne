@@ -18,6 +18,8 @@ void state(ps2::state::Stream &s);
 void libs_state(ps2::state::Stream &s);
 void cdvd_state(ps2::state::Stream &s);
 void cdvdfsv_state(ps2::state::Stream &s);
+// Shadow Hearts: Covenant: mounts the disc SSHSys::DiskChange asks for (state 3). True when it switched.
+bool cdvdfsv_follow_disc_change();
 
 enum Status { kRun = 1, kReady = 2, kWait = 4, kSuspend = 8, kWaitSuspend = 12, kDormant = 16 };
 enum WaitKind { kWaitNone, kWaitSleep, kWaitDelay, kWaitSema, kWaitEvent, kWaitMbx, kWaitFpl, kWaitVblank, kWaitRpc, kWaitHle, kWaitVpl };

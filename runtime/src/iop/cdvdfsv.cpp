@@ -71,6 +71,23 @@ std::uint32_t stream_full() {
     return (g_stream_banks - 1) * (g_stream_buffer / g_stream_banks);
 }
 
+}
+
+// Shadow Hearts: Covenant (NTSC-U): SSHSys::DiskChange (marker string at 0x00435000) sets state 3 at 0x0043FC68 and the
+// wanted disc (0 or 1) at 0x0043FC70. In state 3 the game's disc thread waits for the tray to open and close and only then
+// reads the new disc's PVD. Measured 2026-12-13 at the end of disc 1: it polls the status calls of server 0x80000593 for
+// that and never reads sector 16 first, so swapping only on the PVD read left a black screen. Swapping as soon as either
+// is asked starts the faked tray cycle (disc::switch_disc), so the game sees the tray open and close on the new disc.
+bool cdvdfsv_follow_disc_change() {
+    if (disc::disc_count() < 2 || std::memcmp(ps2::g_ram + 0x00435000u, "##SSHSys::DiskChange", 20) != 0) return false;
+    if (ee32(0x0043FC68u) != 3u) return false;
+    const std::uint32_t target = ee32(0x0043FC70u);
+    if (target >= static_cast<std::uint32_t>(disc::disc_count()) || static_cast<int>(target) == disc::active_disc()) return false;
+    return disc::switch_disc(static_cast<int>(target));
+}
+
+namespace {
+
 std::uint64_t delay(std::uint32_t sectors) {
     if (disc::fast_loading())
         return usec_to_cycles(20) + static_cast<std::uint64_t>(sectors) * usec_to_cycles(2);
@@ -141,6 +158,7 @@ void install_cdvdfsv() {
         return true;
     });
     sif::register_hle_server(0x80000593u, [](std::uint32_t method, std::uint32_t args, std::uint32_t, std::uint32_t ret, std::uint32_t ret_size) {
+        cdvdfsv_follow_disc_change();
         switch (method) {
         case 0x01: {
             // in Japan time (UTC+9) as the console's clock chip keeps it, the whole date shifted (cdvd.cpp write_clock)
@@ -201,12 +219,7 @@ void install_cdvdfsv() {
             {
                 if (sector == 16u && count == 1u && disc::disc_count() > 1) {
                     if (std::memcmp(ps2::g_ram + 0x00435000u, "##SSHSys::DiskChange", 20) == 0) {
-                        const std::uint32_t change_state = ee32(0x0043FC68u);
-                        const std::uint32_t target_disc = ee32(0x0043FC70u);
-                        if (change_state == 3u && target_disc < static_cast<std::uint32_t>(disc::disc_count()) &&
-                            static_cast<int>(target_disc) != disc::active_disc()) {
-                            disc::switch_disc(static_cast<int>(target_disc));
-                        }
+                        cdvdfsv_follow_disc_change();
                     } else {
                         if (!g_sh2_marker_found) {
                             constexpr const char kSig[] = "##SSHSys::DiskChange";
