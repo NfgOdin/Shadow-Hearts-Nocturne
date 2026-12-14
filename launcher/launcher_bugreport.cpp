@@ -286,7 +286,7 @@ std::string summarize_keys_ini(const std::filesystem::path &keys_path) {
     static const char *kInteresting[] = {
         "scale", "aspect", "true_widescreen", "hud_anchor", "deinterlace", "look",
         "sharp_2d", "sharp_3d", "anisotropy", "force_bilinear_3d", "ssaa_downsample",
-        "fmv_keep_43", "arachnophobia", "gameplay_60fps", "fmv_upscale", "fmv_deblock", "fmv_sharpness", "adaptive_scale", "present_mode", "gpu_api",
+        "fmv_keep_43", "arachnophobia", "foliage_sway", "gameplay_60fps", "fmv_upscale", "fmv_deblock", "fmv_sharpness", "adaptive_scale", "present_mode", "gpu_api",
         "experimental_beta", "hd_textures", "hd_fmv", "pgxp", "seam_fill", "bg_upscale", "gpu_thread", "hdr_mode", "kdl_pad_modern", "kdl_save_hint", "kdl_item_desc",
         "ssao", "ssgi", "bloom", "fsr_upscale", "aa_mode", "turbo_loads", "stutter_log", "low_latency", "button_icons", "turbo_ring_pause", "mods_enabled", "active_mods", "active_cheats",
     };

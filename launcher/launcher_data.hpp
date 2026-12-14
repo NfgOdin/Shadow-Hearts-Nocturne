@@ -99,6 +99,7 @@ struct Settings {
     bool true_widescreen = false;   // Hor+ 3D camera projection (opt-in when using 16:9+)
     bool fmv_keep_43 = false;       // [BETA] Keep FMVs 4:3 while gameplay is widescreen
     bool arachnophobia = false;     // [BETA] Blur spider enemies into a soft blob (PS2)
+    bool foliage_sway = false;      // [BETA] Slow breeze in listed leaf textures (PS2)
     bool gameplay_60fps = false;    // [BETA] 60 FPS gameplay mode (From the New World live; FMV-safe)
     int hud_anchor = 0;             // 0 = Off (stock), 1 = Ultrawide Only, 2 = All Widescreen (16:10+)
     int anisotropy = 16;            // 1 = Off, 4, 8, 16 (default 16x for crisp 3D textures)

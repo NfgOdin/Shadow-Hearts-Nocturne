@@ -32,7 +32,7 @@ enum class Command {
     // Graphics Tab
     experimental_beta,
     gfx_preset, scale_pow2, scale_custom_begin, adaptive_scale, present_mode,
-    look, sharp_2d, sharp_3d, anisotropy, force_bilinear_3d, ssaa_downsample, fsr_upscale, cas_sharpen, aa_mode, lod_bias, aspect, true_widescreen, fmv_keep_43, fmv_upscale, gameplay_60fps, hud_anchor, arachnophobia, brightness, contrast, saturation, color_temp, gamma,
+    look, sharp_2d, sharp_3d, anisotropy, force_bilinear_3d, ssaa_downsample, fsr_upscale, cas_sharpen, aa_mode, lod_bias, aspect, true_widescreen, fmv_keep_43, fmv_upscale, gameplay_60fps, hud_anchor, arachnophobia, foliage_sway, brightness, contrast, saturation, color_temp, gamma,
     scanlines, crt_mask, film_grain, deinterlace, ssao, bloom, ssgi, filmic, vignette,
     toast_theme, gpu_adapter, gpu_api, gpu_submit, gpu_binning,
     hd_textures, hd_fmv, tex_dump, fmv_dump, reload_packs,
@@ -84,6 +84,7 @@ struct Values {
     bool true_widescreen = true;   // Hor+ 3D camera projection & frustum expansion for widescreen/ultrawide
     bool fmv_keep_43 = false;      // [BETA] Keep FMVs 4:3 while gameplay is widescreen
     bool arachnophobia = false;    // [BETA] Blur spider enemies into a soft blob (PS2)
+    bool foliage_sway = false;     // [BETA] Slow breeze in listed leaf textures (PS2)
     int fmv_upscale = 0;           // [BETA] 0=Off, 1=Standard, 2=Strong, 3=Cinema (2-Pass Deblock)
     int fmv_deblock = 50;          // [BETA] 0..100 FMV 8x8 macroblock deblock strength
     int fmv_sharpness = 50;        // [BETA] 0..100 FMV clamped detail sharpening

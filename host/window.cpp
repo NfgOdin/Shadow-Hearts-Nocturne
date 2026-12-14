@@ -243,6 +243,13 @@ int g_aspect_mode = 0;       // 0 = 4:3 (stock), 1 = 16:9, 2 = Stretch, 3 = Auto
 bool g_true_widescreen = false; // Hor+ dynamic 3D camera projection & frustum expansion (opt-in)
 bool g_fmv_keep_43 = false;     // [BETA] Keep FMVs 4:3 while gameplay is widescreen (forced OFF when Beta OFF)
 bool g_arachnophobia = false;   // [BETA] Blur spider enemies into a blob (forced OFF when Beta OFF)
+bool g_foliage_sway = false;    // [BETA] Slow breeze in listed leaf textures (forced OFF when Beta OFF)
+
+void apply_foliage_sway() {
+#ifdef PS2_GPU
+    ps2::gs::gpu::set_foliage_sway(g_foliage_sway);
+#endif
+}
 
 void apply_arachnophobia() {
 #ifdef PS2_GPU
@@ -776,6 +783,8 @@ void load_keys() {
     g_fmv_keep_43 = beta_on && (config.fmv_keep_43 != 0);
     g_arachnophobia = beta_on && (config.arachnophobia != 0);
     apply_arachnophobia();
+    g_foliage_sway = beta_on && (config.foliage_sway != 0);
+    apply_foliage_sway();
     g_fmv_upscale = beta_on ? std::clamp(config.fmv_upscale, 0, 3) : 0;
     g_fmv_deblock = std::clamp(config.fmv_deblock, 0, 100);
     g_fmv_sharpness = std::clamp(config.fmv_sharpness, 0, 100);
@@ -2191,6 +2200,7 @@ void menu_paint(bool show_again) {
         v.true_widescreen = g_true_widescreen;
         v.fmv_keep_43 = g_fmv_keep_43;
         v.arachnophobia = g_arachnophobia;
+        v.foliage_sway = g_foliage_sway;
     v.fmv_upscale = (g_fmv_upscale_env >= 0) ? g_fmv_upscale_env : g_fmv_upscale;
     v.fmv_deblock = g_fmv_deblock;
     v.fmv_sharpness = g_fmv_sharpness;
@@ -3817,6 +3827,8 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_fmv_keep_43 = next && (g_keys.fmv_keep_43 != 0);
         g_arachnophobia = next && (g_keys.arachnophobia != 0);
         apply_arachnophobia();
+        g_foliage_sway = next && (g_keys.foliage_sway != 0);
+        apply_foliage_sway();
         g_fmv_upscale = next ? std::clamp(g_keys.fmv_upscale, 0, 3) : 0;
         if (!next || g_fmv_upscale == 0) g_fmv_split_pos = 0;
         g_gameplay_60fps.store(next && (g_keys.gameplay_60fps != 0), std::memory_order_relaxed);
@@ -4056,6 +4068,14 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         save_setting("arachnophobia", g_arachnophobia ? "on" : "off", "arachnophobia mode");
         set_notice("[BETA] " + nocturne::i18n::tr("launcher.settings.arachnophobia", "Arachnophobia Mode") + ": " +
                    (g_arachnophobia ? nocturne::i18n::tr("qm.common.on", "ON") : nocturne::i18n::tr("qm.common.off", "OFF")));
+        break;
+    case Command::foliage_sway:
+        g_foliage_sway = !g_foliage_sway;
+        g_keys.foliage_sway = g_foliage_sway ? 1 : 0;
+        apply_foliage_sway();
+        save_setting("foliage_sway", g_foliage_sway ? "on" : "off", "foliage sway");
+        set_notice("[BETA] " + nocturne::i18n::tr("launcher.settings.foliage_sway", "Foliage Sway") + ": " +
+                   (g_foliage_sway ? nocturne::i18n::tr("qm.common.on", "ON") : nocturne::i18n::tr("qm.common.off", "OFF")));
         break;
     case Command::fmv_upscale: {
         static const char *const kFmvKeys[4] = {"off", "standard", "strong", "cinema"};
@@ -4475,6 +4495,9 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_true_widescreen = false;
         g_fmv_keep_43 = false;
         g_keys.fmv_keep_43 = 0;
+        g_foliage_sway = false;
+        g_keys.foliage_sway = 0;
+        apply_foliage_sway();
         g_fmv_upscale = 0;
         g_keys.fmv_upscale = 0;
         g_fmv_deblock = 50;
@@ -4551,6 +4574,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
             s = keymap::with_setting(s, "aspect", "4:3");
             s = keymap::with_setting(s, "true_widescreen", "off");
             s = keymap::with_setting(s, "fmv_keep_43", "off");
+            s = keymap::with_setting(s, "foliage_sway", "off");
             s = keymap::with_setting(s, "fmv_upscale", "off");
             s = keymap::with_setting(s, "fmv_deblock", "50");
             s = keymap::with_setting(s, "fmv_sharpness", "50");

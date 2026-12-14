@@ -6,6 +6,7 @@
 #include "scene_depth.hpp"
 #include "tex_census.hpp"
 #include "arachno.hpp"
+#include "foliage.hpp"
 #include "native_scale.hpp"
 #include "overlay.hpp"
 #include "setup.hpp"
@@ -1735,7 +1736,7 @@ std::atomic<bool> g_shadow_vram_sync_needed{false};
 std::uint64_t g_submit_serial = 1;
 
 inline bool tex_shadow_active() {
-    return g_tex_pack.overrides_active() || g_tex_pack.dump_active() || tex_census::on() || arachno::on();
+    return g_tex_pack.overrides_active() || g_tex_pack.dump_active() || tex_census::on() || arachno::on() || foliage::on();
 }
 
 void ensure_tex_shadow() {
@@ -2521,17 +2522,29 @@ bool gpu_binning_active() {
     return gpu_binning_pref();
 }
 
-// Arachnophobia Mode (arachno.hpp): does this textured set-up read a listed spider texture? The key is the HD pack texture hash
-// of what was last uploaded at the texture's base pointer (note_tex_upload_key), any palette.
-bool is_blob_setup(const std::uint32_t *setup) {
+// The HD pack texture hash of what was last uploaded at a textured set-up's base pointer (note_tex_upload_key), any palette.
+// Arachnophobia Mode (arachno.hpp) and the foliage sway (foliage.hpp) find their textures by it.
+std::uint64_t setup_tex_hash(const std::uint32_t *setup) {
     const std::uint32_t dbp = setup[12] & 0x3FFFu;
     std::uint64_t th = g_dbp_tex_key[dbp];
     if (!th && g_shadow_vram.size() >= kMemorySize) {
         th = recover_shadow_vram_tex_key(setup, 1u << (setup[15] & 0xFFu), 1u << (setup[15] >> 8));
         g_dbp_tex_key[dbp] = th ? th : 1ull;
     }
-    return arachno::is_target(th);
+    return th;
 }
+
+bool is_blob_setup(const std::uint32_t *setup) { return arachno::is_target(setup_tex_hash(setup)); }
+
+// Foliage sway (foliage.hpp): a textured shape into a full-width frame buffer (512 pixels or more, so never the 128-wide
+// shadow map) that reads a listed leaf texture.
+bool is_foliage_setup(const std::uint32_t *setup, std::uint32_t flags) {
+    return (flags & 2u) && setup[2] * 64u >= 512u && foliage::is_target(setup_tex_hash(setup));
+}
+
+// NFG_FOLIAGE_STAT=1: how many shapes the breeze moved, printed every 600 vblanks (a measuring aid).
+const bool g_foliage_stat = [] { const char *v = std::getenv("NFG_FOLIAGE_STAT"); return v && v[0] == '1'; }();
+std::uint64_t g_foliage_shapes = 0, g_foliage_stat_at = 0;
 
 // After the batch that drew spider shapes: blur the frame buffer under their box into a soft blob (gs.wgsl blob_write). It runs
 // in the command stream right after the batch's raster (painter or NFG-HWGS), so whatever is drawn later stays sharp.
@@ -5469,6 +5482,31 @@ void draw(const State &st, const Vertex *v, int count) {
         }
     }
 
+    // Foliage sway [BETA] (foliage.hpp): move the corners of a leaf shape by the breeze at their own position, before anything
+    // reads them, so the painter and NFG-HWGS draw the same moved shape. Off, this costs one relaxed load per shape.
+    Vertex v_sway[3];
+    if (foliage::on() && !g_live && count <= 3 && is_foliage_setup(setup, flags)) {
+        const std::uint64_t vblank = frame_count();
+        for (int i = 0; i < count; ++i) {
+            v_sway[i] = v[i];
+            float dx, dy;
+            foliage::sway_offset(static_cast<float>(v[i].x) / 16.0f, static_cast<float>(v[i].y) / 16.0f, vblank, dx, dy);
+            v_sway[i].x = static_cast<std::uint32_t>(std::clamp<long>(static_cast<long>(v[i].x) + std::lround(dx * 16.0f), 0L, 0xFFFFL));
+            v_sway[i].y = static_cast<std::uint32_t>(std::clamp<long>(static_cast<long>(v[i].y) + std::lround(dy * 16.0f), 0L, 0xFFFFL));
+        }
+        v = v_sway;
+        if (g_foliage_stat) {
+            if (!g_foliage_stat_at) g_foliage_stat_at = vblank;
+            ++g_foliage_shapes;
+            if (vblank >= g_foliage_stat_at + 600u) {
+                std::fprintf(stderr, "[foliage] %llu shapes moved by vblank %llu\n", static_cast<unsigned long long>(g_foliage_shapes),
+                             static_cast<unsigned long long>(vblank));
+                g_foliage_shapes = 0;
+                g_foliage_stat_at = vblank;
+            }
+        }
+    }
+
     std::uint32_t rec[kPrimWords] = {};
     int minx, miny, maxx, maxy;
     switch (prim) {
@@ -7927,6 +7965,14 @@ bool grow_scaled_buffers(std::uint32_t scale) {
     return true;
 }
 }  // namespace
+
+void set_foliage_sway(bool on) {
+    // Leaves are found by their texture hash like the spider above, so the CPU copy of graphics memory is filled on the next
+    // frame when the breeze is turned on mid-game.
+    if (on && g_device && !foliage::on()) g_shadow_vram_sync_needed.store(true, std::memory_order_relaxed);
+    foliage::set_on(on);
+}
+bool foliage_sway() { return foliage::on(); }
 
 void set_arachnophobia(bool on) {
     // The spider is found by its texture hash, read from the CPU copy of graphics memory. Turned on mid-game, that copy is

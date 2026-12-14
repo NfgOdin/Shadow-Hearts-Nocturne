@@ -35,6 +35,9 @@ std::uint32_t live_scale_limit();
 // Arachnophobia Mode: blur listed spider enemies into a soft blob (arachno.hpp). Takes effect from the next frame.
 void set_arachnophobia(bool on);
 bool arachnophobia();
+// Foliage sway [BETA]: a slow breeze in listed leaf textures (foliage.hpp). Takes effect from the next frame.
+void set_foliage_sway(bool on);
+bool foliage_sway();
 bool set_live_scale(std::uint32_t new_scale);
 double recent_submit_ms();
 bool half_res_postfx_active();

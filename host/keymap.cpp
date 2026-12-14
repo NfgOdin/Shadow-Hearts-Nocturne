@@ -563,6 +563,11 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             else bad("true_widescreen is on or off, ignored");
             continue;
         }
+        if (name == "foliagesway") {
+            const std::string v = squash(value);
+            config.foliage_sway = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
         if (name == "arachnophobia") {
             const std::string v = squash(value);
             config.arachnophobia = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;

@@ -581,6 +581,14 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                  nocturne::i18n::tr("launcher.settings.arachnophobia_tip",
                                                     "[BETA] Blurs spider enemies into a soft dark blob while everything else stays sharp. Covers the spiders found so far in Shadow Hearts."));
                 cy += 48.0f;
+                draw_toggle_row(rt, "set_foliage_sway", rx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.foliage_sway", "Foliage Sway"),
+                                nocturne::i18n::tr("launcher.settings.foliage_sway_sub", "A slow breeze moves the leaves in Covenant's forests"),
+                                state_.settings.foliage_sway, pal, [this](bool v) { state_.settings.foliage_sway = v; persist_settings(); });
+                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                 nocturne::i18n::tr("launcher.settings.foliage_sway_tip",
+                                                    "[BETA] A slow, gentle breeze moves the leaves, ferns and branch sprigs in Shadow Hearts: Covenant's forests. Covers the leaf textures found so far; everything else stays still."));
+                cy += 48.0f;
                 draw_toggle_row(rt, "set_hd_fmv", rx + 6, cy, cw - 12,
                                 "[BETA] " + nocturne::i18n::tr("launcher.settings.hd_fmv", "HD Video Packs (Upscaled FMVs)"),
                                 nocturne::i18n::tr("launcher.settings.hd_fmv_sub", "Play upscaled .mp4 cutscenes from video_packs/ instead of native PS2 video"),

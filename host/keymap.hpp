@@ -44,6 +44,7 @@ struct Config {
     // Live Graphics / Display controls
     int aspect = 0;            // 0 = 4:3 (stock), 1 = 16:9, 2 = stretch, 3 = auto, 4 = 16:10, 5 = 21:9, 6 = 32:9
     bool aspect_explicit = false; // true when keys.ini explicitly set 'aspect'
+    int foliage_sway = 0;      // [BETA] 1 = slow breeze in listed leaf textures (PS2, Covenant forests)
     int arachnophobia = 0;     // [BETA] 1 = blur spider enemies into a soft blob (PS2)
     int fmv_keep_43 = 0;       // [BETA] 0 = off (match display aspect), 1 = pillarbox FMV cutscenes to 4:3
     int fmv_upscale = 0;       // [BETA] 0 = off, 1 = standard, 2 = strong, 3 = cinema (2-pass deblock)
