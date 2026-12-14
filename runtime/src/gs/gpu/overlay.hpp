@@ -42,6 +42,7 @@ std::uint32_t active_frame_latency();
 void set_low_latency(bool on);
 bool low_latency_enabled();
 std::uint32_t max_safe_scale();
+std::uint32_t max_scale_for_binding();  // the same limit without the low-memory guard
 std::uint64_t estimate_vram_bytes(std::uint32_t scale);
 std::string active_present_mode();
 const std::vector<std::string> &supported_present_modes();

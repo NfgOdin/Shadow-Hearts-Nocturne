@@ -1353,7 +1353,7 @@ std::uint64_t mix64(std::uint64_t a, std::uint64_t b) {
 }
 
 struct DecStat {
-    std::uint64_t walks = 0, cells = 0, picture_walks = 0, asked = 0, found = 0, decoded = 0, decoded_words = 0, pictures = 0, picture_words = 0, evicted = 0, refused = 0, in_place = 0;
+    std::uint64_t walks = 0, cells = 0, picture_walks = 0, asked = 0, found = 0, decoded = 0, decoded_words = 0, pictures = 0, picture_words = 0, evicted = 0, refused = 0, in_place = 0, earned = 0;
 } g_dec_count;
 
 struct Identities {
@@ -1602,6 +1602,12 @@ struct Kept {
 std::vector<Kept> g_kept;
 std::vector<std::uint32_t> g_kept_free;
 std::unordered_multimap<std::uint64_t, std::uint32_t> g_kept_index;
+// Taps read in place so far, per texture not kept yet (kept_hash). A texture a game draws a little of in many small batches,
+// every frame (Covenant draws its scenes that way), never earned a decode from one batch's taps alone and was walked through
+// the swizzle tables on every tap, frame after frame. Counted over the frames it is read, it earns one by the same rule.
+// Emptied every 600 frames so textures read once don't pile up.
+std::unordered_map<std::uint64_t, double> g_unkept_taps;
+std::uint64_t g_unkept_taps_frame = 0;
 std::vector<std::uint32_t> g_space[kCachedOrder + 1];
 std::uint64_t g_dec_batch = 0;
 
@@ -1669,7 +1675,8 @@ void dec_reset() {
 
 // Room for 2^order words: the least recently used textures leave as needed (never one this batch reads; none at all while the frame is captured for
 // PS2_GPU_BENCH, whose replays use what was kept before the frame and must find it unchanged).
-bool kept_room(std::uint32_t order, std::uint32_t &offset) {
+// idle_submits: only textures unused for at least that many submits may be evicted (0: any but this batch's own).
+bool kept_room(std::uint32_t order, std::uint32_t &offset, std::uint64_t idle_submits = 0) {
     for (;;) {
         if (space_take(order, offset)) return true;
         if (g_bench.capturing) return false;
@@ -1678,7 +1685,7 @@ bool kept_room(std::uint32_t order, std::uint32_t &offset) {
             const Kept &e = g_kept[i];
             if (e.live && e.batch != g_dec_batch && (victim == ~0u || e.used < g_kept[victim].used)) victim = i;
         }
-        if (victim == ~0u) return false;
+        if (victim == ~0u || g_kept[victim].used + idle_submits > g_serial) return false;
         kept_drop(victim);
         ++g_dec_count.evicted;
     }
@@ -1691,11 +1698,11 @@ void dec_stat_frame() {
     for (const Kept &e : g_kept)
         if (e.live) ++live, words += 1ull << e.order;
     std::fprintf(stderr, "[decode-cache] frame %llu, last 300 frames: %llu asked, %llu found (%.1f %%), %llu decoded (%.1f MB), %llu pictures decoded (%.1f MB), %llu evicted, "
-                         "%llu refused, %llu read in place; kept %llu (%.1f MB); %llu walks (%llu of pictures), %llu cells\n",
+                         "%llu refused, %llu read in place, %llu earned over frames; kept %llu (%.1f MB); %llu walks (%llu of pictures), %llu cells\n",
                  static_cast<unsigned long long>(frame_count()), static_cast<unsigned long long>(c.asked), static_cast<unsigned long long>(c.found),
                  c.asked ? 100.0 * static_cast<double>(c.found) / static_cast<double>(c.asked) : 0.0, static_cast<unsigned long long>(c.decoded),
                  static_cast<double>(c.decoded_words) * 4 / 1e6, static_cast<unsigned long long>(c.pictures), static_cast<double>(c.picture_words) * 4 / 1e6,
-                 static_cast<unsigned long long>(c.evicted), static_cast<unsigned long long>(c.refused), static_cast<unsigned long long>(c.in_place), static_cast<unsigned long long>(live),
+                 static_cast<unsigned long long>(c.evicted), static_cast<unsigned long long>(c.refused), static_cast<unsigned long long>(c.in_place), static_cast<unsigned long long>(c.earned), static_cast<unsigned long long>(live),
                  static_cast<double>(words) * 4 / 1e6, static_cast<unsigned long long>(c.walks), static_cast<unsigned long long>(c.picture_walks),
                  static_cast<unsigned long long>(c.cells));
     g_dec_count = DecStat{};
@@ -2255,7 +2262,7 @@ void plan_decodes(std::uint32_t prims, DecodePlan mode = DecodePlan::Full) {
         // A texture whose shapes cover few pixels is read in place, as a small batch's are (the same texels either way): Silent Hill 2 draws
         // its 512 x 512 palette pages with a few pixels per set-up and many palettes, and decoded 6 to 8 million texels a frame for that.
         // The pixels are the shapes' boxes (more than they cover), four taps each when filtered, and decoding wins from an eighth of the texels on.
-        const auto worth = [&] {
+        const auto setup_taps = [&] {
             if (g_setup_taps.empty()) {
                 g_setup_taps.assign(setups, 0.0);
                 for (std::uint32_t q = 0; q < prims; ++q) {
@@ -2264,9 +2271,9 @@ void plan_decodes(std::uint32_t prims, DecodePlan mode = DecodePlan::Full) {
                         g_setup_taps[rec[0]] += static_cast<double>((rec[3] & 0xFFFFu) - (rec[2] & 0xFFFFu) + 1) * static_cast<double>((rec[3] >> 16) - (rec[2] >> 16) + 1);
                 }
             }
-            const double taps = g_setup_taps[i] * ((w[0] & 16384u) ? 4.0 : 1.0) * g_scale * g_scale;
-            return taps * 8.0 >= static_cast<double>(words);
+            return g_setup_taps[i] * ((w[0] & 16384u) ? 4.0 : 1.0) * g_scale * g_scale;
         };
+        const auto worth = [&] { return setup_taps() * 8.0 >= static_cast<double>(words); };
         if (cache && tw <= 10 && th <= 10) {
             std::uint64_t ident;
             if (texture_id(w, ident) && !(g_scale > 1 && rendered(pages(w[12], w[13], w[14], 0, 0, (1 << tw) - 1, (1 << th) - 1), w[14]))) {
@@ -2288,13 +2295,32 @@ void plan_decodes(std::uint32_t prims, DecodePlan mode = DecodePlan::Full) {
                     g_assigned.push_back({i, found->offset, words});
                     continue;
                 }
-                if (!big) continue;
-                if (!worth()) {
-                    ++g_dec_count.in_place;
-                    continue;
+                bool earned = false;
+                if (!(big && worth())) {
+                    // Not worth it for this batch alone: add its taps to what the texture has been read so far, and decode
+                    // once the reads add up to the same eighth of its texels (worth()).
+                    if (frame_count() >= g_unkept_taps_frame + 600) {
+                        g_unkept_taps.clear();
+                        g_unkept_taps_frame = frame_count();
+                    }
+                    const std::uint64_t h = kept_hash(key, pal, ident);
+                    double &acc = g_unkept_taps[h];
+                    acc += setup_taps();
+                    if (acc * 8.0 < static_cast<double>(words)) {
+                        ++g_dec_count.in_place;
+                        continue;
+                    }
+                    earned = true;
                 }
+                // A decode earned over frames takes free room or the room of a texture unused for about two seconds, never that of
+                // one still in use: a scene that streams more textures than the cache holds would otherwise trade them back and forth
+                // every frame (Covenant's autosave scene decoded and evicted one a frame and drew 0.7 ms slower).
                 std::uint32_t offset;
-                if (kept_room(tw + th, offset)) {
+                if (kept_room(tw + th, offset, earned ? 120u : 0u)) {
+                    if (earned) {
+                        g_unkept_taps.erase(kept_hash(key, pal, ident));
+                        ++g_dec_count.earned;
+                    }
                     std::uint32_t at;
                     if (!g_kept_free.empty()) {
                         at = g_kept_free.back();
@@ -4996,9 +5022,16 @@ bool init(Mode m) {
     if (const char *scale = std::getenv("PS2_SCALE")) {
         const int asked = std::atoi(scale);
         g_scale = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::max(1, asked)), 1u, max_sc);
-        if (asked > static_cast<int>(max_sc))
-            std::fprintf(stderr, "[gpu] requested scale %dx exceeds this GPU's single-buffer limit (%llu MiB -> max %ux); clamped to %ux\n",
-                         asked, static_cast<unsigned long long>(g_max_binding_bytes >> 20), max_sc, g_scale);
+        if (asked > static_cast<int>(max_sc)) {
+            // Say which limit it was: on a PC with 10 GiB of RAM or less the low-memory guard (the launcher's Beta "VRAM
+            // Budget Guard", PS2_VRAM_GUARD) stops first, long before the card's largest buffer would.
+            if (max_sc < max_scale_for_binding())
+                std::fprintf(stderr, "[gpu] requested scale %dx clamped to %ux by the low-memory guard (10 GiB RAM or less: about %llu MiB of video memory at %ux, the guard allows 400); the card itself allows %ux. PS2_VRAM_GUARD=0 lifts it\n",
+                             asked, g_scale, static_cast<unsigned long long>(estimate_vram_bytes(max_sc + 1u) >> 20), max_sc + 1u, max_scale_for_binding());
+            else
+                std::fprintf(stderr, "[gpu] requested scale %dx exceeds this GPU's largest buffer (%llu MiB -> max %ux); clamped to %ux\n",
+                             asked, static_cast<unsigned long long>(g_max_binding_bytes >> 20), max_sc, g_scale);
+        }
     }
     // PS2_SHARP_2D: how upscaled 2D art (text, icons, menus) is filtered, see SHARP in gs.wgsl: 0 plain bilinear, 1 sharp (the
     // default), 2 sharpest, 3 HD Crisp-AA (diagonal-aware anti-aliased 2D UI/font upscaler). PS2_SHARP_3D: 1 tightens 3D bilinear texture filtering for crisper oblique floors/walls.
@@ -8045,10 +8078,10 @@ bool set_live_scale(std::uint32_t new_scale) {
     std::fprintf(stderr, "[gpu] resolution scale switched live on GPU: %ux -> %ux\n", old_scale, new_scale);
     return true;
 }
-std::uint32_t max_safe_scale() {
+namespace {
+std::uint32_t scale_limit(bool vram_guard) {
     // Largest single buffer is g_scratch = 8 MiB * scale^2; also keep u32 word offsets safely below 2^31.
     const std::uint64_t limit = std::min<std::uint64_t>(g_max_binding_bytes, 2048ull << 20);
-    const bool vram_guard = low_ram_vram_guard_active();
     std::uint32_t s = 1;
     while (s < 64) {
         const std::uint64_t next = static_cast<std::uint64_t>(s + 1);
@@ -8058,6 +8091,9 @@ std::uint32_t max_safe_scale() {
     }
     return s;
 }
+}  // namespace
+std::uint32_t max_scale_for_binding() { return scale_limit(false); }
+std::uint32_t max_safe_scale() { return scale_limit(low_ram_vram_guard_active()); }
 std::uint64_t estimate_vram_bytes(std::uint32_t scale) {
     const std::uint64_t s = std::max<std::uint32_t>(1u, scale);
     // g_vram (4 MiB * s^2) + g_scratch (8 MiB * s^2) + g_readback (4 MiB * s^2) + fixed caches (~96 MiB)

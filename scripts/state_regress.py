@@ -576,7 +576,8 @@ def run_ps2(ctx: Ctx, job: Job, tmp: Path) -> tuple[dict, str]:
         "hwgs_line": info["hwgs_line"],
         "start_frame": start,
         "env": {k: v for k, v in env.items() if k.startswith(("NFG_HWGS", "PS2_GPU", "PS2_VRAM", "PS2_ACTIVE"))},
-        "settings": settings_digest(run_keys, ctx.launcher_text),
+        # the player's own keys.ini, plus any --set values, so baselines from before --set still match
+        "settings": settings_digest(keys_text, ctx.launcher_text, *(f"{k}={v}" for k, v in sorted(ctx.overrides.items()))),
     }
     return res, out
 
