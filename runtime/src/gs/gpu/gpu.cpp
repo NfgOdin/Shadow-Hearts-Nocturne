@@ -1364,6 +1364,16 @@ struct Identities {
         std::uint64_t touched[512] = {};                         // the last write of any kind into the page
         std::uint64_t block_write[512] = {};                     // the last write of a block's own number in the page
         bool page_drawn[512] = {};
+        // The partial writes since the block's base (its last whole write, or what it held before the first partial one), oldest
+        // first, each with the texels it wrote in the block (cell-relative, a box that holds every texel it wrote) and the format.
+        struct Layer {
+            std::uint64_t chunk;
+            std::uint8_t psm, x0, y0, x1, y1;
+        };
+        static constexpr std::uint32_t kLayers = 8;
+        std::uint64_t base[16384] = {};
+        std::uint8_t layers[16384] = {};
+        Layer layer[16384][kLayers] = {};
     };
     Plane lo, hi;  // low 24 bits (PSMCT24/PSMZ24) vs upper 8 bits (PSMT8H/PSMT4HL/PSMT4HH)
     std::uint64_t seq = 0, fresh = 0;
@@ -1422,6 +1432,61 @@ void everything_fresh() {
         for (auto &g : s) g = fresh_id();
 }
 
+// Block b of a plane after an upload chunk wrote part of it: `wr` holds every texel it wrote, `full` (x1 < x0: none) only texels of
+// rows it wrote whole, both cell-relative in the upload's format. A partial write used to number the block mix(old number, chunk), so a
+// block a game writes part of every frame got a number it never had before, every frame, and every texture over it was decoded again
+// (FTNW uploads two 536 x 230 pictures into the same scratch pages each frame, the same bytes each time: two 1 MB decodes a frame).
+// Now the number is the base and the partial writes still showing, in order. A write in the same format that wrote all of an older
+// one's texels hides it, so that one leaves the list: the same writes each frame give the same list, and the same number.
+void write_part(Identities::Plane &pl, std::uint32_t b, std::uint64_t chunk, std::uint8_t psm, const std::uint8_t wr[4], const std::uint8_t full[4]) {
+    using Layer = Identities::Plane::Layer;
+    std::uint8_t &n = pl.layers[b];
+    if (pl.page_seq[b >> 5] > pl.block_seq[b]) {  // drawn over or renumbered as a page since: that is the base now
+        bool drawn = false;
+        pl.base[b] = plane_block_id(pl, b, drawn);
+        n = 0;
+    } else if (n == 0) {
+        pl.base[b] = pl.block[b];
+    }
+    std::uint8_t kept = 0;
+    for (std::uint8_t i = 0; i < n; ++i) {
+        const Layer &l = pl.layer[b][i];
+        const bool hidden = l.psm == psm && full[0] <= full[2] && full[1] <= full[3] && full[0] <= l.x0 && l.x1 <= full[2] && full[1] <= l.y0 && l.y1 <= full[3];
+        if (!hidden) pl.layer[b][kept++] = l;
+    }
+    n = kept;
+    if (n == Identities::Plane::kLayers) {  // too many to follow: what the block holds now becomes the base, as before
+        pl.base[b] = pl.block[b];
+        n = 0;
+    }
+    pl.layer[b][n++] = Layer{chunk, psm, wr[0], wr[1], wr[2], wr[3]};
+    std::uint64_t h = pl.base[b];
+    for (std::uint8_t i = 0; i < n; ++i) {
+        const Layer &l = pl.layer[b][i];
+        h = mix64(mix64(h, l.chunk), static_cast<std::uint64_t>(l.psm) | (static_cast<std::uint64_t>(l.x0) << 8) | (static_cast<std::uint64_t>(l.y0) << 16) |
+                                         (static_cast<std::uint64_t>(l.x1) << 24) | (static_cast<std::uint64_t>(l.y1) << 32));
+    }
+    pl.block[b] = mix64(h, b) | 1;
+}
+
+}  // namespace
+
+// For tests/decode_cache.cpp: the numbers block 7 of a fresh plane has after each of `writes` (chunk, format, the box it wrote, the box of
+// rows it wrote whole; x1 < x0: none), all partial.
+std::vector<std::uint64_t> test_partial_writes(const std::vector<std::pair<std::uint64_t, std::array<std::uint8_t, 9>>> &writes) {
+    auto pl = std::make_unique<Identities::Plane>();
+    pl->block[7] = 0x1234567ull;
+    std::vector<std::uint64_t> out;
+    for (const auto &[chunk, w] : writes) {
+        const std::uint8_t wr[4] = {w[1], w[2], w[3], w[4]}, full[4] = {w[5], w[6], w[7], w[8]};
+        write_part(*pl, 7, chunk, w[0], wr, full);
+        out.push_back(pl->block[7]);
+    }
+    return out;
+}
+
+namespace {
+
 // A host-to-local upload (`rec` as queue_upload builds it: dbp, dbw, dpsm, dsax, dsay, rrw, done, pixels, offset, lead bits, bits per pixel) of
 // bytes whose number is `content`.
 void id_upload(const std::uint32_t *rec, std::uint64_t content) {
@@ -1443,18 +1508,25 @@ void id_upload(const std::uint32_t *rec, std::uint64_t content) {
     fmt_words(psm, rec[0], rec[1], f);
     for_cells(f, x0, y0, x1, y1, [&](std::uint32_t b, std::uint32_t cx0, std::uint32_t cy0, std::uint32_t cx1, std::uint32_t cy1) {
         const bool cell_covered = cx0 >= x0 && cx1 <= x1 && cy0 >= full0 && cy1 < full_end;
-        if (plane & kPlaneLo) {
-            bool drawn = false;
-            g_id.lo.block[b] = ((whole_lo && cell_covered) ? mix64(chunk, b) : mix64(mix64(plane_block_id(g_id.lo, b, drawn), chunk), b)) | 1;
-            g_id.lo.block_seq[b] = ++g_id.seq;
-            g_id.lo.touched[b >> 5] = g_id.lo.block_write[b >> 5] = g_id.seq;
-        }
-        if (plane & kPlaneHi) {
-            bool drawn = false;
-            g_id.hi.block[b] = ((whole_hi && cell_covered) ? mix64(chunk, b) : mix64(mix64(plane_block_id(g_id.hi, b, drawn), chunk), b)) | 1;
-            g_id.hi.block_seq[b] = ++g_id.seq;
-            g_id.hi.touched[b >> 5] = g_id.hi.block_write[b >> 5] = g_id.seq;
-        }
+        // what it wrote of the cell, cell-relative: every texel (wr), and the rows it wrote whole (full; x1 < x0 when none)
+        const std::uint8_t wr[4] = {static_cast<std::uint8_t>(std::max(x0, cx0) - cx0), static_cast<std::uint8_t>(std::max(y0, cy0) - cy0),
+                                    static_cast<std::uint8_t>(std::min(x1, cx1) - cx0), static_cast<std::uint8_t>(std::min(y1, cy1) - cy0)};
+        const std::uint32_t fy0 = std::max(full0, cy0), fy1 = full_end ? std::min(full_end - 1, cy1) : 0;
+        std::uint8_t full[4] = {wr[0], 0, wr[2], 0};
+        if (full_end > full0 && fy0 <= fy1) full[1] = static_cast<std::uint8_t>(fy0 - cy0), full[3] = static_cast<std::uint8_t>(fy1 - cy0);
+        else full[0] = 1, full[2] = 0;
+        const auto write = [&](Identities::Plane &pl, bool whole) {
+            if (whole) {
+                pl.block[b] = mix64(chunk, b) | 1;
+                pl.layers[b] = 0;
+            } else {
+                write_part(pl, b, chunk, static_cast<std::uint8_t>(psm), wr, full);
+            }
+            pl.block_seq[b] = ++g_id.seq;
+            pl.touched[b >> 5] = pl.block_write[b >> 5] = g_id.seq;
+        };
+        if (plane & kPlaneLo) write(g_id.lo, whole_lo && cell_covered);
+        if (plane & kPlaneHi) write(g_id.hi, whole_hi && cell_covered);
     });
 }
 
