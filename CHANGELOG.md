@@ -4,6 +4,29 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Covenant: Foliage Sway
+
+- **Foliage Sway (Beta)**: a slow, gentle breeze moves the leaves, ferns and branch sprigs in Covenant's forests. Everything else stays still, rocks included. It covers the leaf textures found so far.
+- Off by default. Turn it on under **F1 -> Settings -> Graphics**, next to Arachnophobia Mode, or in the launcher's Graphics settings (Covenant, with Beta on).
+
+### Covenant: disc 1 flows into disc 2
+
+- The end of disc 1 no longer hangs on a black screen; the game goes on to disc 2 by itself.
+- Loading a save from the other disc no longer shows the insert-disc picture.
+
+### Covenant Director's Cut fixes
+
+- The ten new monsters' Library notes and descriptions now show in full, in cleaner English (#45).
+- UnDub: English subtitles in cutscenes now show with the Japanese lines they translate.
+- UnDub keeps the right sound wave bank for 009W08, and DC lines with a wavy dash no longer show a stray apostrophe.
+- The caption that opens the Nahash temple now reads as English.
+- These are made by the upgrader, so run the Director's Cut upgrade again to get them.
+
+### For contributors
+
+- AI Player groundwork in `tools/ai_player/`: a bridge plugin that lets a program on your PC watch a running game and hold controller 1, with a small command line. The grinder and playtester built on it come later. See its README.
+- `scripts/quiet.ps1 verify` only passes when the gate reached its final pass line, and says which build folder the tests ran from.
+
 ### Covenant: 60 FPS no longer stops the game
 
 - With **60 FPS gameplay (Beta)** on, Covenant could stop partway through play with "missing code at 0x00000002". A 60 FPS hook in the magic and item sequencer jumped to the wrong place and left the game's stack one step off, so a few calls later it ran into data. The hook never worked as meant, so taking it out changes nothing else: the game plays exactly as it did, minus the stop.
