@@ -12,7 +12,8 @@ powershell -ExecutionPolicy Bypass -File scripts/quiet.ps1 verify -IncludeStress
 .NOTES
 build  : ninja -j 2 in <dir> (env.ps1 is loaded so windres works). Extra args are targets.
 test   : ctest --output-on-failure in <dir>. Extra args go to ctest (e.g. -R nfg_psx).
-verify : scripts/verify_all.ps1. Extra args are passed through.
+verify : scripts/verify_all.ps1. Extra args are passed through; a bare dir ("verify build/dev-d") becomes -BuildDir.
+         [PASS] needs exit 0 and verify_all's final pass line in the log, and names the build dir the tests ran from.
 Exit code is the wrapped command's. -ShowWarnings also shows compiler warnings. -MaxShown caps the printed lines (default 60).
 Parameter names avoid ctest/ninja flag prefixes (-R, -E, -L, -j) so those pass straight through.
 #>
@@ -41,8 +42,10 @@ function Invoke-Logged([string]$exe, [string[]]$argv, [string]$logPath) {
     return $LASTEXITCODE
 }
 
-$log = Join-Path $env:TEMP ("nfg_quiet_{0}_{1}.log" -f $Mode, (Get-Date -Format "yyyyMMdd_HHmmss"))
+# The PID keeps two runs started in the same second (or by two sessions) from sharing a log.
+$log = Join-Path $env:TEMP ("nfg_quiet_{0}_{1}_{2}.log" -f $Mode, (Get-Date -Format "yyyyMMdd_HHmmss"), $PID)
 $t0 = Get-Date
+$summary = $null
 
 switch ($Mode) {
     "build" {
@@ -60,8 +63,20 @@ switch ($Mode) {
     }
     "verify" {
         $script = Join-Path $RepoRoot "scripts/verify_all.ps1"
-        $code = Invoke-Logged "powershell" (@("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $script) + $PassThru) $log
+        # "verify build/dev-d" binds the dir to -Dir; hand it on as -BuildDir instead of dropping it.
+        $verifyArgs = @($PassThru)
+        if ($Dir -and -not ($verifyArgs | Where-Object { $_ -like '-BuildDir*' })) { $verifyArgs = @("-BuildDir", $Dir) + $verifyArgs }
+        $code = Invoke-Logged "powershell" (@("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $script) + $verifyArgs) $log
         $pattern = '\[FAIL\]|error:|FAILED|Traceback|AssertionError|\*\*\*Failed|Error:'
+        # Exit 0 alone is not proof: only verify_all's closing line says every step ran.
+        $passLine = Select-String -Path $log -Pattern '^\[PASS\] All Nocturne pre-commit verification checks passed' -ErrorAction SilentlyContinue | Select-Object -Last 1
+        if ($code -eq 0 -and -not $passLine) {
+            Write-Host "  verify_all exited 0 but its log has no final [PASS] line, so the run did not finish"
+            $code = 1
+        }
+        # Say which build dir the CTest step used, so a run against the wrong one is visible.
+        $ctestLine = Select-String -Path $log -Pattern '^==> C\+\+ CTest suite .* in (.+)$' -ErrorAction SilentlyContinue | Select-Object -Last 1
+        if ($ctestLine) { $summary = "tests from $($ctestLine.Matches[0].Groups[1].Value)" }
     }
 }
 if ($ShowWarnings) { $pattern = "$pattern|warning:" }
@@ -69,7 +84,7 @@ if ($ShowWarnings) { $pattern = "$pattern|warning:" }
 $secs = [int]((Get-Date) - $t0).TotalSeconds
 $hits = @(Select-String -Path $log -Pattern $pattern -ErrorAction SilentlyContinue | ForEach-Object { $_.Line.TrimEnd() })
 # A ctest pass still prints "100% tests passed"; keep that one line, drop it from the failure list.
-$summary = $hits | Where-Object { $_ -match 'tests passed' } | Select-Object -Last 1
+if (-not $summary) { $summary = $hits | Where-Object { $_ -match 'tests passed' } | Select-Object -Last 1 }
 $hits = @($hits | Where-Object { $_ -notmatch '100% tests passed|0 tests failed' } | Select-Object -Unique)
 
 if ($code -eq 0) {
