@@ -854,6 +854,7 @@ std::string tooltip_for_control_id(const std::string &id) {
     else if (id == "set_kdl_fxaa") fallback = "Post-process FXAA anti-aliasing to smooth jagged polygon edges on Koudelka 3D models.";
     else if (id == "set_kdl_save_hint") fallback = "[BETA] When the circled S shows up in a Koudelka save room, a message names the button that opens the temporary save: your controller's icon, or your key.";
     else if (id == "set_kdl_item_desc") fallback = "[BETA] In Koudelka's item menu, the highlighted item's description shows next to the list, in the field and in battle. It is read from your disc, so it stays in English.";
+    else if (id == "set_kdl_quick_map") fallback = "[BETA] Tap R3 while walking in Koudelka to open the map; tap again to go back. It works the menu for you, so the map is up after about two seconds. Holding R3 still fast-forwards.";
     else if (id == "set_kdl_pad_modern") fallback = "[BETA] Swaps A/Cross (Confirm) and B/Circle (Cancel) on Koudelka controllers.";
     else if (id == "set_hud_anchor") fallback = "Keeps 2D menus, battle HUD, and the Judgment Ring centered in a clean 4:3/16:9 safe zone on widescreen/ultrawide displays.";
     else if (id == "set_lod_bias") fallback = "Adjusts PS2 mipmap sharpness. Slightly negative values (-0.5) sharpen distant textures; too low can cause shimmering.";

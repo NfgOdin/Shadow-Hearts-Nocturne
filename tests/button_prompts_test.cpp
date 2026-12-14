@@ -7,6 +7,7 @@
 
 #include "button_prompts.hpp"
 #include "kdl_item_desc.hpp"
+#include "kdl_quick_map.hpp"
 #include "kdl_save_hint.hpp"
 #include "quickmenu.hpp"
 #include "screenshot.hpp"
@@ -433,6 +434,87 @@ int main(int argc, char **argv) {
             if (!out_dir_any.empty()) write_ppm(out_dir_any + (k ? "/item_desc_battle.ppm" : "/item_desc_field.ppm"), pic);
         }
         check(inside, "item description: draws in the field column and the battle band, nothing outside");
+    }
+
+    // Quick Map (host/kdl_quick_map.hpp): a made-up RAM with the state byte, the Config table and a main menu laid out
+    // as measured. The macro's presses are "played" by moving the state and cursor the way the game would.
+    {
+        namespace qm = kdl_quick_map;
+        std::vector<std::uint8_t> ram(0x00200000u, 0u);
+        auto w32 = [&](std::uint32_t va, std::uint32_t v) { std::memcpy(&ram[va & 0x001FFFFFu], &v, 4); };
+        auto w16 = [&](std::uint32_t o, std::uint16_t v) { std::memcpy(&ram[o], &v, 2); };
+        const std::uint16_t layout[4] = {0x4000u, 0x1000u, 0x2000u, 0x8000u};  // the default layout
+        for (int i = 0; i < 4; ++i) { w16(0x001D94B8u + 2u * i, layout[i]); w16(0x001FF9A0u + 2u * i, layout[i]); }
+        const std::uint32_t c = 0x801A98B0u, list = 0x801FE2B4u;
+        w32(c + 0x1Cu, c + 0x28u); w32(c + 0x24u, c + 0x28u); w32(c + 0x28u, list); w32(c + 0x30u, 8u); w32(c + 0x0Cu, 0x001E00E0u);
+        const char *names[8] = {"Heal", "Status", "Equip", "Items", "Map", "Formation", "Read", "Config."};
+        for (std::uint32_t i = 0; i < 8u; ++i) {
+            const std::uint32_t e = 0x801B0000u + i * 0x40u, l = 0x801BD000u + i * 0x40u;
+            w32(list + 4u * i, e); w32(e + 0x10u, l);
+            for (std::uint32_t k = 0; names[i][k]; ++k) {
+                ram[(l & 0x001FFFFFu) + 2u * k] = static_cast<std::uint8_t>(0x40u + (names[i][k] & 0x0F));
+                ram[(l & 0x001FFFFFu) + 2u * k + 1u] = static_cast<std::uint8_t>(0x40u + (names[i][k] >> 4));
+            }
+        }
+        std::uint8_t &state = ram[qm::kStateOffset];
+        auto cursor = [&]() { std::uint32_t v; std::memcpy(&v, &ram[(c + 0x20u) & 0x001FFFFFu], 4); return v; };
+        auto set_cursor = [&](std::uint32_t v) { w32(c + 0x20u, v); };
+
+        qm::Macro m;
+        state = qm::kWalking;
+        check(m.update(ram.data(), ram.size(), true, false) == 0u && m.step() == qm::Macro::Step::Idle,
+              "quick map: a tap while not walking (event, banner) does nothing");
+        std::uint16_t first = m.update(ram.data(), ram.size(), true, true);
+        bool flow = first == qm::kPadCircle && m.step() == qm::Macro::Step::Opening;
+        state = qm::kMainMenu;                          // the menu came up
+        int downs = 0, frames = 0;
+        std::uint16_t prev = 0;
+        while (m.step() != qm::Macro::Step::Shown && frames++ < 2000) {
+            const std::uint16_t p = m.update(ram.data(), ram.size(), false, true);
+            if ((p & qm::kPadDown) && !(prev & qm::kPadDown)) { ++downs; set_cursor(cursor() + 1u); }
+            if ((p & qm::kPadCross) && !(prev & qm::kPadCross)) state = qm::kMap;
+            prev = p;
+        }
+        flow = flow && m.step() == qm::Macro::Step::Shown && downs == 4 && cursor() == 4u;
+        check(flow, "quick map: opens the menu, steps Down to Map and confirms with the default layout");
+
+        std::uint16_t close = m.update(ram.data(), ram.size(), true, false);
+        check(close == qm::kPadTriangle && m.step() == qm::Macro::Step::Closing, "quick map: a second tap backs out with Run/Close");
+        state = qm::kWalking;
+        m.update(ram.data(), ram.size(), false, true);
+        check(m.step() == qm::Macro::Step::Idle, "quick map: done once the game is back in the field");
+
+        // Menu on Square, Run/Close on Circle: the macro uses the player's buttons.
+        const std::uint16_t moved[4] = {0x1000u, 0x8000u, 0x2000u, 0x4000u};
+        for (int i = 0; i < 4; ++i) { w16(0x001D94B8u + 2u * i, moved[i]); w16(0x001FF9A0u + 2u * i, moved[i]); }
+        qm::Macro m2;
+        const bool opens_sq = m2.update(ram.data(), ram.size(), true, true) == qm::kPadSquare;
+        state = qm::kMap;
+        qm::Macro m3;
+        const bool closes_ci = m3.update(ram.data(), ram.size(), true, true) == qm::kPadCircle;  // the map opened by hand
+        check(opens_sq && closes_ci, "quick map: follows the game's Config layout, and closes a map opened by hand");
+
+        // Cursor below Map steps Up; a menu that never answers gives up.
+        state = qm::kMainMenu;
+        set_cursor(6u);
+        qm::Macro m4;
+        m4.update(ram.data(), ram.size(), false, true);
+        state = qm::kWalking;
+        m4.update(ram.data(), ram.size(), true, true);
+        state = qm::kMainMenu;
+        std::uint16_t up = 0;
+        for (int i = 0; i < 40; ++i) up |= m4.update(ram.data(), ram.size(), false, true);
+        qm::Macro m5;
+        state = qm::kWalking;
+        m5.update(ram.data(), ram.size(), true, true);
+        for (int i = 0; i < qm::Macro::kGiveUp + 2; ++i) m5.update(ram.data(), ram.size(), false, true);
+        check((up & qm::kPadUp) && !(up & qm::kPadDown) && m5.step() == qm::Macro::Step::Idle,
+              "quick map: steps Up from below Map, gives up when the menu never opens");
+
+        qm::Tap tap;
+        bool t1 = tap.update(true, 0.0) || !tap.update(false, 0.1);
+        bool t2 = tap.update(true, 1.0) || tap.update(false, 1.8);
+        check(!t1 && !t2, "quick map: a short R3 tap toggles, holding it (Fast Forward) does not");
     }
 
     std::printf("%s\n", g_failed ? "FAILED" : "all button prompt checks passed");

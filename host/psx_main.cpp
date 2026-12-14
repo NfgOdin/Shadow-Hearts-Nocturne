@@ -13,6 +13,7 @@
 #include "npc_duel_prompt.hpp"
 #include "kdl_item_desc.hpp"
 #include "kdl_save_hint.hpp"
+#include "kdl_quick_map.hpp"
 #include "coop_overlay.hpp"
 #include "coop_session.hpp"
 #include "debug_hud.hpp"
@@ -815,6 +816,10 @@ int main(int argc, char **argv) {
                     else if (btn == "right") m = psx::kPadRight;
                     else if (btn == "l1") m = psx::kPadL1;
                     else if (btn == "r1") m = psx::kPadR1;
+                    else if (btn == "l2") m = psx::kPadL2;
+                    else if (btn == "r2") m = psx::kPadR2;
+                    else if (btn == "l3") m = psx::kPadL3;
+                    else if (btn == "r3") m = psx::kPadR3;
                     if (m != 0) script_events.push_back({sf, sf + dur, m});
                 }
                 if (c == std::string::npos) break;
@@ -898,6 +903,13 @@ int main(int argc, char **argv) {
         kdl_save_hint::Tracker headless_save_hint;  // logs the save point banner (host/kdl_save_hint.hpp)
         kdl_item_desc::Finder headless_item_finder;  // logs the highlighted item's description (host/kdl_item_desc.hpp)
         kdl_item_desc::Selection headless_item_sel;
+        // Quick Map (host/kdl_quick_map.hpp): a scripted R3 tap drives it; time is the emulated 60 Hz clock.
+        static_assert(kdl_quick_map::kPadUp == psx::kPadUp && kdl_quick_map::kPadDown == psx::kPadDown &&
+                      kdl_quick_map::kPadCross == psx::kPadCross && kdl_quick_map::kPadCircle == psx::kPadCircle &&
+                      kdl_quick_map::kPadSquare == psx::kPadSquare && kdl_quick_map::kPadTriangle == psx::kPadTriangle);
+        kdl_quick_map::Tap headless_map_tap;
+        kdl_quick_map::Macro headless_map;
+        kdl_quick_map::Macro::Step headless_map_step = kdl_quick_map::Macro::Step::Idle;
         const double t0 = steady_seconds();
         const int target_frames = (max_frames > 0) ? max_frames : 60;
         gpu_link.set_threaded((cli_gpu_thread == 1) || (cfg.experimental_beta != 0 && vex.gpu_thread));
@@ -905,6 +917,15 @@ int main(int argc, char **argv) {
             std::uint16_t pressed = 0;
             for (const auto &ev : script_events) {
                 if (f >= ev.start_frame && f < ev.end_frame) pressed |= ev.mask;
+            }
+            {
+                const bool tap = headless_map_tap.update((pressed & psx::kPadR3) != 0, f / 60.0);
+                pressed |= headless_map.update(sys.mem.ram, psx::kRamSize, tap, psx_state::walking_in_room(sys.mem.ram));
+                if (headless_map.step() != headless_map_step) {
+                    headless_map_step = headless_map.step();
+                    std::fprintf(stderr, "[kdl-quick-map] f=%d step %d state %u\n", f, static_cast<int>(headless_map_step),
+                                 sys.mem.ram[kdl_quick_map::kStateOffset]);
+                }
             }
             sys.hw.pads[0].buttons = static_cast<std::uint16_t>(~pressed);
             if (kdl_mod_engine.active_mod_count() > 0) {
@@ -1284,6 +1305,11 @@ int main(int argc, char **argv) {
     int kdl_item_text_disc = 0;  // and the disc it was read from
     bool kdl_item_desc_on = false;
     bool kdl_save_prompt_on = false;
+    // [BETA] Quick Map (host/kdl_quick_map.hpp): an R3 tap while walking opens the game's map, another closes it.
+    kdl_quick_map::Tap kdl_map_tap;
+    kdl_quick_map::Macro kdl_map;
+    bool kdl_map_tap_pending = false;
+    bool kdl_map_pressed = false;  // the macro pressed something last step, so the next step starts from the player's pad
 
     // RetroAchievements' list for Koudelka and its popups (casual only, [BETA], off in co-op). The link is made on the
     // first frame; rules: .agents/rules/retroachievements-compliance.md.
@@ -2287,6 +2313,7 @@ int main(int argc, char **argv) {
         v.ps1_pad_modern = vex.kdl_pad_modern;
         v.ps1_save_hint = (cfg.experimental_beta != 0) && vex.kdl_save_hint;
         v.ps1_item_desc = (cfg.experimental_beta != 0) && vex.kdl_item_desc;
+        v.ps1_quick_map = (cfg.experimental_beta != 0) && vex.kdl_quick_map;
         v.coop_active = coop_session.active();
         v.coop_is_host = coop_session.is_host();
         v.coop_room_code = coop::format_room_code_pretty(coop_session.room_code());
@@ -2602,6 +2629,14 @@ int main(int argc, char **argv) {
             persist_keys();
             show_toast("[BETA] " + (vex.kdl_item_desc ? nocturne::i18n::tr("qm.toast.item_desc_on", "Item Descriptions: ON")
                                                        : nocturne::i18n::tr("qm.toast.item_desc_off", "Item Descriptions: OFF")));
+            break;
+        }
+        case C::ps1_quick_map: {
+            vex.kdl_quick_map = !vex.kdl_quick_map;  // the R3 tap watch follows it from the next frame
+            keys_text = keymap::with_setting(keys_text, "kdl_quick_map", vex.kdl_quick_map ? "on" : "off");
+            persist_keys();
+            show_toast("[BETA] " + (vex.kdl_quick_map ? nocturne::i18n::tr("qm.toast.quick_map_on", "Quick Map: ON")
+                                                       : nocturne::i18n::tr("qm.toast.quick_map_off", "Quick Map: OFF")));
             break;
         }
         case C::ps1_gpu_thread: {
@@ -3515,6 +3550,13 @@ int main(int argc, char **argv) {
             update_pad_from_inputs(sys.hw.pads[0], cfg, kb, controller, combo_now,
                                    (cfg.experimental_beta != 0) && vex.kdl_pad_modern);
         }
+        {
+            // R3 holds Fast Forward by default, so only a short tap counts (kdl_quick_map::Tap).
+            const bool map_on = cfg.experimental_beta != 0 && vex.kdl_quick_map && !coop_session.active();
+            const bool r3 = map_on && !menu_open && !photo_mode && (g_psx_raw_pad_mask & psx::kPadR3) != 0;
+            if (kdl_map_tap.update(r3, steady_seconds())) kdl_map_tap_pending = true;
+            if (!map_on) { kdl_map.reset(); kdl_map_tap_pending = false; }
+        }
         if (coop_session.active()) {
             if (cfg.perf_hud != 0) {
                 static std::uint64_t last_eng_tel_ms = 0;
@@ -3765,6 +3807,13 @@ int main(int argc, char **argv) {
             const double turbo_burst_end = steady_seconds() + (gpu.is_pal() ? 1.0 / 50.0 : 1.0 / 60.0);
             for (int s = 0; s < steps && !sys.cpu.halted; ++s) {
                 if (s > 0 && kdl_mod_engine.automation().pad_override()) sys.hw.pads[0] = player_pad;
+                if (!coop_session.active()) {
+                    const std::uint16_t qm = kdl_map.update(sys.mem.ram, psx::kRamSize, kdl_map_tap_pending,
+                                                            psx_state::walking_in_room(sys.mem.ram));
+                    kdl_map_tap_pending = false;
+                    if (qm || kdl_map_pressed) sys.hw.pads[0].buttons = static_cast<std::uint16_t>(player_pad.buttons & ~qm);
+                    kdl_map_pressed = qm != 0u;
+                }
                 suppress_catchup_audio = did_coop_catchup && (s + 1 < steps);
                 if (s > 0 && coop_session.active()) {
                     coop::PadSample lp2{};

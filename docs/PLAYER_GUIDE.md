@@ -208,6 +208,8 @@ Quick save, quick load, photo mode and screenshots can get controller combos too
 
 **Item Descriptions** (Koudelka, needs Beta on) tells you what the highlighted item does while you move through the item list: in the free space beside the list in the field, and above the list in battle. The words come from the game's own Examine pages on your disc, so they stay in English. Turn it on in **F1 -> Settings -> Controls**, or in the launcher's Settings on the Gameplay & Audio tab.
 
+**Quick Map** (Koudelka, needs Beta on): tap R3 while you walk and the game's map opens; tap again to go back. It works the game's own menu for you (the buttons you set in the game's Config), so the map is up after about two seconds. Only a short tap counts, so holding R3 still fast-forwards. It does nothing in battles, events, or a save room while the circled S is up, and it is off in co-op. Turn it on in **F1 -> Settings -> Controls**, or in the launcher's Settings on the Gameplay & Audio tab.
+
 ## Troubleshooting
 
 ### Windows says "Windows protected your PC"

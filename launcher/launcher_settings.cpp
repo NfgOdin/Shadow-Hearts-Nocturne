@@ -972,6 +972,11 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                 nocturne::i18n::tr("launcher.settings.kdl_item_desc_sub", "Describes the highlighted item next to the item list"),
                                 state_.settings.kdl_item_desc, pal, [this](bool v) { state_.settings.kdl_item_desc = v; persist_settings(); });
                 cy += 46.0f;
+                draw_toggle_row(rt, "set_kdl_quick_map", lx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_quick_map", "Quick Map (tap R3)"),
+                                nocturne::i18n::tr("launcher.settings.kdl_quick_map_sub", "Tap R3 while walking to open the map, tap again to go back"),
+                                state_.settings.kdl_quick_map, pal, [this](bool v) { state_.settings.kdl_quick_map = v; persist_settings(); });
+                cy += 46.0f;
             }
             std::vector<std::string> icon_modes;
             for (int i = 0; i < nocturne::prompts::kModeCount; ++i) icon_modes.push_back(nocturne::prompts::mode_name(i));

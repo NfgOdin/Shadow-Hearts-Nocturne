@@ -35,24 +35,28 @@ inline constexpr std::uint16_t kBannerSize = 0x10u;
 inline constexpr std::uint32_t kButtonTableOffset = 0x001D94B8u, kButtonTableCopyOffset = 0x001FF9A0u;
 enum class Face { Cross, Circle, Square, Triangle };
 
-// The face button that opens the menu (and the save screen at a save point). Circle when the table can't be read: both
-// copies must agree and hold each of the four buttons once.
-inline Face menu_button(const std::uint8_t *ram, std::size_t size) {
-    if (!ram || size < kButtonTableCopyOffset + 8u) return Face::Circle;
+// The face button on one entry of the game's Config table: 0 Run/Close, 1 Menu, 2 Look/Open, 3 unassigned.
+// `fallback` (the default layout's button) when the table can't be read: both copies must agree and hold each of the
+// four buttons once.
+inline Face config_button(const std::uint8_t *ram, std::size_t size, int entry, Face fallback) {
+    if (!ram || size < kButtonTableCopyOffset + 8u || entry < 0 || entry > 3) return fallback;
     const auto u16 = [&](std::uint32_t o) { return static_cast<std::uint16_t>(ram[o] | (ram[o + 1u] << 8)); };
     std::uint16_t seen = 0;
     for (std::uint32_t i = 0; i < 4u; ++i) {
         const std::uint16_t v = u16(kButtonTableOffset + 2u * i);
-        if (v != u16(kButtonTableCopyOffset + 2u * i) || (v != 0x1000u && v != 0x2000u && v != 0x4000u && v != 0x8000u) || (seen & v)) return Face::Circle;
+        if (v != u16(kButtonTableCopyOffset + 2u * i) || (v != 0x1000u && v != 0x2000u && v != 0x4000u && v != 0x8000u) || (seen & v)) return fallback;
         seen = static_cast<std::uint16_t>(seen | v);
     }
-    switch (u16(kButtonTableOffset + 2u)) {
+    switch (u16(kButtonTableOffset + 2u * static_cast<std::uint32_t>(entry))) {
     case 0x4000u: return Face::Triangle;
     case 0x2000u: return Face::Cross;
     case 0x8000u: return Face::Square;
     default: return Face::Circle;
     }
 }
+
+// The face button that opens the menu (and the save screen at a save point). Circle when the table can't be read.
+inline Face menu_button(const std::uint8_t *ram, std::size_t size) { return config_button(ram, size, 1, Face::Circle); }
 
 enum class Event { None, Show, Hide };
 

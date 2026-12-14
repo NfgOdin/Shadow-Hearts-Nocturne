@@ -91,6 +91,7 @@ struct PsxVideoExtras {
     bool kdl_pad_modern = false;  // [BETA] Swaps Circle/Cross (Circle=Action, Cross=Cancel)
     bool kdl_save_hint = false;   // [BETA] toast naming the save button while a save point banner is up (kdl_save_hint.hpp)
     bool kdl_item_desc = false;   // [BETA] highlighted item's description next to the item list (kdl_item_desc.hpp)
+    bool kdl_quick_map = false;   // [BETA] an R3 tap while walking opens the game's map (kdl_quick_map.hpp)
     bool vsync = false;   // false = DXGI ALLOW_TEARING unlocked FPS (safe on 30Hz TVs)
     int hdr_mode = 0;     // 0=Off, 1=Auto (Windows HDR), 2=On (scRGB R16G16B16A16F)
     int hdr_peak_nits = psx::hdr::kAuto;    // 0 = Auto (display peak), else 200..1600 nits (psx/hdr_levels.hpp)
@@ -143,6 +144,7 @@ inline void parse_psx_video_extras(const std::string &text, const keymap::Config
     vex.gpu_thread = false;
     vex.kdl_save_hint = false;
     vex.kdl_item_desc = false;
+    vex.kdl_quick_map = false;
     vex.kdl_cpu_clock = 0;
     vex.vsync = false;
     vex.hdr_mode = 0;
@@ -195,6 +197,8 @@ inline void parse_psx_video_extras(const std::string &text, const keymap::Config
             vex.kdl_save_hint = (v == "1" || v == "on" || v == "true");
         } else if (k == "kdl_item_desc") {
             vex.kdl_item_desc = (v == "1" || v == "on" || v == "true");
+        } else if (k == "kdl_quick_map") {
+            vex.kdl_quick_map = (v == "1" || v == "on" || v == "true");
         } else if (k == "kdl_pad_modern") {
             vex.kdl_pad_modern = !(v == "0" || v == "off" || v == "false");
         } else if (k == "vsync") {
