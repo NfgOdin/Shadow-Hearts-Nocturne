@@ -19,13 +19,13 @@ static int g_failed = 0;
     } while (0)
 
 int main() {
-    // Leaf textures from the Covenant forest census are listed; the roots sheet, unknown hashes and the "no hash" values are not.
+    // Leaf textures from the Covenant forest census are listed; rock, bark, the roots sheet, unknown hashes and the "no hash" values are not.
     CHECK(foliage::is_target(0x8ef1c339529daff8ull));
     CHECK(foliage::is_target(0x4ff7958ee83cdd4cull));
-    CHECK(foliage::is_target(0xda90a473ac7367a5ull));
     CHECK(foliage::is_target(0xe81b9769ce5718b4ull));
     CHECK(!foliage::is_target(0x881136e2a25571aeull));
     CHECK(!foliage::is_target(0xa68bfc3564bfc24cull));  // bark
+    CHECK(!foliage::is_target(0xda90a473ac7367a5ull));  // rock: the boulders in AR_00_U and AR_03_U must stay still
     CHECK(!foliage::is_target(0ull));
     CHECK(!foliage::is_target(1ull));
 

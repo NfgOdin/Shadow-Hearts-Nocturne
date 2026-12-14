@@ -15,14 +15,16 @@ namespace ps2::gs::gpu::foliage {
 
 namespace {
 
-// Measured 2026-12-13 with NFG_TEX_CENSUS on three Shadow Hearts: Covenant forest states (AR_00_U, AR_03_U, AR_04_U),
-// texture hash only, any palette. Each one holds leaves, ferns or thin branch sprigs on black (cut out by the alpha test),
-// with no bark or ground on the same page. 881136e2a25571ae (thick hanging roots over a bush) is left out: the roots meet
-// unlisted trunks, and moving them would open a gap there.
+// Measured with NFG_TEX_CENSUS on three Shadow Hearts: Covenant forest states (AR_00_U, AR_03_U, AR_04_U), texture hash
+// only, any palette. Each one holds leaves, ferns or thin branch sprigs on black (cut out by the alpha test), with no bark,
+// rock or ground on the same page, checked 2026-12-14 by hashing every texel each listed draw reads. Left out:
+// 881136e2a25571ae (thick hanging roots over a bush: the roots meet unlisted trunks, moving them would open a gap) and
+// da90a473ac7367a5, a rock surface (the boulders in AR_00_U and AR_03_U), listed here by mistake at first because its
+// census picture showed a leaf sheet. These textures all pass through block 0 of the frame buffer's top byte, so check a
+// new entry against the texels its draws really read, not the census picture alone.
 constexpr std::uint64_t kLeaves[] = {
     0x8ef1c339529daff8ull,  // leafy sprigs and fern fronds, all three maps
     0x4ff7958ee83cdd4cull,  // branch, fern and leaf-cluster sheet, AR_03_U and AR_04_U
-    0xda90a473ac7367a5ull,  // the same sheet layout with other texels, AR_00_U and AR_03_U
     0xe81b9769ce5718b4ull,  // one leafy branch (128x128), AR_00_U and AR_03_U
 };
 
