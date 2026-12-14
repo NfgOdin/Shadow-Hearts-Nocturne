@@ -254,10 +254,12 @@ private:
             if (options_.probes.count(a)) line(std::format("probe(c, {});", pc(a)));
             if (!relocatable_ && prefix_.empty() && options_.live_stamp == 0 &&
                 image_.word(0x00335C84u) == 0x3C023D08u) {
-                if (a == 0x00331F98u && have_label(0x00331FB0u)) {
-                    // Shadow Hearts: Covenant (SLUS-21041/21044) [BETA] 60 FPS magic/item battle sequencer odd-frame skip
-                    line("if (gameplay_60fps_active() && (ld32(c.r[28].w[0] - 0x7B38u) & 1u) == 0u) { c.r[2].sd[0] = -1; goto L_00331FB0; }");
-                } else if (a == 0x003C8478u && image_.word(0x003C847Cu) == 0x8E420098u) {
+                // Covenant once had a 60 FPS "odd-frame skip" here, before the jal at 0x00331F98. It jumped to the label of the
+                // sequencer at 0x00331FB0 instead of the epilogue at 0x00331FA0, so it never skipped anything: the sequencer
+                // ran with the caller's ra and returned past 0x00331F40, whose 0x20 frame stayed on the stack. The caller
+                // 0x003375D0 then took its ra from the wrong slot and jumped into the heap ("missing code at 0x00000002").
+                // Every run that did not stop there ran the sequencer normally, so no hook is the behavior players had.
+                if (a == 0x003C8478u && image_.word(0x003C847Cu) == 0x8E420098u) {
                     // Shadow Hearts: Covenant (SLUS-21041/21044) [BETA] 60 FPS FMV safety guard & live toggle-off divisor restore:
                     // Always inspect the active FMV object vtable (0x0043B480) whenever 60 FPS is active, divisor is 1,
                     // OR an FMV is running — so BOTH divisor (gp - 0x7DC4 = 2) AND FMV dt (s2 + 0x20 = 1/30) are forced
