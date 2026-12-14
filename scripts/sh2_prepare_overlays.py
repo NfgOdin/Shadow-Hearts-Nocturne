@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Extract SLUS_210.41 and all three MWo3 code overlays (OPENING.BIN, FIELD.BIN,
 BATTLE.BIN) cleanly from Shadow Hearts: Covenant Disc 1 ISO, build deterministic
 0x0045C000-based overlay images, and seed entries.txt with all static constructors.
@@ -96,13 +97,106 @@ def read_pvd_disc_marker(disc_path: str) -> str:
                         return raw.split(b"\x00", 1)[0].decode("ascii", "replace").strip()
         return ""
     with open(disc_path, "rb") as f:
+        for ss, uo in ((disc.SECTOR, 0), (2352, 24), (2352, 16)):
+            f.seek(16 * ss + uo)
+            sec = f.read(2048)
+            if len(sec) == 2048 and sec[:6] == b"\x01CD001":
+                return sec[190:206].split(b"\x00", 1)[0].decode("ascii", "replace").strip()
         f.seek(16 * disc.SECTOR + 190)
         raw = f.read(16)
     return raw.split(b"\x00", 1)[0].decode("ascii", "replace").strip()
 
 
-SH2_DISC1_SERIALS = {"SLUS_210.41", "SLES_820.30"}
-SH2_DISC2_SERIALS = {"SLUS_210.44", "SLES_820.31"}
+SH2_DISC1_SERIALS = {"SLUS_210.41", "SLES_820.30", "SLPS_253.34", "SLPS_732.14", "SLPM_732.14", "SLPM_658.88"}
+SH2_DISC2_SERIALS = {"SLUS_210.44", "SLES_820.31", "SLPS_253.35", "SLPS_732.15", "SLPM_732.15"}
+SH2_SAME_SERIAL_MULTI_DISC = {"SLPS_732.14", "SLPM_732.14", "SLPM_658.88"}
+
+def is_disc2_filename(path_or_name: str) -> bool:
+    """Return True if filename indicates Disc 2 / Disc B (ignoring Disc 1 / Disc A)."""
+    base = os.path.basename(path_or_name.rstrip("\\/")).lower()
+    stem, ext = os.path.splitext(base)
+    if ext not in (".iso", ".chd", ".cso", ".bin", ".cue"):
+        stem = base
+    tokens = [t for t in re.split(r"[^a-z0-9]+", stem) if t]
+    for i, tok in enumerate(tokens):
+        if tok in ("disc2", "disk2", "cd2", "discb", "diskb", "cdb", "d2"):
+            return True
+        if tok in ("disc1", "disk1", "cd1", "disca", "diska", "cda", "d1"):
+            return False
+        if tok in ("disc", "disk", "cd") and i + 1 < len(tokens):
+            nxt = tokens[i + 1]
+            if nxt in ("2", "b"):
+                return True
+            if nxt in ("1", "a"):
+                return False
+    if any(tag in base for tag in ("(2)", "(b)", "[2]", "[b]")):
+        return True
+    if any(tag in base for tag in ("(1)", "(a)", "[1]", "[a]")):
+        return False
+    for i, tok in enumerate(tokens):
+        if tok == "b" and (i == 0 or tokens[i - 1] not in ("rev", "ver", "r", "v")):
+            return True
+    if tokens and tokens[-1] == "2" and len(tokens) >= 2 and tokens[-2] not in ("hearts", "sh", "ver", "rev", "v"):
+        if re.search(r"[_-]2(?:\.[^.]+)?$", base):
+            return True
+    return False
+
+
+def _disc_layout_fingerprint(disc_path: str) -> tuple[int, int]:
+    """Return (total_sectors, total_file_bytes) for distinguishing rebuilt same-serial discs."""
+    if is_unpacked_disc(disc_path):
+        total_sectors = 0
+        total_bytes = 0
+        manifest_path = os.path.join(disc_path, "disc_manifest.tsv")
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as mf:
+                for raw_line in mf:
+                    line = raw_line.rstrip("\r\n")
+                    if not line or line.startswith("#"):
+                        continue
+                    parts = line.split("\t")
+                    if parts[0] == "TOTAL_SECTORS" and len(parts) >= 2:
+                        try:
+                            total_sectors = int(parts[1])
+                        except ValueError:
+                            pass
+                    elif parts[0] == "FILE" and len(parts) >= 6:
+                        try:
+                            sz = int(parts[3])
+                        except ValueError:
+                            sz = 0
+                        if sz <= 0:
+                            local_path = os.path.join(disc_path, parts[5])
+                            if os.path.isfile(local_path):
+                                sz = os.path.getsize(local_path)
+                        total_bytes += sz
+        except OSError:
+            pass
+        return total_sectors, total_bytes
+    try:
+        sz = os.path.getsize(disc_path)
+        return sz // disc.SECTOR, sz
+    except OSError:
+        return 0, 0
+
+
+def detect_disc_number(disc_path: str, boot_name: str | None = None) -> int:
+    """Return 1 or 2 for a Shadow Hearts: Covenant disc image or unpacked disc folder."""
+    boot = (boot_name or detect_boot_name(disc_path)).upper()
+    if boot in SH2_DISC2_SERIALS:
+        return 2
+    if boot in SH2_SAME_SERIAL_MULTI_DISC:
+        try:
+            mk = read_pvd_disc_marker(disc_path)
+            if mk == "1":
+                return 2
+            if mk == "0":
+                return 1
+        except Exception:
+            pass
+        if is_disc2_filename(os.path.abspath(disc_path)):
+            return 2
+    return 1
 
 
 def find_main_elf_ctors(elf: bytes, boot_name: str = "SLUS_210.41") -> list[int]:
@@ -190,9 +284,9 @@ def prepare(game_dir: str, disc1_path: str, disc2_path: str | None = None) -> No
     if not m:
         raise RuntimeError("Could not parse BOOT2 executable from SYSTEM.CNF")
     boot_name = m.group(1).decode("ascii").upper()
-    if boot_name in SH2_DISC2_SERIALS:
+    if detect_disc_number(disc1_path, boot_name) == 2:
         raise RuntimeError(
-            f"Disc 2 ({boot_name}) was provided as Disc 1! Please provide Shadow Hearts: Covenant Disc 1 (SLUS_210.41 or SLES_820.30) first."
+            f"Disc 2 ({boot_name}) was provided as Disc 1! Please provide Shadow Hearts: Covenant Disc 1 (SLUS_210.41, SLES_820.30, or SLPS_732.14) first."
         )
     if boot_name not in SH2_DISC1_SERIALS:
         print(f"[prepare] [warn] Non-standard SH2 Disc 1 serial ({boot_name}); proceeding in fan-translation/custom mode.")
@@ -204,11 +298,25 @@ def prepare(game_dir: str, disc1_path: str, disc2_path: str | None = None) -> No
 
     if disc2_path and (os.path.isfile(disc2_path) or is_unpacked_disc(disc2_path)):
         boot2 = detect_boot_name(disc2_path)
-        if boot2 in SH2_DISC1_SERIALS:
-            raise RuntimeError(
-                f"Disc 1 ({boot2}) was provided as Disc 2! Please supply Shadow Hearts: Covenant Disc 2 (SLUS_210.44 or SLES_820.31)."
-            )
-        if boot2 not in SH2_DISC2_SERIALS:
+        if detect_disc_number(disc2_path, boot2) == 1 and (
+            boot2 in SH2_DISC1_SERIALS or boot2 in SH2_SAME_SERIAL_MULTI_DISC
+        ):
+            accepted_rebuilt_d2 = False
+            if boot2 in SH2_SAME_SERIAL_MULTI_DISC:
+                same_path = os.path.abspath(disc1_path).lower() == os.path.abspath(disc2_path).lower()
+                fp1 = _disc_layout_fingerprint(disc1_path)
+                fp2 = _disc_layout_fingerprint(disc2_path)
+                if not same_path and fp1 != fp2 and (fp1 != (0, 0) or fp2 != (0, 0)):
+                    print(
+                        f"[prepare] [warn] Same-serial multi-disc ({boot2}) has matching/missing PVD marker, "
+                        f"but Disc 1 and Disc 2 layouts differ ({fp1} vs {fp2}); accepting Disc 2 (rebuilt/fan-translation ISO mode)."
+                    )
+                    accepted_rebuilt_d2 = True
+            if not accepted_rebuilt_d2:
+                raise RuntimeError(
+                    f"Disc 1 ({boot2}) was provided as Disc 2! Please supply Shadow Hearts: Covenant Disc 2 (SLUS_210.44, SLES_820.31, or SLPS_732.14 Disc 2)."
+                )
+        if boot2 not in SH2_DISC2_SERIALS and boot2 not in SH2_SAME_SERIAL_MULTI_DISC:
             print(f"[prepare] [warn] Non-standard SH2 Disc 2 serial ({boot2}); proceeding in fan-translation/custom mode.")
         marker1 = read_pvd_disc_marker(disc1_path)
         marker2 = read_pvd_disc_marker(disc2_path)
@@ -235,13 +343,15 @@ def prepare(game_dir: str, disc1_path: str, disc2_path: str | None = None) -> No
     if window_base != WINDOW_BASE:
         print(f"[prepare] Dynamic overlay window base: 0x{window_base:08X} (NTSC-U default is 0x{WINDOW_BASE:08X})")
 
-    for ov_name, raw, vaddr, text_sz, init_s, init_e in parsed_overlays:
+    def _emit_mwo3_overlay(ov_name: str, raw: bytes, vaddr: int, text_sz: int, init_s: int, init_e: int) -> str:
         pad_head = vaddr - window_base
         total = ((pad_head + len(raw) + WINDOW_UNIT - 1) // WINDOW_UNIT) * WINDOW_UNIT
         blob = bytearray(total)
         blob[pad_head: pad_head + len(raw)] = raw
         crc = binascii.crc32(blob) & 0xFFFFFFFF
         tag = f"{window_base:08X}_{crc:08X}"
+        if tag in overlay_names:
+            return tag
         overlay_names.add(tag)
         out_path = os.path.join(overlays_dir, f"{tag}.bin")
         with open(out_path, "wb") as f:
@@ -268,6 +378,21 @@ def prepare(game_dir: str, disc1_path: str, disc2_path: str | None = None) -> No
                         overlay_entries.append(f"{tag}:{fn - window_base:x}")
 
         print(f"[prepare] {ov_name:11s} -> {tag}.bin ({len(blob) // 1024:4d} KiB, .text={text_sz // 1024:4d} KiB, ctors={len(ctors)})")
+        return tag
+
+    for ov_name, raw, vaddr, text_sz, init_s, init_e in parsed_overlays:
+        _emit_mwo3_overlay(ov_name, raw, vaddr, text_sz, init_s, init_e)
+
+    # Dual-CRC FIELD.BIN support: if dc_pack/FIELD_dc.bin exists, emit its overlay alongside vanilla FIELD.BIN
+    # so game.dll handles both vanilla and Director's Cut overlays with instant runtime switching.
+    dc_field_path = os.path.join(game_dir, "dc_pack", "FIELD_dc.bin")
+    if os.path.isfile(dc_field_path):
+        with open(dc_field_path, "rb") as dff:
+            dc_raw = dff.read()
+        if len(dc_raw) >= 32:
+            d_magic, _, d_vaddr, d_text_sz, _, _, d_init_s, d_init_e = struct.unpack_from("<8I", dc_raw, 0)
+            if d_magic == 0x336F574D and d_vaddr >= window_base:
+                _emit_mwo3_overlay("FIELD_dc", dc_raw, d_vaddr, d_text_sz, d_init_s, d_init_e)
 
     # Seed main-ELF static ctors + preserve any previously discovered main-ELF & overlay entry tokens
     main_entries: set[int] = set(find_main_elf_ctors(elf_bytes, boot_name=boot_name))

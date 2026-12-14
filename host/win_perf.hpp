@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Windows-specific low-latency performance helpers:
@@ -19,7 +20,7 @@
 #include <dxgi1_4.h>
 #endif
 
-// Place once in the main translation unit of each Windows executable (nocturne_ps2, nocturne_psx).
+// Place once in the main translation unit of each Windows executable (nfg_ps2, nfg_psx).
 #ifdef _WIN32
 #define NOCTURNE_EXPORT_HIGH_PERF_GPU()                                              \
     extern "C" {                                                                     \
@@ -132,6 +133,79 @@ inline std::uint64_t query_best_gpu_vram_mb() noexcept {
     return best_mb;
 #else
     return 0;
+#endif
+}
+
+struct VramUsage {
+    std::uint64_t used_mb = 0;
+    std::uint64_t budget_mb = 0;
+    bool valid = false;
+};
+
+// Queries live process VRAM usage and available budget (MiB) via DXGI, rate-limited to <= 2 Hz.
+inline VramUsage query_process_vram_mb(double now_sec) noexcept {
+#ifdef _WIN32
+    struct State {
+        bool initialized = false;
+        double last_sec = -10.0;
+        VramUsage cached{};
+        HMODULE dxgi = nullptr;
+        IDXGIFactory1 *factory = nullptr;
+    };
+    static State s;
+    if (s.initialized && (now_sec - s.last_sec) < 0.5) {
+        return s.cached;
+    }
+    s.last_sec = now_sec;
+    if (!s.initialized) {
+        s.initialized = true;
+        s.dxgi = LoadLibraryW(L"dxgi.dll");
+        if (s.dxgi) {
+            using CreateFactoryFn = HRESULT(WINAPI *)(REFIID, void **);
+            auto *create_fn = reinterpret_cast<CreateFactoryFn>(GetProcAddress(s.dxgi, "CreateDXGIFactory1"));
+            if (create_fn) {
+                if (FAILED(create_fn(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&s.factory)))) {
+                    s.factory = nullptr;
+                }
+            }
+        }
+    }
+    if (!s.factory) return s.cached;
+
+    VramUsage best{};
+    std::uint64_t best_score = 0;
+    for (UINT i = 0;; ++i) {
+        IDXGIAdapter1 *adapter = nullptr;
+        if (s.factory->EnumAdapters1(i, &adapter) == DXGI_ERROR_NOT_FOUND) break;
+        if (!adapter) continue;
+        DXGI_ADAPTER_DESC1 desc{};
+        if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+            IDXGIAdapter3 *a3 = nullptr;
+            if (SUCCEEDED(adapter->QueryInterface(__uuidof(IDXGIAdapter3), reinterpret_cast<void **>(&a3))) && a3) {
+                DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+                if (SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
+                    const std::uint64_t used_mb = info.CurrentUsage >> 20;
+                    const std::uint64_t budget_mb = info.Budget >> 20;
+                    // Prefer the hardware adapter actually in use by this process (non-zero usage),
+                    // breaking ties by highest available local VRAM budget.
+                    const std::uint64_t score = (used_mb > 0 ? (1ull << 40) : 0ull) + budget_mb;
+                    if (budget_mb > 0 && score > best_score) {
+                        best_score = score;
+                        best.used_mb = used_mb;
+                        best.budget_mb = budget_mb;
+                        best.valid = true;
+                    }
+                }
+                a3->Release();
+            }
+        }
+        adapter->Release();
+    }
+    if (best.valid) s.cached = best;
+    return s.cached;
+#else
+    (void)now_sec;
+    return VramUsage{};
 #endif
 }
 

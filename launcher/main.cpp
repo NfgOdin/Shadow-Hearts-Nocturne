@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "launcher_app.hpp"
 #include "launcher_data.hpp"
 
@@ -71,8 +72,10 @@ bool try_direct_play(const std::filesystem::path &root, const std::string &game_
     SetEnvironmentVariableW(L"PS2_SCREENSHOTS_DIR", paths.screenshots_dir.wstring().c_str());
     SetEnvironmentVariableW(L"PS2_SCREENSHOT_PREFIX", to_wide(prof.screenshot_prefix).c_str());
     SetEnvironmentVariableW(L"NOCTURNE_LANG", to_wide(gcfg.ui_language.empty() ? "en" : gcfg.ui_language).c_str());
-    SetEnvironmentVariableW(L"PS2_ACTIVE_MODS", to_wide(settings.active_mods).c_str());
-    SetEnvironmentVariableW(L"PS2_GPU_HW", settings.hw_rasterizer ? L"1" : L"0");
+    SetEnvironmentVariableW(L"PS2_ACTIVE_MODS",
+        (gcfg.experimental_beta && settings.mods_enabled) ? to_wide(settings.active_mods).c_str() : L"");
+    SetEnvironmentVariableW(L"PS2_GPU_HW",
+        (gcfg.experimental_beta && settings.hw_rasterizer) ? L"1" : L"0");
     SetEnvironmentVariableW(L"PS2_GPU_HW_DUAL", settings.dual_source_blend ? L"1" : L"0");
     SetEnvironmentVariableW(L"PS2_VRAM_GUARD", settings.vram_guard ? L"1" : L"0");
     SetEnvironmentVariableW(L"PS2_TEX_HOT_RELOAD", settings.tex_hot_reload ? L"1" : L"0");

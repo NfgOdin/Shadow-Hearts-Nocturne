@@ -145,6 +145,45 @@ int run_child(const std::string &mode, const std::string &card) {
     return 0;
 }
 
+// Slot 2 (SIO2 port 3, sio2.cpp process): the child talks to the card the way mcman does, through the SIO2 registers. It sets the page
+// with 81 22, writes kSlot2Text there with 81 42, and ends the run the usual way, so the card file is written. Exit 0 when the port
+// answered as a card (RECV1 & F000h == 1000h, ps2tek "SIO2_RECV1"), 3 when it answered "no device", anything else on a failure.
+constexpr std::uint32_t kSlot2Page = 100;
+const char kSlot2Text[] = "slot 2 card test";
+
+std::uint32_t sio2_command(std::uint32_t index, const Bytes &in) {
+    using namespace ps2::iop::sio2;
+    const std::uint32_t size = static_cast<std::uint32_t>(in.size());
+    write(0x1F808200u + index * 4, 3u | (size << 8) | (size << 18));  // port 3, as many bytes back as sent
+    for (std::uint8_t b : in) write(0x1F808260u, b);
+    return read(0x1F80826Cu);
+}
+
+int run_slot2_child(const std::string &mode, const fs::path &dir) {
+    ps2::g_options.memcard_path = (dir / "card.ps2").string();
+    ps2::g_options.memcard2_path = mode == "slot2-none-card" ? std::string()
+                                 : mode == "slot2-same-card" ? ps2::g_options.memcard_path
+                                                             : (dir / "card2.ps2").string();
+    ps2::iop::sio2::reset();
+    ps2::iop::sio2::write(0x1F808268u, 0xCu);  // reset the command index, as mcman does before a transfer
+    Bytes set_page = {0x81, 0x22, static_cast<std::uint8_t>(kSlot2Page), static_cast<std::uint8_t>(kSlot2Page >> 8), 0, 0, 0, 0};
+    const std::uint32_t recv = sio2_command(0, set_page);
+    if ((recv & 0xF000u) != 0x1000u) return 3;
+    Bytes data = {0x81, 0x42, static_cast<std::uint8_t>(sizeof kSlot2Text)};
+    data.insert(data.end(), kSlot2Text, kSlot2Text + sizeof kSlot2Text);
+    data.push_back(0);
+    data.push_back(0);
+    if ((sio2_command(1, data) & 0xF000u) != 0x1000u) return 4;
+    for (int frame = 0; frame < 60; ++frame) ps2::iop::sio2::flush_cards();  // the file is written 50 frames after the last change
+    ps2::flush_memory_card(false);
+    return 0;
+}
+
+bool has_slot2_text(const Bytes &card) {
+    const std::size_t at = static_cast<std::size_t>(kSlot2Page) * 528;
+    return card.size() == kCardBytes && std::memcmp(card.data() + at, kSlot2Text, sizeof kSlot2Text) == 0;
+}
+
 fs::path g_work;
 int g_case = 0;
 fs::path fresh_folder() {
@@ -403,6 +442,50 @@ void guard_cases() {
     }
 }
 
+// Memory card slot 2: its own file, the same protections as slot 1, and no card when no file was given.
+void slot2_cases() {
+    {
+        const fs::path dir = fresh_folder();
+        check(child("slot2-card", dir) == 0, "slot 2: the port answers as a card");
+        check(has_slot2_text(read_file(dir / "card2.ps2")), "slot 2: the game's write went to card2.ps2");
+        check(!fs::exists(dir / "card.ps2"), "slot 2: the slot 1 card was not touched");
+        check(!fs::exists(dir / "card2.ps2.lock") || !g_windows, "slot 2: its lock file is gone after the run");
+    }
+    {
+        const fs::path dir = fresh_folder();
+        check(child("slot2-none-card", dir) == 3, "slot 2 without a file: the port answers 'no device', as before slot 2 existed");
+        check(!fs::exists(dir / "card2.ps2"), "slot 2 without a file: nothing is written");
+    }
+    {
+        const fs::path dir = fresh_folder();
+        check(child("slot2-same-card", dir) == 3, "slot 2 given the slot 1 file: slot 2 stays empty");
+    }
+    {
+        // another run holds the slot 2 card: this run has no card in slot 2 and writes nothing there
+        const fs::path dir = fresh_folder(), card2 = dir / "card2.ps2", lock = dir / "card2.ps2.lock";
+        const Bytes before = valid_card(71);
+        write_file(card2, before);
+#ifdef _WIN32
+        int fd = -1;
+        _wsopen_s(&fd, lock.c_str(), _O_RDWR | _O_CREAT | _O_BINARY, _SH_DENYRW, _S_IREAD | _S_IWRITE);
+        const bool held = fd >= 0;
+#else
+        const int fd = open(lock.c_str(), O_RDWR | O_CREAT, 0644);
+        const bool held = fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0;
+#endif
+        check(held, "slot 2 lock: the test holds the lock file");
+        check(child("slot2-card", dir) == 3, "slot 2 lock: the second run has no card in slot 2");
+        check(read_file(card2) == before, "slot 2 lock: the card file is byte for byte as it was");
+#ifdef _WIN32
+        if (fd >= 0) _close(fd);
+        fs::remove(lock);
+#else
+        if (fd >= 0) close(fd);
+#endif
+        check(child("slot2-card", dir) == 0 && has_slot2_text(read_file(card2)), "slot 2 lock: once it is free, the run uses the card");
+    }
+}
+
 // os::replace_file, which writes save states (system.cpp save_state) and the card
 void file_cases() {
     const fs::path dir = fresh_folder(), target = dir / "state.p2s";
@@ -443,6 +526,7 @@ void game_folders() {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 3 && std::string(argv[1]).rfind("slot2-", 0) == 0) return run_slot2_child(argv[1], argv[2]);
     if (argc == 3 && std::string(argv[1]).find("card") != std::string::npos) return run_child(argv[1], argv[2]);
     if (argc == 3 && std::string(argv[1]) == "cut-file") return run_child(argv[1], argv[2]);
     g_self = fs::absolute(argv[0]).string();
@@ -456,6 +540,7 @@ int main(int argc, char **argv) {
     game_folders();
     card_cases();
     guard_cases();
+    slot2_cases();
     file_cases();
     std::printf("save files: %d of %d checks passed, %d failed\n", checks - failed, checks, failed);
     if (!failed) fs::remove_all(g_work, error);

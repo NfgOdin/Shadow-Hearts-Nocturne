@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Shadow Hearts: Nocturne — Step-by-Step Setup Walkthrough & All-4 Orchestrator.
 
 Collects game selection (including All 4), install folder, disc images (with a smart
@@ -21,6 +22,7 @@ REPO_ROOT = os.path.dirname(SCRIPT_DIR)
 sys.path.insert(0, SCRIPT_DIR)
 import koudelka_prepare  # noqa: E402
 import nocturne_ui as ui  # noqa: E402
+import sh2_prepare_overlays  # noqa: E402
 
 GAMES = [
     {
@@ -73,6 +75,13 @@ PS2_SERIAL_TO_SLOT = {
     "SLES_820.30": "sh2_d1",
     "SLES_820.31": "sh2_d2",
     "SLES_547.11": "sh3",
+    # NTSC-J (Japan — Original & PlayStation 2 the Best, Redump-verified)
+    "SLPS_250.41": "sh1",
+    "SLPS_734.18": "sh1",
+    "SLPS_253.34": "sh2_d1",
+    "SLPS_253.35": "sh2_d2",
+    "SLPM_660.70": "sh3",
+    "SLPM_660.71": "sh3",
 }
 
 
@@ -144,26 +153,29 @@ def probe_ps2_iso_serial(path: str) -> str | None:
 def _guess_ps2_slot_from_filename(path: str) -> str | None:
     """Fallback identifier for compressed .chd / .cso images based on serial or title."""
     name = os.path.basename(path).lower()
-    if any(s in name for s in ("20347", "203.47", "50677", "506.77", "50822", "508.22")):
+    if any(s in name for s in ("20347", "203.47", "50677", "506.77", "50822", "508.22", "25041", "250.41", "73418", "734.18")):
         return "sh1"
-    if any(s in name for s in ("21041", "210.41", "82030", "820.30")):
+    if any(s in name for s in ("21041", "210.41", "82030", "820.30", "25334", "253.34")):
         return "sh2_d1"
-    if any(s in name for s in ("21044", "210.44", "82031", "820.31")):
+    if any(s in name for s in ("21044", "210.44", "82031", "820.31", "25335", "253.35", "73215", "732.15")):
         return "sh2_d2"
-    if any(s in name for s in ("21326", "213.26", "54711", "547.11")):
+    if any(s in name for s in ("73214", "732.14", "65888", "658.88")):
+        return "sh2_d2" if sh2_prepare_overlays.is_disc2_filename(name) else "sh2_d1"
+    if any(s in name for s in ("21326", "213.26", "54711", "547.11", "66070", "660.70", "66071", "660.71")):
         return "sh3"
-    if "shadow hearts" in name or re.search(r"\bsh[123]\b", name):
+    if "shadow hearts" in name or "shadow_hearts" in name or re.search(r"(?:^|[^a-z0-9])sh[123](?:$|[^a-z0-9])", name):
         if (
             "new world" in name
             or "ftnw" in name
-            or re.search(r"shadow\s*hearts\s*(?:3|iii)\b|\bsh3\b", name)
+            or re.search(r"shadow[\s_.-]*hearts[\s_.-]*(?:3|iii)(?=[_\W]|$)|(?:^|[^a-z0-9])sh3(?:$|[^a-z0-9])", name)
         ):
             return "sh3"
         if (
             "covenant" in name
-            or re.search(r"shadow\s*hearts\s*(?:2|ii)\b|\bsh2\b", name)
+            or "director" in name
+            or re.search(r"shadow[\s_.-]*hearts[\s_.-]*(?:2|ii)(?=[_\W]|$)|(?:^|[^a-z0-9])sh2(?:$|[^a-z0-9])", name)
         ):
-            if re.search(r"(disc|disk|cd)\s*2|\(2\)|_2\b|-2\b", name):
+            if sh2_prepare_overlays.is_disc2_filename(name):
                 return "sh2_d2"
             return "sh2_d1"
         return "sh1"
@@ -194,6 +206,8 @@ def scan_folder_for_discs(folder: str, max_depth: int = 4) -> dict:
         "sh2_d2": None,
         "sh2_dc_d1": None,
         "sh2_dc_d2": None,
+        "sh2_base_serial": "",
+        "sh2_dc_serial": "",
         "sh3": None,
     }
     if not folder or not os.path.isdir(folder):
@@ -234,24 +248,28 @@ def scan_folder_for_discs(folder: str, max_depth: int = 4) -> dict:
                 slot = PS2_SERIAL_TO_SLOT[serial]
                 if not found[slot]:
                     found[slot] = path
+                    if slot == "sh2_d1":
+                        found["sh2_base_serial"] = serial
                 continue
 
-            # Detect Japanese Shadow Hearts II Director's Cut (SLPS_732.14, PVD marker '0'/'1')
-            # Note: standalone English-patched / UnDub Covenant DC hacks (e.g. "Director's Cut v0.3.2 UnDub")
-            # route to sh2_d1/sh2_d2 so the Setup Wizard builds them directly as Covenant.
-            if serial == "SLPS_732.14" and probe_target:
+            # Detect Japanese Shadow Hearts II Director's Cut (SLPS_732.14 / SLPS_732.15 / SLPM_732.14 / SLPM_732.15)
+            # Standalone English/Chinese/UnDub Covenant DC hacks route to sh2_d1/sh2_d2 for direct building.
+            if serial in ("SLPS_732.14", "SLPS_732.15", "SLPM_732.14", "SLPM_732.15", "SLPM_658.88") and probe_target:
                 try:
-                    import sh2_prepare_overlays as _po
-                    mk = _po.read_pvd_disc_marker(probe_target)
+                    mk = sh2_prepare_overlays.read_pvd_disc_marker(probe_target)
                     bn_low = os.path.basename(path).lower()
-                    is_d2 = (mk == "1") or bool(re.search(r"(disc|disk|cd)\s*2|\(2\)|_2\b|-2\b", bn_low))
-                    is_en_hack = any(k in bn_low for k in ("covenant", "undub", "english", "hack"))
-                    if is_en_hack:
+                    is_d2 = (serial in ("SLPS_732.15", "SLPM_732.15")) or (mk == "1") or sh2_prepare_overlays.is_disc2_filename(bn_low)
+                    is_standalone_hack = any(k in bn_low for k in ("covenant", "undub", "english", "chinese", "chs", "cht", "hack"))
+                    if is_standalone_hack:
                         slot = "sh2_d2" if is_d2 else "sh2_d1"
                     else:
                         slot = "sh2_dc_d2" if is_d2 else "sh2_dc_d1"
                     if not found[slot]:
                         found[slot] = path
+                        if slot == "sh2_d1":
+                            found["sh2_base_serial"] = serial
+                        elif slot == "sh2_dc_d1":
+                            found["sh2_dc_serial"] = serial
                 except Exception:
                     pass
                 continue
@@ -261,6 +279,16 @@ def scan_folder_for_discs(folder: str, max_depth: int = 4) -> dict:
                 slot = _guess_ps2_slot_from_filename(path)
                 if slot and not found[slot]:
                     found[slot] = path
+
+    # Promote JP Shadow Hearts II Director's Cut into main SH2 slots when no US/PAL base disc is present
+    # (including when JP Original SLPS_253.34 is also in the folder).
+    if found["sh2_dc_d1"] and (not found["sh2_d1"] or found["sh2_base_serial"] == "SLPS_253.34"):
+        found["sh2_d1"] = found["sh2_dc_d1"]
+        found["sh2_dc_d1"] = None
+        found["sh2_base_serial"] = found.get("sh2_dc_serial") or "SLPS_732.14"
+        if found["sh2_dc_d2"]:
+            found["sh2_d2"] = found["sh2_dc_d2"]
+            found["sh2_dc_d2"] = None
 
     return found
 
@@ -429,6 +457,7 @@ def run_wizard() -> int:
         "sh2_dc_d1": None,
         "sh2_dc_d2": None,
         "sh2_dc_edition": None,
+        "sh2_base_serial": "",
         "sh3": None,
     }
     last_rom_dir = cfg.get("last_rom_dir") or ""
@@ -447,7 +476,7 @@ def run_wizard() -> int:
             last_rom_dir = scan_dir
             if scanned.get("koudelka_discs"):
                 disc_plan["koudelka_sources"] = sorted(scanned["koudelka_dirs"])
-            for k in ("sh1", "sh2_d1", "sh2_d2", "sh2_dc_d1", "sh2_dc_d2", "sh3"):
+            for k in ("sh1", "sh2_d1", "sh2_d2", "sh2_dc_d1", "sh2_dc_d2", "sh2_base_serial", "sh3"):
                 if scanned.get(k):
                     disc_plan[k] = scanned[k]
 
@@ -548,16 +577,28 @@ def run_wizard() -> int:
                     if p2:
                         disc_plan["sh2_d2"] = p2
                         last_rom_dir = os.path.dirname(p2)
-                if disc_plan.get("sh2_dc_d1"):
+                if not disc_plan["sh2_base_serial"] and disc_plan["sh2_d1"]:
+                    ext1 = os.path.splitext(disc_plan["sh2_d1"])[1].lower()
+                    if ext1 in (".iso", ".bin"):
+                        disc_plan["sh2_base_serial"] = probe_ps2_iso_serial(disc_plan["sh2_d1"]) or ""
+                base_ser = (disc_plan.get("sh2_base_serial") or "").upper()
+                if disc_plan.get("sh2_dc_d1") and (not base_ser or base_ser.startswith("SLUS_")):
                     print(f"\n  {ui.paint('Japanese Director\'s Cut ISOs detected (SLPS_732.14)!', ui.Style.GOLD)}")
-                    print("    [1] Upgrade Covenant to Director's Cut (English Dub + DC Content)")
-                    print("    [2] Upgrade Covenant to Director's Cut (UnDub: JP Voices + EN Subtitles)")
+                    print("    [1] Upgrade US Covenant to Director's Cut (English Dub + DC Content)")
+                    print("    [2] Upgrade US Covenant to Director's Cut (UnDub: JP Voices + EN Subtitles)")
+                    print("    [3] Install Native Japanese Director's Cut directly (Full JP)")
                     print("    [N] Keep Original US Covenant")
-                    ans_dc = input("  Apply permanent Director's Cut upgrade? [1/2/N, default 1]: ").strip().lower()
+                    ans_dc = input("  Choose Covenant Director's Cut mode [1/2/3/N, default 1]: ").strip().lower()
                     if ans_dc in ("", "1", "r", "regular"):
                         disc_plan["sh2_dc_edition"] = "regular"
                     elif ans_dc in ("2", "u", "undub"):
                         disc_plan["sh2_dc_edition"] = "undub"
+                    elif ans_dc in ("3", "j", "jp", "native"):
+                        disc_plan["sh2_d1"] = disc_plan["sh2_dc_d1"]
+                        disc_plan["sh2_d2"] = disc_plan.get("sh2_dc_d2")
+                        disc_plan["sh2_dc_d1"] = None
+                        disc_plan["sh2_dc_d2"] = None
+                        disc_plan["sh2_dc_edition"] = None
                 final_selected.append(gid)
 
             elif gid == "sh3":
@@ -642,7 +683,7 @@ def run_wizard() -> int:
         return ui.EXIT_USER_CANCELLED
 
     # Graceful running-app check BEFORE doing any build work
-    target_exes = ["Shadow Hearts Nocturne.exe", "sh2launcher.exe", "nocturne_ps2.exe", "nocturne_psx.exe"] + [
+    target_exes = ["Shadow Hearts Nocturne.exe", "nocturne_launcher.exe", "sh2launcher.exe", "nfg_ps2.exe", "nfg_psx.exe", "nocturne_ps2.exe", "nocturne_psx.exe"] + [
         game_by_id[gid]["exe"] for gid in selected_ids
     ]
     if not ui.ensure_apps_closed(target_exes, interactive=True, pause_on_cancel=True):
@@ -735,7 +776,8 @@ def execute_build_queue(
                 py_exe, "-u", os.path.join(SCRIPT_DIR, "sh2_dc_upgrade.py"),
                 "--install-dir", install_dir,
                 "--dc1", disc_plan["sh2_dc_d1"],
-                "--edition", disc_plan["sh2_dc_edition"],
+                "--edition", "both",
+                "--active-edition", disc_plan["sh2_dc_edition"],
                 "--jobs", str(jobs),
                 "--non-interactive",
                 "--skip-app-check",
@@ -816,6 +858,7 @@ def main(argv: list[str] | None = None) -> int:
             "sh2_d2": found.get("sh2_d2") or "",
             "sh2_dc_d1": found.get("sh2_dc_d1") or "",
             "sh2_dc_d2": found.get("sh2_dc_d2") or "",
+            "sh2_base_serial": found.get("sh2_base_serial") or "",
             "sh3": found.get("sh3") or "",
         }
         print("NOCTURNE_SCAN_JSON:" + _json.dumps(payload, ensure_ascii=False))

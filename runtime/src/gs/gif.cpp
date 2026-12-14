@@ -231,6 +231,7 @@ void scan(Path &p, const std::uint8_t *data, std::uint32_t qwc) {
             i += static_cast<std::uint32_t>(take);
             continue;
         }
+        if (p.nreg == 0u) { p.active = false; continue; }
         p.loop = static_cast<std::uint32_t>((done + used) / p.nreg);
         p.reg = static_cast<std::uint32_t>((done + used) % p.nreg);
         if (used == left) p.active = false;

@@ -49,6 +49,8 @@ struct Blit {
 @group(0) @binding(4) var tex_prev: texture_2d<f32>;
 @group(0) @binding(5) var lin_samp: sampler;
 @group(0) @binding(6) var depth_tex: texture_2d<f32>;
+@group(0) @binding(7) var bloom_tex: texture_2d<f32>;
+@group(0) @binding(8) var aogi_tex: texture_2d<f32>;
 
 struct VertexOut {
     @builtin(position) position: vec4<f32>,
@@ -81,6 +83,19 @@ fn scene_texel(x: i32, y: i32) -> vec3<f32> {
     var c = texel_buf(blit.current, x, y).rgb;
     if (blit.blend != 0u) { c = (c + texel_buf(blit.previous, x, y).rgb) * 0.5; }
     return c;
+}
+
+// Fast single-field scene sample for wide-radius Bloom & SSGI passes (skips redundant tex_prev
+// blend under Deinterlace and uses hardware TMU bilinear when available, cutting VRAM bandwidth in half).
+fn scene_fast_single(uv: vec2<f32>) -> vec3<f32> {
+    if (blit.use_hw_tex != 0u) {
+        return textureSampleLevel(tex_cur, lin_samp, uv, 0.0).rgb;
+    }
+    let w = max(blit.width, 1u);
+    let h = max(blit.height, 1u);
+    let x = clamp(i32(uv.x * f32(w)), 0, i32(w) - 1);
+    let y = clamp(i32(uv.y * f32(h)), 0, i32(h) - 1);
+    return texel_buf(blit.current, x, y).rgb;
 }
 
 // Hardware TMU bilinear scene sample (1 TMU instruction per field instead of 4 storage reads + 4 unpacks + 3 mixes).
@@ -306,7 +321,20 @@ fn post_grade(color: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     let vp_aspect = f32(max(blit.out_width, 1u)) / f32(max(blit.out_height, 1u));
     let inv_aspect = vec2<f32>(1.0 / max(vp_aspect, 0.5), 1.0);
     let src_size = vec2<f32>(f32(max(blit.width, 1u)), f32(max(blit.height, 1u)));
-    if (has_depth && (blit.ssao > 0.001 || blit.ssgi > 0.001)) {
+    if ((blit.options & (1u << 27u)) != 0u) {
+        if (has_depth && (blit.ssao > 0.001 || blit.ssgi > 0.001)) {
+            let z0 = sample_depth_fast(uv);
+            if (z0 > 0.0005 && z0 < 0.9995) {
+                let ag = textureSampleLevel(aogi_tex, lin_samp, clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
+                if (blit.ssao > 0.001) {
+                    c = c * clamp(ag.a, 0.25, 1.0);
+                }
+                if (blit.ssgi > 0.001) {
+                    c = c + ag.rgb * (vec3<f32>(0.35) + c * 0.65);
+                }
+            }
+        }
+    } else if (has_depth && (blit.ssao > 0.001 || blit.ssgi > 0.001)) {
         let z0 = sample_depth_fast(uv);
         if (z0 > 0.0005 && z0 < 0.9995) {
             // Single per-pixel spiral rotation (2 trig calls total instead of 40+)
@@ -348,7 +376,7 @@ fn post_grade(color: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
                     let zs = sample_depth_fast(suv);
                     if (zs > 0.0005 && zs < 0.9995) {
                         let depth_w = exp(-abs(zs - z0) * 38.0);
-                        let sc = scene_fast(suv);
+                        let sc = scene_fast_single(suv);
                         let lum = luma(sc);
                         let emit_w = smoothstep(0.32, 0.95, lum) * depth_w;
                         bounce = bounce + sc * emit_w;
@@ -361,29 +389,34 @@ fn post_grade(color: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
         }
     }
 
-    // 2. Bloom / HDR Glow (dual-ring single-tap gather: 4x fewer VRAM reads than bilinear)
+    // 2. Bloom / HDR Glow (uses half/quarter/eighth-res Kawase pyramid when active, else 1-pass fallback)
     if (blit.bloom > 0.001) {
-        const RING0 = array<vec2<f32>, 8>(
-            vec2<f32>( 1.0000,  0.0000), vec2<f32>( 0.7071,  0.7071), vec2<f32>( 0.0000,  1.0000), vec2<f32>(-0.7071,  0.7071),
-            vec2<f32>(-1.0000,  0.0000), vec2<f32>(-0.7071, -0.7071), vec2<f32>( 0.0000, -1.0000), vec2<f32>( 0.7071, -0.7071)
-        );
-        const RING1 = array<vec2<f32>, 8>(
-            vec2<f32>( 0.9239,  0.3827), vec2<f32>( 0.3827,  0.9239), vec2<f32>(-0.3827,  0.9239), vec2<f32>(-0.9239,  0.3827),
-            vec2<f32>(-0.9239, -0.3827), vec2<f32>(-0.3827, -0.9239), vec2<f32>( 0.3827, -0.9239), vec2<f32>( 0.9239, -0.3827)
-        );
-        var glow = vec3<f32>(0.0);
-        let s0 = 0.011 * inv_aspect;
-        let s1 = 0.026 * inv_aspect;
-        for (var k = 0; k < 8; k = k + 1) {
-            let sc0 = scene_fast(clamp(uv + RING0[k] * s0, vec2<f32>(0.002), vec2<f32>(0.998)));
-            let b0 = max(luma(sc0) - 0.70, 0.0) * 3.3333333;
-            glow = glow + sc0 * (b0 * b0) * 0.65;
+        if ((blit.options & (1u << 26u)) != 0u) {
+            let bl = textureSampleLevel(bloom_tex, lin_samp, clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
+            c = c + bl * blit.bloom * 0.65;
+        } else {
+            const RING0 = array<vec2<f32>, 8>(
+                vec2<f32>( 1.0000,  0.0000), vec2<f32>( 0.7071,  0.7071), vec2<f32>( 0.0000,  1.0000), vec2<f32>(-0.7071,  0.7071),
+                vec2<f32>(-1.0000,  0.0000), vec2<f32>(-0.7071, -0.7071), vec2<f32>( 0.0000, -1.0000), vec2<f32>( 0.7071, -0.7071)
+            );
+            const RING1 = array<vec2<f32>, 8>(
+                vec2<f32>( 0.9239,  0.3827), vec2<f32>( 0.3827,  0.9239), vec2<f32>(-0.3827,  0.9239), vec2<f32>(-0.9239,  0.3827),
+                vec2<f32>(-0.9239, -0.3827), vec2<f32>(-0.3827, -0.9239), vec2<f32>( 0.3827, -0.9239), vec2<f32>( 0.9239, -0.3827)
+            );
+            var glow = vec3<f32>(0.0);
+            let s0 = 0.011 * inv_aspect;
+            let s1 = 0.026 * inv_aspect;
+            for (var k = 0; k < 8; k = k + 1) {
+                let sc0 = scene_fast_single(clamp(uv + RING0[k] * s0, vec2<f32>(0.002), vec2<f32>(0.998)));
+                let b0 = max(luma(sc0) - 0.70, 0.0) * 3.3333333;
+                glow = glow + sc0 * (b0 * b0) * 0.65;
 
-            let sc1 = scene_fast(clamp(uv + RING1[k] * s1, vec2<f32>(0.002), vec2<f32>(0.998)));
-            let b1 = max(luma(sc1) - 0.70, 0.0) * 3.3333333;
-            glow = glow + sc1 * (b1 * b1) * 0.35;
+                let sc1 = scene_fast_single(clamp(uv + RING1[k] * s1, vec2<f32>(0.002), vec2<f32>(0.998)));
+                let b1 = max(luma(sc1) - 0.70, 0.0) * 3.3333333;
+                glow = glow + sc1 * (b1 * b1) * 0.35;
+            }
+            c = c + (glow / 8.0) * blit.bloom * 0.85;
         }
-        c = c + (glow / 8.0) * blit.bloom * 0.85;
     }
 
     // 3. Optional ACES Filmic Tone Mapping
@@ -574,6 +607,9 @@ fn lanczos2_w(x: f32) -> f32 {
 
 fn lanczos2_scene(uv: vec2<f32>) -> vec3<f32> {
     let dim = vec2<f32>(max(f32(blit.width), 1.0), max(f32(blit.height), 1.0));
+    let out_dim = vec2<f32>(max(f32(blit.out_width), 1.0), max(f32(blit.out_height), 1.0));
+    // Widen filter support when downsampling >1x so 4x-8x SSAA properly anti-aliases instead of undersampling.
+    let support = clamp(dim / out_dim, vec2<f32>(1.0), vec2<f32>(4.0));
     let inv = 1.0 / dim;
     let p = uv * dim - vec2<f32>(0.5);
     let base = floor(p);
@@ -594,12 +630,13 @@ fn lanczos2_scene(uv: vec2<f32>) -> vec3<f32> {
 
     let wxs = array<f32, 4>(wx0, wx1, wx2, wx3);
     let wys = array<f32, 4>(wy0, wy1, wy2, wy3);
+    let center_tex = base + vec2<f32>(0.5);
     for (var j: i32 = 0; j < 4; j = j + 1) {
         let wy = wys[j];
-        let py = (base.y + f32(j - 1) + 0.5) * inv.y;
+        let py = (center_tex.y + (f32(j - 1) - f.y) * support.y + f.y) * inv.y;
         for (var i: i32 = 0; i < 4; i = i + 1) {
             let w = wxs[i] * wy;
-            let px = (base.x + f32(i - 1) + 0.5) * inv.x;
+            let px = (center_tex.x + (f32(i - 1) - f.x) * support.x + f.x) * inv.x;
             let s = scene_linear(clamp(vec2<f32>(px, py), vec2<f32>(0.0), vec2<f32>(1.0)));
             acc = acc + s * w;
             wsum = wsum + w;
@@ -613,35 +650,382 @@ fn lanczos2_scene(uv: vec2<f32>) -> vec3<f32> {
     return clamp(res, cmin, cmax);
 }
 
+fn fmv_video_dim() -> vec2<f32> {
+    let opt_w = (blit.options >> 6u) & 1023u;
+    let opt_h = (blit.options >> 16u) & 1023u;
+    let fb_dim = vec2<f32>(max(f32(blit.width), 1.0), max(f32(blit.height), 1.0));
+    let raw_vid = vec2<f32>(
+        select(640.0, f32(opt_w), opt_w >= 64u),
+        select(448.0, f32(opt_h), opt_h >= 64u)
+    );
+    return min(fb_dim, raw_vid);
+}
+
+fn fmv_deblock_strength() -> f32 {
+    if ((blit.fsr_upscale & (1u << 14u)) != 0u) {
+        return clamp(f32(blit.fsr_upscale & 0x7Fu) * 0.01, 0.0, 1.0);
+    }
+    return 0.5;
+}
+
+fn fmv_sharp_strength() -> f32 {
+    if ((blit.fsr_upscale & (1u << 14u)) != 0u) {
+        return clamp(f32((blit.fsr_upscale >> 7u) & 0x7Fu) * 0.01, 0.0, 1.0);
+    }
+    return 0.5;
+}
+
+fn fmv_split_x() -> f32 {
+    let pct = (blit.fsr_upscale >> 15u) & 0x7Fu;
+    return select(0.0, clamp(f32(pct) * 0.01, 0.05, 0.95), pct > 0u);
+}
+
+// Pass 1 of Cinema (2-Pass) Real-Time FMV Enhancer: runs at native MPEG-2 video resolution
+// (e.g. 512x448 or 640x448) so 8x8 DCT macroblock seams and mosquito noise are cleaned BEFORE
+// Pass 2 runs 12-tap directional EASU edge upscaling.
+@fragment
+fn fs_fmv_deblock(in: VertexOut) -> @location(0) vec4<f32> {
+    let uv = in.uv;
+    let vid_dim = fmv_video_dim();
+    let inv = vec2<f32>(1.0) / vid_dim;
+    let uv_min = 0.5 * inv;
+    let uv_max = vec2<f32>(1.0) - 0.5 * inv;
+    let c = scene_linear(clamp(uv, uv_min, uv_max));
+    let split_x = fmv_split_x();
+    if (split_x > 0.0 && uv.x < split_x) {
+        return vec4<f32>(c, 1.0);
+    }
+    let db_str = fmv_deblock_strength();
+    if (db_str <= 0.005) {
+        return vec4<f32>(c, 1.0);
+    }
+
+    let tpos = uv * vid_dim;
+    let bx = fract(tpos.x * 0.125) * 8.0;
+    let by = fract(tpos.y * 0.125) * 8.0;
+    let seam_x = max(1.0 - smoothstep(0.0, 1.8, bx), smoothstep(6.2, 8.0, bx));
+    let seam_y = max(1.0 - smoothstep(0.0, 1.8, by), smoothstep(6.2, 8.0, by));
+    let seam = max(seam_x, seam_y);
+
+    let nb_n  = scene_linear(clamp(uv + vec2<f32>( 0.0, -inv.y), uv_min, uv_max));
+    let nb_s  = scene_linear(clamp(uv + vec2<f32>( 0.0,  inv.y), uv_min, uv_max));
+    let nb_w  = scene_linear(clamp(uv + vec2<f32>(-inv.x,  0.0), uv_min, uv_max));
+    let nb_e  = scene_linear(clamp(uv + vec2<f32>( inv.x,  0.0), uv_min, uv_max));
+    let nb_nw = scene_linear(clamp(uv + vec2<f32>(-inv.x, -inv.y), uv_min, uv_max));
+    let nb_ne = scene_linear(clamp(uv + vec2<f32>( inv.x, -inv.y), uv_min, uv_max));
+    let nb_sw = scene_linear(clamp(uv + vec2<f32>(-inv.x,  inv.y), uv_min, uv_max));
+    let nb_se = scene_linear(clamp(uv + vec2<f32>( inv.x,  inv.y), uv_min, uv_max));
+
+    let sigma = mix(0.055, 0.155, db_str);
+    let inv_2s2 = 0.5 / (sigma * sigma);
+    let base_w = (0.25 + 0.55 * db_str) + seam * (0.45 + 0.65 * db_str);
+    let wn  = exp(-dot(nb_n  - c, nb_n  - c) * inv_2s2) * base_w;
+    let ws  = exp(-dot(nb_s  - c, nb_s  - c) * inv_2s2) * base_w;
+    let ww  = exp(-dot(nb_w  - c, nb_w  - c) * inv_2s2) * base_w;
+    let we  = exp(-dot(nb_e  - c, nb_e  - c) * inv_2s2) * base_w;
+    let wnw = exp(-dot(nb_nw - c, nb_nw - c) * inv_2s2) * (base_w * 0.5);
+    let wne = exp(-dot(nb_ne - c, nb_ne - c) * inv_2s2) * (base_w * 0.5);
+    let wsw = exp(-dot(nb_sw - c, nb_sw - c) * inv_2s2) * (base_w * 0.5);
+    let wse = exp(-dot(nb_se - c, nb_se - c) * inv_2s2) * (base_w * 0.5);
+    let wsum = 1.0 + wn + ws + ww + we + wnw + wne + wsw + wse;
+    let res = (c + nb_n * wn + nb_s * ws + nb_w * ww + nb_e * we +
+               nb_nw * wnw + nb_ne * wne + nb_sw * wsw + nb_se * wse) / wsum;
+    return vec4<f32>(clamp(res, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+
+// Real-Time PS2 IPU FMV Enhancer:
+// 1. 12-tap edge-directed anisotropic upscale (EASU) at true native MPEG-2 video pitch
+// 2. 8x8 DCT macroblock seam-aware edge-preserving bilateral deblocking (1-pass modes 1/2; already done in Pass 1 for mode 3)
+// 3. Local min/max clamped RCAS detail sharpening (zero haloing)
+fn fmv_enhance(uv: vec2<f32>, mode: u32) -> vec3<f32> {
+    let vid_dim = fmv_video_dim();
+    let inv = vec2<f32>(1.0) / vid_dim;
+    let uv_min = 0.5 * inv;
+    let uv_max = vec2<f32>(1.0) - 0.5 * inv;
+    let strong = (mode == 2u);
+    let is_2pass = (mode == 3u);
+    let db_str = fmv_deblock_strength();
+    let sh_str = fmv_sharp_strength();
+
+    // 1. 12-tap directional EASU upscale at native video grid (smoothly reconstructs diagonal edges even in Pixel look)
+    let p = uv * vid_dim - vec2<f32>(0.5);
+    let fp = floor(p);
+    let f = p - fp;
+    let base = (fp + vec2<f32>(0.5)) * inv;
+
+    let b  = scene_linear(clamp(base + vec2<f32>( 0.0, -1.0) * inv, uv_min, uv_max));
+    let c0 = scene_linear(clamp(base + vec2<f32>( 1.0, -1.0) * inv, uv_min, uv_max));
+    let e0 = scene_linear(clamp(base + vec2<f32>(-1.0,  0.0) * inv, uv_min, uv_max));
+    let f0 = scene_linear(clamp(base,                                uv_min, uv_max));
+    let g  = scene_linear(clamp(base + vec2<f32>( 1.0,  0.0) * inv, uv_min, uv_max));
+    let h  = scene_linear(clamp(base + vec2<f32>( 2.0,  0.0) * inv, uv_min, uv_max));
+    let i0 = scene_linear(clamp(base + vec2<f32>(-1.0,  1.0) * inv, uv_min, uv_max));
+    let j  = scene_linear(clamp(base + vec2<f32>( 0.0,  1.0) * inv, uv_min, uv_max));
+    let k  = scene_linear(clamp(base + vec2<f32>( 1.0,  1.0) * inv, uv_min, uv_max));
+    let l  = scene_linear(clamp(base + vec2<f32>( 2.0,  1.0) * inv, uv_min, uv_max));
+    let n0 = scene_linear(clamp(base + vec2<f32>( 0.0,  2.0) * inv, uv_min, uv_max));
+    let o  = scene_linear(clamp(base + vec2<f32>( 1.0,  2.0) * inv, uv_min, uv_max));
+
+    let gx = (luma(g) - luma(e0)) + (luma(k) - luma(i0)) + (luma(h) - luma(f0)) + (luma(l) - luma(j));
+    let gy = (luma(j) - luma(b))  + (luma(k) - luma(c0)) + (luma(n0) - luma(f0)) + (luma(o) - luma(g));
+    let glen = max(sqrt(gx * gx + gy * gy), 0.0001);
+    let dir = vec2<f32>(gx / glen, gy / glen);
+    let perp = vec2<f32>(-dir.y, dir.x);
+    let aniso = clamp(glen * 1.4, 0.0, 1.0);
+    let stretch = 1.0 + aniso * select(0.75, 1.08, strong || is_2pass);
+    let inv_stretch = 1.0 / stretch;
+
+    let wb  = fsr_tap_weight(vec2<f32>( 0.0, -1.0), f, dir, perp, stretch, inv_stretch);
+    let wc  = fsr_tap_weight(vec2<f32>( 1.0, -1.0), f, dir, perp, stretch, inv_stretch);
+    let we0 = fsr_tap_weight(vec2<f32>(-1.0,  0.0), f, dir, perp, stretch, inv_stretch);
+    let wf0 = fsr_tap_weight(vec2<f32>( 0.0,  0.0), f, dir, perp, stretch, inv_stretch);
+    let wg  = fsr_tap_weight(vec2<f32>( 1.0,  0.0), f, dir, perp, stretch, inv_stretch);
+    let wh  = fsr_tap_weight(vec2<f32>( 2.0,  0.0), f, dir, perp, stretch, inv_stretch);
+    let wi0 = fsr_tap_weight(vec2<f32>(-1.0,  1.0), f, dir, perp, stretch, inv_stretch);
+    let wj  = fsr_tap_weight(vec2<f32>( 0.0,  1.0), f, dir, perp, stretch, inv_stretch);
+    let wk  = fsr_tap_weight(vec2<f32>( 1.0,  1.0), f, dir, perp, stretch, inv_stretch);
+    let wl  = fsr_tap_weight(vec2<f32>( 2.0,  1.0), f, dir, perp, stretch, inv_stretch);
+    let wn0 = fsr_tap_weight(vec2<f32>( 0.0,  2.0), f, dir, perp, stretch, inv_stretch);
+    let wo  = fsr_tap_weight(vec2<f32>( 1.0,  2.0), f, dir, perp, stretch, inv_stretch);
+
+    let acc = b * wb + c0 * wc + e0 * we0 + f0 * wf0 + g * wg + h * wh +
+              i0 * wi0 + j * wj + k * wk + l * wl + n0 * wn0 + o * wo;
+    let wsum = wb + wc + we0 + wf0 + wg + wh + wi0 + wj + wk + wl + wn0 + wo;
+    let mn4 = min(min(f0, g), min(j, k));
+    let mx4 = max(max(f0, g), max(j, k));
+    let upscaled = clamp(acc / max(wsum, 0.0001), mn4, mx4);
+
+    let nb_n = scene_linear(clamp(uv + vec2<f32>( 0.0, -inv.y), uv_min, uv_max));
+    let nb_s = scene_linear(clamp(uv + vec2<f32>( 0.0,  inv.y), uv_min, uv_max));
+    let nb_w = scene_linear(clamp(uv + vec2<f32>(-inv.x,  0.0), uv_min, uv_max));
+    let nb_e = scene_linear(clamp(uv + vec2<f32>( inv.x,  0.0), uv_min, uv_max));
+
+    // 2. 1-Pass modes run inline 8x8 seam bilateral deblocking; Cinema (2-Pass) already deblocked in Pass 1.
+    var deblocked = upscaled;
+    if (!is_2pass && db_str > 0.005) {
+        let tpos = uv * vid_dim;
+        let bx = fract(tpos.x * 0.125) * 8.0;
+        let by = fract(tpos.y * 0.125) * 8.0;
+        let seam_x = max(1.0 - smoothstep(0.0, 1.6, bx), smoothstep(6.4, 8.0, bx));
+        let seam_y = max(1.0 - smoothstep(0.0, 1.6, by), smoothstep(6.4, 8.0, by));
+        let seam = max(seam_x, seam_y);
+
+        let mode_mul = select(0.85, 1.25, strong);
+        let sigma = mix(0.050, 0.145, db_str) * select(0.90, 1.15, strong);
+        let inv_2s2 = 0.5 / (sigma * sigma);
+        let base_w = ((0.18 + 0.52 * db_str) + seam * (0.35 + 0.65 * db_str)) * mode_mul;
+        let wn = exp(-dot(nb_n - upscaled, nb_n - upscaled) * inv_2s2) * base_w;
+        let ws = exp(-dot(nb_s - upscaled, nb_s - upscaled) * inv_2s2) * base_w;
+        let ww = exp(-dot(nb_w - upscaled, nb_w - upscaled) * inv_2s2) * base_w;
+        let we = exp(-dot(nb_e - upscaled, nb_e - upscaled) * inv_2s2) * base_w;
+        deblocked = (upscaled + nb_n * wn + nb_s * ws + nb_w * ww + nb_e * we) / (1.0 + wn + ws + ww + we);
+    }
+
+    // 3. Post-deblock adaptive RCAS detail sharpening (clamped to local min/max for zero haloing)
+    if (sh_str <= 0.005) {
+        return deblocked;
+    }
+    let mn = min(deblocked, min(min(nb_n, nb_s), min(nb_w, nb_e)));
+    let mx = max(deblocked, max(max(nb_n, nb_s), max(nb_w, nb_e)));
+    let avg = (nb_n + nb_s + nb_w + nb_e) * 0.25;
+    let sharp_max = select(0.62, 0.92, strong || is_2pass);
+    let sharp_amt = sh_str * sharp_max;
+    return clamp(deblocked + (deblocked - avg) * sharp_amt, mn, mx);
+}
+
 @fragment
 fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     let uv = photo_transform_uv(in.uv);
     if (blit.photo_active != 0u && (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
+    let fmv_enh = (blit.options >> 4u) & 3u;
+    let is_downsampling = (blit.width > blit.out_width + blit.out_width / 16u ||
+                           blit.height > blit.out_height + blit.out_height / 16u);
+    var used_sharp = false;
     var c: vec3<f32>;
-    if ((blit.options & 8u) != 0u) {
+    if (fmv_enh != 0u) {
+        let split_x = fmv_split_x();
+        let line_hw = max(1.0 / max(f32(blit.out_width), 1.0), 0.0008);
+        if (split_x > 0.0 && abs(uv.x - split_x) < line_hw) {
+            c = vec3<f32>(0.92, 0.78, 0.42);
+        } else if (split_x > 0.0 && uv.x < split_x) {
+            c = scene_linear(uv);
+        } else {
+            c = fmv_enhance(uv, fmv_enh);
+        }
+        used_sharp = true;
+    } else if ((blit.options & 8u) != 0u) {
         c = lanczos2_scene(uv);
-    } else if (blit.width > blit.out_width + blit.out_width / 16u || blit.height > blit.out_height + blit.out_height / 16u) {
+    } else if (is_downsampling) {
         c = reduced_scene(uv);
     } else if (blit.fsr_upscale != 0u) {
         c = fsr_easu(uv);
     } else if ((blit.options & 4u) != 0u) {
         c = sharp_scene(uv);
+        used_sharp = true;
     } else {
         c = scene(uv);
     }
-    if (blit.aa_mode != 0u) {
-        c = apply_fxaa(uv, c, blit.aa_mode);
-    } else if ((blit.options & 1u) != 0u) {
-        c = edge_aa(uv, c);
+    if (fmv_enh == 0u) {
+        if (blit.aa_mode != 0u) {
+            // When super-res downsampling or Lanczos2 SSAA is active, blend FXAA gently so it does not discard SSAA filtering.
+            let fx = apply_fxaa(uv, c, blit.aa_mode);
+            c = select(fx, mix(c, fx, 0.35), is_downsampling || ((blit.options & 8u) != 0u));
+        } else if ((blit.options & 1u) != 0u) {
+            c = edge_aa(uv, c);
+        }
     }
     let cas_amt = max(blit.cas_sharpen, select(0.0, select(0.35, 0.55, blit.fsr_upscale == 2u), blit.fsr_upscale != 0u));
-    if (cas_amt > 0.001) {
+    if (cas_amt > 0.001 && !used_sharp) {
         c = apply_cas(uv, c, cas_amt);
     }
     if (blit.post_bypass != 0u) {
         return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
     }
     return vec4<f32>(post_grade(c, uv), 1.0);
+}
+
+// Multi-Pass Half-Res Bloom Pyramid (Extract -> Down -> Down -> Up -> Up)
+@fragment
+fn fs_bloom_extract(in: VertexOut) -> @location(0) vec4<f32> {
+    let dim = max(vec2<f32>(textureDimensions(tex_cur)), vec2<f32>(1.0));
+    let inv = vec2<f32>(1.0) / dim;
+    let uv_min = 0.5 * inv;
+    let uv_max = vec2<f32>(1.0) - 0.5 * inv;
+    let u = in.uv;
+    let c0 = textureSampleLevel(tex_cur, lin_samp, clamp(u + vec2<f32>(-0.5, -0.5) * inv, uv_min, uv_max), 0.0).rgb;
+    let c1 = textureSampleLevel(tex_cur, lin_samp, clamp(u + vec2<f32>( 0.5, -0.5) * inv, uv_min, uv_max), 0.0).rgb;
+    let c2 = textureSampleLevel(tex_cur, lin_samp, clamp(u + vec2<f32>(-0.5,  0.5) * inv, uv_min, uv_max), 0.0).rgb;
+    let c3 = textureSampleLevel(tex_cur, lin_samp, clamp(u + vec2<f32>( 0.5,  0.5) * inv, uv_min, uv_max), 0.0).rgb;
+    let s = (c0 + c1 + c2 + c3) * 0.25;
+    let lum = luma(s);
+    let k = max(lum - 0.68, 0.0) * 3.125;
+    let bright = s * min(k * k, 4.0);
+    return vec4<f32>(bright, 1.0);
+}
+
+@fragment
+fn fs_bloom_down(in: VertexOut) -> @location(0) vec4<f32> {
+    let dim = max(vec2<f32>(textureDimensions(tex_cur)), vec2<f32>(1.0));
+    let inv = vec2<f32>(1.0) / dim;
+    let uv_min = 0.5 * inv;
+    let uv_max = vec2<f32>(1.0) - 0.5 * inv;
+    let u = in.uv;
+    let c  = textureSampleLevel(tex_cur, lin_samp, clamp(u, uv_min, uv_max), 0.0).rgb * 0.5;
+    let d0 = textureSampleLevel(tex_cur, lin_samp, clamp(u + vec2<f32>(-inv.x, -inv.y), uv_min, uv_max), 0.0).rgb;
+    let d1 = textureSampleLevel(tex_cur, lin_samp, clamp(u + vec2<f32>( inv.x, -inv.y), uv_min, uv_max), 0.0).rgb;
+    let d2 = textureSampleLevel(tex_cur, lin_samp, clamp(u + vec2<f32>(-inv.x,  inv.y), uv_min, uv_max), 0.0).rgb;
+    let d3 = textureSampleLevel(tex_cur, lin_samp, clamp(u + vec2<f32>( inv.x,  inv.y), uv_min, uv_max), 0.0).rgb;
+    return vec4<f32>(c + (d0 + d1 + d2 + d3) * 0.125, 1.0);
+}
+
+@fragment
+fn fs_bloom_up(in: VertexOut) -> @location(0) vec4<f32> {
+    let p_dim = max(vec2<f32>(textureDimensions(tex_prev)), vec2<f32>(1.0));
+    let p_inv = vec2<f32>(1.0) / p_dim;
+    let p_min = 0.5 * p_inv;
+    let p_max = vec2<f32>(1.0) - 0.5 * p_inv;
+    let u = in.uv;
+    var up = textureSampleLevel(tex_prev, lin_samp, clamp(u + vec2<f32>(-p_inv.x, 0.0), p_min, p_max), 0.0).rgb * 2.0;
+    up = up + textureSampleLevel(tex_prev, lin_samp, clamp(u + vec2<f32>( p_inv.x, 0.0), p_min, p_max), 0.0).rgb * 2.0;
+    up = up + textureSampleLevel(tex_prev, lin_samp, clamp(u + vec2<f32>(0.0, -p_inv.y), p_min, p_max), 0.0).rgb * 2.0;
+    up = up + textureSampleLevel(tex_prev, lin_samp, clamp(u + vec2<f32>(0.0,  p_inv.y), p_min, p_max), 0.0).rgb * 2.0;
+    up = up + textureSampleLevel(tex_prev, lin_samp, clamp(u + vec2<f32>(-p_inv.x, -p_inv.y), p_min, p_max), 0.0).rgb;
+    up = up + textureSampleLevel(tex_prev, lin_samp, clamp(u + vec2<f32>( p_inv.x, -p_inv.y), p_min, p_max), 0.0).rgb;
+    up = up + textureSampleLevel(tex_prev, lin_samp, clamp(u + vec2<f32>(-p_inv.x,  p_inv.y), p_min, p_max), 0.0).rgb;
+    up = up + textureSampleLevel(tex_prev, lin_samp, clamp(u + vec2<f32>( p_inv.x,  p_inv.y), p_min, p_max), 0.0).rgb;
+    let fine = textureSampleLevel(tex_cur, lin_samp, clamp(u, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
+    return vec4<f32>(fine * 0.5 + (up / 12.0) * 0.65, 1.0);
+}
+
+// Multi-Pass Half-Res SSAO + SSGI (Compute Half -> Bilateral Depth-Aware Blur)
+@fragment
+fn fs_ao_gi_half(in: VertexOut) -> @location(0) vec4<f32> {
+    let has_depth = blit.depth_valid != 0u && blit.depth_width > 0u && blit.depth_height > 0u;
+    if (!has_depth || (blit.ssao <= 0.001 && blit.ssgi <= 0.001)) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    let uv = in.uv;
+    let z0 = sample_depth_fast(uv);
+    if (z0 <= 0.0005 || z0 >= 0.9995) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    let vp_aspect = f32(max(blit.out_width, 1u)) / f32(max(blit.out_height, 1u));
+    let inv_aspect = vec2<f32>(1.0 / max(vp_aspect, 0.5), 1.0);
+    let half_dim = vec2<f32>(max(f32(blit.width) * 0.5, 1.0), max(f32(blit.height) * 0.5, 1.0));
+    let hash = fract(sin(dot(floor(uv * half_dim), vec2<f32>(12.9898, 78.233))) * 43758.5453);
+    let rot = hash * 6.2831853;
+    let cr = cos(rot);
+    let sr = sin(rot);
+    const SPIRAL8 = array<vec2<f32>, 8>(
+        vec2<f32>( 0.0736,  0.1904), vec2<f32>(-0.3125, -0.1674), vec2<f32>( 0.4408, -0.1232),
+        vec2<f32>(-0.2954,  0.4526), vec2<f32>(-0.0708, -0.6083), vec2<f32>( 0.4939,  0.4628),
+        vec2<f32>(-0.7131, -0.1818), vec2<f32>( 0.6531, -0.4455)
+    );
+    var ao = 1.0;
+    if (blit.ssao > 0.001) {
+        var occ = 0.0;
+        let scale_ao = 0.024 * inv_aspect;
+        for (var i = 0; i < 8; i = i + 1) {
+            let off = rot2d(SPIRAL8[i], cr, sr) * scale_ao;
+            let zs = sample_depth_fast(clamp(uv + off, vec2<f32>(0.001), vec2<f32>(0.999)));
+            if (zs > 0.0005 && zs < 0.9995) {
+                let dz = z0 - zs;
+                if (dz > 0.0015 && dz < 0.085) {
+                    let range_w = 1.0 - smoothstep(0.025, 0.085, dz);
+                    occ = occ + smoothstep(0.0015, 0.015, dz) * range_w;
+                }
+            }
+        }
+        ao = clamp(1.0 - (occ / 8.0) * blit.ssao * 1.65, 0.25, 1.0);
+    }
+    var gi_light = vec3<f32>(0.0);
+    if (blit.ssgi > 0.001) {
+        var bounce = vec3<f32>(0.0);
+        var wsum = 0.001;
+        let scale_gi = 0.065 * inv_aspect;
+        for (var i = 0; i < 8; i = i + 1) {
+            let suv = clamp(uv + rot2d(SPIRAL8[i], sr, -cr) * scale_gi, vec2<f32>(0.002), vec2<f32>(0.998));
+            let zs = sample_depth_fast(suv);
+            if (zs > 0.0005 && zs < 0.9995) {
+                let depth_w = exp(-abs(zs - z0) * 38.0);
+                let sc = scene_fast_single(suv);
+                let lum = luma(sc);
+                let emit_w = smoothstep(0.32, 0.95, lum) * depth_w;
+                bounce = bounce + sc * emit_w;
+                wsum = wsum + depth_w;
+            }
+        }
+        gi_light = (bounce / wsum) * blit.ssgi * 0.55;
+    }
+    return vec4<f32>(gi_light, ao);
+}
+
+@fragment
+fn fs_ao_gi_blur(in: VertexOut) -> @location(0) vec4<f32> {
+    let dim = max(vec2<f32>(textureDimensions(tex_cur)), vec2<f32>(1.0));
+    let inv = vec2<f32>(1.0) / dim;
+    let uv_min = 0.5 * inv;
+    let uv_max = vec2<f32>(1.0) - 0.5 * inv;
+    let uv = in.uv;
+    let center = textureSampleLevel(tex_cur, lin_samp, clamp(uv, uv_min, uv_max), 0.0);
+    let z0 = sample_depth_fast(uv);
+    if (z0 <= 0.0005 || z0 >= 0.9995) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    var acc = center;
+    var wsum = 1.0;
+    const OFFS = array<vec2<f32>, 4>(
+        vec2<f32>(-1.25, 0.0), vec2<f32>(1.25, 0.0),
+        vec2<f32>(0.0, -1.25), vec2<f32>(0.0, 1.25)
+    );
+    for (var i = 0; i < 4; i = i + 1) {
+        let suv = clamp(uv + OFFS[i] * inv, uv_min, uv_max);
+        let zs = sample_depth_fast(suv);
+        let w = exp(-abs(zs - z0) * 60.0) * 0.75;
+        acc = acc + textureSampleLevel(tex_cur, lin_samp, suv, 0.0) * w;
+        wsum = wsum + w;
+    }
+    return acc / wsum;
 }

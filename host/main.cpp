@@ -7,6 +7,7 @@
 #include "ps2/game_dll_abi.hpp"
 #include "ps2/os.hpp"
 #include "ps2/system.hpp"
+#include "ps2/video.hpp"
 #include "ps2/ee_live.hpp"
 #include "ps2/vu_live.hpp"
 
@@ -121,6 +122,7 @@ bool load_ps2_game_dll(const std::filesystem::path &dll_path, std::string &err_o
     ps2_host.ee.watch_on = ps2::g_watch_on;
     ps2_host.ee.watch_base = ps2::g_watch_base;
     ps2_host.ee.watch_end = ps2::g_watch_end;
+    ps2::bind_game_dll_60fps_flag(&ps2_host.ee.gameplay_60fps_flag);
 
     std::error_code ec;
     if (!std::filesystem::is_regular_file(dll_path, ec)) {
@@ -162,8 +164,12 @@ bool load_ps2_game_dll(const std::filesystem::path &dll_path, std::string &err_o
     const std::uint64_t dll_layout = layout_fn();
     if (dll_abi != ps2::kPs2GameAbiVersion || dll_layout != ps2::ps2_game_dll_layout()) {
         unload_mod();
+        char layout_buf[96];
+        std::snprintf(layout_buf, sizeof(layout_buf), "layout 0x%016llX != engine layout 0x%016llX",
+                      static_cast<unsigned long long>(dll_layout),
+                      static_cast<unsigned long long>(ps2::ps2_game_dll_layout()));
         err_out = "ABI mismatch in " + ps2::os::utf8(dll_path) + " (game.dll ABI " + std::to_string(dll_abi) +
-                  " != engine ABI " + std::to_string(ps2::kPs2GameAbiVersion) +
+                  " vs engine ABI " + std::to_string(ps2::kPs2GameAbiVersion) + ", " + layout_buf +
                   "). Please run Shadow Hearts Nocturne Updater/Setup to rebuild this game module.";
         return false;
     }
@@ -223,7 +229,7 @@ std::string disc_serial(const std::string &path) {
 int usage() {
     std::fprintf(stderr,
                  "usage: ps2run [elf] [--arg text]... [--frames n] [--ntsc] [--misses file]\n"
-                 "              [--disc image.iso] [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
+                 "              [--disc image.iso] [--memcard card.ps2] [--memcard2 card2.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n] [--frame-at n]...\n"
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen]\n"
                  "              [--save-state frame:file] [--load-state file|newest] [--load-slot 0-9|auto] [--quick-dir dir] [--widescreen] [--patches file]\n"
@@ -524,6 +530,10 @@ private:
     std::atomic<bool> active_{false};
     int read_fd_ = -1, write_fd_ = -1, saved_ = -1, err_fd_ = 2;
     std::FILE *file_ = nullptr;
+public:
+    const std::string &path() const { return path_; }
+
+private:
     std::string path_;
 #ifdef _WIN32
     std::wstring wide_path_;
@@ -544,17 +554,23 @@ LogTee g_log;
 // card, if it changed since the file was last written, goes to "<card>.crash.ps2" beside it. This saves it and puts the line about
 // it into `line` (snprintf only: no allocation, no stream lock), returning the line's length, 0 for none.
 int crash_card_line(char *line, std::size_t size) {
-    const char *where = nullptr;
     int length = 0;
-    switch (ps2::save_memory_card_after_crash(&where)) {
-    case 1:
-        length = std::snprintf(line, size, "[mc] the card changed less than a second before the crash; that newest card is kept in %s (the card file keeps the last card written normally)\n", where);
-        break;
-    case 2: length = std::snprintf(line, size, "[mc] the card was being changed when the program crashed; the card file keeps the last card written normally\n"); break;
-    case 3: length = std::snprintf(line, size, "[mc] the card changed before the crash, but no copy could be written; the card file keeps the last card written normally\n"); break;
-    default: break;
+    for (int slot = 0; slot < 2; ++slot) {
+        const char *where = nullptr;
+        char *at = line + length;
+        const std::size_t room = size - static_cast<std::size_t>(length);
+        int n = 0;
+        switch (ps2::save_memory_card_after_crash(&where, slot)) {
+        case 1:
+            n = std::snprintf(at, room, "[mc] the card in slot %d changed less than a second before the crash; that newest card is kept in %s (the card file keeps the last card written normally)\n", slot + 1, where);
+            break;
+        case 2: n = std::snprintf(at, room, "[mc] the card in slot %d was being changed when the program crashed; the card file keeps the last card written normally\n", slot + 1); break;
+        case 3: n = std::snprintf(at, room, "[mc] the card in slot %d changed before the crash, but no copy could be written; the card file keeps the last card written normally\n", slot + 1); break;
+        default: break;
+        }
+        if (n > 0) length = std::min<int>(length + n, static_cast<int>(size) - 1);
     }
-    return length < 0 ? 0 : std::min<int>(length, static_cast<int>(size) - 1);
+    return length;
 }
 
 #ifdef _WIN32
@@ -590,7 +606,7 @@ void card_helper() {
     }
     if (what == 'h') ps2::flush_memory_card(true);
     else {
-        char line[640];
+        char line[1280];
         const int length = crash_card_line(line, sizeof line);
         if (length > 0) {
             ssize_t ignored = write(2, line, static_cast<std::size_t>(length));
@@ -610,10 +626,10 @@ void start_card_helper() {
 // (a closed terminal writes the card file as usual), and the log copy gets everything; if the copy thread is stuck (or is the thread
 // that crashed), the report's lines go into the log file from here. Only file handles and fixed buffers: another thread may hold a lock.
 void after_crash([[maybe_unused]] bool crashed, [[maybe_unused]] const char *report, [[maybe_unused]] std::size_t size) {
-    static char all[8192 + 640];
+    static char all[8192 + 1280];
     std::size_t length = 0;
 #ifdef _WIN32
-    char card[640];
+    char card[1280];
     const int card_length = crash_card_line(card, sizeof card);
     if (card_length > 0) {
         DWORD written = 0;
@@ -799,8 +815,10 @@ static int run_threads_headless(const std::function<int()> &emulate) {
             std::fclose(f);
         }
     };
-    while (!done.load())
+    while (!done.load()) {
         if (ps2::render_pending(false, pictures.empty() ? none : save, nullptr, 8.0) == ps2::Rendered::idle) ps2::wait_render_work(4);
+        scale_switch_test_tick();
+    }
     emulation.join();
     ps2::flush_memory_card();
     if (ps2::g_options.on_exit) ps2::g_options.on_exit();
@@ -869,7 +887,7 @@ int main(int argc, char **argv) {
         argv = utf8_argv.data();
     }
 #endif
-    // A game packed into this very file (tools/ps2_disc_toolkit bundle) starts with no program: the disc comes from
+    // A game packed into this very file (tools/nfg_disc_toolkit bundle) starts with no program: the disc comes from
     // the file itself and the saves go beside it. Any option after the name still works (--frames, --window, ...).
     ps2::disc::SelfBundleInfo bundle_info;
     const bool use_self_bundle = (argc < 2 || argv[1][0] == '-') && ps2::disc::detect_self_bundle(&bundle_info);
@@ -906,6 +924,8 @@ int main(int argc, char **argv) {
     };
     // Early CLI scan for --print-abi, --game <sh1|sh2|sh3>, and --game-dll <path>.
     std::string explicit_game_dll;
+    std::string early_game_dir_arg;
+    bool explicit_game_flag = false;
     for (int i = 1; i < argc; ++i) {
         const std::string_view av(argv[i]);
         if (av == "--print-abi") {
@@ -915,9 +935,20 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (av == "--game" && i + 1 < argc) {
+            explicit_game_flag = true;
             nocturne::set_active_ps2_game_from_id(argv[++i]);
+        } else if (av == "--game-dir" && i + 1 < argc) {
+            early_game_dir_arg = argv[++i];
         } else if (av == "--game-dll" && i + 1 < argc) {
             explicit_game_dll = argv[++i];
+        }
+    }
+    if (!explicit_game_flag && !early_game_dir_arg.empty()) {
+        std::filesystem::path gd = std::filesystem::path(early_game_dir_arg).lexically_normal();
+        if (!gd.has_filename() && gd.has_parent_path()) gd = gd.parent_path();
+        const std::string inferred_slug = gd.filename().string();
+        if (!inferred_slug.empty()) {
+            nocturne::set_active_ps2_game_from_id(inferred_slug);
         }
     }
 
@@ -937,6 +968,7 @@ int main(int argc, char **argv) {
             const std::filesystem::path cwd = std::filesystem::current_path(ec);
             const std::string slug = nocturne::active_ps2_game_slug();
             const std::filesystem::path candidates[] = {
+                early_game_dir_arg.empty() ? std::filesystem::path() : std::filesystem::path(early_game_dir_arg),
                 base / "games" / slug,
                 base.parent_path() / "games" / slug,
                 base,
@@ -985,12 +1017,14 @@ int main(int argc, char **argv) {
         ps2::g_options.disc_path = ps2::disc::kBundleSentinel;
         if (!saves_dir.empty()) {
             ps2::g_options.memcard_path = saves_dir + "/memcard.ps2";
+            ps2::g_options.memcard2_path = saves_dir + "/memcard2.ps2";
             ps2::g_options.quick_dir = saves_dir;
         }
     } else if (auto_local_game) {
         ps2::g_options.disc_path = auto_disc1;
         if (!auto_disc2.empty()) ps2::g_options.disc2_path = auto_disc2;
         ps2::g_options.memcard_path = ps2::os::utf8(ps2::os::path(auto_game_dir) / "memcard.ps2");
+        ps2::g_options.memcard2_path = ps2::os::utf8(ps2::os::path(auto_game_dir) / "memcard2.ps2");
         if (ps2::os::env("PS2_WINDOW_TITLE").empty()) {
             ps2::os::set_env("PS2_WINDOW_TITLE", nocturne::active_ps2_game_title());
         }
@@ -1011,6 +1045,7 @@ int main(int argc, char **argv) {
             if (a == "--window" || a == "--fullscreen") window_run = true;
             else if (a == "--frames" && i + 1 < argc) { has_max_frames = true; ++i; }
             else if (a == "--memcard" && i + 1 < argc) ps2::g_options.memcard_path = argv[++i];
+            else if (a == "--memcard2" && i + 1 < argc) ps2::g_options.memcard2_path = argv[++i];
             else if (a == "--quick-dir" && i + 1 < argc) ps2::g_options.quick_dir = argv[++i];
             else if (a == "--disc" && i + 1 < argc) early_disc = argv[++i];
             else if (a == "--game-dir" && i + 1 < argc) early_game_dir = argv[++i];
@@ -1027,6 +1062,7 @@ int main(int argc, char **argv) {
             ps2::g_options.recent_log = [](std::size_t lines) { return g_log.tail(lines); };
             ps2::g_options.first_log = [](std::size_t lines) { return g_log.head(lines); };
             ps2::g_options.on_exit = [] { g_log.stop(); };
+            set_run_log_path(g_log.path());
             std::atexit([] { g_log.stop(); });  // the window run that returns from main
         }
     }
@@ -1089,6 +1125,7 @@ int main(int argc, char **argv) {
         else if (a == "--disc2" && i + 1 < argc) ps2::g_options.disc2_path = argv[++i];
         else if (a == "--game-dir" && i + 1 < argc) given_game_dir = argv[++i];
         else if (a == "--memcard" && i + 1 < argc) ps2::g_options.memcard_path = argv[++i];
+        else if (a == "--memcard2" && i + 1 < argc) ps2::g_options.memcard2_path = argv[++i];
         else if (a == "--trace-iop") ps2::g_options.trace_iop_modules = true;
         else if (a == "--trace-iop-hle") ps2::g_options.trace_iop_hle = true;
         else if (a == "--frames-dir" && i + 1 < argc) ps2::g_options.frames_dir = argv[++i];
@@ -1134,11 +1171,8 @@ int main(int argc, char **argv) {
         else if (a == "--replay-continue") ps2::g_options.replay_continue = true;
         else if (a == "--rtc" && i + 1 < argc) ps2::g_options.rtc_epoch = std::strtoull(argv[++i], nullptr, 10);
         else if (a == "--quick-dir" && i + 1 < argc) ps2::g_options.quick_dir = argv[++i];
-        // Wave E: Co-op CLI flags (parsed via coop::parse_coop_cli_args below)
-        else if (a == "--coop-host") {}
-        else if ((a == "--coop-join" || a == "--coop-code" || a == "--coop-relay" ||
-                  a == "--coop-code-file" || a == "--coop-name" || a == "--coop-campaign" ||
-                  a == "--coop-port" || a == "--coop-slots" || a == "--coop-auto-turn") && i + 1 < argc) { ++i; }
+        // Wave E: Co-op CLI flags (single source of truth via coop::cli_arg_arity / parse_coop_cli_args)
+        else if (const int arity = coop::cli_arg_arity(a); arity >= 0 && i + arity < argc) { i += arity; }
         else return usage();
     }
 #ifdef PS2_WINDOW
@@ -1399,6 +1433,8 @@ int main(int argc, char **argv) {
             std::error_code ec;
             std::filesystem::create_directories(cbase / "states", ec);
             ps2::g_options.memcard_path = ps2::os::utf8(cbase / "memcard.ps2");
+            // Co-op mirrors only the slot 1 card between players, so a co-op run has no card in slot 2.
+            ps2::g_options.memcard2_path.clear();
             ps2::g_options.quick_dir = ps2::os::utf8(cbase / "states");
             configure_coop(coop_cfg, ps2::g_options.game_dir);
         }

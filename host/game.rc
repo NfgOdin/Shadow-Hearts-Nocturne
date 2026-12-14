@@ -12,9 +12,9 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "FileDescription", "Shadow Hearts: Covenant (Native Windows PC Port)"
-            VALUE "ProductName", "Shadow Hearts: Covenant"
-            VALUE "OriginalFilename", "Shadow Hearts Covenant.exe"
+            VALUE "FileDescription", "Shadow Hearts: Nocturne - NFG Native Engine"
+            VALUE "ProductName", "Shadow Hearts: Nocturne"
+            VALUE "OriginalFilename", "nfg_engine.exe"
             VALUE "FileVersion", "1.0.0.0"
         END
     END

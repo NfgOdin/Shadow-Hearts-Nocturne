@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """One-click ahead-of-time VU1/VU0 microprogram pre-compiler for Shadow Hearts (SLUS-20347).
 
 Delegates to sh2_precompile_vu1.py configured for Shadow Hearts 1 (games/sh1/SH1.exe).

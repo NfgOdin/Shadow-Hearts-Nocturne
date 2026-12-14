@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Shadow Hearts: Nocturne — Mod Studio (Beta) (6-Tab Developer & Modder Workbench).
 
 One-stop standalone desktop workbench for modders targeting Koudelka (PS1),
@@ -75,7 +76,8 @@ VERIFIED_RAM_MAP: dict[str, list[dict[str, str]]] = {
         {"addr": "actor+0x2D8", "type": "u16", "name": "Hero Level", "notes": "Current level"},
         {"addr": "actor+0x2DC", "type": "u32", "name": "Hero EXP", "notes": "Current experience points"},
         {"addr": "actor+0x410", "type": "u16", "name": "Hero HP / MaxHP", "notes": "+0x410 Cur HP, +0x412 Max HP, +0x414 Cur MP, +0x416 Max MP"},
-        {"addr": "actor+0x498", "type": "u32 ptr", "name": "Equipped Weapon Pointer", "notes": "wpn+0x0A ASCII Name, wpn+0x7A u16 Cur Durability, wpn+0x7C u16 Max Durability"},
+        {"addr": "actor+0x498", "type": "u32 ptr", "name": "Last Chosen Weapon, Spell or Item Pointer", "notes": "+0x04 u8 is 1 for a weapon, +0x0A ASCII Name, weapon +0x78 u8 Uses Left, +0x79 u8 Max Uses (loaded rounds on guns)"},
+        {"addr": "[0x000B4DD0]+0x238", "type": "struct[] * 0x94", "name": "Bag Records", "notes": "+0x04 u8 1 weapon, 2 armor, 3 accessory, 4 item; +0x06 u8 Equipped By (0 nobody, 1 Koudelka, 2 Edward, 3 James)"},
         {"addr": "actor+0x4BA", "type": "u8", "name": "Hero Joined Flag", "notes": "Non-zero when in active party"},
     ],
 }
@@ -392,7 +394,7 @@ def list_game_mods(install_dir: str, game_slug: str) -> list[dict]:
         meta: dict = {
             "folder": entry, "id": entry.lower(), "name": entry,
             "version": "1.0.0", "author": "Community", "description": "",
-            "settings": [], "assets": {"files": [], "textures": [], "video": [], "plugins": []},
+            "settings": [], "assets": {"files": [], "textures": [], "video": [], "models": [], "plugins": []},
         }
         mj = os.path.join(mdir, "mod.json")
         if os.path.isfile(mj):
@@ -432,7 +434,7 @@ def list_game_mods(install_dir: str, game_slug: str) -> list[dict]:
                         break
                     except OSError:
                         pass
-        for layer in ("files", "textures", "video", "plugins"):
+        for layer in ("files", "textures", "video", "models", "plugins"):
             ldir = os.path.join(mdir, layer)
             if os.path.isdir(ldir):
                 found = []
@@ -454,7 +456,7 @@ def detect_game_conflicts(install_dir: str, game_slug: str) -> list[dict]:
     owners: dict[tuple[str, str], str] = {}
     for m in mods:
         folder = m["folder"]
-        for layer in ("files", "textures", "video"):
+        for layer in ("files", "textures", "video", "models"):
             for rel in m["assets"].get(layer, []):
                 key = (layer, rel.lower())
                 if key in owners:
@@ -586,7 +588,7 @@ def install_mod_to_game(install_dir: str, game_slug: str, payload: dict) -> dict
     mdir = os.path.join(install_dir, "games", game_slug, "mods", folder)
     os.makedirs(os.path.join(mdir, "scripts"), exist_ok=True)
     if payload.get("include_layers"):
-        for sub in ("files", "textures", "video", "patches", "plugins"):
+        for sub in ("files", "textures", "video", "models", "patches", "plugins"):
             os.makedirs(os.path.join(mdir, sub), exist_ok=True)
 
     manifest = {
@@ -660,7 +662,7 @@ def build_nocturne_mod_zip_bytes(payload: dict, install_dir: str | None = None) 
         # Include any bundled files/, textures/, video/, plugins/ already in the mod folder
         if install_dir:
             mdir = os.path.join(install_dir, "games", game_slug, "mods", folder)
-            for layer in ("files", "textures", "video", "plugins"):
+            for layer in ("files", "textures", "video", "models", "plugins"):
                 ldir = os.path.join(mdir, layer)
                 if os.path.isdir(ldir):
                     for root, _, fnames in os.walk(ldir):
@@ -680,7 +682,7 @@ def launch_game_dev_mode(install_dir: str, game_slug: str) -> dict:
         return {"ok": False, "error": f"Unknown game slug: {game_slug}"}
     gdir = os.path.join(install_dir, "games", game_slug)
     dll_path = os.path.join(gdir, "game.dll")
-    eng_name = "nocturne_psx.exe" if game_slug == "koudelka" else "nocturne_ps2.exe"
+    eng_name = "nfg_psx.exe" if game_slug == "koudelka" else "nfg_ps2.exe"
     eng_path = os.path.join(install_dir, "engine", eng_name)
     if not os.path.isfile(eng_path):
         cand_eng = os.path.join(install_dir, "build", "engine", eng_name)
@@ -971,7 +973,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <div id="tab-texconv" class="tab-pane">
     <div class="card">
       <h3>PCSX2 (.dds / .png) &rarr; Nocturne HD Texture Pack Converter</h3>
-      <p style="color:var(--dim);margin-top:0">Converts PCSX2 HD texture packs (supports uncompressed RGBA8/BGRA8 + BC1/DXT1, BC2/DXT3, BC3/DXT5, BC4, BC5 &amp; BC7 <code>.dds</code>) into Nocturne's hash format inside <code>games/&lt;game&gt;/texture_packs/</code> using the native multi-threaded <code>nocturne_texconv.exe</code> engine.</p>
+      <p style="color:var(--dim);margin-top:0">Converts PCSX2 HD texture packs (supports uncompressed RGBA8/BGRA8 + BC1/DXT1, BC2/DXT3, BC3/DXT5, BC4, BC5 &amp; BC7 <code>.dds</code>) into Nocturne's hash format inside <code>games/&lt;game&gt;/texture_packs/</code> using the native multi-threaded <code>nfg_texconv.exe</code> engine.</p>
       <div class="row"><label>Source PCSX2 Pack Folder</label><input id="tcInput" type="text" placeholder="C:\Path\To\PCSX2_HD_Pack"></div>
       <div class="row"><label>Output Pack Name (optional)</label><input id="tcName" type="text" placeholder="(defaults to source folder name)"></div>
       <div class="row"><label>Match Threshold (MAE)</label><input id="tcThresh" type="number" step="0.5" value="18.0"></div>
@@ -1404,14 +1406,23 @@ def create_server(install_dir: str, default_game: str):
                 return
             if parsed.path == "/api/mods":
                 slug = (qs.get("game") or [default_game])[0]
+                if slug not in VALID_SLUGS:
+                    self._send_json({"ok": False, "error": f"Invalid game slug: {slug}"})
+                    return
                 self._send_json({"mods": list_game_mods(install_dir, slug)})
                 return
             if parsed.path == "/api/conflicts":
                 slug = (qs.get("game") or [default_game])[0]
+                if slug not in VALID_SLUGS:
+                    self._send_json({"ok": False, "error": f"Invalid game slug: {slug}"})
+                    return
                 self._send_json({"conflicts": detect_game_conflicts(install_dir, slug)})
                 return
             if parsed.path == "/api/cheats":
                 slug = (qs.get("game") or [default_game])[0]
+                if slug not in VALID_SLUGS:
+                    self._send_json({"ok": False, "error": f"Invalid game slug: {slug}"})
+                    return
                 if REPO_ROOT not in sys.path:
                     sys.path.insert(0, REPO_ROOT)
                 from tools.mod_studio.cheats_helper import list_game_cheats
@@ -1434,6 +1445,9 @@ def create_server(install_dir: str, default_game: str):
                 return
             if self.path == "/api/install":
                 slug = str(body.get("game") or default_game)
+                if slug not in VALID_SLUGS:
+                    self._send_json({"ok": False, "error": f"Invalid game slug: {slug}"})
+                    return
                 self._send_json(install_mod_to_game(install_dir, slug, body))
                 return
             if self.path == "/api/export_zip":
@@ -1446,11 +1460,19 @@ def create_server(install_dir: str, default_game: str):
                 self.wfile.write(data)
                 return
             if self.path == "/api/launch_dev":
-                self._send_json(launch_game_dev_mode(install_dir, str(body.get("game") or default_game)))
+                slug = str(body.get("game") or default_game)
+                if slug not in VALID_SLUGS:
+                    self._send_json({"ok": False, "error": f"Invalid game slug: {slug}"})
+                    return
+                self._send_json(launch_game_dev_mode(install_dir, slug))
                 return
             if self.path == "/api/gen_cpp_sdk":
+                slug = str(body.get("game") or default_game)
+                if slug not in VALID_SLUGS:
+                    self._send_json({"ok": False, "error": f"Invalid game slug: {slug}"})
+                    return
                 self._send_json(generate_cpp_plugin_scaffold(
-                    install_dir, str(body.get("game") or default_game),
+                    install_dir, slug,
                     str(body.get("folder") or "MyCustomMod"), str(body.get("name") or "My Custom Mod"),
                 ))
                 return

@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Lightweight zero-dependency 8-voice polyphonic Gothic UI & Card Duel synthesizer (WinMM waveOut).
@@ -5,6 +6,7 @@
 // and mixes up to 8 overlapping voices cleanly without cutting off rapid sweep chimes.
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
@@ -26,7 +28,10 @@ enum class SoundCue : int {
     ChainBell = 8,
     WardBlock = 9,
     DuelVictory = 10,
-    Count = 11
+    Back = 11,
+    Error = 12,
+    RingMiss = 13,
+    Count = 14
 };
 
 class ChimeAudio {
@@ -40,6 +45,7 @@ public:
     bool enabled() const { return enabled_; }
     void set_volume(int percent);  // 0..100
     void play(SoundCue cue);
+    std::uint64_t play_seq() const noexcept { return play_seq_.load(std::memory_order_relaxed); }
 
     // Custom Card Game Soundtrack Player (loops .mp3 / .wav from assets/cards/music/)
     void play_music_file(const std::filesystem::path &path);
@@ -66,7 +72,7 @@ private:
     void apply_music_volume();
 
     bool enabled_ = true;
-    int volume_ = 75;
+    std::atomic<int> volume_{75};
     bool music_enabled_ = true;
     bool music_open_ = false;
     bool sfx_open_ = false;
@@ -74,7 +80,9 @@ private:
     std::string music_name_;
     std::vector<std::int16_t> pcm_buffers_[static_cast<int>(SoundCue::Count)];
     std::mutex voice_mu_;
+    std::condition_variable voice_cv_;
     std::vector<ActiveVoice> voices_;
+    std::atomic<std::uint64_t> play_seq_{0};
     std::atomic<bool> mixer_running_{false};
     std::thread mixer_thread_;
 };

@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Shadow Hearts: Nocturne — Unified Cheat Engine (PS2 .pnach + PS1 GameShark/Action Replay .txt/.cht)
@@ -621,11 +622,16 @@ public:
                 }
                 case OpKind::PtrWrite: {
                     const std::uint32_t base = detail::rd32(ram, ram_size, op.addr);
-                    if (base != 0u) {
+                    const bool valid_ps1 = (ram_size <= 0x00200000u && base >= 0x80000000u && base < 0x80200000u);
+                    const bool valid_ps2 = (ram_size > 0x00200000u && base >= 0x00010000u && base < ram_size);
+                    if (valid_ps1 || valid_ps2) {
                         const std::uint32_t target = base + static_cast<std::uint32_t>(op.extra_stride);
-                        if (op.extra_count == 1u) detail::wr8(ram, ram_size, target, static_cast<std::uint8_t>(op.value & 0xFFu));
-                        else if (op.extra_count == 2u) detail::wr16(ram, ram_size, target, static_cast<std::uint16_t>(op.value & 0xFFFFu));
-                        else detail::wr32(ram, ram_size, target, op.value);
+                        const std::uint32_t eff = valid_ps1 ? (target & 0x001FFFFFu) : target;
+                        if (eff + op.extra_count <= ram_size) {
+                            if (op.extra_count == 1u) detail::wr8(ram, ram_size, eff, static_cast<std::uint8_t>(op.value & 0xFFu));
+                            else if (op.extra_count == 2u) detail::wr16(ram, ram_size, eff, static_cast<std::uint16_t>(op.value & 0xFFFFu));
+                            else detail::wr32(ram, ram_size, eff, op.value);
+                        }
                     }
                     break;
                 }

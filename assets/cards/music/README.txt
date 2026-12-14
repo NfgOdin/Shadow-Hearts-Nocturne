@@ -19,3 +19,10 @@ Drop your own .mp3 or .wav files directly into this folder!
 Controls inside the Card Game header:
    - "BGM: ON / OFF" toggles custom music playback.
    - ">>" skips to the next BGM track in this folder.
+
+Bundled tracks (provenance)
+---------------------------
+win.mp3, lose.mp3 and draw.mp3 are original tracks made by NfgOdin with Suno on a
+paid Pro account, which covers redistributing them with Nocturne. Each file's ID3
+tags hold its Suno song link. Tracks you drop in here yourself stay local: *.mp3 is
+gitignored, so only files added on purpose with `git add -f` ever get committed.

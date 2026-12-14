@@ -1,9 +1,14 @@
+// Written by NFG.
+#include "build_stamp.hpp"
 #include "launcher_app.hpp"
 #include "launcher_bugreport.hpp"
 #include "launcher_data.hpp"
 #include "mod_engine.hpp"
-#include "psx_achievements.hpp"
+#include "nfg_card_packs.hpp"
+#include "achievements.hpp"
+#include "psx_game_state.hpp"
 #include "ring_detect.hpp"
+#include "turbo_load.hpp"
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -30,20 +35,13 @@ void check(bool cond, const char *msg) {
 }
 
 void test_catalog_and_settings_roundtrip() {
-    const auto &items = achievements::catalog_items();
-    check(items.size() == 110u, "shared catalog has 110 achievements");
-
-    // Verify shared gallery tier tab order puts Covenant at far right after Follies and Curiosities
+    // The type tabs follow RetroAchievements' types: All, Progression, Win Condition, Missable, then the rest.
     {
-        static constexpr int kExp[8] = {-1, 0, 1, 2, 3, 5, 6, 4};
-        for (int i = 0; i < 8; ++i) {
+        static constexpr int kExp[5] = {-1, 1, 2, 3, 0};
+        for (int i = 0; i < 5; ++i) {
             check(achievements::kGalleryTierTabs[static_cast<std::size_t>(i)].tier_filter == kExp[i],
-                  "kGalleryTierTabs orders Covenant far-right after Curiosities and Follies");
+                  "kGalleryTierTabs follows RA's achievement types");
         }
-        check(std::string(achievements::kGalleryTierTabs[5].label) == "Follies" &&
-              std::string(achievements::kGalleryTierTabs[6].label) == "Curiosities" &&
-              std::string(achievements::kGalleryTierTabs[7].label) == "Covenant",
-              "kGalleryTierTabs labels end with Follies, Curiosities, Covenant");
     }
 
     // Comment-preserving keys.ini round-trip test
@@ -145,13 +143,13 @@ void test_slots_backup_and_launch_cmd() {
     check(st.slots[0].has_thumb && st.slots[0].thumb_w == 16 && st.slots[0].thumb_h == 12 &&
           st.slots[0].thumb_bgra.size() == 192u, "Slot 0 PS2THB1 thumbnail decoded to BGRA");
 
-    // Verify Trilogy summaries report Covenant ready, SH1 75-trophy catalog, and SH3 75-trophy catalog
+    // Verify Trilogy summaries: Covenant ready; no game has an RA list until it has been played with RA on
     {
         const auto sums = launcher::load_trilogy_summaries(tmp_root);
-        check(!sums[0].exe_present && !sums[0].ready_to_play && sums[0].trophies_total == 75, "SH1 summary reports 75-trophy catalog");
-        check(sums[1].exe_present && sums[1].ready_to_play && sums[1].trophies_total == 110 && sums[1].occupied_slots == 1,
-              "Covenant summary reports ready to play with 110 trophies and 1 save slot");
-        check(!sums[2].exe_present && !sums[2].ready_to_play && sums[2].trophies_total == 75, "FTNW summary reports 75-trophy catalog");
+        check(!sums[0].exe_present && !sums[0].ready_to_play && sums[0].trophies_total == 0, "SH1 summary has no RA list yet");
+        check(sums[1].exe_present && sums[1].ready_to_play && sums[1].trophies_total == 0 && sums[1].occupied_slots == 1,
+              "Covenant summary reports ready to play with 1 save slot and no RA list yet");
+        check(!sums[2].exe_present && !sums[2].ready_to_play && sums[2].trophies_total == 0, "FTNW summary has no RA list yet");
     }
 
     // Verify global launcher.ini round-trip
@@ -309,6 +307,27 @@ void test_slots_backup_and_launch_cmd() {
                   parsed.local_short == "78421ca" && parsed.remote_short == "d53129e" &&
                   parsed.remote_subject == "Add standalone installer",
               "parse_update_check_json parses GitHub check payload cleanly");
+        check(parsed.changes.empty() && parsed.changes_total == 0,
+              "parse_update_check_json: an older updater without a change list gives none");
+
+        const auto withlist = launcher::parse_update_check_json(
+            R"J({"ok": true, "channel": "nightly", "remote_subject": "\u00c9migr\u00e9 \ud83d\udd77 fix", "update_available": true, )J"
+            R"J("changes": ["Newest \"quoted\" change (b519dc2)", "docs: \u00c9migr\u00e9 Collection (cfba580)", "a\\b \ud83d\udd77 (c035a19)"], "changes_total": 13})J");
+        check(withlist.ok && withlist.remote_subject == "\xC3\x89migr\xC3\xA9 \xF0\x9F\x95\xB7 fix",
+              "parse_update_check_json decodes \\u escapes and surrogate pairs to UTF-8");
+        check(withlist.changes.size() == 3 && withlist.changes[0] == "Newest \"quoted\" change (b519dc2)" &&
+                  withlist.changes[1] == "docs: \xC3\x89migr\xC3\xA9 Collection (cfba580)" &&
+                  withlist.changes[2] == "a\\b \xF0\x9F\x95\xB7 (c035a19)" && withlist.changes_total == 13,
+              "parse_update_check_json reads the change list and its total");
+        check(withlist.change_notes.size() == 3 && withlist.change_notes[0].empty() && withlist.change_notes[2].empty(),
+              "parse_update_check_json: no change_notes (older updater) gives one empty note per change");
+
+        const auto withnotes = launcher::parse_update_check_json(
+            R"J({"ok": true, "update_available": true, "changes": ["A (1111111)", "B (2222222)", "C (3333333)"], )J"
+            R"J("change_notes": ["", "Changing resolution now applies right away.", ""], "changes_total": 3})J");
+        check(withnotes.changes.size() == 3 && withnotes.change_notes.size() == 3 && withnotes.change_notes[0].empty() &&
+                  withnotes.change_notes[1] == "Changing resolution now applies right away." && withnotes.change_notes[2].empty(),
+              "parse_update_check_json keeps change_notes lined up with changes, empty ones included");
 
         // Verify standalone install folder resolves scripts_root & build_cmd from launcher.ini source_repo
         const std::filesystem::path fake_repo = tmp_root / "fake_source_repo";
@@ -327,6 +346,26 @@ void test_slots_backup_and_launch_cmd() {
                   spaths.build_cmd == (fake_repo / "Shadow Hearts Nocturne Setup.cmd").lexically_normal() &&
                   spaths.update_script == (fake_repo / "scripts" / "nocturne_update.py").lexically_normal(),
               "standalone custom install resolves scripts_root, Setup.cmd, and nocturne_update.py via source_repo");
+
+        // Verify migrate_legacy_engine_binaries renames pre-rebrand EXEs or prunes duplicates cleanly
+        const std::filesystem::path mig_root = tmp_root / "migrate_legacy_eng";
+        std::filesystem::create_directories(mig_root / "engine", ec);
+        std::ofstream(mig_root / "engine" / "nocturne_ps2.exe", std::ios::binary) << "LEGACY_PS2_BIN";
+        std::ofstream(mig_root / "engine" / "nocturne_psx.exe", std::ios::binary) << "LEGACY_PSX_BIN";
+        std::ofstream(mig_root / "engine" / "nfg_psx.exe", std::ios::binary) << "NEW_PSX_BIN";
+        launcher::migrate_legacy_engine_binaries(mig_root);
+        std::string renamed_ps2, kept_psx;
+        {
+            std::ifstream f1(mig_root / "engine" / "nfg_ps2.exe", std::ios::binary);
+            std::getline(f1, renamed_ps2);
+            std::ifstream f2(mig_root / "engine" / "nfg_psx.exe", std::ios::binary);
+            std::getline(f2, kept_psx);
+        }
+        check(renamed_ps2 == "LEGACY_PS2_BIN" &&
+                  !std::filesystem::exists(mig_root / "engine" / "nocturne_ps2.exe", ec) &&
+                  kept_psx == "NEW_PSX_BIN" &&
+                  !std::filesystem::exists(mig_root / "engine" / "nocturne_psx.exe", ec),
+              "migrate_legacy_engine_binaries renames legacy EXEs and prunes duplicates");
     }
 
     std::filesystem::remove_all(tmp_root, ec);
@@ -381,6 +420,34 @@ void test_wave_c_packs_mods_playtime_and_save_bundle() {
 
     check(launcher::toggle_mod(st, 1) && !st.mods[1].enabled && st.mods[0].conflicts_with.empty(),
           "Disabling conflicting mod clears conflict warning immediately");
+    check(!st.mods[0].from_other_disc && !st.mods[1].from_other_disc,
+          "Ordinary mods are not listed as extras from other discs");
+    check(launcher::serialize_mods(st.mods) == "hardcore_ring,!alt_rebalance",
+          "Disabled mods serialize as !Folder, the form the PS1 CD layer reads from keys.ini");
+    {
+        // Extras imported from other Koudelka discs carry nocturne_extra.json and get their own On/Off rows.
+        launcher::LauncherState kst;
+        kst.game_id = launcher::GameId::Koudelka;
+        kst.paths = launcher::resolve_paths(tmp_root, launcher::GameId::Koudelka);
+        const auto extra = kst.paths.mods_dir / "KoudelkaTestExtra";
+        std::filesystem::create_directories(extra / "files", ec);
+        std::ofstream(extra / "mod.json") << R"({"id":"kdl_extra_test","name":"Test Extra","default_enabled":true})";
+        std::ofstream(extra / "nocturne_extra.json") << "{}";
+        std::ofstream(extra / "files" / "MOVIE.STR") << "X";
+        std::filesystem::create_directories(kst.paths.mods_dir / "PlainMod", ec);
+        launcher::load_mods(kst);
+        std::size_t extras = 0, idx = 0;
+        for (std::size_t i = 0; i < kst.mods.size(); ++i) {
+            if (kst.mods[i].from_other_disc) { ++extras; idx = i; }
+        }
+        check(extras == 1 && kst.mods[idx].name == "Test Extra" && kst.mods[idx].enabled,
+              "Koudelka extra from another disc is tagged and starts on");
+        check(!kst.paths.kdl_versions_script.empty() && kst.paths.kdl_versions_script.filename() == "koudelka_versions.py",
+              "Koudelka paths point at scripts/koudelka_versions.py");
+        check(launcher::toggle_mod(kst, idx) &&
+                  kst.settings.active_mods.find("!KoudelkaTestExtra") != std::string::npos,
+              "Turning a Koudelka extra off writes !Folder into active_mods");
+    }
 
     // 2. Verify mod_engine::Engine runtime execution (Layer 1 file override, Layer 2 .pnach, Layer 3 Lua, Layer 4 C-API)
     mod_engine::Engine eng;
@@ -389,25 +456,56 @@ void test_wave_c_packs_mods_playtime_and_save_bundle() {
           "mod_engine::Engine loads active mod layers and skips !disabled mods");
     check(!eng.resolve_file_override("DATA/BTL_PARAM.BIN").empty(),
           "mod_engine::Engine resolves Layer 1 virtual disc file override");
-    check(!eng.achievements_paused(), "Normal mods do not pause achievements by default");
+    check(eng.achievements_paused() && eng.achievements_paused_by().find(": .pnach") != std::string::npos,
+          "A mod with .pnach patches pauses achievements and says why");
 
-    // 2b. Verify pauses_achievements manifest flag (Issue #14 Judgment Ring Assist)
-    std::filesystem::create_directories(gdir / "mods" / "ring_assist_test", ec);
-    std::ofstream(gdir / "mods" / "ring_assist_test" / "mod.json")
-        << R"({"id":"ring_assist_test","name":"Judgment Ring Assist","version":"1.0.0","coop_safe":false,"pauses_achievements":true,"default_enabled":false})";
+    // 2b. Achievements follow what a mod does, not what its mod.json says. A video swap stays cosmetic even when its manifest
+    // asks to pause; a script pauses them the first time it changes the game, and the pause holds across a reload while the
+    // mod stays on.
+    std::filesystem::create_directories(gdir / "mods" / "video_swap_test" / "video", ec);
+    std::filesystem::create_directories(gdir / "mods" / "video_swap_test" / "files", ec);
+    std::ofstream(gdir / "mods" / "video_swap_test" / "mod.json")
+        << R"({"id":"video_swap_test","name":"Video Swap","version":"1.0.0","coop_safe":false,"pauses_achievements":true})";
+    std::ofstream(gdir / "mods" / "video_swap_test" / "video" / "fedcba9876543210_scene.mp4", std::ios::binary) << "MP4";
+    std::ofstream(gdir / "mods" / "video_swap_test" / "files" / "MOVIE.STR", std::ios::binary) << "STR";
+    std::filesystem::create_directories(gdir / "mods" / "hud_test" / "scripts", ec);
+    std::ofstream(gdir / "mods" / "hud_test" / "mod.json") << R"({"id":"hud_test","name":"HUD Only","version":"1.0.0"})";
+    std::ofstream(gdir / "mods" / "hud_test" / "scripts" / "hud.lua")
+        << "function on_frame()\n  local v = read_u8(0x00100204)\n  hud_set(\"v\", \"Value\", tostring(v))\nend\n";
+    std::filesystem::create_directories(gdir / "mods" / "cash_test" / "scripts", ec);
+    std::ofstream(gdir / "mods" / "cash_test" / "mod.json") << R"({"id":"cash_test","name":"Cash Writer","version":"1.0.0"})";
+    std::ofstream(gdir / "mods" / "cash_test" / "scripts" / "cash.lua")
+        << "n = 0\nfunction on_frame()\n  n = n + 1\n  if n >= 3 then write_u32(0x00100400, 5000) end\nend\n";
     {
+        std::vector<std::uint8_t> ram(0x200000u, 0u);
+        const std::string off = ",!hardcore_ring,!alt_rebalance";
         mod_engine::Engine eng_ach;
-        eng_ach.load_from_game_dir(gdir, "ring_assist_test,!hardcore_ring,!alt_rebalance", true);
-        check(eng_ach.achievements_paused() && eng_ach.achievements_paused_by().find("Judgment Ring Assist") != std::string::npos,
-              "Enabling a pauses_achievements mod pauses achievements and records mod name");
+        eng_ach.load_from_game_dir(gdir, "video_swap_test,hud_test,!cash_test" + off, true);
+        eng_ach.on_boot(ram.data(), ram.size());
+        for (int f = 0; f < 5; ++f) eng_ach.on_frame(ram.data(), ram.size());
+        check(!eng_ach.achievements_paused(),
+              "A video swap (even with pauses_achievements in mod.json) and a HUD script keep achievements on");
+
+        eng_ach.load_from_game_dir(gdir, "video_swap_test,hud_test,cash_test" + off, true);
+        eng_ach.on_boot(ram.data(), ram.size());
+        eng_ach.on_frame(ram.data(), ram.size());
+        check(!eng_ach.achievements_paused(), "A script that has not changed anything yet keeps achievements on");
+        for (int f = 0; f < 4; ++f) eng_ach.on_frame(ram.data(), ram.size());
+        check(eng_ach.achievements_paused() && eng_ach.achievements_paused_by().find("Cash Writer: write_u32") != std::string::npos &&
+                  eng_ach.achievements_paused_by().find("Video Swap") == std::string::npos,
+              "A script's first RAM write pauses achievements and names the mod and the call");
         eng_ach.set_coop_gameplay_paused(true);
-        check(!eng_ach.achievements_paused(),
-              "Suspending gameplay mods in Co-op also releases achievement pause");
-        eng_ach.load_from_game_dir(gdir, "!ring_assist_test,!hardcore_ring,!alt_rebalance", true);
-        check(!eng_ach.achievements_paused(),
-              "Disabling pauses_achievements mod resumes achievements");
+        check(!eng_ach.achievements_paused(), "Suspending gameplay mods in Co-op also releases achievement pause");
+        eng_ach.set_coop_gameplay_paused(false);
+
+        eng_ach.load_from_game_dir(gdir, "video_swap_test,hud_test,cash_test" + off, true);
+        check(eng_ach.achievements_paused(), "The pause holds across a mod reload while the mod stays on");
+        eng_ach.load_from_game_dir(gdir, "video_swap_test,hud_test,!cash_test" + off, true);
+        check(!eng_ach.achievements_paused(), "Turning the mod off releases the pause");
     }
-    std::filesystem::remove_all(gdir / "mods" / "ring_assist_test", ec);
+    std::filesystem::remove_all(gdir / "mods" / "video_swap_test", ec);
+    std::filesystem::remove_all(gdir / "mods" / "hud_test", ec);
+    std::filesystem::remove_all(gdir / "mods" / "cash_test", ec);
 
     std::vector<std::uint8_t> fake_ram(0x200000u, 0u);
     eng.on_boot(fake_ram.data(), fake_ram.size());
@@ -457,27 +555,7 @@ void test_wave_c_packs_mods_playtime_and_save_bundle() {
     std::filesystem::remove_all(tmp_root, ec);
 }
 
-void test_koudelka_trophies_and_ram_tracker() {
-    const auto &kitems = achievements::catalog_items_for(achievements::CatalogGame::Koudelka);
-    check(kitems.size() == 50u, "Koudelka catalog has exactly 50 trophies");
-
-    std::unordered_set<std::string> ids;
-    int tier_counts[7] = {};
-    for (const auto &it : kitems) {
-        ids.insert(it.id);
-        const int ti = static_cast<int>(it.tier);
-        if (ti >= 0 && ti < 7) ++tier_counts[ti];
-    }
-    check(ids.size() == 50u, "all 50 Koudelka trophy IDs are unique");
-    check(tier_counts[static_cast<int>(achievements::Tier::Mark)] == 12 &&
-          tier_counts[static_cast<int>(achievements::Tier::Sigil)] == 10 &&
-          tier_counts[static_cast<int>(achievements::Tier::Crest)] == 8 &&
-          tier_counts[static_cast<int>(achievements::Tier::Sovereign)] == 6 &&
-          tier_counts[static_cast<int>(achievements::Tier::Covenant)] == 1 &&
-          tier_counts[static_cast<int>(achievements::Tier::Folly)] == 7 &&
-          tier_counts[static_cast<int>(achievements::Tier::Curiosity)] == 6,
-          "Koudelka 50-trophy tier distribution matches 12/10/8/6/1/7/6");
-
+void test_ra_list_and_koudelka_ram() {
     // Build synthetic 2 MiB PS1 RAM matching verified SLUS_010.51 layout
     std::vector<std::uint8_t> ram(0x200000u, 0u);
     auto wr_str = [&](std::uint32_t va, const char *s) {
@@ -524,71 +602,61 @@ void test_koudelka_trophies_and_ram_tracker() {
     wr32(0x800B6B08u, 0x22u);
     wr32(0x800B42E8u, 600u);  // 10s playtime
 
-    const auto snap = psx_ach::inspect_ram(ram.data());
+    // The card drops and the co-op check still read Koudelka's party from RAM (host/psx_game_state.hpp).
+    const auto snap = psx_state::inspect_ram(ram.data());
     check(snap.valid && snap.max_level == 1 && snap.joined_count == 1 &&
           snap.room_id == 0x22u && snap.playtime_frames == 600u,
-          "psx_ach::inspect_ram decodes synthetic SLUS_010.51 party snapshot cleanly");
+          "psx_state::inspect_ram decodes synthetic SLUS_010.51 party snapshot cleanly");
 
-    const std::filesystem::path tmp_root = std::filesystem::temp_directory_path() / "sh2_kdl_ach_test";
+    // Item glow runs only here: rooms yes; battles, scripted scenes, movies and a missing GameManager no.
+    const auto in_room = [&](std::uint32_t overlay, std::uint32_t mode, std::uint32_t manager) {
+        wr32(0x800B6DF0u, overlay);
+        wr32(0x801F1590u + 0x378u, mode);
+        wr32(0x800AF470u, manager);
+        return psx_state::walking_in_room(ram.data());
+    };
+    check(in_room(4u, 1u, 0x801F1590u) && !in_room(5u, 2u, 0x801F1590u) && !in_room(4u, 2u, 0x801F1590u) &&
+              !in_room(7u, 4u, 0x801F1590u) && !in_room(6u, 3u, 0x801F1590u) && !in_room(4u, 1u, 0u),
+          "psx_state::walking_in_room is true only while exploring a room");
+
+    // The launcher shows the RetroAchievements list the engine saved (metadata only).
+    const std::filesystem::path tmp_root = std::filesystem::temp_directory_path() / "sh2_kdl_ra_test";
     std::error_code ec;
     std::filesystem::remove_all(tmp_root, ec);
-    const std::filesystem::path kdir = tmp_root / "games" / "koudelka";
-    std::filesystem::create_directories(kdir, ec);
-    const std::filesystem::path ach_json = kdir / "achievements.json";
-
-    psx_ach::Tracker tr;
-    tr.load(ach_json);
-    check(tr.total_count() == 50 && tr.unlocked_count() == 0, "fresh Koudelka tracker starts with 0/50 unlocked");
-
-    // 1. Seed initial state in Disc 1 Room 0x22 -> unlocks kdl_curiosity_disc1
-    tr.poll_ram(ram.data(), 1, 1.0);
-    check(tr.unlocked_count() >= 1 && tr.has_active_toast(1.5),
-          "Disc 1 arrival unlocks trophy and queues Gothic unlock toast");
-
-    // 2. Win a battle unscathed (EXP jump, HP full)
-    wr32(p_kdl + 0x2DCu, 120u);
-    wr32(0x800B42E8u, 1200u);
-    tr.poll_ram(ram.data(), 1, 2.0);
-    check(tr.battles_won() == 1, "EXP jump increments Koudelka battles_won");
-
-    // 3. Recruit Edward & James, win a clutch battle (HP < 15%), and swap to Disc 2
-    wr8(p_edw + 0x4BAu, 1u);
-    wr8(p_edw + 0x4BBu, 1u);
-    wr8(p_jam + 0x4BAu, 1u);
-    wr8(p_jam + 0x4BBu, 1u);
-    wr16(p_kdl + 0x410u, 15u);  // < 15% of 169
-    wr32(p_kdl + 0x2DCu, 300u);
-    wr32(0x800B42E8u, 2400u);
-    tr.poll_ram(ram.data(), 2, 3.0);
-
-    auto has_unlocked = [](const psx_ach::Tracker &t, const char *id) {
-        for (const auto &e : t.entries()) {
-            if (e.id == id) return e.unlocked;
-        }
-        return false;
-    };
-    check(has_unlocked(tr, "kdl_curiosity_disc1"), "kdl_curiosity_disc1 unlocked");
-    check(has_unlocked(tr, "kdl_curiosity_disc2"), "kdl_curiosity_disc2 unlocked");
-    check(has_unlocked(tr, "kdl_mark_first_blood"), "kdl_mark_first_blood unlocked");
-    check(has_unlocked(tr, "kdl_mark_unscathed_1"), "kdl_mark_unscathed_1 unlocked");
-    check(has_unlocked(tr, "kdl_mark_edward_joins"), "kdl_mark_edward_joins unlocked");
-    check(has_unlocked(tr, "kdl_mark_james_joins"), "kdl_mark_james_joins unlocked");
-    check(has_unlocked(tr, "kdl_mark_full_trio"), "kdl_mark_full_trio unlocked");
-    check(has_unlocked(tr, "kdl_folly_clutch"), "kdl_folly_clutch unlocked");
-    const int saved_unlocked = tr.unlocked_count();
-
-    // 4. Reload in a fresh Tracker AND in launcher::load_trophies()
-    psx_ach::Tracker tr2;
-    tr2.load(ach_json);
-    check(tr2.unlocked_count() == saved_unlocked && tr2.battles_won() == 2,
-          "Koudelka achievements.json round-trips unlocked trophies & counters in psx_ach::Tracker");
-
     launcher::LauncherState lst;
     lst.game_id = launcher::GameId::Koudelka;
     lst.paths = launcher::resolve_paths(tmp_root, launcher::GameId::Koudelka);
     launcher::load_trophies(lst);
-    check(lst.trophies.size() == 50u && lst.trophies_unlocked == saved_unlocked,
-          "Launcher load_trophies loads all 50 Koudelka trophies + unlocked count from achievements.json");
+    check(lst.trophies.empty() && lst.ra_game_title.empty(), "no saved RA list: the launcher shows the log-in / play-once state");
+
+    std::vector<achievements::Entry> list(3);
+    list[0].id = "1";
+    list[0].title = "First";
+    list[0].points = 5;
+    list[0].unlocked = true;
+    list[0].unlocked_at = "2026-12-10 18:00:00";
+    list[1].id = "2";
+    list[1].title = "Second";
+    list[1].points = 10;
+    list[1].tier = achievements::Tier::Progression;
+    list[2].id = "3";
+    list[2].title = "Third";
+    list[2].points = 25;
+    list[2].tier = achievements::Tier::WinCondition;
+    list[2].unlocked = true;
+    list[2].unlocked_at = "2026-12-10 19:00:00";
+    std::filesystem::create_directories(lst.paths.root_dir / "user" / "ra", ec);
+    {
+        std::ofstream f(lst.paths.root_dir / "user" / "ra" / "koudelka.json", std::ios::binary);
+        f << achievements::build_cached_list("Koudelka", "Tester", list);
+    }
+    launcher::load_trophies(lst);
+    check(lst.trophies.size() == 3u && lst.trophies_unlocked == 2 && lst.ra_points_unlocked == 30u &&
+              lst.ra_points_total == 40u && lst.ra_game_title == "Koudelka" && lst.ra_list_user == "Tester",
+          "load_trophies reads the saved RA list: unlocks, points, game and user");
+    check(lst.tier_total[static_cast<int>(achievements::Tier::Progression)] == 1 &&
+              lst.tier_unlocked[static_cast<int>(achievements::Tier::WinCondition)] == 1,
+          "load_trophies counts RA achievement types");
 
     std::filesystem::remove_all(tmp_root, ec);
 }
@@ -648,14 +716,6 @@ void test_headless_d2d_renders(const std::string &dump_dir) {
         app.select_game(launcher::GameId::FromTheNewWorld, true);
         const std::filesystem::path sh3_home = out_dir / "launcher_sh3_home.png";
         check(app.render_to_png(sh3_home, 1220, 740), "Direct2D From the New World Home hub render succeeded");
-        check(launcher::game_profile(launcher::GameId::FromTheNewWorld).has_achievement_catalog,
-              "From the New World profile enables the 75-trophy catalog");
-        {
-            launcher::LauncherState sh3_st;
-            sh3_st.game_id = launcher::GameId::FromTheNewWorld;
-            launcher::load_trophies(sh3_st);
-            check(sh3_st.trophies.size() == 75u, "Launcher load_trophies loads all 75 SH3 trophies");
-        }
         app.set_page(launcher::Page::Trophies);
         const std::filesystem::path sh3_tr = out_dir / "launcher_sh3_trophies.png";
         check(app.render_to_png(sh3_tr, 1220, 740), "Direct2D From the New World 75-Trophy Gallery page render succeeded");
@@ -672,18 +732,24 @@ void test_headless_d2d_renders(const std::string &dump_dir) {
     // 3. Enter Covenant hub and verify all 5 pages + reordered far-right Covenant trophy tab
     app.select_game(launcher::GameId::Covenant, true);
     auto &st = app.state();
-    int marked = 0;
-    for (auto &t : st.trophies) {
-        if (!t.unlocked && (t.tier == achievements::Tier::Mark || t.tier == achievements::Tier::Sigil) && marked < 18) {
-            t.unlocked = true;
+    // A filled RA list, as the engine would have saved it, so the RetroAchievements page draws its list view.
+    st.trophies.clear();
+    for (int i = 0; i < 24; ++i) {
+        launcher::TrophyEntry t;
+        t.id = std::to_string(1000 + i);
+        t.title = "Achievement " + std::to_string(i);
+        t.description = "Description " + std::to_string(i);
+        t.points = static_cast<unsigned>(5 + i);
+        t.tier = static_cast<achievements::Tier>(i % static_cast<int>(achievements::Tier::Count));
+        t.unlocked = (i % 3) == 0;
+        if (t.unlocked) {
             t.unlocked_at = "2026-11-20 00:45:00";
             ++st.trophies_unlocked;
             ++st.tier_unlocked[static_cast<int>(t.tier)];
-            ++marked;
         }
+        ++st.tier_total[static_cast<int>(t.tier)];
+        st.trophies.push_back(std::move(t));
     }
-    st.best_ring_streak = 14;
-    st.best_perfect_streak = 4;
 
     struct RenderJob { launcher::Page page; const char *file; };
     const RenderJob jobs[5] = {
@@ -697,13 +763,29 @@ void test_headless_d2d_renders(const std::string &dump_dir) {
         app.set_page(j.page);
         if (j.page == launcher::Page::Trophies) {
             app.set_trophy_tier(-1);
-            app.set_reveal_secrets(true);
         }
         const std::filesystem::path p = out_dir / j.file;
         const bool ok = app.render_to_png(p, 1220, 740);
         check(ok && std::filesystem::is_regular_file(p, ec) && std::filesystem::file_size(p, ec) > 8000u,
               "Direct2D headless page render succeeded");
         if (dump_dir.empty()) std::filesystem::remove(p, ec);
+    }
+    // With Beta on, the PS2 Graphics page gets a fifth one-click preset (NFG Hardware) in the same row.
+    {
+        const bool beta_was = app.global_config().experimental_beta;
+        app.global_config().experimental_beta = true;
+        app.set_page(launcher::Page::Settings);
+        const std::filesystem::path p = out_dir / "launcher_settings_beta.png";
+        check(app.render_to_png(p, 1220, 740) && std::filesystem::file_size(p, ec) > 8000u,
+              "Settings render with Beta on (NFG Hardware preset row) succeeded");
+        if (dump_dir.empty()) std::filesystem::remove(p, ec);
+        app.set_settings_subtab(2);
+        const std::filesystem::path gp = out_dir / "launcher_settings_gameplay_beta.png";
+        check(app.render_to_png(gp, 1220, 740) && std::filesystem::file_size(gp, ec) > 8000u,
+              "Gameplay settings render with Beta on (Button Icons row) succeeded");
+        if (dump_dir.empty()) std::filesystem::remove(gp, ec);
+        app.set_settings_subtab(0);
+        app.global_config().experimental_beta = beta_was;
     }
     // Verify scrolled Settings NEVER registers HitRegions overlapping the titlebar (y < 46)
     app.set_page(launcher::Page::Settings);
@@ -1735,6 +1817,40 @@ void test_turbo_ring_pause() {
     check(!nocturne::ring::effective_turbo(true, true, false, false, false, true),
           "Co-op always blocks fast-forward");
 
+    // 2b. [BETA] Turbo Loads only fires on sustained loading (host/turbo_load.hpp), using read patterns measured in-game.
+    {
+        using nocturne::turbo_load::Detector;
+        // FTNW walking around: ~48 KB on one frame about once a second. Must never lift the cap.
+        Detector walk;
+        bool walk_fired = false;
+        for (int f = 0; f < 600; ++f) walk_fired |= walk.update(f % 54 == 0 ? 49152u : 0u);
+        check(!walk_fired, "Turbo Loads ignores FTNW's once-a-second gameplay streaming");
+        // Covenant/FTNW movie-style streaming: 50 KB on up to 4 frames in a row.
+        Detector stream;
+        bool stream_fired = false;
+        for (int rep = 0; rep < 20; ++rep) {
+            for (int f = 0; f < 4; ++f) stream_fired |= stream.update(51200u);
+            for (int f = 0; f < 12; ++f) stream_fired |= stream.update(0u);
+        }
+        check(!stream_fired, "Turbo Loads ignores short 4-frame streaming bursts");
+        // Covenant boot load: 26 frames at ~73 KB. Fires once sustained, holds 6 frames after, then stops.
+        Detector load;
+        int first_on = -1, last_on = -1;
+        for (int f = 0; f < 60; ++f) {
+            if (load.update(f < 26 ? 74752u : 0u)) {
+                if (first_on < 0) first_on = f;
+                last_on = f;
+            }
+        }
+        check(first_on >= 0 && first_on <= 7, "Turbo Loads fires within 8 frames of a sustained load");
+        check(last_on >= 26 && last_on <= 26 + 8 + 6, "Turbo Loads lets go within a few frames after the load ends");
+        // reset() forgets earlier reads, so an allowed-again frame cannot fire from old data.
+        Detector gated;
+        for (int f = 0; f < 7; ++f) gated.update(262144u);
+        gated.reset();
+        check(!gated.update(0u), "Turbo Loads reset() clears the window and the hold");
+    }
+
     // 3. Launcher keys.ini round-trip for turbo_ring_pause
     std::error_code ec;
     const std::filesystem::path tmp = std::filesystem::temp_directory_path(ec) / "nocturne_ring_pause_test";
@@ -1743,13 +1859,42 @@ void test_turbo_ring_pause() {
     const std::filesystem::path ini = tmp / "keys.ini";
     launcher::Settings s;
     check(!s.turbo_ring_pause, "turbo_ring_pause defaults to OFF");
+    check(!s.turbo_loads, "turbo_loads defaults to OFF");
+    check(!s.low_latency, "low_latency defaults to OFF");
+    check(s.button_icons == 1, "button_icons defaults to Auto");
+    check(!s.stutter_log, "stutter_log defaults to OFF");
+    check(s.fmv_upscale == 0 && s.fmv_deblock == 50 && s.fmv_sharpness == 50,
+          "FMV Enhancer v2 defaults to Off (0), Deblock 50%, Sharpness 50%");
     s.turbo_ring_pause = true;
-    check(launcher::save_settings(ini, s), "save_settings writes turbo_ring_pause");
+    s.turbo_loads = true;
+    s.low_latency = true;
+    s.button_icons = 4;
+    s.stutter_log = true;
+    s.fmv_upscale = 3;
+    s.fmv_deblock = 75;
+    s.fmv_sharpness = 40;
+    check(launcher::save_settings(ini, s), "save_settings writes turbo_ring_pause, turbo_loads, low_latency & FMV v2");
     const launcher::Settings loaded = launcher::load_settings(ini);
     check(loaded.turbo_ring_pause, "load_settings round-trips turbo_ring_pause = on");
+    check(loaded.turbo_loads, "load_settings round-trips turbo_loads = on");
+    check(loaded.button_icons == 4, "load_settings round-trips button_icons = nintendo");
+    check(loaded.low_latency, "load_settings round-trips low_latency = on");
+    check(loaded.stutter_log, "load_settings round-trips stutter_log = on");
+    check(loaded.fmv_upscale == 3 && loaded.fmv_deblock == 75 && loaded.fmv_sharpness == 40,
+          "load_settings round-trips FMV Cinema (2-Pass) + deblock/sharpness sliders");
     s.turbo_ring_pause = false;
-    check(launcher::save_settings(ini, s), "save_settings writes turbo_ring_pause = off");
-    check(!launcher::load_settings(ini).turbo_ring_pause, "load_settings round-trips turbo_ring_pause = off");
+    s.turbo_loads = false;
+    s.low_latency = false;
+    s.stutter_log = false;
+    s.fmv_upscale = 0;
+    s.fmv_deblock = 50;
+    s.fmv_sharpness = 50;
+    check(launcher::save_settings(ini, s), "save_settings writes turbo_ring_pause, turbo_loads & low_latency = off");
+    const launcher::Settings reloaded = launcher::load_settings(ini);
+    check(!reloaded.turbo_ring_pause, "load_settings round-trips turbo_ring_pause = off");
+    check(!reloaded.turbo_loads, "load_settings round-trips turbo_loads = off");
+    check(!reloaded.low_latency, "load_settings round-trips low_latency = off");
+    check(!reloaded.stutter_log, "load_settings round-trips stutter_log = off");
     std::filesystem::remove_all(tmp, ec);
 
     // 4. Per-game EE RAM probe verification (SH1 / SH2: Covenant / SH3: FTNW — Issue #19 regression coverage)
@@ -1898,6 +2043,558 @@ void test_bug_reporter_collector_and_redaction() {
     std::filesystem::remove_all(tmp_root, ec);
 }
 
+void test_emulator_memcard_importer() {
+    std::error_code ec;
+    const std::filesystem::path tmp_root = std::filesystem::temp_directory_path(ec) / "nocturne_mc_import_test";
+    std::filesystem::remove_all(tmp_root, ec);
+    std::filesystem::create_directories(tmp_root / "ext", ec);
+
+    // 1. PS1 Koudelka .mcr validation + import + auto-backup
+    const auto kdl_paths = launcher::resolve_paths(tmp_root, launcher::GameId::Koudelka);
+    std::filesystem::create_directories(kdl_paths.game_dir, ec);
+    {
+        std::vector<char> orig_mcr(131072, 0);
+        orig_mcr[0] = 'M'; orig_mcr[1] = 'C'; orig_mcr[2] = '1';
+        std::ofstream(kdl_paths.memcard_path, std::ios::binary).write(orig_mcr.data(), static_cast<std::streamsize>(orig_mcr.size()));
+    }
+    const auto bad_mcr = tmp_root / "ext" / "bad.mcr";
+    std::ofstream(bad_mcr, std::ios::binary) << "NOT_A_CARD";
+    std::string msg;
+    check(!launcher::import_emulator_memcard(kdl_paths, launcher::GameId::Koudelka, bad_mcr, nullptr, &msg),
+          "import_emulator_memcard rejects wrong-size PS1 .mcr");
+
+    const auto good_mcr = tmp_root / "ext" / "duckstation.mcr";
+    {
+        std::vector<char> imp_mcr(131072, 0);
+        imp_mcr[0] = 'M'; imp_mcr[1] = 'C'; imp_mcr[2] = '9';
+        std::ofstream(good_mcr, std::ios::binary).write(imp_mcr.data(), static_cast<std::streamsize>(imp_mcr.size()));
+    }
+    std::filesystem::path kdl_bak;
+    check(launcher::import_emulator_memcard(kdl_paths, launcher::GameId::Koudelka, good_mcr, &kdl_bak, &msg),
+          "import_emulator_memcard imports valid 128 KB PS1 .mcr");
+    check(!kdl_bak.empty() && std::filesystem::is_regular_file(kdl_bak, ec),
+          "import_emulator_memcard automatically backs up previous memcard.mcr before replacing");
+
+    // 2. PS2 Covenant .ps2 validation + import + auto-backup
+    const auto sh2_paths = launcher::resolve_paths(tmp_root, launcher::GameId::Covenant);
+    std::filesystem::create_directories(sh2_paths.game_dir, ec);
+    static constexpr char kPs2Magic[] = "Sony PS2 Memory Card Format ";
+    {
+        std::vector<char> orig_ps2(8650752, 0);
+        std::memcpy(orig_ps2.data(), kPs2Magic, 28);
+        orig_ps2[64] = 'A';
+        std::ofstream(sh2_paths.memcard_path, std::ios::binary).write(orig_ps2.data(), static_cast<std::streamsize>(orig_ps2.size()));
+    }
+    const auto bad_ps2 = tmp_root / "ext" / "bad_hdr.ps2";
+    {
+        std::vector<char> bad(8650752, 0);
+        std::ofstream(bad_ps2, std::ios::binary).write(bad.data(), static_cast<std::streamsize>(bad.size()));
+    }
+    check(!launcher::import_emulator_memcard(sh2_paths, launcher::GameId::Covenant, bad_ps2, nullptr, &msg),
+          "import_emulator_memcard rejects 8 MB PS2 file missing Sony PS2 Memory Card magic");
+
+    const auto good_ps2 = tmp_root / "ext" / "pcsx2_disc2.ps2";
+    {
+        std::vector<char> imp_ps2(8650752, 0);
+        std::memcpy(imp_ps2.data(), kPs2Magic, 28);
+        imp_ps2[64] = 'Z';
+        std::ofstream(good_ps2, std::ios::binary).write(imp_ps2.data(), static_cast<std::streamsize>(imp_ps2.size()));
+    }
+    std::filesystem::path sh2_bak;
+    check(launcher::import_emulator_memcard(sh2_paths, launcher::GameId::Covenant, good_ps2, &sh2_bak, &msg),
+          "import_emulator_memcard imports valid 8 MB PCSX2 .ps2 card");
+    check(!sh2_bak.empty() && std::filesystem::is_regular_file(sh2_bak, ec),
+          "import_emulator_memcard automatically backs up previous memcard.ps2 before replacing");
+
+    std::filesystem::remove_all(tmp_root, ec);
+}
+
+void test_credits_roster_parse_and_sort() {
+    const std::string sample = R"({
+      "version": 1,
+      "updated": "2026-12-02",
+      "active_poll": {
+        "title": "Next Focus Priority",
+        "subtitle": "Vote on r/ShadowHeartsNocturne",
+        "url": "https://www.reddit.com/r/ShadowHeartsNocturne/"
+      },
+      "supporters": [
+        {"name": "ZedPatron", "role": "Supporter", "note": "Keep it going!", "added": "2026-12-01", "manual": true},
+        {"name": "AmyPatron", "role": "Supporter", "note": "Love SH2!", "added": "2026-12-02", "manual": true}
+      ],
+      "testers": [
+        {"name": "AliceQA", "role": "Bug Hunter", "note": "5 confirmed reports", "url": "https://github.com/AliceQA", "added": "2026-12-02", "count": 5, "tier": 3, "stargazer": true, "manual": false}
+      ],
+      "modders": [
+        {"name": "AliceQA", "role": "Mod Maker", "note": "Custom HUD mod", "added": "2026-12-02", "manual": false}
+      ],
+      "translators": [],
+      "community_helpers": [
+        {"name": "u/RedditHelper", "role": "Reddit Helper", "note": "Answers setup questions on r/ShadowHeartsNocturne", "url": "https://www.reddit.com/u/RedditHelper", "added": "2026-12-02", "manual": true}
+      ],
+      "special_thanks": [
+        {"name": "SDL2", "role": "Open Source", "note": "Window & input", "url": "https://www.libsdl.org/", "added": "2026-12-01", "manual": true}
+      ]
+    })";
+    launcher::CreditsRoster r;
+    check(launcher::parse_credits_json(sample, r), "parse_credits_json parses valid credits.json");
+    check(r.supporters.size() == 2 && r.testers.size() == 1 && r.testers[0].count == 5 &&
+              r.testers[0].tier == 3 && r.testers[0].stargazer &&
+              r.modders.size() == 1 && r.community_helpers.size() == 1 && r.special_thanks.size() == 1,
+          "parse_credits_json populates all 6 sections, counts, tiers, stargazer flair, and URLs accurately");
+    check(r.active_poll.active() && r.active_poll.title == "Next Focus Priority",
+          "parse_credits_json parses active_poll banner cleanly");
+    check(r.section_count_for("AliceQA") == 2 && r.section_count_for("u/RedditHelper") == 1,
+          "CreditsRoster::section_count_for detects multi-section contributors accurately");
+
+    const auto az = launcher::sort_credit_entries(r.supporters, launcher::CreditSort::AlphaAZ);
+    check(az.size() == 2 && az[0].name == "AmyPatron" && az[1].name == "ZedPatron",
+          "sort_credit_entries AlphaAZ sorts case-insensitively A-Z");
+    const auto newest = launcher::sort_credit_entries(r.supporters, launcher::CreditSort::Newest);
+    check(newest.size() == 2 && newest[0].name == "AmyPatron" && newest[1].name == "ZedPatron",
+          "sort_credit_entries Newest puts most recent YYYY-MM-DD first");
+
+    launcher::CreditsRoster bad;
+    check(!launcher::parse_credits_json("not valid json{{{", bad),
+          "parse_credits_json safely rejects malformed JSON");
+
+    // Verify merged per-person grid deduplication, multi-badge podium ranking, Legends, unranked Supporters & GitHub handle extraction
+    const auto featured = launcher::build_merged_credit_people(r, launcher::CreditCategory::All, launcher::CreditSort::Featured);
+    check(featured.size() == 5, "build_merged_credit_people merges AliceQA (Tester + Modder) into 1 tile");
+    check(featured[0].name == "AliceQA" && featured[0].rank == 1 && featured[0].total_medals() == 3,
+          "Featured merit sort ranks AliceQA #1 Gold with 3 total medals (Tester + Modder + Stargazer)");
+    const auto legends = launcher::build_multicategory_legends(r, launcher::CreditSort::Featured);
+    check(legends.size() == 1 && legends[0].name == "AliceQA" && legends[0].rank == 1,
+          "build_multicategory_legends spotlights multi-category contributors with #1 Gold podium");
+    const auto sup_only = launcher::build_category_credit_people(r, launcher::CreditCategory::Supporters, launcher::CreditSort::Featured);
+    check(sup_only.size() == 2 && sup_only[0].rank == 0 && sup_only[1].rank == 0,
+          "Supporters category stays strictly unranked (no money leaderboard)");
+    check(launcher::extract_github_handle("https://github.com/NfgOdin") == "NfgOdin" &&
+          launcher::extract_github_handle("https://github.com/NfgOdin/Shadow-Hearts-Nocturne/stargazers").empty(),
+          "extract_github_handle extracts personal GitHub profiles and skips repo URLs");
+    const auto az_people = launcher::build_merged_credit_people(r, launcher::CreditCategory::All, launcher::CreditSort::AlphaAZ);
+    check(az_people.size() == 5 && az_people[0].name == "AliceQA" && az_people[0].badges.size() == 2 && az_people[0].stargazer,
+          "AlphaAZ sort puts AliceQA first with both Tester & Modder badges + Stargazer flair combined on 1 tile");
+    const auto mod_only = launcher::build_merged_credit_people(r, launcher::CreditCategory::Modders, launcher::CreditSort::Featured);
+    check(mod_only.size() == 1 && mod_only[0].name == "AliceQA" && mod_only[0].rank == 1,
+          "Category filter returns only people holding a badge in that category with #1 Gold podium");
+
+    // Verify optional custom avatar_url parsing (HTTPS-only), cache key hashing, and GitHub fallback
+    const std::string custom_av_json = R"({
+      "version": 1,
+      "community_helpers": [
+        {
+          "name": "u/FirstVoice",
+          "role": "Community Helper",
+          "url": "https://www.reddit.com/user/FirstVoice",
+          "avatar_url": "https://styles.redditmedia.com/t5_abc/styles/profileIcon_1.png",
+          "manual": true
+        },
+        {
+          "name": "u/UnsafeAvatar",
+          "role": "Community Helper",
+          "url": "https://www.reddit.com/user/UnsafeAvatar",
+          "avatar_url": "http://insecure.example/pic.png",
+          "manual": true
+        },
+        {
+          "name": "GhUser",
+          "role": "Field Helper",
+          "url": "https://github.com/GhUser",
+          "manual": false
+        }
+      ]
+    })";
+    launcher::CreditsRoster av_r;
+    check(launcher::parse_credits_json(custom_av_json, av_r) && av_r.community_helpers.size() == 3,
+          "parse_credits_json parses custom avatar_url entries cleanly");
+    const auto av_people = launcher::build_merged_credit_people(av_r, launcher::CreditCategory::All, launcher::CreditSort::AlphaAZ);
+    check(av_people.size() == 3, "custom avatar test builds 3 merged people");
+    const launcher::MergedCreditPerson *gh_p = nullptr;
+    const launcher::MergedCreditPerson *red_p = nullptr;
+    const launcher::MergedCreditPerson *unsafe_p = nullptr;
+    for (const auto &p : av_people) {
+        if (p.name == "GhUser") gh_p = &p;
+        else if (p.name == "u/FirstVoice") red_p = &p;
+        else if (p.name == "u/UnsafeAvatar") unsafe_p = &p;
+    }
+    check(red_p && launcher::credit_avatar_download_url(*red_p) == "https://styles.redditmedia.com/t5_abc/styles/profileIcon_1.png" &&
+          launcher::credit_avatar_cache_filename(*red_p).rfind("custom_ufirstvoice_", 0) == 0,
+          "HTTPS avatar_url resolves custom download URL and hashed portable cache filename");
+    if (red_p) {
+        launcher::MergedCreditPerson red_updated = *red_p;
+        red_updated.avatar_url = "https://styles.redditmedia.com/t5_abc/styles/profileIcon_2.png";
+        check(launcher::credit_avatar_cache_filename(*red_p) != launcher::credit_avatar_cache_filename(red_updated),
+              "Updating avatar_url produces a distinct cache filename to auto-refresh cached avatars");
+    }
+    check(unsafe_p && unsafe_p->avatar_url.empty() && launcher::credit_avatar_download_url(*unsafe_p).empty(),
+          "Non-HTTPS avatar_url is rejected and falls back to gothic monogram");
+    check(gh_p && launcher::credit_avatar_download_url(*gh_p) == "https://github.com/GhUser.png?size=96" &&
+          launcher::credit_avatar_cache_filename(*gh_p) == "ghuser.png",
+          "GitHub profile without custom avatar_url retains exact legacy GitHub avatar URL and cache filename");
+}
+
+void test_dev_branch_and_build_stamp_audit() {
+    check(nocturne::build_stamp::canonical_channel("nfgodin") == "NfgOdin", "canonical_channel normalizes NfgOdin");
+    check(nocturne::build_stamp::canonical_channel("nfganarchy") == "NfgAnarchy", "canonical_channel normalizes NfgAnarchy");
+    check(nocturne::build_stamp::is_dev_channel("NfgOdin") && nocturne::build_stamp::is_dev_channel("NfgAnarchy"),
+          "is_dev_channel identifies NfgOdin and NfgAnarchy");
+    check(!nocturne::build_stamp::is_dev_channel("main") && !nocturne::build_stamp::is_dev_channel("nightly"),
+          "is_dev_channel returns false for main and nightly");
+
+    std::error_code ec;
+    const std::filesystem::path tmp = std::filesystem::temp_directory_path(ec) / "nocturne_build_stamp_test";
+    std::filesystem::remove_all(tmp, ec);
+    std::filesystem::create_directories(tmp / "engine", ec);
+    std::filesystem::create_directories(tmp / "games" / "koudelka", ec);
+
+    // Verify GlobalLauncherConfig persists exact-case dev branch names
+    launcher::GlobalLauncherConfig gcfg;
+    gcfg.update_channel = "NfgOdin";
+    gcfg.experimental_beta = true;
+    check(launcher::save_global_config(tmp, gcfg), "save_global_config writes dev branch NfgOdin");
+    const auto gload = launcher::load_global_config(tmp);
+    check(gload.update_channel == "NfgOdin", "load_global_config preserves exact-case NfgOdin");
+
+    // Matching stamped binaries -> OK (0 mismatches)
+    std::ofstream(tmp / "install_config.json")
+        << R"({"update_channel":"NfgOdin","installed_commit":"abc1234deadbeef","installed_date":"2026-12-03"})";
+    const std::string ok_stamp = "PADDING_BYTES_NOCTURNE_BUILD_STAMP|branch=NfgOdin|commit=abc1234|END_TAIL";
+    std::ofstream(tmp / "Shadow Hearts Nocturne.exe", std::ios::binary) << ok_stamp;
+    std::ofstream(tmp / "engine" / "nfg_ps2.exe", std::ios::binary) << ok_stamp;
+    std::ofstream(tmp / "engine" / "nfg_psx.exe", std::ios::binary) << ok_stamp;
+    std::ofstream(tmp / "games" / "koudelka" / "game.dll", std::ios::binary) << "GAME_DLL";
+
+    const auto rep_ok = nocturne::build_stamp::audit_install(tmp);
+    check(rep_ok.is_dev && rep_ok.checked_count == 3 && rep_ok.mismatch_count == 0,
+          "audit_install passes when all 3 engine binaries match expected branch & commit");
+    const std::string md_ok = nocturne::build_stamp::format_markdown_section(rep_ok);
+    check(md_ok.find("[UNSUPPORTED DEV BRANCH]") != std::string::npos &&
+          md_ok.find("`NfgOdin @ abc1234`") != std::string::npos,
+          "format_markdown_section stamps UNSUPPORTED DEV BRANCH banner and per-file table");
+
+    // Now corrupt one binary with an older commit from main -> MISMATCH detected!
+    std::ofstream(tmp / "engine" / "nfg_ps2.exe", std::ios::binary)
+        << "NOCTURNE_BUILD_STAMP|branch=main|commit=9999999|END";
+    const auto rep_bad = nocturne::build_stamp::audit_install(tmp);
+    check(rep_bad.any_mismatch && rep_bad.mismatch_count == 1,
+          "audit_install flags exact 1 mismatch when nfg_ps2.exe is from another branch/commit");
+    const std::string md_bad = nocturne::build_stamp::format_markdown_section(rep_bad);
+    check(md_bad.find("MISMATCH (branch & commit)") != std::string::npos,
+          "format_markdown_section reports MISMATCH (branch & commit) for stale engine binary");
+
+    // Issue #40: a pre-release zip built from nightly, installed with the channel still on main.
+    // Same commit everywhere, so it is the same build and must not be flagged.
+    std::ofstream(tmp / "install_config.json")
+        << R"({"update_channel":"main","installed_commit":"19ec45d","installed_date":"2026-12-06"})";
+    const std::string nightly_stamp = "NOCTURNE_BUILD_STAMP|branch=nightly|commit=19ec45d|END";
+    std::ofstream(tmp / "Shadow Hearts Nocturne.exe", std::ios::binary) << nightly_stamp;
+    std::ofstream(tmp / "engine" / "nfg_ps2.exe", std::ios::binary) << nightly_stamp;
+    std::ofstream(tmp / "engine" / "nfg_psx.exe", std::ios::binary) << nightly_stamp;
+    const auto rep_label = nocturne::build_stamp::audit_install(tmp);
+    check(rep_label.checked_count == 3 && rep_label.mismatch_count == 0,
+          "audit_install ignores a branch label difference when the commit matches");
+
+    // Same branch label but an older commit is still a real mismatch.
+    std::ofstream(tmp / "engine" / "nfg_psx.exe", std::ios::binary)
+        << "NOCTURNE_BUILD_STAMP|branch=nightly|commit=1111111|END";
+    const auto rep_stale = nocturne::build_stamp::audit_install(tmp);
+    check(rep_stale.mismatch_count == 1,
+          "audit_install still flags a binary whose commit differs");
+
+    std::filesystem::remove_all(tmp, ec);
+}
+
+void test_dc_pack_v2_and_jp_native() {
+    const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "sh2_launcher_dc_pack_v2_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tmp, ec);
+    const std::filesystem::path gdir = tmp / "games" / "sh2-covenant";
+    std::filesystem::create_directories(gdir / "disc1_files" / "layer0", ec);
+
+    // 1. Native JP Director's Cut (SLPS_732.14) without dc_upgrade.json -> detected as jp_native
+    {
+        std::ofstream cnf(gdir / "disc1_files" / "layer0" / "SYSTEM.CNF", std::ios::binary);
+        cnf << "BOOT2 = cdrom0:\\SLPS_732.14;1\r\nVER = 1.00\r\n";
+    }
+    check(launcher::detect_covenant_base_serial(gdir) == "SLPS_732.14",
+          "detect_covenant_base_serial reads SLPS_732.14 from disc1_files/layer0/SYSTEM.CNF");
+    bool upg = false;
+    std::string ed;
+    launcher::load_dc_upgrade_status(gdir, upg, ed);
+    check(upg && ed == "jp_native", "load_dc_upgrade_status reports jp_native when SLPS_732.14 is installed directly");
+
+    // 2. US Covenant + dc_pack_v2 (regular & undub built) -> instant switch_dc_pack_edition()
+    {
+        std::ofstream cnf(gdir / "disc1_files" / "layer0" / "SYSTEM.CNF", std::ios::binary);
+        cnf << "BOOT2 = cdrom0:\\SLUS_210.41;1\r\nVER = 1.00\r\n";
+    }
+    std::filesystem::create_directories(gdir / "dc_pack" / "regular", ec);
+    std::filesystem::create_directories(gdir / "dc_pack" / "undub", ec);
+    std::ofstream(gdir / "dc_pack" / "regular" / "disc1_manifest.tsv") << "TOTAL_SECTORS\t1\n";
+    std::ofstream(gdir / "dc_pack" / "undub" / "disc1_manifest.tsv") << "TOTAL_SECTORS\t1\n";
+    {
+        std::ofstream jf(gdir / "dc_upgrade.json");
+        jf << R"({
+  "installed": true,
+  "pack_format": "dc_pack_v2",
+  "edition": "regular",
+  "available_editions": ["regular", "undub"]
+}
+)";
+    }
+
+    bool pack_v2 = false, has_reg = false, has_und = false;
+    launcher::load_dc_upgrade_status(gdir, upg, ed, &pack_v2, &has_reg, &has_und);
+    check(upg && ed == "regular" && pack_v2 && has_reg && has_und,
+          "load_dc_upgrade_status parses dc_pack_v2 and both available editions");
+
+    check(launcher::switch_dc_pack_edition(gdir, "undub"), "switch_dc_pack_edition switches regular -> undub");
+    launcher::load_dc_upgrade_status(gdir, upg, ed, &pack_v2, &has_reg, &has_und);
+    check(upg && ed == "undub" && pack_v2 && has_reg && has_und, "dc_upgrade.json updated cleanly to undub");
+
+    check(launcher::switch_dc_pack_edition(gdir, "off"), "switch_dc_pack_edition toggles off");
+    launcher::load_dc_upgrade_status(gdir, upg, ed, &pack_v2, &has_reg, &has_und);
+    check(!upg && ed == "off" && pack_v2 && has_reg && has_und,
+          "dc_upgrade.json preserves dc_pack_v2 editions while installed is off");
+
+    std::filesystem::remove_all(tmp, ec);
+}
+
+std::vector<std::uint8_t> make_synthetic_png_header(int width, int height) {
+    // 8-byte PNG signature + IHDR length(13) + "IHDR" + width(BE) + height(BE) + bit_depth/color/etc
+    std::vector<std::uint8_t> out = {
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R',
+        static_cast<std::uint8_t>((width >> 24) & 0xFF),
+        static_cast<std::uint8_t>((width >> 16) & 0xFF),
+        static_cast<std::uint8_t>((width >> 8) & 0xFF),
+        static_cast<std::uint8_t>(width & 0xFF),
+        static_cast<std::uint8_t>((height >> 24) & 0xFF),
+        static_cast<std::uint8_t>((height >> 16) & 0xFF),
+        static_cast<std::uint8_t>((height >> 8) & 0xFF),
+        static_cast<std::uint8_t>(height & 0xFF),
+        8, 6, 0, 0, 0, 0, 0, 0, 0
+    };
+    return out;
+}
+
+void write_store_zip_with_entries(const std::filesystem::path &zip_path,
+                                  const std::vector<std::pair<std::string, std::vector<std::uint8_t>>> &entries) {
+    auto le16 = [](std::vector<std::uint8_t> &b, std::uint16_t v) {
+        b.push_back(static_cast<std::uint8_t>(v & 0xFF));
+        b.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFF));
+    };
+    auto le32 = [](std::vector<std::uint8_t> &b, std::uint32_t v) {
+        b.push_back(static_cast<std::uint8_t>(v & 0xFF));
+        b.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFF));
+        b.push_back(static_cast<std::uint8_t>((v >> 16) & 0xFF));
+        b.push_back(static_cast<std::uint8_t>((v >> 24) & 0xFF));
+    };
+    std::vector<std::uint8_t> file_buf;
+    std::vector<std::uint8_t> cd_buf;
+    for (const auto &kv : entries) {
+        const std::string &name = kv.first;
+        const auto &data = kv.second;
+        const std::uint32_t offset = static_cast<std::uint32_t>(file_buf.size());
+        const std::uint16_t nlen = static_cast<std::uint16_t>(name.size());
+        const std::uint32_t dlen = static_cast<std::uint32_t>(data.size());
+        // Local file header (30 bytes)
+        le32(file_buf, 0x04034B50u);
+        le16(file_buf, 20);
+        le16(file_buf, 0);
+        le16(file_buf, 0); // STORE
+        le16(file_buf, 0);
+        le16(file_buf, 0);
+        le32(file_buf, 0); // CRC unchecked on store check in test
+        le32(file_buf, dlen);
+        le32(file_buf, dlen);
+        le16(file_buf, nlen);
+        le16(file_buf, 0);
+        file_buf.insert(file_buf.end(), name.begin(), name.end());
+        file_buf.insert(file_buf.end(), data.begin(), data.end());
+
+        // Central directory header (46 bytes)
+        le32(cd_buf, 0x02014B50u);
+        le16(cd_buf, 20);
+        le16(cd_buf, 20);
+        le16(cd_buf, 0);
+        le16(cd_buf, 0);
+        le16(cd_buf, 0);
+        le16(cd_buf, 0);
+        le32(cd_buf, 0);
+        le32(cd_buf, dlen);
+        le32(cd_buf, dlen);
+        le16(cd_buf, nlen);
+        le16(cd_buf, 0);
+        le16(cd_buf, 0);
+        le16(cd_buf, 0);
+        le16(cd_buf, 0);
+        le32(cd_buf, 0);
+        le32(cd_buf, offset);
+        cd_buf.insert(cd_buf.end(), name.begin(), name.end());
+    }
+    const std::uint32_t cd_off = static_cast<std::uint32_t>(file_buf.size());
+    const std::uint32_t cd_sz = static_cast<std::uint32_t>(cd_buf.size());
+    file_buf.insert(file_buf.end(), cd_buf.begin(), cd_buf.end());
+    le32(file_buf, 0x06054B50u);
+    le16(file_buf, 0);
+    le16(file_buf, 0);
+    le16(file_buf, static_cast<std::uint16_t>(entries.size()));
+    le16(file_buf, static_cast<std::uint16_t>(entries.size()));
+    le32(file_buf, cd_sz);
+    le32(file_buf, cd_off);
+    le16(file_buf, 0);
+
+    std::ofstream out(zip_path, std::ios::binary);
+    out.write(reinterpret_cast<const char *>(file_buf.data()), static_cast<std::streamsize>(file_buf.size()));
+}
+
+void test_wave3_save_settings_skip_and_nctp_card_packs() {
+    std::error_code ec;
+    const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "sh2_wave3_card_packs_test";
+    std::filesystem::remove_all(tmp, ec);
+    std::filesystem::create_directories(tmp, ec);
+
+    // 1. Single-pass save_settings() writes & skips redundant disk write when file is unchanged.
+    {
+        const std::filesystem::path ini = tmp / "keys.ini";
+        launcher::Settings st;
+        st.scale = 5;
+        st.bloom = 25;
+        st.filmic = true;
+        check(launcher::save_settings(ini, st), "save_settings initial write succeeds");
+        const auto t1 = std::filesystem::last_write_time(ini, ec);
+        // Shift mtime cleanly backwards by 3s so a rewrite would produce a noticeably newer timestamp
+        std::filesystem::last_write_time(ini, t1 - std::chrono::seconds(3), ec);
+        const auto t_back = std::filesystem::last_write_time(ini, ec);
+        check(launcher::save_settings(ini, st), "save_settings unchanged call returns true");
+        const auto t2 = std::filesystem::last_write_time(ini, ec);
+        check(t2 == t_back, "save_settings skips redundant disk write when content is unchanged");
+    }
+
+    // 2. probe_image_dimensions & validate_card_dimensions ladder
+    {
+        int w = 0, h = 0;
+        const auto p1 = make_synthetic_png_header(320, 512);
+        check(nfg::card_packs::probe_image_dimensions(p1.data(), p1.size(), w, h) && w == 320 && h == 512,
+              "probe_image_dimensions parses PNG IHDR 320x512");
+        check(nfg::card_packs::validate_card_dimensions(320, 512).status == nfg::card_packs::DimStatus::Exact1x,
+              "320x512 classified as Exact1x");
+        check(nfg::card_packs::validate_card_dimensions(640, 1024).status == nfg::card_packs::DimStatus::Exact2x,
+              "640x1024 classified as Exact2x");
+        check(nfg::card_packs::validate_card_dimensions(1280, 2048).status == nfg::card_packs::DimStatus::Exact4x,
+              "1280x2048 classified as Exact4x");
+        const auto v_cap = nfg::card_packs::validate_card_dimensions(2560, 4096);
+        check(!v_cap.ok && v_cap.status == nfg::card_packs::DimStatus::ExceedsCap,
+              "2560x4096 exceeds max cap and flags ExceedsCap");
+        const auto v_bad = nfg::card_packs::validate_card_dimensions(500, 500);
+        check(!v_bad.ok && v_bad.status == nfg::card_packs::DimStatus::AspectMismatch,
+              "500x500 flags AspectMismatch");
+    }
+
+    // 3. build_nctp_pack -> PackManager::scan -> per-card artists + priority stacking + packs_order.json + traversal guard
+    {
+        const std::filesystem::path src = tmp / "src_pack";
+        const std::filesystem::path packs_dir = tmp / "assets" / "cards" / "packs";
+        std::filesystem::create_directories(src, ec);
+        std::filesystem::create_directories(packs_dir, ec);
+
+        const auto hdr2x = make_synthetic_png_header(640, 1024);
+        const auto hdr1x = make_synthetic_png_header(320, 512);
+        {
+            std::ofstream f1(src / "kdl_koudelka.png", std::ios::binary);
+            f1.write(reinterpret_cast<const char *>(hdr2x.data()), static_cast<std::streamsize>(hdr2x.size()));
+            std::ofstream f2(src / "sh2_yuri.png", std::ios::binary);
+            f2.write(reinterpret_cast<const char *>(hdr1x.data()), static_cast<std::streamsize>(hdr1x.size()));
+            std::ofstream fb(src / "card_back.png", std::ios::binary);
+            fb.write(reinterpret_cast<const char *>(hdr2x.data()), static_cast<std::streamsize>(hdr2x.size()));
+        }
+
+        const auto scan = nfg::card_packs::PackManager::scan_source_folder(src);
+        check(scan.matched_count == 2 && scan.has_card_back && scan.warning_count == 0,
+              "scan_source_folder matches 2 cards + card_back cleanly");
+
+        const std::filesystem::path nctp_path = packs_dir / "NfgOdin Cards.nctp";
+        const auto rep = nfg::card_packs::PackManager::build_nctp_pack(
+            src, nctp_path, "NfgOdin Cards", "NfgOdin", "1.2");
+        check(rep.ok && std::filesystem::exists(nctp_path) && rep.matched_count == 2,
+              "build_nctp_pack writes portable .nctp archive");
+
+        // Second unpacked folder pack overriding kdl_koudelka with a per-card artist override
+        const std::filesystem::path folder_pack = packs_dir / "AA_Collab_Folder";
+        std::filesystem::create_directories(folder_pack, ec);
+        {
+            std::ofstream mf(folder_pack / "pack.json");
+            mf << R"({"name":"Collab Pack","artist":"DefaultCollab","version":"1.0","artists":{"kdl_koudelka":"GuestArtist"}})";
+            std::ofstream fk(folder_pack / "kdl_koudelka.png", std::ios::binary);
+            fk.write(reinterpret_cast<const char *>(hdr2x.data()), static_cast<std::streamsize>(hdr2x.size()));
+        }
+
+        // Third malicious .zip pack attempting path traversal ../sh1_alice.png
+        const std::filesystem::path evil_zip = packs_dir / "zz_traversal.zip";
+        const std::string evil_mf = R"({"name":"Traversal Test","artist":"Evil","version":"1.0"})";
+        write_store_zip_with_entries(evil_zip, {
+            {"pack.json", std::vector<std::uint8_t>(evil_mf.begin(), evil_mf.end())},
+            {"../sh1_alice.png", hdr1x}
+        });
+
+        nfg::card_packs::PackManager mgr;
+        mgr.scan(tmp);
+        check(mgr.packs().size() == 3, "PackManager scans .nctp archive, folder pack, and .zip pack");
+
+        // Locate traversal pack and ensure ../sh1_alice.png was rejected
+        const cards::CardDef *alice = cards::find_card_def("sh1_alice");
+        check(alice != nullptr, "catalog contains sh1_alice");
+        if (alice) {
+            const auto alice_res = mgr.resolve_card(*alice, true);
+            check(!alice_res.found, "path traversal entry ../sh1_alice.png rejected safely");
+        }
+
+        // AA_Collab_Folder is alphabetically before NfgOdin Cards.nctp -> GuestArtist wins on kdl_koudelka, NfgOdin wins on sh2_yuri & card_back
+        const cards::CardDef *kdl = cards::find_card_def("kdl_koudelka");
+        const cards::CardDef *yuri = cards::find_card_def("sh2_yuri");
+        check(kdl && yuri, "catalog contains kdl_koudelka and sh2_yuri");
+        if (kdl && yuri) {
+            auto r_kdl = mgr.resolve_card(*kdl, true);
+            auto r_yuri = mgr.resolve_card(*yuri, true);
+            auto r_back = mgr.resolve_card_back(true);
+            check(r_kdl.found && !r_kdl.from_archive && r_kdl.artist == "GuestArtist",
+                  "folder pack top-priority override returns per-card GuestArtist credit");
+            check(r_yuri.found && r_yuri.from_archive && r_yuri.artist == "NfgOdin" && !r_yuri.bytes.empty(),
+                  ".nctp archive returns default NfgOdin credit and image bytes");
+            check(r_back.found && r_back.from_archive && !r_back.bytes.empty(),
+                  ".nctp archive resolves card_back.png");
+
+            // Disable AA_Collab_Folder (index 0) and verify NfgOdin Cards.nctp now wins for kdl_koudelka
+            check(mgr.set_enabled(0, false) && mgr.save_order(tmp), "set_enabled & save_order persist packs_order.json");
+            nfg::card_packs::PackManager mgr2;
+            mgr2.scan(tmp);
+            check(!mgr2.packs()[0].enabled, "packs_order.json disabled state persisted across rescan");
+            auto r_kdl2 = mgr2.resolve_card(*kdl, true);
+            check(r_kdl2.found && r_kdl2.from_archive && r_kdl2.artist == "NfgOdin" && !r_kdl2.bytes.empty(),
+                  "after disabling folder pack, .nctp archive wins with NfgOdin credit");
+
+            // Move NfgOdin Cards.nctp up to top and re-enable folder pack -> .nctp stays top!
+            std::size_t nctp_idx = 0;
+            for (std::size_t i = 0; i < mgr2.packs().size(); ++i) {
+                if (mgr2.packs()[i].name == "NfgOdin Cards") nctp_idx = i;
+            }
+            check(nctp_idx > 0 && mgr2.move_pack(nctp_idx, -static_cast<int>(nctp_idx)),
+                  "move_pack reorders .nctp to top");
+            mgr2.set_enabled(1, true);
+            mgr2.save_order(tmp);
+            nfg::card_packs::PackManager mgr3;
+            mgr3.scan(tmp);
+            auto r_kdl3 = mgr3.resolve_card(*kdl, false);
+            check(r_kdl3.found && r_kdl3.from_archive && r_kdl3.artist == "NfgOdin",
+                  "packs_order.json keeps reordered .nctp at highest priority");
+        }
+    }
+
+    std::filesystem::remove_all(tmp, ec);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -1912,10 +2609,15 @@ int main(int argc, char **argv) {
     test_wave_c_packs_mods_playtime_and_save_bundle();
     test_wave_f_dojo_and_archive_installer();
     test_layer3_lua_and_mod_manager();
-    test_koudelka_trophies_and_ram_tracker();
+    test_ra_list_and_koudelka_ram();
     test_card_binder_and_judgment_ring_duel();
     test_turbo_ring_pause();
     test_bug_reporter_collector_and_redaction();
+    test_emulator_memcard_importer();
+    test_credits_roster_parse_and_sort();
+    test_dev_branch_and_build_stamp_audit();
+    test_dc_pack_v2_and_jp_native();
+    test_wave3_save_settings_skip_and_nctp_card_packs();
     test_headless_d2d_renders(dump_dir);
 
     if (SUCCEEDED(hr)) CoUninitialize();

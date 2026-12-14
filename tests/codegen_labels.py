@@ -161,4 +161,36 @@ with tempfile.TemporaryDirectory(prefix='ps2-labels-test-') as temp:
 
     if problems:
         raise SystemExit('goto to a label that does not exist:\n  ' + '\n  '.join(problems[:6]))
-print(f'Labels regression passed ({checked} random programs translated)')
+
+    # 4. PAL & NTSC-J Hor+ widescreen hook codegen verification (SH2 SLES-82030/SLPS-73214 & SH3 SLES-54711)
+    def elf_at(base_addr, words):
+        data = bytearray(0x100 + 4 * len(words))
+        data[:7] = b'\x7fELF\x01\x01\x01'
+        struct.pack_into('<HHIIIIIHHHHHH', data, 16, 2, 8, 1, base_addr, 52, 0, 0, 52, 32, 1, 40, 0, 0)
+        struct.pack_into('<8I', data, 52, 1, 0x100, base_addr, 0, 4 * len(words), 4 * len(words), 5, 4)
+        struct.pack_into(f'<{len(words)}I', data, 0x100, *words)
+        return bytes(data)
+
+    ws_cases = [
+        ('sh2_pal_proj', 0x00202CA8, [0x46007E86, NOP, NOP, 0x4613AD43, JR_RA, NOP], 'true_widescreen_scale_bits()'),
+        ('sh3_pal_proj', 0x00378D18, [0x46007E86, NOP, NOP, 0x4613AD43, JR_RA, NOP], 'true_widescreen_scale_bits()'),
+        ('sh2_jp_clip',  0x002253B8, [0xF8860000, 0x3C034000, 0x44830800, JR_RA, NOP], 'true_widescreen_clip_bits()'),
+        ('sh3_pal_clip', 0x00208B48, [0xF8860000, 0x3C034000, 0x44830800, JR_RA, NOP], 'true_widescreen_clip_bits()'),
+    ]
+    for name, addr, ws_words, expected in ws_cases:
+        elf_p = work / f'{name}.elf'
+        out_p = work / f'{name}-out'
+        elf_p.write_bytes(elf_at(addr, ws_words))
+        r = run(elf_p, '--out', out_p)
+        assert r.returncode == 0, r.stderr
+        gen_txt = '\n'.join(p.read_text() for p in sorted(out_p.glob('*unit*.cpp')))
+        assert expected in gen_txt, f'{name}: missing {expected} in generated C++'
+    # Negative guard: mismatched surrounding word must NOT emit widescreen clip hook
+    neg_p = work / 'ws_neg.elf'
+    neg_out = work / 'ws_neg-out'
+    neg_p.write_bytes(elf_at(0x00208B48, [NOP, 0x3C034000, 0x44830800, JR_RA, NOP]))
+    r = run(neg_p, '--out', neg_out)
+    assert r.returncode == 0, r.stderr
+    neg_txt = '\n'.join(p.read_text() for p in sorted(neg_out.glob('*unit*.cpp')))
+    assert 'true_widescreen_clip_bits()' not in neg_txt, 'ws_neg: unexpected widescreen clip hook emitted'
+print(f'Labels + PAL/JP widescreen codegen regression passed ({checked} random programs translated)')

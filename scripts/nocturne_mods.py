@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Shadow Hearts: Nocturne — GitHub Mod Catalog & 1-Click Installer CLI.
 
 Used by the Launcher's Mod Browser (Tools -> Packs & Mods -> Mod Catalog) and
@@ -45,10 +46,10 @@ def norm_slug(s: str) -> str:
 def mod_matches_game(target_game: str, game_slug: str) -> bool:
     tg = (target_game or "").strip().lower()
     gs = norm_slug(game_slug)
-    if not tg or tg in ("all", "shared", "quadrilogy", "*") or not gs:
+    if not tg or tg in ("all", "shared", "emigre", "quadrilogy", "*") or not gs:
         return True
     for tok in (t.strip() for t in tg.split(",")):
-        if tok in ("all", "shared", "quadrilogy", "*"):
+        if tok in ("all", "shared", "emigre", "quadrilogy", "*"):
             return True
         if tok in ("all_ps2", "ps2", "trilogy") and gs in ("sh1", "sh2-covenant", "sh3-ftnw"):
             return True
@@ -95,7 +96,7 @@ def resolve_target_dir(install_dir: Path, game_slug: str, entry: dict) -> Path:
     if not folder or "/" in folder or "\\" in folder or ".." in folder or ":" in folder:
         raise ValueError(f"Unsafe mod folder name: {folder!r}")
     scope = str(entry.get("install_scope") or "").strip().lower()
-    if scope == "shared" or str(entry.get("game") or "").strip().lower() in ("all", "shared", "all_ps2"):
+    if scope == "shared" or str(entry.get("game") or "").strip().lower() in ("all", "shared", "all_ps2", "emigre", "quadrilogy"):
         return install_dir / "games" / "shared" / "mods" / folder
     return install_dir / "games" / norm_slug(game_slug) / "mods" / folder
 
@@ -104,7 +105,7 @@ def installed_version(install_dir: Path, game_slug: str, entry: dict) -> tuple[s
     """Return (status, installed_ver) where status in {'not_installed','installed','update_available'}."""
     folder = str(entry.get("folder") or entry.get("id") or "")
     scope = str(entry.get("install_scope") or "").strip().lower()
-    is_shared = scope == "shared" or str(entry.get("game") or "").strip().lower() in ("all", "shared", "all_ps2")
+    is_shared = scope == "shared" or str(entry.get("game") or "").strip().lower() in ("all", "shared", "all_ps2", "emigre", "quadrilogy")
     shared_dir = install_dir / "games" / "shared" / "mods" / folder
     game_dir = install_dir / "games" / norm_slug(game_slug) / "mods" / folder
     candidates = [shared_dir, game_dir] if is_shared else [game_dir, shared_dir]
@@ -261,7 +262,7 @@ _GAME_MOD_LABELS: dict[str, tuple[str, str]] = {
 def _shared_mods_readme_text() -> str:
     return (
         "# Shadow Hearts: Nocturne — Shared Mods Folder (`games/shared/mods/`)\n\n"
-        "Mods placed in this folder are **shared across all 4 Quadrilogy titles**\n"
+        "Mods placed in this folder are **shared across all 4 Émigré Collection titles**\n"
         "(*Koudelka*, *Shadow Hearts*, *Shadow Hearts: Covenant*, and *Shadow Hearts: From the New World*).\n\n"
         "## How to Install a Mod\n"
         "1. Place each mod in its own subfolder here — for example:\n"

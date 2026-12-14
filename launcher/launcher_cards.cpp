@@ -1,4 +1,6 @@
+// Written by NFG.
 #include "launcher_internal.hpp"
+#include "../host/button_prompts.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +14,16 @@
 #include <mmsystem.h>
 
 namespace launcher {
+
+namespace {
+// The key or button on a duel button: Space on the keyboard, the button the controller really uses (launcher_gamepad.cpp).
+std::string duel_key(nocturne::prompts::Act pad_act) {
+    namespace pr = nocturne::prompts;
+    if (pr::look().kind == pr::Look::Pad) return pr::act(pad_act);
+    return "[" + pr::words("{space}") + "]";
+}
+std::string duel_label(const std::string &label, nocturne::prompts::Act pad_act) { return label + "  " + duel_key(pad_act); }
+}  // namespace
 
 void LauncherApp::draw_collectible_card(ID2D1RenderTarget *rt, const cards::CardDef &def,
                                         const cards::OwnedCard *owned, int display_finish,
@@ -80,15 +92,12 @@ void LauncherApp::draw_collectible_card(ID2D1RenderTarget *rt, const cards::Card
     rt->PushAxisAlignedClip(art_r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
     if (!show_front) {
-        const std::filesystem::path back_path = state_.paths.root_dir / "assets" / "cards" / "koudelka" / "card_back.png";
-        if (ID2D1Bitmap *back_bmp = load_bitmap_cached(rt, back_path, 480, 800)) {
+        if (ID2D1Bitmap *back_bmp = load_card_back_bitmap(rt, 480, 800)) {
             rt->DrawBitmap(back_bmp, art_r, flipped ? 0.30f : 0.85f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         }
         if (flipped && inspect_mode) {
-            ID2D1SolidColorBrush *br = nullptr;
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(12, 10, 18, 0.78f), &br)) && br) {
+            if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(12, 10, 18, 0.78f))) {
                 rt->FillRectangle(art_r, br);
-                br->Release();
             }
             draw_text(rt, def.arcana, fmt_small_,
                       D2D1::RectF(art_r.left + 12, art_r.top + 16, art_r.right - 12, art_r.top + 34),
@@ -115,8 +124,8 @@ void LauncherApp::draw_collectible_card(ID2D1RenderTarget *rt, const cards::Card
             if (fmt_small_) fmt_small_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         }
     } else {
-        const std::filesystem::path art_path = state_.paths.root_dir / def.art_rel_path;
-        if (ID2D1Bitmap *bmp = load_bitmap_cached(rt, art_path, 512, 820)) {
+        std::string artist_credit;
+        if (ID2D1Bitmap *bmp = load_card_art_bitmap(rt, def, inspect_mode ? 640 : 320, inspect_mode ? 1024 : 512, &artist_credit)) {
             const float zoom = is_anim ? (1.02f + 0.03f * breathe + 0.05f * flourish) : (hovered ? 1.025f : 1.0f);
             const float px = (tilt_x * (inspect_mode ? 8.0f : 2.0f)) + (is_anim ? std::sin(time_sec_ * 0.9f) * 3.0f : 0.0f);
             const float py = (tilt_y * (inspect_mode ? 8.0f : 2.0f)) + (is_anim ? std::cos(time_sec_ * 0.7f) * 2.0f : 0.0f);
@@ -136,13 +145,11 @@ void LauncherApp::draw_collectible_card(ID2D1RenderTarget *rt, const cards::Card
             fill_radial_glow(rt, acx, acy, aw * 0.72f, ah * 0.54f,
                              with_a(aura_col, unlocked ? 0.36f : 0.20f),
                              col_rgba(10, 8, 16, 0.96f));
-            ID2D1SolidColorBrush *mbr = nullptr;
-            if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(rar_col, 0.62f), &mbr)) && mbr) {
+            if (ID2D1SolidColorBrush *mbr = solid_brush(rt, with_a(rar_col, 0.62f))) {
                 const float rx_e = aw * 0.34f;
                 const float ry_e = std::min(rx_e, ah * 0.26f);
                 rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(acx, acy), rx_e, ry_e), mbr, compact ? 1.2f : 1.8f);
                 rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(acx, acy), rx_e * 0.82f, ry_e * 0.82f), mbr, 0.85f);
-                mbr->Release();
             }
             const std::size_t sp = def.arcana.find(' ');
             const std::string roman = (sp != std::string::npos) ? def.arcana.substr(0, sp) : def.arcana;
@@ -165,8 +172,7 @@ void LauncherApp::draw_collectible_card(ID2D1RenderTarget *rt, const cards::Card
             const float acy = (art_r.top + art_r.bottom) * 0.44f;
             fill_radial_glow(rt, acx, acy, cw * 0.52f, ch * 0.42f,
                              with_a(aura_col, 0.14f + 0.24f * flourish), with_a(aura_col, 0.0f));
-            ID2D1SolidColorBrush *ebr = nullptr;
-            if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(lerp_col(aura_col, col_rgba(255, 245, 210), 0.55f), 0.72f), &ebr)) && ebr) {
+            if (ID2D1SolidColorBrush *ebr = solid_brush(rt, with_a(lerp_col(aura_col, col_rgba(255, 245, 210), 0.55f), 0.72f))) {
                 const int motes = compact ? 5 : 10;
                 for (int m = 0; m < motes; ++m) {
                     const float seed = static_cast<float>(m) * 1.73f;
@@ -177,14 +183,11 @@ void LauncherApp::draw_collectible_card(ID2D1RenderTarget *rt, const cards::Card
                     const float rad = (inspect_mode ? 2.4f : 1.5f) * (0.6f + 0.7f * flourish);
                     rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(mx, my), rad, rad), ebr);
                 }
-                ebr->Release();
             }
             if (flourish > 0.02f) {
                 const float ring_r = (cw * 0.18f) + flourish * (cw * 0.34f);
-                ID2D1SolidColorBrush *fbr = nullptr;
-                if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(lerp_col(aura_col, col_rgba(255, 250, 232), 0.6f), flourish * 0.85f), &fbr)) && fbr) {
+                if (ID2D1SolidColorBrush *fbr = solid_brush(rt, with_a(lerp_col(aura_col, col_rgba(255, 250, 232), 0.6f), flourish * 0.85f))) {
                     rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(acx, acy), ring_r, ring_r), fbr, inspect_mode ? 2.4f : 1.4f);
-                    fbr->Release();
                 }
             }
         }
@@ -196,25 +199,18 @@ void LauncherApp::draw_collectible_card(ID2D1RenderTarget *rt, const cards::Card
                 : std::fmod(time_sec_ * 0.28f + (r.left * 0.0013f), 1.6f) - 0.3f;
             const float sx = art_r.left + sweep * (art_r.right - art_r.left);
             const float sy = art_r.top + (sweep + tilt_y * 0.25f) * (art_r.bottom - art_r.top);
-            D2D1_GRADIENT_STOP stops[5] = {
+            const D2D1_GRADIENT_STOP stops[5] = {
                 {0.00f, col_rgba(255, 255, 255, 0.0f)},
                 {0.34f, col_rgba(110, 225, 255, is_anim ? 0.26f : 0.20f)},
                 {0.50f, col_rgba(255, 250, 224, is_anim ? 0.44f : 0.36f)},
                 {0.66f, col_rgba(255, 130, 220, is_anim ? 0.26f : 0.20f)},
                 {1.00f, col_rgba(255, 255, 255, 0.0f)},
             };
-            ID2D1GradientStopCollection *gsc = nullptr;
-            if (SUCCEEDED(rt->CreateGradientStopCollection(stops, 5, &gsc)) && gsc) {
-                ID2D1LinearGradientBrush *lbr = nullptr;
-                const float span = cw * 0.65f;
-                const auto props = D2D1::LinearGradientBrushProperties(
-                    D2D1::Point2F(sx - span, sy - span * 0.7f),
-                    D2D1::Point2F(sx + span, sy + span * 0.7f));
-                if (SUCCEEDED(rt->CreateLinearGradientBrush(props, gsc, &lbr)) && lbr) {
-                    rt->FillRectangle(art_r, lbr);
-                    lbr->Release();
-                }
-                gsc->Release();
+            const float span = cw * 0.65f;
+            if (ID2D1LinearGradientBrush *lbr = linear_grad_brush(
+                    rt, stops, 5, D2D1::Point2F(sx - span, sy - span * 0.7f),
+                    D2D1::Point2F(sx + span, sy + span * 0.7f))) {
+                rt->FillRectangle(art_r, lbr);
             }
         }
 
@@ -222,20 +218,13 @@ void LauncherApp::draw_collectible_card(ID2D1RenderTarget *rt, const cards::Card
         const float plate_h = inspect_mode ? 104.0f : (compact ? 48.0f : 70.0f);
         const D2D1_RECT_F plate{art_r.left, art_r.bottom - plate_h, art_r.right, art_r.bottom};
         {
-            D2D1_GRADIENT_STOP stops[2] = {
+            const D2D1_GRADIENT_STOP stops[2] = {
                 {0.0f, col_rgba(10, 8, 16, 0.14f)},
                 {0.34f, col_rgba(10, 8, 16, 0.94f)},
             };
-            ID2D1GradientStopCollection *gsc = nullptr;
-            if (SUCCEEDED(rt->CreateGradientStopCollection(stops, 2, &gsc)) && gsc) {
-                ID2D1LinearGradientBrush *lbr = nullptr;
-                const auto props = D2D1::LinearGradientBrushProperties(
-                    D2D1::Point2F(plate.left, plate.top), D2D1::Point2F(plate.left, plate.bottom));
-                if (SUCCEEDED(rt->CreateLinearGradientBrush(props, gsc, &lbr)) && lbr) {
-                    rt->FillRectangle(plate, lbr);
-                    lbr->Release();
-                }
-                gsc->Release();
+            if (ID2D1LinearGradientBrush *lbr = linear_grad_brush(
+                    rt, stops, 2, D2D1::Point2F(plate.left, plate.top), D2D1::Point2F(plate.left, plate.bottom))) {
+                rt->FillRectangle(plate, lbr);
             }
         }
 
@@ -243,31 +232,41 @@ void LauncherApp::draw_collectible_card(ID2D1RenderTarget *rt, const cards::Card
                   D2D1::RectF(plate.left + 3, plate.top + (inspect_mode ? 14.0f : (compact ? 5.0f : 10.0f)),
                               plate.right - 3, plate.top + (inspect_mode ? 42.0f : (compact ? 25.0f : 32.0f))),
                   col_rgba(252, 248, 240), DWRITE_TEXT_ALIGNMENT_CENTER);
+        const bool has_artist = !artist_credit.empty() && !compact;
         if (!compact) {
             draw_text(rt, def.subtitle, fmt_body_,
-                      D2D1::RectF(plate.left + 6, plate.top + (inspect_mode ? 42.0f : 32.0f),
-                                  plate.right - 6, plate.bottom - (inspect_mode ? 34.0f : 22.0f)),
+                      D2D1::RectF(plate.left + 6, plate.top + (inspect_mode ? 42.0f : 31.0f),
+                                  plate.right - 6, plate.bottom - (has_artist ? (inspect_mode ? 44.0f : 31.0f) : (inspect_mode ? 34.0f : 22.0f))),
                       col_rgba(220, 214, 204), DWRITE_TEXT_ALIGNMENT_CENTER);
         }
         const std::string badge = cards::card_tier_label(rar, fin);
-        draw_text(rt, badge, compact ? fmt_small_ : fmt_card_stat_,
-                  D2D1::RectF(plate.left + 3, plate.bottom - (compact ? 20.0f : 23.0f), plate.right - 3, plate.bottom - 2.0f),
-                  rar_col, DWRITE_TEXT_ALIGNMENT_CENTER);
+        if (has_artist) {
+            draw_text(rt, badge, fmt_card_stat_,
+                      D2D1::RectF(plate.left + 3, plate.bottom - (inspect_mode ? 36.0f : 34.0f),
+                                  plate.right - 3, plate.bottom - 14.0f),
+                      rar_col, DWRITE_TEXT_ALIGNMENT_CENTER);
+            draw_text(rt, nocturne::i18n::tr_fmt("launcher.cards.art_credit", "Art: {0}", {artist_credit}),
+                      fmt_pill_,
+                      D2D1::RectF(plate.left + 4, plate.bottom - 14.0f, plate.right - 4, plate.bottom - 1.5f),
+                      col_rgba(214, 206, 192, 0.88f), DWRITE_TEXT_ALIGNMENT_CENTER);
+        } else {
+            draw_text(rt, badge, compact ? fmt_small_ : fmt_card_stat_,
+                      D2D1::RectF(plate.left + 3, plate.bottom - (compact ? 20.0f : 23.0f), plate.right - 3, plate.bottom - 2.0f),
+                      rar_col, DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
     }
 
     rt->PopAxisAlignedClip();
 
     // Ornate Rarity Border
-    ID2D1SolidColorBrush *bbr = nullptr;
     const float bw = is_anim ? (2.6f + 0.9f * flourish) : (rar >= cards::Rarity::Exotic ? 2.2f : (hovered ? 1.9f : 1.35f));
-    if (SUCCEEDED(rt->CreateSolidColorBrush(show_front ? rar_col : with_a(pal.accent, 0.55f), &bbr)) && bbr) {
+    if (ID2D1SolidColorBrush *bbr = solid_brush(rt, show_front ? rar_col : with_a(pal.accent, 0.55f))) {
         rt->DrawRoundedRectangle(rr, bbr, bw);
         if (!compact) {
             const D2D1_ROUNDED_RECT inner_rr = D2D1::RoundedRect(
                 D2D1::RectF(r.left + 4.0f, r.top + 4.0f, r.right - 4.0f, r.bottom - 4.0f), 7.0f, 7.0f);
             rt->DrawRoundedRectangle(inner_rr, bbr, 0.8f);
         }
-        bbr->Release();
     }
 
     // Duel Stats Gems: Top-Left Soul Cost (blue), Top-Right Power (gold/crimson) — enlarged legible numbers!
@@ -275,26 +274,21 @@ void LauncherApp::draw_collectible_card(ID2D1RenderTarget *rt, const cards::Card
         const float gem_r = compact ? 11.5f : 14.5f;
         const D2D1_POINT_2F c_pt{r.left + gem_r + 3.0f, r.top + gem_r + 3.0f};
         const D2D1_POINT_2F p_pt{r.right - gem_r - 3.0f, r.top + gem_r + 3.0f};
-        ID2D1SolidColorBrush *br = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(18, 28, 56, 0.94f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(18, 28, 56, 0.94f))) {
             rt->FillEllipse(D2D1::Ellipse(c_pt, gem_r, gem_r), br);
-            br->Release();
         }
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(110, 200, 255, 0.92f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(110, 200, 255, 0.92f))) {
             rt->DrawEllipse(D2D1::Ellipse(c_pt, gem_r, gem_r), br, 1.3f);
-            br->Release();
         }
         draw_text(rt, std::to_string(def.cost), fmt_card_stat_,
                   D2D1::RectF(c_pt.x - gem_r, c_pt.y - gem_r, c_pt.x + gem_r, c_pt.y + gem_r),
                   col_rgba(224, 246, 255), DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 
-        if (SUCCEEDED(rt->CreateSolidColorBrush(def.is_spell() ? col_rgba(44, 18, 62, 0.95f) : (def.is_boss ? col_rgba(62, 20, 28, 0.95f) : col_rgba(44, 26, 18, 0.94f)), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, def.is_spell() ? col_rgba(44, 18, 62, 0.95f) : (def.is_boss ? col_rgba(62, 20, 28, 0.95f) : col_rgba(44, 26, 18, 0.94f)))) {
             rt->FillEllipse(D2D1::Ellipse(p_pt, gem_r, gem_r), br);
-            br->Release();
         }
-        if (SUCCEEDED(rt->CreateSolidColorBrush(def.is_spell() ? col_rgba(216, 136, 255, 0.94f) : col_rgba(255, 208, 108, 0.92f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, def.is_spell() ? col_rgba(216, 136, 255, 0.94f) : col_rgba(255, 208, 108, 0.92f))) {
             rt->DrawEllipse(D2D1::Ellipse(p_pt, gem_r, gem_r), br, 1.3f);
-            br->Release();
         }
         draw_text(rt, def.is_spell() ? "SP" : std::to_string(def.power), fmt_card_stat_,
                   D2D1::RectF(p_pt.x - gem_r, p_pt.y - gem_r, p_pt.x + gem_r, p_pt.y + gem_r),
@@ -304,9 +298,8 @@ void LauncherApp::draw_collectible_card(ID2D1RenderTarget *rt, const cards::Card
         // Copy count badge at bottom-right when owned in binder
         if (unlocked && !inspect_mode && owned->total_copies() > 1) {
             const D2D1_RECT_F cp{r.right - 30.0f, r.bottom - 38.0f, r.right - 4.0f, r.bottom - 22.0f};
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(12, 10, 20, 0.88f), &br)) && br) {
+            if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(12, 10, 20, 0.88f))) {
                 rt->FillRoundedRectangle(D2D1::RoundedRect(cp, 4, 4), br);
-                br->Release();
             }
             draw_text(rt, "x" + std::to_string(owned->total_copies()), fmt_pill_, cp, rar_col,
                       DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -399,17 +392,28 @@ void LauncherApp::render_card_album(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
     // Top Navigation Bar: Back (if Trilogy), Title, Mode Switcher (Binder / Deck Builder / Judgment Ring Duel), Essence
     float title_x = area.left + pad_x;
     if (card_album_from_trilogy_) {
-        const D2D1_RECT_F back_r{title_x, y + 2.0f, title_x + 132.0f, y + 32.0f};
-        draw_button(rt, "album_back", back_r, "< Quadrilogy",
+        const D2D1_RECT_F back_r{title_x, y + 2.0f, title_x + 174.0f, y + 32.0f};
+        draw_button(rt, "album_back", back_r,
+                    nocturne::i18n::tr("launcher.back_collection", "< Émigré Collection"),
                     col_rgba(24, 18, 34, 0.90f), pal.border, pal.accent, false, [this]() {
                         audio_.play(SoundCue::TabSwitch);
                         card_inspect_id_.clear();
                         return_to_trilogy();
                     });
-        title_x += 144.0f;
+        title_x += 186.0f;
     }
 
-    draw_text(rt, "NOCTURNE CARD BINDER", fmt_h2_,
+    if (card_view_mode_ == 2 && !card_duel_started_) {
+        const auto dv = card_game::validate_deck(card_collection_.active_deck, &card_collection_);
+        card_duel_use_trial_ = !dv.valid;
+        card_duel_.start(card_duel_use_trial_ ? card_game::trial_deck_ids() : card_collection_.active_deck,
+                         card_duel_opp_idx_, card_duel_use_trial_, card_duel_live_ring_);
+        card_duel_started_ = true;
+        card_duel_selected_hand_ = -1;
+        card_last_reward_msg_.clear();
+    }
+
+    draw_text(rt, nocturne::i18n::tr("launcher.cards.title", "SOUL TAROT [BETA]"), fmt_h2_,
               D2D1::RectF(title_x, y - 1.0f, title_x + 250.0f, y + 22.0f), pal.accent);
     const std::string stats_sub =
         std::to_string(card_collection_.unique_cards_owned()) + "/" + std::to_string(cards::catalog().size()) +
@@ -418,12 +422,18 @@ void LauncherApp::render_card_album(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
     draw_text(rt, stats_sub, fmt_small_,
               D2D1::RectF(title_x, y + 21.0f, title_x + 260.0f, y + 37.0f), pal.text_dim);
 
-    // 3 Mode Tabs centered-right
-    const float mode_x = area.right - 716.0f;
+    // Right utility cluster: Art Packs + Custom Card Music (ON/OFF & Next Track) + Cards counter
+    const float right_edge = area.right - pad_x;
+    const D2D1_RECT_F ess_r{right_edge - 110.0f, y + 2.0f, right_edge, y + 32.0f};
+    const D2D1_RECT_F nxt_r{ess_r.left - 40.0f, y + 2.0f, ess_r.left - 4.0f, y + 32.0f};
+    const D2D1_RECT_F mus_r{nxt_r.left - 80.0f, y + 2.0f, nxt_r.left - 4.0f, y + 32.0f};
+    const D2D1_RECT_F packs_r{mus_r.left - 104.0f, y + 2.0f, mus_r.left - 6.0f, y + 32.0f};
+
+    // 3 Mode Tabs centered-right left of utility cluster
     const std::string deck_lbl = "Deck (" + std::to_string(card_collection_.active_deck.size()) + "/20)";
     const std::array<std::string, 3> mode_lbls = {"Card Binder", deck_lbl, "Judgment Ring Duel"};
-    const std::array<float, 3> mode_ws = {112.0f, 118.0f, 164.0f};
-    float mx = mode_x;
+    const std::array<float, 3> mode_ws = {98.0f, 104.0f, 146.0f};
+    float mx = packs_r.left - (mode_ws[0] + mode_ws[1] + mode_ws[2] + 22.0f);
     for (int m = 0; m < 3; ++m) {
         const bool act = (card_view_mode_ == m);
         const D2D1_RECT_F mr{mx, y + 2.0f, mx + mode_ws[static_cast<std::size_t>(m)], y + 32.0f};
@@ -449,11 +459,26 @@ void LauncherApp::render_card_album(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                             }
                         }
                     });
-        mx += mode_ws[static_cast<std::size_t>(m)] + 8.0f;
+        mx += mode_ws[static_cast<std::size_t>(m)] + 6.0f;
     }
 
-    // Essence Pill + Custom Card Music Controls (ON/OFF & Next Track)
-    const D2D1_RECT_F mus_r{area.right - 294.0f, y + 2.0f, area.right - 208.0f, y + 32.0f};
+    int enabled_pack_cnt = 0;
+    for (const auto &pk : card_packs_.packs()) {
+        if (pk.enabled) ++enabled_pack_cnt;
+    }
+    const std::string packs_lbl = enabled_pack_cnt > 0
+        ? nocturne::i18n::tr_fmt("launcher.cards.packs_btn_count", "Art Packs ({0})", {std::to_string(enabled_pack_cnt)})
+        : nocturne::i18n::tr("launcher.cards.packs_btn", "Art Packs");
+    draw_button(rt, "card_packs_btn", packs_r, packs_lbl,
+                enabled_pack_cnt > 0 ? col_rgba(34, 24, 52, 0.94f) : col_rgba(22, 18, 34, 0.88f),
+                enabled_pack_cnt > 0 ? pal.border_hi : with_a(pal.border, 0.65f),
+                enabled_pack_cnt > 0 ? pal.accent : pal.text, false, [this]() {
+                    card_packs_.scan(state_.paths.root_dir);
+                    card_packs_modal_open_ = true;
+                    card_packs_scroll_ = 0.0f;
+                    card_packs_edit_field_ = 0;
+                });
+
     draw_button(rt, "card_music_toggle", mus_r,
                 audio_.music_enabled() ? "BGM: ON" : "BGM: OFF",
                 audio_.music_enabled() ? col_rgba(32, 24, 52, 0.92f) : col_rgba(20, 16, 28, 0.72f),
@@ -468,7 +493,6 @@ void LauncherApp::render_card_album(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                         }
                     }
                 });
-    const D2D1_RECT_F nxt_r{area.right - 204.0f, y + 2.0f, area.right - 154.0f, y + 32.0f};
     draw_button(rt, "card_music_next", nxt_r, ">>",
                 col_rgba(26, 20, 40, 0.90f), with_a(pal.border, 0.65f), pal.accent, false, [this]() {
                     sync_card_music(true);
@@ -478,16 +502,12 @@ void LauncherApp::render_card_album(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                         show_toast("Drop .mp3 or .wav files into assets/cards/music/!");
                     }
                 });
-    const D2D1_RECT_F ess_r{area.right - 148.0f, y + 2.0f, area.right - pad_x, y + 32.0f};
     {
-        ID2D1SolidColorBrush *br = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(32, 18, 44, 0.92f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(32, 18, 44, 0.92f))) {
             rt->FillRoundedRectangle(D2D1::RoundedRect(ess_r, 8, 8), br);
-            br->Release();
         }
-        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.accent, 0.72f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, with_a(pal.accent, 0.72f))) {
             rt->DrawRoundedRectangle(D2D1::RoundedRect(ess_r, 8, 8), br, 1.0f);
-            br->Release();
         }
         draw_text(rt, "Cards: " + std::to_string(card_collection_.total_copies_owned()) + "/" +
                       std::to_string(cards::catalog().size()), fmt_small_, ess_r,
@@ -578,19 +598,17 @@ void LauncherApp::render_card_binder(ID2D1RenderTarget *rt, D2D1_RECT_F area, co
                   D2D1::RectF(area.left + pad_x, y, area.left + pad_x + 270.0f, y + 18.0f), pal.accent);
 
         const D2D1_RECT_F pbar{area.left + pad_x + 276.0f, y + 4.0f, area.right - pad_x - 216.0f, y + 14.0f};
-        ID2D1SolidColorBrush *br = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(14, 11, 22, 0.94f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(14, 11, 22, 0.94f))) {
             rt->FillRoundedRectangle(D2D1::RoundedRect(pbar, 5, 5), br);
-            br->Release();
         }
-        if (pct > 0.0f && SUCCEEDED(rt->CreateSolidColorBrush(pct >= 1.0f ? col_rgba(248, 206, 92, 0.96f) : col_rgba(88, 214, 154, 0.94f), &br)) && br) {
-            rt->FillRoundedRectangle(D2D1::RoundedRect(
-                D2D1::RectF(pbar.left, pbar.top, pbar.left + (pbar.right - pbar.left) * pct, pbar.bottom), 5, 5), br);
-            br->Release();
+        if (pct > 0.0f) {
+            if (ID2D1SolidColorBrush *br = solid_brush(rt, pct >= 1.0f ? col_rgba(248, 206, 92, 0.96f) : col_rgba(88, 214, 154, 0.94f))) {
+                rt->FillRoundedRectangle(D2D1::RoundedRect(
+                    D2D1::RectF(pbar.left, pbar.top, pbar.left + (pbar.right - pbar.left) * pct, pbar.bottom), 5, 5), br);
+            }
         }
-        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.border, 0.55f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, with_a(pal.border, 0.55f))) {
             rt->DrawRoundedRectangle(D2D1::RoundedRect(pbar, 5, 5), br, 1.0f);
-            br->Release();
         }
 
         static constexpr const char *kOwnTabs[3] = {"All", "Owned", "Missing"};
@@ -645,17 +663,14 @@ void LauncherApp::render_card_binder(ID2D1RenderTarget *rt, D2D1_RECT_F area, co
     fill_hgrad_rounded(rt, D2D1::RoundedRect(binder_outer, 14.0f, 14.0f),
                        col_rgba(34, 22, 28, 0.98f), col_rgba(20, 14, 20, 0.98f));
     {
-        ID2D1SolidColorBrush *br = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.accent, 0.55f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, with_a(pal.accent, 0.55f))) {
             rt->DrawRoundedRectangle(D2D1::RoundedRect(binder_outer, 14.0f, 14.0f), br, 1.8f);
-            br->Release();
         }
         // Subtle leather stitching inset
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(128, 96, 74, 0.35f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(128, 96, 74, 0.35f))) {
             const D2D1_RECT_F st{binder_outer.left + 6.0f, binder_outer.top + 6.0f,
                                  binder_outer.right - 6.0f, binder_outer.bottom - 6.0f};
             rt->DrawRoundedRectangle(D2D1::RoundedRect(st, 10.0f, 10.0f), br, 1.0f);
-            br->Release();
         }
     }
 
@@ -678,14 +693,11 @@ void LauncherApp::render_card_binder(ID2D1RenderTarget *rt, D2D1_RECT_F area, co
 
     // Spine groove + 3 metallic binder rings
     {
-        ID2D1SolidColorBrush *br = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(10, 8, 14, 0.96f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(10, 8, 14, 0.96f))) {
             rt->FillRectangle(spine_r, br);
-            br->Release();
         }
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(70, 62, 82, 0.55f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(70, 62, 82, 0.55f))) {
             rt->DrawLine(D2D1::Point2F(mid_x, spine_r.top + 8), D2D1::Point2F(mid_x, spine_r.bottom - 8), br, 2.0f);
-            br->Release();
         }
         const float ring_ys[3] = {
             binder_outer.top + bh * 0.22f,
@@ -694,19 +706,17 @@ void LauncherApp::render_card_binder(ID2D1RenderTarget *rt, D2D1_RECT_F area, co
         };
         for (float ry : ring_ys) {
             // Punched page holes
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(8, 6, 12, 0.98f), &br)) && br) {
+            if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(8, 6, 12, 0.98f))) {
                 rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(left_page.right - 7.0f, ry), 4.0f, 4.0f), br);
                 rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(right_page.left + 7.0f, ry), 4.0f, 4.0f), br);
-                br->Release();
             }
             // Curved metallic D-ring clasp
             const D2D1_RECT_F ring_bar{left_page.right - 7.0f, ry - 4.5f, right_page.left + 7.0f, ry + 4.5f};
             fill_hgrad_rounded(rt, D2D1::RoundedRect(ring_bar, 4.5f, 4.5f),
                                col_rgba(210, 194, 158, 0.95f), col_rgba(128, 114, 88, 0.95f));
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(255, 246, 220, 0.75f), &br)) && br) {
+            if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(255, 246, 220, 0.75f))) {
                 rt->DrawLine(D2D1::Point2F(ring_bar.left + 4.0f, ry - 1.5f),
                              D2D1::Point2F(ring_bar.right - 4.0f, ry - 1.5f), br, 1.2f);
-                br->Release();
             }
         }
     }
@@ -731,14 +741,11 @@ void LauncherApp::render_card_binder(ID2D1RenderTarget *rt, D2D1_RECT_F area, co
 
             // Recessed plastic sleeve pocket border
             {
-                ID2D1SolidColorBrush *br = nullptr;
-                if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(10, 9, 15, 0.92f), &br)) && br) {
+                if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(10, 9, 15, 0.92f))) {
                     rt->FillRoundedRectangle(D2D1::RoundedRect(pocket, 7.0f, 7.0f), br);
-                    br->Release();
                 }
-                if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(140, 148, 175, 0.24f), &br)) && br) {
+                if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(140, 148, 175, 0.24f))) {
                     rt->DrawRoundedRectangle(D2D1::RoundedRect(pocket, 7.0f, 7.0f), br, 1.0f);
-                    br->Release();
                 }
             }
 
@@ -759,10 +766,8 @@ void LauncherApp::render_card_binder(ID2D1RenderTarget *rt, D2D1_RECT_F area, co
                     const D2D1_COLOR_F rcol = D2D1::ColorF(((rrgb >> 16) & 255u) / 255.0f,
                                                            ((rrgb >> 8) & 255u) / 255.0f,
                                                            (rrgb & 255u) / 255.0f, 0.72f);
-                    ID2D1SolidColorBrush *br = nullptr;
-                    if (SUCCEEDED(rt->CreateSolidColorBrush(hov ? with_a(rcol, 0.55f) : with_a(rcol, 0.24f), &br)) && br) {
+                    if (ID2D1SolidColorBrush *br = solid_brush(rt, hov ? with_a(rcol, 0.55f) : with_a(rcol, 0.24f))) {
                         rt->DrawRoundedRectangle(D2D1::RoundedRect(cr, 6.0f, 6.0f), br, 1.0f);
-                        br->Release();
                     }
                     draw_text(rt, "#" + std::to_string(idx + 1) + " • " + cards::rarity_name(def.rarity), fmt_pill_,
                               D2D1::RectF(cr.left + 4, cr.top + 6, cr.right - 4, cr.top + 22),
@@ -781,22 +786,15 @@ void LauncherApp::render_card_binder(ID2D1RenderTarget *rt, D2D1_RECT_F area, co
                 }
 
                 // Translucent plastic sleeve diagonal sheen overlay
-                D2D1_GRADIENT_STOP gl_stops[3] = {
+                const D2D1_GRADIENT_STOP gl_stops[3] = {
                     {0.00f, col_rgba(255, 255, 255, 0.08f)},
                     {0.35f, col_rgba(255, 255, 255, 0.02f)},
                     {1.00f, col_rgba(255, 255, 255, 0.00f)},
                 };
-                ID2D1GradientStopCollection *gsc = nullptr;
-                if (SUCCEEDED(rt->CreateGradientStopCollection(gl_stops, 3, &gsc)) && gsc) {
-                    ID2D1LinearGradientBrush *lbr = nullptr;
-                    const auto props = D2D1::LinearGradientBrushProperties(
-                        D2D1::Point2F(pocket.left, pocket.top),
-                        D2D1::Point2F(pocket.right, pocket.top + (pocket.bottom - pocket.top) * 0.55f));
-                    if (SUCCEEDED(rt->CreateLinearGradientBrush(props, gsc, &lbr)) && lbr) {
-                        rt->FillRoundedRectangle(D2D1::RoundedRect(pocket, 7.0f, 7.0f), lbr);
-                        lbr->Release();
-                    }
-                    gsc->Release();
+                if (ID2D1LinearGradientBrush *lbr = linear_grad_brush(
+                        rt, gl_stops, 3, D2D1::Point2F(pocket.left, pocket.top),
+                        D2D1::Point2F(pocket.right, pocket.top + (pocket.bottom - pocket.top) * 0.55f))) {
+                    rt->FillRoundedRectangle(D2D1::RoundedRect(pocket, 7.0f, 7.0f), lbr);
                 }
 
                 const std::string open_id = def.id;
@@ -827,21 +825,14 @@ void LauncherApp::render_card_binder(ID2D1RenderTarget *rt, D2D1_RECT_F area, co
         const float band_w = 96.0f * std::sin(u * kPi);
         const D2D1_RECT_F wipe_r{sweep_x - band_w * 0.5f, binder_outer.top + 10.0f,
                                  sweep_x + band_w * 0.5f, binder_outer.bottom - 10.0f};
-        D2D1_GRADIENT_STOP wstops[3] = {
+        const D2D1_GRADIENT_STOP wstops[3] = {
             {0.0f, col_rgba(255, 232, 168, 0.0f)},
             {0.5f, col_rgba(255, 224, 148, 0.24f * card_binder_flip_t_)},
             {1.0f, col_rgba(255, 232, 168, 0.0f)},
         };
-        ID2D1GradientStopCollection *gsc = nullptr;
-        if (SUCCEEDED(rt->CreateGradientStopCollection(wstops, 3, &gsc)) && gsc) {
-            ID2D1LinearGradientBrush *lbr = nullptr;
-            const auto props = D2D1::LinearGradientBrushProperties(
-                D2D1::Point2F(wipe_r.left, wipe_r.top), D2D1::Point2F(wipe_r.right, wipe_r.top));
-            if (SUCCEEDED(rt->CreateLinearGradientBrush(props, gsc, &lbr)) && lbr) {
-                rt->FillRectangle(wipe_r, lbr);
-                lbr->Release();
-            }
-            gsc->Release();
+        if (ID2D1LinearGradientBrush *lbr = linear_grad_brush(
+                rt, wstops, 3, D2D1::Point2F(wipe_r.left, wipe_r.top), D2D1::Point2F(wipe_r.right, wipe_r.top))) {
+            rt->FillRectangle(wipe_r, lbr);
         }
     }
 
@@ -1207,10 +1198,8 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
     if (npc_duel_mode_ && active_npc) {
         const D2D1_RECT_F olbl{cx, y, cx + 308.0f, y + 26.0f};
         fill_hgrad_rounded(rt, D2D1::RoundedRect(olbl, 6, 6), col_rgba(56, 22, 42, 0.96f), col_rgba(26, 14, 34, 0.96f));
-        ID2D1SolidColorBrush *nbr = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(pal.border_hi, &nbr)) && nbr) {
+        if (ID2D1SolidColorBrush *nbr = solid_brush(rt, pal.border_hi)) {
             rt->DrawRoundedRectangle(D2D1::RoundedRect(olbl, 6, 6), nbr, 1.3f);
-            nbr->Release();
         }
         draw_text(rt, "VS  " + active_npc->name, fmt_card_stat_, olbl,
                   col_rgba(255, 236, 176), DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -1289,10 +1278,8 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
         }
         const D2D1_RECT_F br{cx, y, cx + 236.0f, y + 26.0f};
         fill_hgrad_rounded(rt, D2D1::RoundedRect(br, 6, 6), bbg0, col_rgba(12, 10, 20, 0.96f));
-        ID2D1SolidColorBrush *bbr = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(bcol, 0.78f), &bbr)) && bbr) {
+        if (ID2D1SolidColorBrush *bbr = solid_brush(rt, with_a(bcol, 0.78f))) {
             rt->DrawRoundedRectangle(D2D1::RoundedRect(br, 6, 6), bbr, 1.2f);
-            bbr->Release();
         }
         draw_text(rt, btxt, fmt_pill_, br, bcol, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         cx += 242.0f;
@@ -1368,15 +1355,14 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
                   pal.text_dim, DWRITE_TEXT_ALIGNMENT_TRAILING);
         const D2D1_RECT_F sbar{opp_bar.left + 12, opp_bar.top + 21, opp_bar.left + 356, opp_bar.top + 30};
         const float ofrac = std::clamp(static_cast<float>(card_duel_.players[1].sanity) / 20.0f, 0.0f, 1.0f);
-        ID2D1SolidColorBrush *br = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(10, 8, 16, 0.96f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(10, 8, 16, 0.96f))) {
             rt->FillRoundedRectangle(D2D1::RoundedRect(sbar, 4, 4), br);
-            br->Release();
         }
-        if (ofrac > 0.0f && SUCCEEDED(rt->CreateSolidColorBrush(ob ? col_rgba(255, 146, 56, 0.96f) : col_rgba(232, 82, 106, 0.95f), &br)) && br) {
-            rt->FillRoundedRectangle(D2D1::RoundedRect(
-                D2D1::RectF(sbar.left, sbar.top, sbar.left + (sbar.right - sbar.left) * ofrac, sbar.bottom), 4, 4), br);
-            br->Release();
+        if (ofrac > 0.0f) {
+            if (ID2D1SolidColorBrush *br = solid_brush(rt, ob ? col_rgba(255, 146, 56, 0.96f) : col_rgba(232, 82, 106, 0.95f))) {
+                rt->FillRoundedRectangle(D2D1::RoundedRect(
+                    D2D1::RectF(sbar.left, sbar.top, sbar.left + (sbar.right - sbar.left) * ofrac, sbar.bottom), 4, 4), br);
+            }
         }
 
         // Center: Opponent's Hidden Hand rendered as Ornate Koudelka Gold Tarot Card-Backs!
@@ -1384,19 +1370,17 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
         const float ob_cx = (opp_bar.left + opp_bar.right) * 0.5f;
         const float cb_w = 24.0f, cb_h = 32.0f, cb_step = 20.0f;
         const float cb_start = ob_cx - (static_cast<float>(std::max(0, ohc - 1)) * cb_step + cb_w) * 0.5f;
-        ID2D1Bitmap *back_bmp = load_bitmap_cached(rt, state_.paths.root_dir / "assets" / "cards" / "koudelka" / "card_back.png", 96, 140);
+        ID2D1Bitmap *back_bmp = load_card_back_bitmap(rt, 96, 140);
         for (int k = 0; k < ohc; ++k) {
             const D2D1_RECT_F cbr{cb_start + static_cast<float>(k) * cb_step, opp_bar.top + 2.0f,
                                   cb_start + static_cast<float>(k) * cb_step + cb_w, opp_bar.top + 2.0f + cb_h};
             if (back_bmp) {
                 rt->DrawBitmap(back_bmp, cbr, 0.95f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-            } else if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(52, 34, 62, 0.95f), &br)) && br) {
+            } else if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(52, 34, 62, 0.95f))) {
                 rt->FillRoundedRectangle(D2D1::RoundedRect(cbr, 3, 3), br);
-                br->Release();
             }
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(240, 200, 114, 0.85f), &br)) && br) {
+            if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(240, 200, 114, 0.85f))) {
                 rt->DrawRoundedRectangle(D2D1::RoundedRect(cbr, 3, 3), br, 1.0f);
-                br->Release();
             }
         }
         draw_text(rt, "Foe Hand: " + std::to_string(ohc), fmt_pill_,
@@ -1464,84 +1448,80 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
         const float slab_h = 16.0f;
 
         if (d2d_factory_) {
-            ID2D1PathGeometry *rim_geo = nullptr;
-            if (SUCCEEDED(d2d_factory_->CreatePathGeometry(&rim_geo)) && rim_geo) {
-                ID2D1GeometrySink *sink = nullptr;
-                if (SUCCEEDED(rim_geo->Open(&sink)) && sink) {
-                    sink->BeginFigure(bl, D2D1_FIGURE_BEGIN_FILLED);
-                    sink->AddLine(br_p);
-                    sink->AddLine(D2D1::Point2F(br_p.x, br_p.y + slab_h));
-                    sink->AddLine(D2D1::Point2F(bl.x, bl.y + slab_h));
-                    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-                    sink->Close();
-                    sink->Release();
+            const bool rebuild_altar = (!altar_rim_geo_ || !altar_top_geo_ ||
+                                        altar_geo_rcx_ != rcx || altar_geo_rcy_ != rcy ||
+                                        altar_geo_aw_ != aw || altar_geo_ah_ != ah);
+            if (rebuild_altar) {
+                if (altar_rim_geo_) { altar_rim_geo_->Release(); altar_rim_geo_ = nullptr; }
+                if (altar_top_geo_) { altar_top_geo_->Release(); altar_top_geo_ = nullptr; }
+                if (SUCCEEDED(d2d_factory_->CreatePathGeometry(&altar_rim_geo_)) && altar_rim_geo_) {
+                    ID2D1GeometrySink *sink = nullptr;
+                    if (SUCCEEDED(altar_rim_geo_->Open(&sink)) && sink) {
+                        sink->BeginFigure(bl, D2D1_FIGURE_BEGIN_FILLED);
+                        sink->AddLine(br_p);
+                        sink->AddLine(D2D1::Point2F(br_p.x, br_p.y + slab_h));
+                        sink->AddLine(D2D1::Point2F(bl.x, bl.y + slab_h));
+                        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                        sink->Close();
+                        sink->Release();
+                    }
                 }
-                ID2D1SolidColorBrush *rbr = nullptr;
-                if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(64, 50, 86, 0.96f), &rbr)) && rbr) {
-                    rt->FillGeometry(rim_geo, rbr);
-                    rbr->Release();
+                if (SUCCEEDED(d2d_factory_->CreatePathGeometry(&altar_top_geo_)) && altar_top_geo_) {
+                    ID2D1GeometrySink *sink = nullptr;
+                    if (SUCCEEDED(altar_top_geo_->Open(&sink)) && sink) {
+                        sink->BeginFigure(tl, D2D1_FIGURE_BEGIN_FILLED);
+                        sink->AddLine(tr);
+                        sink->AddLine(br_p);
+                        sink->AddLine(bl);
+                        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                        sink->Close();
+                        sink->Release();
+                    }
                 }
-                if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.accent, 0.72f), &rbr)) && rbr) {
-                    rt->DrawGeometry(rim_geo, rbr, 1.4f);
-                    rbr->Release();
-                }
-                rim_geo->Release();
+                altar_geo_rcx_ = rcx;
+                altar_geo_rcy_ = rcy;
+                altar_geo_aw_ = aw;
+                altar_geo_ah_ = ah;
             }
-            ID2D1PathGeometry *top_geo = nullptr;
-            if (SUCCEEDED(d2d_factory_->CreatePathGeometry(&top_geo)) && top_geo) {
-                ID2D1GeometrySink *sink = nullptr;
-                if (SUCCEEDED(top_geo->Open(&sink)) && sink) {
-                    sink->BeginFigure(tl, D2D1_FIGURE_BEGIN_FILLED);
-                    sink->AddLine(tr);
-                    sink->AddLine(br_p);
-                    sink->AddLine(bl);
-                    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-                    sink->Close();
-                    sink->Release();
+            if (altar_rim_geo_) {
+                if (ID2D1SolidColorBrush *rbr = solid_brush(rt, col_rgba(64, 50, 86, 0.96f))) {
+                    rt->FillGeometry(altar_rim_geo_, rbr);
                 }
-                D2D1_GRADIENT_STOP tstops[2] = {
+                if (ID2D1SolidColorBrush *rbr = solid_brush(rt, with_a(pal.accent, 0.72f))) {
+                    rt->DrawGeometry(altar_rim_geo_, rbr, 1.4f);
+                }
+            }
+            if (altar_top_geo_) {
+                const D2D1_GRADIENT_STOP tstops[2] = {
                     {0.0f, col_rgba(56, 44, 82, 0.96f)},
                     {1.0f, col_rgba(34, 26, 54, 0.98f)},
                 };
-                ID2D1GradientStopCollection *gsc = nullptr;
-                if (SUCCEEDED(rt->CreateGradientStopCollection(tstops, 2, &gsc)) && gsc) {
-                    ID2D1LinearGradientBrush *lbr = nullptr;
-                    const auto props = D2D1::LinearGradientBrushProperties(
-                        D2D1::Point2F(rcx, tl.y), D2D1::Point2F(rcx, bl.y));
-                    if (SUCCEEDED(rt->CreateLinearGradientBrush(props, gsc, &lbr)) && lbr) {
-                        rt->FillGeometry(top_geo, lbr);
-                        lbr->Release();
-                    }
-                    gsc->Release();
+                if (ID2D1LinearGradientBrush *lbr = linear_grad_brush(
+                        rt, tstops, 2, D2D1::Point2F(rcx, tl.y), D2D1::Point2F(rcx, bl.y))) {
+                    rt->FillGeometry(altar_top_geo_, lbr);
                 }
-                ID2D1SolidColorBrush *bbr = nullptr;
-                if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.accent, 0.80f), &bbr)) && bbr) {
-                    rt->DrawGeometry(top_geo, bbr, 1.8f);
-                    bbr->Release();
+                if (ID2D1SolidColorBrush *bbr = solid_brush(rt, with_a(pal.accent, 0.80f))) {
+                    rt->DrawGeometry(altar_top_geo_, bbr, 1.8f);
                 }
-                top_geo->Release();
             }
         }
     }
 
     // 3. 3D Stacked Deck & Graveyard Piles on the Left Edge of the Tabletop
     {
-        ID2D1Bitmap *back_bmp = load_bitmap_cached(rt, state_.paths.root_dir / "assets" / "cards" / "koudelka" / "card_back.png", 120, 180);
+        ID2D1Bitmap *back_bmp = load_card_back_bitmap(rt, 120, 180);
         auto draw_card_stack = [&](float x, float y_top, int count, const std::string &label,
                                    const std::string &top_card_id, D2D1_COLOR_F accent_c) {
             const float sw = 54.0f, sh = 74.0f;
             const int layers = std::min(5, std::max(1, (count + 3) / 4));
-            ID2D1SolidColorBrush *br = nullptr;
             for (int l = layers - 1; l >= 0; --l) {
                 const float off = static_cast<float>(l) * 2.0f;
                 const D2D1_RECT_F sr{x + off, y_top - off, x + sw + off, y_top + sh - off};
-                if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(22, 16, 32, 0.94f), &br)) && br) {
+                if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(22, 16, 32, 0.94f))) {
                     rt->FillRoundedRectangle(D2D1::RoundedRect(sr, 5, 5), br);
-                    br->Release();
                 }
-                if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(accent_c, 0.55f), &br)) && br) {
+                if (ID2D1SolidColorBrush *br = solid_brush(rt, with_a(accent_c, 0.55f))) {
                     rt->DrawRoundedRectangle(D2D1::RoundedRect(sr, 5, 5), br, 1.0f);
-                    br->Release();
                 }
             }
             const D2D1_RECT_F top_r{x, y_top, x + sw, y_top + sh};
@@ -1607,8 +1587,8 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
 
     {
         auto draw_3d_ring = [&](float radius_n, D2D1_COLOR_F col, float width) {
-            ID2D1SolidColorBrush *br = nullptr;
-            if (!SUCCEEDED(rt->CreateSolidColorBrush(col, &br)) || !br) return;
+            ID2D1SolidColorBrush *br = solid_brush(rt, col);
+            if (!br) return;
             constexpr int kSegs = 48;
             D2D1_POINT_2F prev = project_3d(radius_n, 0.0f, 0.0f);
             for (int s = 1; s <= kSegs; ++s) {
@@ -1617,14 +1597,12 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
                 rt->DrawLine(prev, cur, br, width);
                 prev = cur;
             }
-            br->Release();
         };
         draw_3d_ring(0.97f, with_a(pal.accent, 0.55f), 2.2f);
         draw_3d_ring(0.88f, with_a(pal.accent, 0.25f), 1.0f);
         draw_3d_ring(0.40f, with_a(pal.accent, 0.42f), 1.4f);
 
-        ID2D1SolidColorBrush *tbr = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.accent, 0.45f), &tbr)) && tbr) {
+        if (ID2D1SolidColorBrush *tbr = solid_brush(rt, with_a(pal.accent, 0.45f))) {
             for (int k = 0; k < 12; ++k) {
                 const float a = time_sec_ * 0.22f + static_cast<float>(k) * (2.0f * kPi / 12.0f);
                 rt->DrawLine(project_3d(std::cos(a) * 0.87f, std::sin(a) * 0.87f, 0.0f),
@@ -1633,7 +1611,6 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
             for (int i = 0; i < card_game::kNodeCount; ++i) {
                 rt->DrawLine(node_pts[i], node_pts[(i + 2) % card_game::kNodeCount], tbr, 0.95f);
             }
-            tbr->Release();
         }
 
         // Glowing 3D Elemental Harmony Arcs between adjacent same-element friendly Pillars!
@@ -1643,14 +1620,11 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
             const auto &u1 = card_duel_.nodes[nxt].slots[0];
             if (u0.occupied && u1.occupied && u0.element == u1.element) {
                 const D2D1_COLOR_F ecol = rgb_to_col(cards::element_color_rgb(u0.element), 0.92f);
-                ID2D1SolidColorBrush *ebr = nullptr;
-                if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(ecol, 0.36f), &ebr)) && ebr) {
+                if (ID2D1SolidColorBrush *ebr = solid_brush(rt, with_a(ecol, 0.36f))) {
                     rt->DrawLine(node_pts[i], node_pts[nxt], ebr, 8.0f);
-                    ebr->Release();
                 }
-                if (SUCCEEDED(rt->CreateSolidColorBrush(ecol, &ebr)) && ebr) {
+                if (ID2D1SolidColorBrush *ebr = solid_brush(rt, ecol)) {
                     rt->DrawLine(node_pts[i], node_pts[nxt], ebr, 2.5f);
-                    ebr->Release();
                 }
             }
         }
@@ -1667,13 +1641,11 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
             const float dir_sgn = card_duel_.reverse_sweep_this_round ? -1.0f : 1.0f;
             const float a = blade_ang - dir_sgn * static_cast<float>(tr_i) * (hot_sweep ? 0.11f : 0.07f);
             const float alpha = (hot_sweep ? 0.92f : 0.36f) * (1.0f - static_cast<float>(tr_i) * 0.16f);
-            ID2D1SolidColorBrush *bbr = nullptr;
             const D2D1_COLOR_F bcol_s = card_duel_.reverse_sweep_this_round
                 ? col_rgba(110, 245, 200, alpha) : col_rgba(255, 218, 114, alpha);
-            if (SUCCEEDED(rt->CreateSolidColorBrush(bcol_s, &bbr)) && bbr) {
+            if (ID2D1SolidColorBrush *bbr = solid_brush(rt, bcol_s)) {
                 const D2D1_POINT_2F tip = project_3d(std::cos(a) * 0.90f, std::sin(a) * 0.90f, 4.0f);
                 rt->DrawLine(hub_pt, tip, bbr, (tr_i == 0) ? (hot_sweep ? 4.2f : 2.2f) : 2.0f);
-                bbr->Release();
             }
         }
     }
@@ -1765,18 +1737,11 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
         // Vertical Seal Light Beam rising from claimed Altar Pillar
         if (nd.seal_owner >= 0) {
             const D2D1_COLOR_F beam_col = (nd.seal_owner == 0) ? col_rgba(72, 232, 156, 0.24f) : col_rgba(242, 72, 98, 0.24f);
-            D2D1_GRADIENT_STOP bstops[2] = {{0.0f, col_rgba(0, 0, 0, 0.0f)}, {1.0f, beam_col}};
-            ID2D1GradientStopCollection *gsc = nullptr;
-            if (SUCCEEDED(rt->CreateGradientStopCollection(bstops, 2, &gsc)) && gsc) {
-                ID2D1LinearGradientBrush *lbr = nullptr;
-                const D2D1_RECT_F beam_r{pt.x - p_rad_x * 0.72f, pt.y - 96.0f * sc, pt.x + p_rad_x * 0.72f, pt.y + 8.0f};
-                const auto props = D2D1::LinearGradientBrushProperties(
-                    D2D1::Point2F(pt.x, beam_r.top), D2D1::Point2F(pt.x, beam_r.bottom));
-                if (SUCCEEDED(rt->CreateLinearGradientBrush(props, gsc, &lbr)) && lbr) {
-                    rt->FillRectangle(beam_r, lbr);
-                    lbr->Release();
-                }
-                gsc->Release();
+            const D2D1_GRADIENT_STOP bstops[2] = {{0.0f, col_rgba(0, 0, 0, 0.0f)}, {1.0f, beam_col}};
+            const D2D1_RECT_F beam_r{pt.x - p_rad_x * 0.72f, pt.y - 96.0f * sc, pt.x + p_rad_x * 0.72f, pt.y + 8.0f};
+            if (ID2D1LinearGradientBrush *lbr = linear_grad_brush(
+                    rt, bstops, 2, D2D1::Point2F(pt.x, beam_r.top), D2D1::Point2F(pt.x, beam_r.bottom))) {
+                rt->FillRectangle(beam_r, lbr);
             }
         }
 
@@ -1789,25 +1754,20 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
 
         // 3D Stone Altar Pillar Base (extruded elliptical stone dais!)
         {
-            ID2D1SolidColorBrush *br = nullptr;
             // Drop shadow
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(3, 2, 7, 0.78f), &br)) && br) {
+            if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(3, 2, 7, 0.78f))) {
                 rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(pt.x + 2, pt.y + 14.0f), p_rad_x * 1.04f, p_rad_y * 1.08f), br);
-                br->Release();
             }
             // Extruded stone cylinder side wall (brightened stone contrast!)
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(50, 40, 72, 0.98f), &br)) && br) {
+            if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(50, 40, 72, 0.98f))) {
                 rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(pt.x, pt.y + 9.0f), p_rad_x, p_rad_y), br);
-                br->Release();
             }
             // Pillar top face
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(70, 56, 98, 0.98f), &br)) && br) {
+            if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(70, 56, 98, 0.98f))) {
                 rt->FillEllipse(D2D1::Ellipse(pt, p_rad_x, p_rad_y), br);
-                br->Release();
             }
-            if (SUCCEEDED(rt->CreateSolidColorBrush(bcol, &br)) && br) {
+            if (ID2D1SolidColorBrush *br = solid_brush(rt, bcol)) {
                 rt->DrawEllipse(D2D1::Ellipse(pt, p_rad_x, p_rad_y), br, (sweep_hi || pv.legal) ? 2.6f : 1.5f);
-                br->Release();
             }
         }
 
@@ -1827,11 +1787,8 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
                 // Empty carved card socket on the pillar
                 const D2D1_RECT_F er{cx_card - card_w * 0.45f, cy_card - card_h * 0.42f,
                                      cx_card + card_w * 0.45f, cy_card + card_h * 0.42f};
-                ID2D1SolidColorBrush *br = nullptr;
-                if (SUCCEEDED(rt->CreateSolidColorBrush(
-                        (p_idx == 0 && pv.legal) ? with_a(bcol, 0.65f) : col_rgba(120, 114, 148, 0.22f), &br)) && br) {
+                if (ID2D1SolidColorBrush *br = solid_brush(rt, (p_idx == 0 && pv.legal) ? with_a(bcol, 0.65f) : col_rgba(120, 114, 148, 0.22f))) {
                     rt->DrawRoundedRectangle(D2D1::RoundedRect(er, 6, 6), br, (p_idx == 0 && pv.legal) ? 1.8f : 1.0f);
-                    br->Release();
                 }
                 if (p_idx == 0 && pv.legal) {
                     draw_text(rt, "SUMMON", fmt_pill_, er, col_rgba(148, 240, 255),
@@ -1880,17 +1837,15 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
 
             const D2D1_RECT_F inner_art{cr.left + 3.0f, cr.top + 3.0f, cr.right - 3.0f, cr.bottom - 3.0f};
             rt->PushAxisAlignedClip(inner_art, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            if (ID2D1Bitmap *bmp = load_bitmap_cached(rt, state_.paths.root_dir / def->art_rel_path, 256, 384)) {
+            if (ID2D1Bitmap *bmp = load_card_art_bitmap(rt, *def, 256, 384)) {
                 rt->DrawBitmap(bmp, inner_art, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
             } else {
                 // Clean Gothic Battlefield Emblem (large legible Arcana + Element glow)
                 const float icx = (inner_art.left + inner_art.right) * 0.5f;
                 const float icy = inner_art.top + (inner_art.bottom - inner_art.top) * 0.42f;
                 fill_radial_glow(rt, icx, icy, w_now * 0.65f, h_now * 0.46f, with_a(aura_c, 0.42f), col_rgba(10, 8, 16, 0.96f));
-                ID2D1SolidColorBrush *ebr = nullptr;
-                if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(e_col, 0.72f), &ebr)) && ebr) {
+                if (ID2D1SolidColorBrush *ebr = solid_brush(rt, with_a(e_col, 0.72f))) {
                     rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(icx, icy), w_now * 0.30f, w_now * 0.30f), ebr, 1.5f);
-                    ebr->Release();
                 }
                 const std::size_t sp_pos = def->arcana.find(' ');
                 const std::string rom = (sp_pos != std::string::npos) ? def->arcana.substr(0, sp_pos) : def->arcana;
@@ -1901,50 +1856,37 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
             if (is_foil) {
                 const float sw = std::fmod(time_sec_ * 0.32f + cr.left * 0.002f, 1.6f) - 0.3f;
                 const float sx = inner_art.left + sw * (inner_art.right - inner_art.left);
-                D2D1_GRADIENT_STOP fstops[3] = {
+                const D2D1_GRADIENT_STOP fstops[3] = {
                     {0.0f, col_rgba(255, 255, 255, 0.0f)},
                     {0.5f, col_rgba(255, 248, 224, 0.30f)},
                     {1.0f, col_rgba(255, 255, 255, 0.0f)},
                 };
-                ID2D1GradientStopCollection *gsc = nullptr;
-                if (SUCCEEDED(rt->CreateGradientStopCollection(fstops, 3, &gsc)) && gsc) {
-                    ID2D1LinearGradientBrush *lbr = nullptr;
-                    const auto props = D2D1::LinearGradientBrushProperties(
-                        D2D1::Point2F(sx - 26, inner_art.top), D2D1::Point2F(sx + 26, inner_art.bottom));
-                    if (SUCCEEDED(rt->CreateLinearGradientBrush(props, gsc, &lbr)) && lbr) {
-                        rt->FillRectangle(inner_art, lbr);
-                        lbr->Release();
-                    }
-                    gsc->Release();
+                if (ID2D1LinearGradientBrush *lbr = linear_grad_brush(
+                        rt, fstops, 3, D2D1::Point2F(sx - 26, inner_art.top), D2D1::Point2F(sx + 26, inner_art.bottom))) {
+                    rt->FillRectangle(inner_art, lbr);
                 }
             }
             // Crisp single-line bottom nameplate (enlarged legible font!)
             const D2D1_RECT_F np{inner_art.left, inner_art.bottom - 22.0f, inner_art.right, inner_art.bottom};
-            ID2D1SolidColorBrush *nbr = nullptr;
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(12, 9, 22, 0.92f), &nbr)) && nbr) {
+            if (ID2D1SolidColorBrush *nbr = solid_brush(rt, col_rgba(12, 9, 22, 0.92f))) {
                 rt->FillRectangle(np, nbr);
-                nbr->Release();
             }
             draw_text(rt, def->name, fmt_card_stat_, D2D1::RectF(np.left + 2, np.top, np.right - 2, np.bottom),
                       col_rgba(252, 248, 240), DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             rt->PopAxisAlignedClip();
 
             // Bold Rarity Frame + Top-Left Element Gem
-            ID2D1SolidColorBrush *fbr = nullptr;
-            if (SUCCEEDED(rt->CreateSolidColorBrush(uhov ? col_rgba(255, 244, 200, 1.0f) : r_col, &fbr)) && fbr) {
+            if (ID2D1SolidColorBrush *fbr = solid_brush(rt, uhov ? col_rgba(255, 244, 200, 1.0f) : r_col)) {
                 rt->DrawRoundedRectangle(crr, fbr, uhov ? 2.2f : 1.5f);
-                fbr->Release();
             }
-            if (SUCCEEDED(rt->CreateSolidColorBrush(e_col, &fbr)) && fbr) {
+            if (ID2D1SolidColorBrush *fbr = solid_brush(rt, e_col)) {
                 rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cr.left + 9.0f, cr.top + 9.0f), 5.5f, 5.5f), fbr);
-                fbr->Release();
             }
             // Soul Erosion crack badge (-N) at bottom-left above nameplate if worn down
             if (u.erosion > 0) {
                 const D2D1_RECT_F er_b{cr.left + 3.0f, cr.bottom - 36.0f, cr.left + 25.0f, cr.bottom - 22.0f};
-                if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(128, 22, 34, 0.94f), &fbr)) && fbr) {
+                if (ID2D1SolidColorBrush *fbr = solid_brush(rt, col_rgba(128, 22, 34, 0.94f))) {
                     rt->FillRoundedRectangle(D2D1::RoundedRect(er_b, 4, 4), fbr);
-                    fbr->Release();
                 }
                 draw_text(rt, "-" + std::to_string(u.erosion), fmt_pill_, er_b, col_rgba(255, 206, 206),
                           DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -1952,11 +1894,9 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
 
             // Cyan Ward Aegis halo if protected
             if (u.ward_active) {
-                ID2D1SolidColorBrush *wbr = nullptr;
-                if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(116, 232, 255, 0.94f), &wbr)) && wbr) {
+                if (ID2D1SolidColorBrush *wbr = solid_brush(rt, col_rgba(116, 232, 255, 0.94f))) {
                     rt->DrawRoundedRectangle(D2D1::RoundedRect(
                         D2D1::RectF(cr.left - 2.0f, cr.top - 2.0f, cr.right + 2.0f, cr.bottom + 2.0f), 8, 8), wbr, 2.0f);
-                    wbr->Release();
                 }
             }
 
@@ -1966,14 +1906,11 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
                                      : (eff_p < u.base_power) ? col_rgba(255, 118, 128)
                                      : col_rgba(255, 232, 148);
             const D2D1_POINT_2F p_pt{cr.right - 6.0f, cr.top + 8.0f};
-            ID2D1SolidColorBrush *pbr = nullptr;
-            if (SUCCEEDED(rt->CreateSolidColorBrush(p_idx == 0 ? col_rgba(14, 42, 30, 0.98f) : col_rgba(52, 16, 24, 0.98f), &pbr)) && pbr) {
+            if (ID2D1SolidColorBrush *pbr = solid_brush(rt, p_idx == 0 ? col_rgba(14, 42, 30, 0.98f) : col_rgba(52, 16, 24, 0.98f))) {
                 rt->FillEllipse(D2D1::Ellipse(p_pt, 12.0f, 12.0f), pbr);
-                pbr->Release();
             }
-            if (SUCCEEDED(rt->CreateSolidColorBrush(p_col, &pbr)) && pbr) {
+            if (ID2D1SolidColorBrush *pbr = solid_brush(rt, p_col)) {
                 rt->DrawEllipse(D2D1::Ellipse(p_pt, 12.0f, 12.0f), pbr, 1.6f);
-                pbr->Release();
             }
             draw_text(rt, std::to_string(eff_p), fmt_card_title_,
                       D2D1::RectF(p_pt.x - 12, p_pt.y - 12, p_pt.x + 12, p_pt.y + 12),
@@ -1997,14 +1934,11 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
         const D2D1_RECT_F rib{pt.x - p_rad_x * 0.92f, pt.y + p_rad_y + 2.0f,
                               pt.x + p_rad_x * 0.92f, pt.y + p_rad_y + 20.0f};
         {
-            ID2D1SolidColorBrush *br = nullptr;
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(12, 9, 22, 0.92f), &br)) && br) {
+            if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(12, 9, 22, 0.92f))) {
                 rt->FillRoundedRectangle(D2D1::RoundedRect(rib, 5, 5), br);
-                br->Release();
             }
-            if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(bcol, 0.85f), &br)) && br) {
+            if (ID2D1SolidColorBrush *br = solid_brush(rt, with_a(bcol, 0.85f))) {
                 rt->DrawRoundedRectangle(D2D1::RoundedRect(rib, 5, 5), br, 1.1f);
-                br->Release();
             }
         }
         if (pv.legal) {
@@ -2047,19 +1981,15 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
     for (const auto &w : duel_waves_) {
         const float t = std::clamp(w.life / std::max(0.01f, w.max_life), 0.0f, 1.0f);
         const float rad = 14.0f + t * w.max_r;
-        ID2D1SolidColorBrush *br = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(rgb_to_col(w.rgb, (1.0f - t) * 0.90f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, rgb_to_col(w.rgb, (1.0f - t) * 0.90f))) {
             rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(w.x, w.y), rad, rad * 0.62f), br, 3.2f * (1.0f - t) + 0.8f);
-            br->Release();
         }
     }
     for (const auto &sp : duel_sparks_) {
         const float t = std::clamp(sp.life / std::max(0.01f, sp.max_life), 0.0f, 1.0f);
-        ID2D1SolidColorBrush *br = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(rgb_to_col(sp.rgb, (1.0f - t) * 0.95f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, rgb_to_col(sp.rgb, (1.0f - t) * 0.95f))) {
             const float r = sp.size * (1.0f - t * 0.6f);
             rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(sp.x, sp.y), r, r), br);
-            br->Release();
         }
     }
     for (const auto &fl : duel_floats_) {
@@ -2076,14 +2006,11 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
         card_duel_selected_hand_ < static_cast<int>(card_duel_.players[0].hand.size()) &&
         card_duel_.phase == card_game::DuelPhase::PlayerDeploy) {
         const D2D1_POINT_2F start_p{rcx, ring_area.bottom - 2.0f};
-        ID2D1SolidColorBrush *br = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(130, 236, 255, 0.36f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(130, 236, 255, 0.36f))) {
             rt->DrawLine(start_p, mouse_pt_, br, 6.0f);
-            br->Release();
         }
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(224, 250, 255, 0.94f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(224, 250, 255, 0.94f))) {
             rt->DrawLine(start_p, mouse_pt_, br, 2.0f);
-            br->Release();
         }
         if (const auto *gdef = cards::find_card_def(card_duel_.players[0].hand[static_cast<std::size_t>(card_duel_selected_hand_)])) {
             const D2D1_RECT_F gr{mouse_pt_.x - 42.0f, mouse_pt_.y - 58.0f, mouse_pt_.x + 42.0f, mouse_pt_.y + 58.0f};
@@ -2091,14 +2018,11 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
         }
     } else if (has_hovered_target) {
         const D2D1_POINT_2F start_p{rcx, ring_area.bottom - 2.0f};
-        ID2D1SolidColorBrush *br = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(120, 232, 255, 0.34f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(120, 232, 255, 0.34f))) {
             rt->DrawLine(start_p, hovered_target_pt, br, 6.0f);
-            br->Release();
         }
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(220, 250, 255, 0.94f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(220, 250, 255, 0.94f))) {
             rt->DrawLine(start_p, hovered_target_pt, br, 2.0f);
-            br->Release();
         }
     }
 
@@ -2106,30 +2030,25 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
     if (card_duel_.phase == card_game::DuelPhase::LiveRing) {
         const float lr = 76.0f;
         fill_radial_glow(rt, rcx, rcy, lr + 24, lr + 24, col_rgba(12, 8, 22, 0.92f), col_rgba(12, 8, 22, 0.0f));
-        ID2D1SolidColorBrush *br = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(240, 206, 110, 0.92f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(240, 206, 110, 0.92f))) {
             rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rcx, rcy), lr, lr), br, 4.0f);
-            br->Release();
         }
         auto deg_pt = [&](float deg, float rad) {
             const float a = (deg - 90.0f) * (kPi / 180.0f);
             return D2D1::Point2F(rcx + std::cos(a) * rad, rcy + std::sin(a) * rad);
         };
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(92, 214, 148, 0.90f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(92, 214, 148, 0.90f))) {
             rt->DrawLine(deg_pt(205.0f, lr - 12), deg_pt(205.0f, lr + 10), br, 3.0f);
-            br->Release();
         }
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(255, 82, 82, 0.98f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(255, 82, 82, 0.98f))) {
             rt->DrawLine(deg_pt(270.0f, lr - 12), deg_pt(270.0f, lr + 10), br, 3.5f);
             rt->DrawLine(deg_pt(298.0f, lr - 12), deg_pt(298.0f, lr + 10), br, 3.5f);
-            br->Release();
         }
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(255, 250, 232, 0.98f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(255, 250, 232, 0.98f))) {
             rt->DrawLine(D2D1::Point2F(rcx, rcy), deg_pt(card_duel_.live_ring_angle, lr + 8), br, 3.0f);
-            br->Release();
         }
         draw_button(rt, "duel_ring_strike", D2D1::RectF(rcx - 74, rcy + lr + 12, rcx + 74, rcy + lr + 44),
-                    "STRIKE! [Space]", col_rgba(168, 42, 54, 0.96f), col_rgba(255, 220, 128, 1.0f),
+                    duel_label(nocturne::i18n::tr("launcher.duel.strike", "STRIKE!"), nocturne::prompts::Act::Strike), col_rgba(168, 42, 54, 0.96f), col_rgba(255, 220, 128, 1.0f),
                     col_rgba(255, 250, 236), true, [this]() {
                         card_duel_.trigger_live_ring_press();
                     });
@@ -2139,10 +2058,8 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
     {
         const D2D1_RECT_F ar{rcx - 240.0f, ring_area.top + 6.0f, rcx + 240.0f, ring_area.top + 28.0f};
         fill_hgrad_rounded(rt, D2D1::RoundedRect(ar, 7, 7), col_rgba(24, 15, 36, 0.84f), col_rgba(14, 10, 24, 0.88f));
-        ID2D1SolidColorBrush *abr = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.accent, 0.55f), &abr)) && abr) {
+        if (ID2D1SolidColorBrush *abr = solid_brush(rt, with_a(pal.accent, 0.55f))) {
             rt->DrawRoundedRectangle(D2D1::RoundedRect(ar, 7, 7), abr, 1.0f);
-            abr->Release();
         }
         draw_text(rt, "ARENA: " + opp.arena_name + "  —  " + opp.arena_desc, fmt_pill_, ar,
                   col_rgba(255, 228, 152), DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -2155,10 +2072,8 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
         const D2D1_RECT_F mr{rcx - mw_m * 0.5f, rcy - mh_m * 0.5f, rcx + mw_m * 0.5f, rcy + mh_m * 0.5f};
         fill_hgrad_rounded(rt, D2D1::RoundedRect(mr, 14, 14),
                            col_rgba(24, 16, 38, 0.96f), col_rgba(12, 9, 22, 0.98f));
-        ID2D1SolidColorBrush *mbr = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(pal.border_hi, &mbr)) && mbr) {
+        if (ID2D1SolidColorBrush *mbr = solid_brush(rt, pal.border_hi)) {
             rt->DrawRoundedRectangle(D2D1::RoundedRect(mr, 14, 14), mbr, 2.0f);
-            mbr->Release();
         }
         draw_text(rt, "OPENING MULLIGAN  •  CLICK CARDS TO REDRAW", fmt_card_title_,
                   D2D1::RectF(mr.left + 16, mr.top + 12, mr.right - 16, mr.top + 34),
@@ -2184,9 +2099,8 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
 
             // REDRAW / KEEP status strip across bottom of card
             const D2D1_RECT_F tag_r{cr.left + 8, cr.bottom - 24, cr.right - 8, cr.bottom - 4};
-            if (SUCCEEDED(rt->CreateSolidColorBrush(marked ? col_rgba(182, 40, 56, 0.94f) : col_rgba(24, 68, 50, 0.90f), &mbr)) && mbr) {
+            if (ID2D1SolidColorBrush *mbr = solid_brush(rt, marked ? col_rgba(182, 40, 56, 0.94f) : col_rgba(24, 68, 50, 0.90f))) {
                 rt->FillRoundedRectangle(D2D1::RoundedRect(tag_r, 5, 5), mbr);
-                mbr->Release();
             }
             draw_text(rt, marked ? "REDRAW" : "KEEP", fmt_pill_, tag_r,
                       marked ? col_rgba(255, 224, 224) : col_rgba(164, 252, 206),
@@ -2199,9 +2113,10 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
         }
 
         const int rc_n = card_duel_.mulligan_mark_count();
-        const std::string cbtn = (rc_n > 0)
-            ? ("Confirm & Redraw " + std::to_string(rc_n) + " Card(s) [Space]")
-            : "Keep Opening Hand [Space]";
+        const std::string cbtn = duel_label(
+            (rc_n > 0) ? nocturne::i18n::tr_fmt("launcher.duel.redraw", "Confirm & Redraw {0} Card(s)", {std::to_string(rc_n)})
+                       : nocturne::i18n::tr("launcher.duel.keep_hand", "Keep Opening Hand"),
+            nocturne::prompts::Act::DuelNext);
         draw_button(rt, "mulligan_confirm",
                     D2D1::RectF(rcx - 146.0f, mr.bottom - 46.0f, rcx + 146.0f, mr.bottom - 12.0f),
                     cbtn, with_a(pal.accent_crimson, 0.88f), pal.border_hi, col_rgba(255, 250, 236), true, [this]() {
@@ -2232,11 +2147,9 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
         fill_hgrad_rounded(rt, D2D1::RoundedRect(vr, 16, 16),
                            is_loss ? col_rgba(36, 14, 22, 0.98f) : col_rgba(28, 20, 44, 0.98f),
                            col_rgba(10, 7, 18, 0.99f));
-        ID2D1SolidColorBrush *vbr = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(vcol, &vbr)) && vbr) {
+        if (ID2D1SolidColorBrush *vbr = solid_brush(rt, vcol)) {
             rt->DrawRoundedRectangle(D2D1::RoundedRect(vr, 16, 16), vbr, 2.4f);
             rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(vr.left + 6, vr.top + 6, vr.right - 6, vr.bottom - 6), 11, 11), vbr, 0.8f);
-            vbr->Release();
         }
 
         const std::string hero_title = is_win ? "VICTORY" : (is_loss ? "GAME OVER" : "DRAW");
@@ -2256,9 +2169,8 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
         const D2D1_RECT_F sb_r{vr.left + 24.0f, vr.top + 114.0f, vr.right - 24.0f, vr.top + 174.0f};
         fill_hgrad_rounded(rt, D2D1::RoundedRect(sb_r, 10, 10),
                            col_rgba(18, 13, 30, 0.94f), col_rgba(12, 9, 22, 0.96f));
-        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(vcol, 0.45f), &vbr)) && vbr) {
+        if (ID2D1SolidColorBrush *vbr = solid_brush(rt, with_a(vcol, 0.45f))) {
             rt->DrawRoundedRectangle(D2D1::RoundedRect(sb_r, 10, 10), vbr, 1.0f);
-            vbr->Release();
         }
         const float col_w = (sb_r.right - sb_r.left) / 3.0f;
         draw_text(rt, "FINAL SANITY", fmt_pill_,
@@ -2289,7 +2201,8 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
 
         // Reward / Wager Result Panel (or Triple Triad CPU Hand Card Picker on Card Bet Victory!)
         if (npc_card_pick_pending_ && !card_duel_.initial_hand[1].empty()) {
-            draw_text(rt, "CHOOSE 1 CARD TO CLAIM FROM OPPONENT'S HAND (Click or D-Pad + A/Cross):", fmt_body_,
+            draw_text(rt, nocturne::i18n::tr_fmt("launcher.duel.claim_pick", "CHOOSE 1 CARD TO CLAIM FROM OPPONENT'S HAND ({0}):",
+                                                 {nocturne::prompts::act(nocturne::prompts::Act::PickCard)}), fmt_body_,
                       D2D1::RectF(vr.left + 20, sb_r.bottom + 8, vr.right - 20, sb_r.bottom + 30),
                       col_rgba(255, 226, 134), DWRITE_TEXT_ALIGNMENT_CENTER);
             const auto &chand = card_duel_.initial_hand[1];
@@ -2308,9 +2221,8 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
                 const auto *owned_c = card_collection_.find_owned(cdef->id);
                 draw_collectible_card(rt, *cdef, owned_c, 0, dcr, true, chov, 0.0f, 0.0f, false, pal);
                 if (chov) {
-                    if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(255, 224, 118, 0.98f), &vbr)) && vbr) {
+                    if (ID2D1SolidColorBrush *vbr = solid_brush(rt, col_rgba(255, 224, 118, 0.98f))) {
                         rt->DrawRoundedRectangle(D2D1::RoundedRect(dcr, 8, 8), vbr, 2.6f);
-                        vbr->Release();
                     }
                 }
                 if (owned_c && owned_c->unlocked()) {
@@ -2368,7 +2280,8 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
             if (!npc_card_pick_pending_) {
                 draw_button(rt, "duel_banner_return_game",
                             D2D1::RectF(vr.left + 120.0f, by_v, vr.right - 120.0f, by_v + 36.0f),
-                            "Return to Game  [A / Cross]",
+                            nocturne::prompts::tagged(nocturne::i18n::tr("launcher.duel.return_game", "Return to Game"),
+                                                      nocturne::prompts::act(nocturne::prompts::Act::PadOk)),
                             with_a(pal.accent_crimson, 0.90f), pal.border_hi, col_rgba(255, 250, 236), true, [this]() {
                                 audio_.stop_sfx();
                                 if (hwnd_) PostMessageW(hwnd_, WM_CLOSE, 0, 0);
@@ -2446,32 +2359,28 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
 
         const D2D1_RECT_F pbar{lx, ly, lx + lw, ly + 9.0f};
         const float pfrac = std::clamp(static_cast<float>(card_duel_.players[0].sanity) / 20.0f, 0.0f, 1.0f);
-        ID2D1SolidColorBrush *br = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(10, 8, 16, 0.96f), &br)) && br) {
+        if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(10, 8, 16, 0.96f))) {
             rt->FillRoundedRectangle(D2D1::RoundedRect(pbar, 4, 4), br);
-            br->Release();
         }
-        if (pfrac > 0.0f && SUCCEEDED(rt->CreateSolidColorBrush(pb ? col_rgba(255, 148, 56, 0.96f) : col_rgba(88, 224, 156, 0.95f), &br)) && br) {
-            rt->FillRoundedRectangle(D2D1::RoundedRect(
-                D2D1::RectF(pbar.left, pbar.top, pbar.left + (pbar.right - pbar.left) * pfrac, pbar.bottom), 4, 4), br);
-            br->Release();
+        if (pfrac > 0.0f) {
+            if (ID2D1SolidColorBrush *br = solid_brush(rt, pb ? col_rgba(255, 148, 56, 0.96f) : col_rgba(88, 224, 156, 0.95f))) {
+                rt->FillRoundedRectangle(D2D1::RoundedRect(
+                    D2D1::RectF(pbar.left, pbar.top, pbar.left + (pbar.right - pbar.left) * pfrac, pbar.bottom), 4, 4), br);
+            }
         }
         ly += 16.0f;
 
         draw_text(rt, "Soul:", fmt_pill_, D2D1::RectF(lx, ly, lx + 42, ly + 18), col_rgba(160, 224, 255));
-        ID2D1SolidColorBrush *on_br = nullptr, *off_br = nullptr;
-        rt->CreateSolidColorBrush(col_rgba(102, 208, 255, 0.96f), &on_br);
-        rt->CreateSolidColorBrush(col_rgba(44, 52, 74, 0.72f), &off_br);
-        for (int e = 0; e < card_game::kMaxSoulEnergy; ++e) {
-            const D2D1_POINT_2F ep{lx + 52.0f + static_cast<float>(e) * 20.0f, ly + 9.0f};
-            if (e < card_duel_.players[0].soul_energy && on_br) {
-                rt->FillEllipse(D2D1::Ellipse(ep, 6.5f, 6.5f), on_br);
-            } else if (off_br) {
-                rt->FillEllipse(D2D1::Ellipse(ep, 5.2f, 5.2f), off_br);
+        const D2D1_COLOR_F orb_on = col_rgba(102, 208, 255, 0.96f);
+        const D2D1_COLOR_F orb_off = col_rgba(44, 52, 74, 0.72f);
+        if (ID2D1SolidColorBrush *obr = solid_brush(rt, orb_on)) {
+            for (int e = 0; e < card_game::kMaxSoulEnergy; ++e) {
+                const D2D1_POINT_2F ep{lx + 52.0f + static_cast<float>(e) * 20.0f, ly + 9.0f};
+                const bool on = (e < card_duel_.players[0].soul_energy);
+                obr->SetColor(on ? orb_on : orb_off);
+                rt->FillEllipse(D2D1::Ellipse(ep, on ? 6.5f : 5.2f, on ? 6.5f : 5.2f), obr);
             }
         }
-        if (on_br) on_br->Release();
-        if (off_br) off_br->Release();
         ly += 24.0f;
 
         const bool can_chan = (card_duel_selected_hand_ >= 0 &&
@@ -2527,10 +2436,8 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
             draw_collectible_card(rt, *def, oc, fin, hr, hov || sel, true, 0.0f, 0.0f, false, pal);
 
             if (sel) {
-                ID2D1SolidColorBrush *br = nullptr;
-                if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(120, 236, 255, 0.98f), &br)) && br) {
+                if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(120, 236, 255, 0.98f))) {
                     rt->DrawRoundedRectangle(D2D1::RoundedRect(hr, 8.0f, 8.0f), br, 2.6f);
-                    br->Release();
                 }
             }
             hits_.push_back({h_id, hr, [this, i]() {
@@ -2549,7 +2456,7 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
         if (card_duel_.phase == card_game::DuelPhase::PlayerDeploy) {
             draw_button(rt, "duel_sweep_btn",
                         D2D1::RectF(rx_b, bottom_area.top + 14.0f, rx_b + rw_b, bottom_area.top + 68.0f),
-                        "SWEEP RING [Space]",
+                        duel_label(nocturne::i18n::tr("launcher.duel.sweep", "SWEEP RING"), nocturne::prompts::Act::DuelNext),
                         with_a(pal.accent_crimson, 0.86f), pal.border_hi, col_rgba(255, 248, 232), true, [this]() {
                             card_duel_selected_hand_ = -1;
                             card_duel_.end_player_deploy();
@@ -2589,10 +2496,8 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
             const D2D1_RECT_F z_bg{zx - 8.0f, zy - 8.0f, zx + zw + 8.0f, zy + z_card_h + z_info_h + 8.0f};
             fill_hgrad_rounded(rt, D2D1::RoundedRect(z_bg, 12.0f, 12.0f),
                                col_rgba(14, 10, 24, 0.96f), col_rgba(8, 6, 16, 0.98f));
-            ID2D1SolidColorBrush *br = nullptr;
-            if (SUCCEEDED(rt->CreateSolidColorBrush(pal.border_hi, &br)) && br) {
+            if (ID2D1SolidColorBrush *br = solid_brush(rt, pal.border_hi)) {
                 rt->DrawRoundedRectangle(D2D1::RoundedRect(z_bg, 12.0f, 12.0f), br, 1.6f);
-                br->Release();
             }
 
             const cards::OwnedCard *zoc = (zoom_player_idx == 0) ? card_collection_.find_owned(zdef->id) : nullptr;
@@ -2648,10 +2553,8 @@ void LauncherApp::render_card_inspector(ID2D1RenderTarget *rt, float w, float h,
     const cards::CardFinish sel_fin = static_cast<cards::CardFinish>(card_inspect_finish_);
 
     // Dimmed full-screen modal backdrop
-    ID2D1SolidColorBrush *br = nullptr;
-    if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(5, 4, 10, 0.88f), &br)) && br) {
+    if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(5, 4, 10, 0.88f))) {
         rt->FillRectangle(D2D1::RectF(0, 0, w, h), br);
-        br->Release();
     }
 
     const float mw = std::min(980.0f, w - 64.0f);
@@ -2661,12 +2564,14 @@ void LauncherApp::render_card_inspector(ID2D1RenderTarget *rt, float w, float h,
     const D2D1_RECT_F modal{mx, my, mx + mw, my + mh};
     const D2D1_ROUNDED_RECT mrr = D2D1::RoundedRect(modal, 14.0f, 14.0f);
     fill_hgrad_rounded(rt, mrr, col_rgba(24, 17, 36, 0.98f), col_rgba(14, 11, 22, 0.98f));
-    if (SUCCEEDED(rt->CreateSolidColorBrush(pal.border_hi, &br)) && br) {
+    if (ID2D1SolidColorBrush *br = solid_brush(rt, pal.border_hi)) {
         rt->DrawRoundedRectangle(mrr, br, 1.5f);
-        br->Release();
     }
 
     hits_.clear();
+    hover_tooltip_text_.clear();
+    hover_credit_active_ = false;
+    has_clip_rect_ = false;
     hits_.push_back({"card_insp_bg", D2D1::RectF(0, 0, w, h), [this]() {
         card_inspect_id_.clear();
     }, nullptr, false});
@@ -2719,7 +2624,15 @@ void LauncherApp::render_card_inspector(ID2D1RenderTarget *rt, float w, float h,
                   cards::category_name(def->category) + (def->is_boss ? " (★ Boss)" : "") +
                   "  •  " + def->subtitle, fmt_body_,
               D2D1::RectF(rx, ry, rx + rw, ry + 22.0f), pal.text_dim);
-    ry += 28.0f;
+    ry += 24.0f;
+    const auto insp_pack = card_packs_.resolve_card(*def, false);
+    if (insp_pack.found && !insp_pack.artist.empty()) {
+        draw_text(rt, nocturne::i18n::tr_fmt("launcher.cards.inspector_artist", "Card Art: {0}", {insp_pack.artist}),
+                  fmt_small_, D2D1::RectF(rx, ry, rx + rw, ry + 18.0f), pal.accent);
+        ry += 20.0f;
+    } else {
+        ry += 4.0f;
+    }
 
     // Judgment Ring Duel Stats Box
     const D2D1_RECT_F stat_box{rx, ry, rx + rw, ry + 66.0f};
@@ -2813,10 +2726,8 @@ void LauncherApp::render_card_inspector(ID2D1RenderTarget *rt, float w, float h,
 void LauncherApp::render_card_rules_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal) {
     if (!card_rules_open_) return;
 
-    ID2D1SolidColorBrush *br = nullptr;
-    if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(5, 4, 10, 0.90f), &br)) && br) {
+    if (ID2D1SolidColorBrush *br = solid_brush(rt, col_rgba(5, 4, 10, 0.90f))) {
         rt->FillRectangle(D2D1::RectF(0, 0, w, h), br);
-        br->Release();
     }
 
     const float mw = std::min(960.0f, w - 56.0f);
@@ -2826,9 +2737,8 @@ void LauncherApp::render_card_rules_modal(ID2D1RenderTarget *rt, float w, float 
     const D2D1_RECT_F modal{mx, my, mx + mw, my + mh};
     const D2D1_ROUNDED_RECT mrr = D2D1::RoundedRect(modal, 14.0f, 14.0f);
     fill_hgrad_rounded(rt, mrr, col_rgba(26, 18, 38, 0.99f), col_rgba(13, 10, 22, 0.99f));
-    if (SUCCEEDED(rt->CreateSolidColorBrush(pal.border_hi, &br)) && br) {
+    if (ID2D1SolidColorBrush *br = solid_brush(rt, pal.border_hi)) {
         rt->DrawRoundedRectangle(mrr, br, 1.8f);
-        br->Release();
     }
 
     auto dismiss = [this]() {
@@ -2840,6 +2750,9 @@ void LauncherApp::render_card_rules_modal(ID2D1RenderTarget *rt, float w, float 
     };
 
     hits_.clear();
+    hover_tooltip_text_.clear();
+    hover_credit_active_ = false;
+    has_clip_rect_ = false;
     hits_.push_back({"rules_bg", D2D1::RectF(0, 0, w, h), dismiss, nullptr, false});
     hits_.push_back({"rules_modal", modal, []() {}, nullptr, false});
 
@@ -2888,9 +2801,8 @@ void LauncherApp::render_card_rules_modal(ID2D1RenderTarget *rt, float w, float 
         const D2D1_RECT_F pr{x, y, x + pw, y + ph};
         fill_hgrad_rounded(rt, D2D1::RoundedRect(pr, 10.0f, 10.0f),
                            col_rgba(20, 15, 32, 0.94f), col_rgba(14, 11, 24, 0.96f));
-        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(panels[i].accent, 0.65f), &br)) && br) {
-            rt->DrawRoundedRectangle(D2D1::RoundedRect(pr, 10.0f, 10.0f), br, 1.3f);
-            br->Release();
+        if (ID2D1SolidColorBrush *pbr = solid_brush(rt, with_a(panels[i].accent, 0.65f))) {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(pr, 10.0f, 10.0f), pbr, 1.3f);
         }
         draw_text(rt, panels[i].badge, fmt_pill_, D2D1::RectF(x + 12, y + 8, x + pw - 12, y + 24), panels[i].accent);
         draw_text(rt, panels[i].title, fmt_card_title_, D2D1::RectF(x + 12, y + 24, x + pw - 12, y + 44), pal.text);
@@ -2898,6 +2810,7 @@ void LauncherApp::render_card_rules_modal(ID2D1RenderTarget *rt, float w, float 
         draw_text(rt, panels[i].body, fmt_small_, D2D1::RectF(x + 12, y + 46, x + pw - 12, y + ph - 8),
                   col_rgba(218, 214, 206), DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
         if (fmt_small_) fmt_small_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        register_tooltip(pr, std::string(panels[i].badge) + " — " + panels[i].title + "\n" + panels[i].body);
     }
 
     // Bottom CTA button

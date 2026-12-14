@@ -1,14 +1,31 @@
+// Written by NFG.
 #include "psx/gpu.hpp"
+#include "psx/gpu_thread.hpp"
+#include "psx/hdr_levels.hpp"
+#include "psx/hdr_swap_policy.hpp"
 #include "psx/mdec.hpp"
 #include "psx/pgxp.hpp"
+#include "psx/seam_fill.hpp"
+#include "psx/backdrop_canvas.hpp"
 #include "psx/spu.hpp"
 #include "psx/state.hpp"
 #include "psx/system.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <string>
 #include <vector>
+#ifdef _WIN32
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#undef near  // windows.h defines near and far; the seam fill test uses near as a name
+#undef far
+#endif
 
 namespace {
 
@@ -62,6 +79,41 @@ void test_gpu_vram_primitives_and_scaling() {
     check_eq("2x scaled green pixel at (28,28)", frame[28 * 640 + 28], 0xFF00F800u);
 }
 
+// psx-spx GPU: "Polygons are displayed up to <excluding> their lower-right coordinates". A 10x10 quad drawn as two
+// additive semi-transparent triangles must fill exactly 10x10 pixels, each once (a pixel drawn twice would read 16).
+void test_gpu_polygon_edge_rule() {
+    for (int scale = 1; scale <= 2; ++scale) {
+        psx::Gpu gpu;
+        gpu.set_scale(scale);
+        gpu.write_gp1(0x03000000u);
+        gpu.write_gp1(0x08000001u);
+        gpu.write_gp0(0xE1000020u);  // semi-transparency mode 1: B + F
+        const auto tri = [&](std::uint32_t ax, std::uint32_t ay, std::uint32_t bx, std::uint32_t by,
+                             std::uint32_t cx, std::uint32_t cy) {
+            gpu.write_gp0(0x22000040u);  // flat semi-transparent triangle, R=0x40 -> 5-bit 8
+            gpu.write_gp0((ay << 16) | ax);
+            gpu.write_gp0((by << 16) | bx);
+            gpu.write_gp0((cy << 16) | cx);
+        };
+        tri(10, 10, 20, 10, 10, 20);
+        tri(20, 10, 20, 20, 10, 20);
+        int inside_once = 0, outside_touched = 0, doubled = 0;
+        for (int y = 5; y < 25; ++y) {
+            for (int x = 5; x < 25; ++x) {
+                const std::uint16_t px = gpu.vram[y * 1024 + x];
+                const bool in = x >= 10 && x < 20 && y >= 10 && y < 20;
+                if (in && px == 8u) ++inside_once;
+                if (in && px == 16u) ++doubled;
+                if (!in && px != 0u) ++outside_touched;
+            }
+        }
+        const std::string tag = "scale " + std::to_string(scale) + ": ";
+        check_eq((tag + "quad covers exactly 10x10 pixels once").c_str(), static_cast<std::uint32_t>(inside_once), 100u);
+        check_eq((tag + "shared diagonal is not drawn twice").c_str(), static_cast<std::uint32_t>(doubled), 0u);
+        check_eq((tag + "right and bottom edges are excluded").c_str(), static_cast<std::uint32_t>(outside_touched), 0u);
+    }
+}
+
 void test_mdec_decode() {
     psx::Mdec mdec;
     mdec.reset();
@@ -97,6 +149,142 @@ void test_mdec_decode() {
     check_eq("MDEC Q16 IDCT gain R (~178)", (br >= 176 && br <= 180) ? 1u : 0u, 1u);
     check_eq("MDEC Q16 IDCT gain G (~178)", (bg >= 176 && bg <= 180) ? 1u : 0u, 1u);
     check_eq("MDEC Q16 IDCT gain B (~178)", (bb >= 176 && bb <= 180) ? 1u : 0u, 1u);
+}
+
+// Writes `blocks` 16-byte ADPCM blocks at byte address `addr`: shift 0, filter 0, every nibble 3, so
+// each decoded sample is 0x3000 no matter what came before. `flags` goes on every block.
+void spu_write_dc_blocks(psx::Spu &spu, std::uint32_t addr, int blocks, std::uint8_t flags) {
+    spu.write_reg(0x1F801DA6u, static_cast<std::uint16_t>(addr >> 3));
+    for (int b = 0; b < blocks; ++b) {
+        spu.write_dma16(static_cast<std::uint16_t>(flags) << 8);
+        for (int i = 0; i < 7; ++i) spu.write_dma16(0x3333u);
+    }
+}
+
+void spu_setup_voice(psx::Spu &spu, int v, std::uint16_t vol, std::uint16_t pitch, std::uint32_t addr) {
+    const std::uint32_t base = 0x1F801C00u + static_cast<std::uint32_t>(v) * 0x10u;
+    spu.write_reg(base + 0x0u, vol);
+    spu.write_reg(base + 0x2u, vol);
+    spu.write_reg(base + 0x4u, pitch);
+    spu.write_reg(base + 0x6u, static_cast<std::uint16_t>(addr >> 3));
+    spu.write_reg(base + 0x8u, 0x00FFu);  // instant attack, sustain level max
+    spu.write_reg(base + 0xAu, 0x0000u);
+}
+
+std::vector<std::int16_t> spu_run(psx::Spu &spu, std::uint32_t core_samples) {
+    std::vector<std::int16_t> out;
+    spu.set_audio_callback([&](const std::int16_t *lr, std::size_t frames) { out.insert(out.end(), lr, lr + frames * 2u); });
+    spu.tick(768u * core_samples);
+    return out;
+}
+
+void test_spu_hardware_paths() {
+    // Gaussian (psx-spx "4-Point Gaussian Interpolation"): a DC input at pitch 0x1000 keeps the
+    // interpolation index at 0, so the level is the sum of entries 0FFh, 1FFh, 100h and 000h.
+    {
+        psx::Spu spu;
+        spu_write_dc_blocks(spu, 0x1000u, 1, 0x07u);  // loop start + end + repeat: endless DC
+        spu_setup_voice(spu, 0, 0x3FFFu, 0x1000u, 0x1000u);
+        spu.write_reg(0x1F801DAAu, 0xC000u);
+        spu.write_reg(0x1F801D88u, 0x0001u);
+        const auto out = spu_run(spu, 2000u);
+        const std::int32_t x = 0x3000;
+        const std::int32_t g = ((0x12C7 * x) >> 15) + ((0x59B3 * x) >> 15) + ((0x1307 * x) >> 15) + ((-1 * x) >> 15);
+        const std::int32_t s = (g * 0x7FFF) >> 15;       // envelope at max
+        const std::int32_t vl = (s * 0x7FFE) >> 15;      // voice volume 0x3FFF -> 0x7FFE
+        const std::int32_t expect = (vl * 0x7FFF) >> 15;  // main volume after reset
+        check_eq("SPU Gaussian DC level", static_cast<std::uint32_t>(out.empty() ? 0 : out[out.size() - 2]),
+                 static_cast<std::uint32_t>(expect));
+    }
+
+    // Pitch modulation (psx-spx "Pitch Counter"): voice 1 is modulated by voice 0's output, voice 2 is not.
+    {
+        psx::Spu spu;
+        spu_write_dc_blocks(spu, 0x1000u, 1, 0x07u);
+        spu_write_dc_blocks(spu, 0x2000u, 256, 0x00u);
+        spu_write_dc_blocks(spu, 0x4000u, 256, 0x00u);
+        spu_setup_voice(spu, 0, 0x0000u, 0x1000u, 0x1000u);  // silent modulator, still drives VxOUTX
+        spu_setup_voice(spu, 1, 0x3FFFu, 0x1000u, 0x2000u);
+        spu_setup_voice(spu, 2, 0x3FFFu, 0x1000u, 0x4000u);
+        spu.write_reg(0x1F801D90u, 0x0002u);  // PMON voice 1
+        spu.write_reg(0x1F801DAAu, 0xC000u);
+        spu.write_reg(0x1F801D88u, 0x0007u);
+        spu_run(spu, 2205u);
+        const double plain = static_cast<double>(spu.voices[2].cur_addr - 0x4000u);
+        const double moded = static_cast<double>(spu.voices[1].cur_addr - 0x2000u);
+        // Factor = (output + 8000h) / 8000h with output ~0x2FCD here, so about 1.37x.
+        const double ratio = plain > 0.0 ? moded / plain : 0.0;
+        check_eq("SPU PMON speeds up the modulated voice", (ratio > 1.30 && ratio < 1.45) ? 1u : 0u, 1u);
+    }
+
+    // Noise (psx-spx "SPU Noise Generator"): a NON voice plays the LFSR, not its (silent) ADPCM.
+    {
+        auto run_noise = [](bool non) {
+            psx::Spu spu;
+            spu.write_reg(0x1F801DA6u, 0x0200u);
+            spu.write_dma16(0x0700u);  // silent looping block
+            for (int i = 0; i < 7; ++i) spu.write_dma16(0x0000u);
+            spu_setup_voice(spu, 3, 0x3FFFu, 0x1000u, 0x1000u);
+            if (non) spu.write_reg(0x1F801D94u, 0x0008u);
+            spu.write_reg(0x1F801DAAu, 0xFC00u);  // enable, unmute, noise shift 0Fh step 4
+            spu.write_reg(0x1F801D88u, 0x0008u);
+            const auto out = spu_run(spu, 2000u);
+            std::uint32_t changes = 0;
+            for (std::size_t i = 2; i < out.size(); i += 2) changes += (out[i] != out[i - 2]) ? 1u : 0u;
+            return changes;
+        };
+        check_eq("SPU NON voice outputs changing noise", run_noise(true) > 500u ? 1u : 0u, 1u);
+        check_eq("SPU voice without NON stays silent", run_noise(false), 0u);
+    }
+
+    // Reverb (psx-spx "SPU Reverb Formula"): a short burst on an EON voice comes back as an echo,
+    // writes stay inside ESA..7FFFEh, and with the master enable clear nothing is written.
+    {
+        auto run_reverb = [](bool master, std::uint32_t &outside_changes, std::uint32_t &inside_changes, std::int32_t &echo_peak) {
+            psx::Spu spu;
+            spu_write_dc_blocks(spu, 0x1000u, 1, 0x01u);  // one block, then the voice ends
+            spu_setup_voice(spu, 0, 0x3FFFu, 0x1000u, 0x1000u);
+            spu.write_reg(0x1F801DA2u, 0xF000u);  // ESA: work area 0x78000..0x7FFFE
+            spu.write_reg(0x1F801DC4u, 0x7FFFu);  // vIIR
+            spu.write_reg(0x1F801DC6u, 0x7FFFu);  // vCOMB1
+            spu.write_reg(0x1F801DD4u, 0x0100u);  // mLSAME
+            spu.write_reg(0x1F801DD6u, 0x0200u);  // mRSAME
+            spu.write_reg(0x1F801DD8u, 0x0080u);  // mLCOMB1: reads what mLSAME wrote 512 steps ago
+            spu.write_reg(0x1F801DDAu, 0x0180u);  // mRCOMB1
+            spu.write_reg(0x1F801DC0u, 0x0001u);  // dAPF1
+            spu.write_reg(0x1F801DC2u, 0x0001u);  // dAPF2
+            spu.write_reg(0x1F801DF4u, 0x0300u);  // mLAPF1
+            spu.write_reg(0x1F801DF6u, 0x0340u);  // mRAPF1
+            spu.write_reg(0x1F801DF8u, 0x0380u);  // mLAPF2
+            spu.write_reg(0x1F801DFAu, 0x03C0u);  // mRAPF2
+            spu.write_reg(0x1F801DFCu, 0x7FFFu);  // vLIN
+            spu.write_reg(0x1F801DFEu, 0x7FFFu);  // vRIN
+            spu.write_reg(0x1F801D84u, 0x7FFFu);  // EVOLL
+            spu.write_reg(0x1F801D86u, 0x7FFFu);  // EVOLR
+            spu.write_reg(0x1F801D98u, 0x0001u);  // EON voice 0
+            spu.write_reg(0x1F801DAAu, master ? 0xC080u : 0xC000u);
+            const std::vector<std::uint8_t> before = spu.ram;
+            spu.write_reg(0x1F801D88u, 0x0001u);
+            const auto out = spu_run(spu, 2400u);
+            outside_changes = 0;
+            inside_changes = 0;
+            for (std::uint32_t a = 0; a < psx::Spu::kSpuRamSize; ++a) {
+                if (spu.ram[a] != before[a]) ++(a >= 0x78000u ? inside_changes : outside_changes);
+            }
+            // Burst is ~30 samples at the start; the echo lands ~1024 core samples (~1115 output frames) later.
+            echo_peak = 0;
+            for (std::size_t f = 600; f < out.size() / 2u; ++f) echo_peak = std::max<std::int32_t>(echo_peak, std::abs(out[f * 2u]));
+        };
+        std::uint32_t out_c = 0, in_c = 0;
+        std::int32_t peak = 0;
+        run_reverb(true, out_c, in_c, peak);
+        check_eq("SPU reverb writes stay inside the work area", out_c, 0u);
+        check_eq("SPU reverb writes the work area", in_c > 0u ? 1u : 0u, 1u);
+        check_eq("SPU reverb echo comes back", peak > 2000 ? 1u : 0u, 1u);
+        run_reverb(false, out_c, in_c, peak);
+        check_eq("SPU reverb master off writes nothing", out_c + in_c, 0u);
+        check_eq("SPU reverb master off, empty buffer, no echo", static_cast<std::uint32_t>(peak), 0u);
+    }
 }
 
 void test_spu_voice_and_savestate() {
@@ -389,21 +577,784 @@ void test_pgxp_and_d3d11_hw_renderer() {
         gpu.write_gp0((1u << 16) | 2u);
         check_eq("CopyVram CPU-only pixel 0 bit-exact", gpu.vram[320], 0x1234u);
         check_eq("CopyVram CPU-only pixel 1 bit-exact", gpu.vram[321], 0xABCDu);
+
+        // 5. Issue #20 Regression: Direct 15-bit RTT textured draw sampling a HW-rendered framebuffer
+        //    (without GP0(0x80) CopyVram) must sync live rt_tex tiles back to vram_1x while preserving
+        //    adjacent CPU-uploaded pixels in the same 256x256 texture page!
+        gpu.write_gp0(0x02FF0000u);  // Stale blue FillRect at (0,0,64,64)
+        gpu.write_gp0(0x00000000u);
+        gpu.write_gp0((64u << 16) | 64u);
+        // Upload bit-exact CPU pixel at (192, 0) in the same (0,0) 256x256 texture page
+        gpu.write_gp0(0xA0000000u);
+        gpu.write_gp0(0x000000C0u);  // x=192, y=0
+        gpu.write_gp0((1u << 16) | 2u);
+        gpu.write_gp0(0x56789ABCu);
+        // Render bright red flat triangle into (0,0)-(63,63) on D3D11 HW (does NOT touch 1x CPU vram[])
+        gpu.write_gp0(0xE3000000u);
+        gpu.write_gp0(0xE4000000u | (63u << 10) | 63u);
+        gpu.write_gp0(0x200000FFu);  // R=255, G=0, B=0
+        gpu.write_gp0(0x00000000u);
+        gpu.write_gp0(0x00000040u);
+        gpu.write_gp0(0x00400000u);
+        // Now draw a 15-bit direct (tex_depth=2, tpage=(0,0)) textured triangle at (320,0) sampling (0,0)-(32,32)
+        gpu.write_gp0(0xE3000000u | 320u);
+        gpu.write_gp0(0xE4000000u | (63u << 10) | 383u);
+        // GP0(0x25) = Textured flat triangle (raw texture), tpage attr: tex_depth=2 (bit 8) -> 0x0100
+        gpu.write_gp0(0x25808080u);
+        gpu.write_gp0(0x00000140u);  // v0 = (320, 0)
+        gpu.write_gp0(0x00000000u);  // uv0 = (0, 0), clut=0
+        gpu.write_gp0(0x00000160u);  // v1 = (352, 0)
+        gpu.write_gp0(0x01000020u);  // uv1 = (32, 0), tpage=0x0100 (15-bit direct at (0,0))
+        gpu.write_gp0(0x00200140u);  // v2 = (320, 32)
+        gpu.write_gp0(0x00002000u);  // uv2 = (0, 32)
+        const std::uint16_t rtt_synced = gpu.vram[8 * psx::Gpu::kVramWidth + 8];
+        check_eq("D3D11 15-bit RTT synced live red >= 28", ((rtt_synced & 0x1Fu) >= 28u) ? 1u : 0u, 1u);
+        check_eq("D3D11 15-bit RTT not stale blue", (((rtt_synced >> 10) & 0x1Fu) <= 2u) ? 1u : 0u, 1u);
+        check_eq("D3D11 15-bit RTT preserved adjacent CPU sprite pixel", gpu.vram[192], 0x9ABCu);
+
+        // 5b. Issue #20 Comment 5 Regression: GP0(E6) force_set_mask=1 + CopyVram from an rt_drawn
+        //     framebuffer followed by a 15-bit direct semi-transparent draw sampling the copy must
+        //     preserve STP bit 15 (0x8000) instead of re-marking rt_drawn and wiping mask_or!
+        gpu.write_gp0(0xE3000000u);
+        gpu.write_gp0(0xE4000000u | (63u << 10) | 63u);
+        gpu.write_gp0(0xE6000001u);  // force_set_mask = 1 (set STP bit 15 on writes)
+        gpu.write_gp0(0x2000FF00u);  // Green triangle into (0,0)-(63,63) on HW + 1x VRAM with bit 15
+        gpu.write_gp0(0x00000000u);
+        gpu.write_gp0(0x00000040u);
+        gpu.write_gp0(0x00400000u);
+        // CopyVram (0,0) -> (512,0) 32x32 with mask_or = 0x8000
+        gpu.write_gp0(0x80000000u);
+        gpu.write_gp0(0x00000000u);
+        gpu.write_gp0(0x00000200u);  // dx=512, dy=0
+        gpu.write_gp0((32u << 16) | 32u);
+        gpu.write_gp0(0xE6000000u);  // force_set_mask = 0
+        // Sample (512,0) as 15-bit direct semi-transparent textured triangle (GP0 0x27, tpage x=512 -> page 8, depth=2 -> 0x0108)
+        gpu.write_gp0(0xE3000000u | 320u);
+        gpu.write_gp0(0xE4000000u | (63u << 10) | 383u);
+        gpu.write_gp0(0x27808080u);
+        gpu.write_gp0(0x00000140u);
+        gpu.write_gp0(0x00000000u);
+        gpu.write_gp0(0x00000160u);
+        gpu.write_gp0(0x01080020u);  // tpage=0x0108 (x=512, y=0, 15-bit direct)
+        gpu.write_gp0(0x00200140u);
+        gpu.write_gp0(0x00002000u);
+        const std::uint16_t mask_copied = gpu.vram[8 * psx::Gpu::kVramWidth + (512 + 8)];
+        check_eq("D3D11 CopyVram + 15-bit semi draw preserves STP bit 15", (mask_copied & 0x8000u) ? 1u : 0u, 1u);
+        check_eq("D3D11 CopyVram + 15-bit semi draw preserves live green >= 28", (((mask_copied >> 5) & 0x1Fu) >= 28u) ? 1u : 0u, 1u);
+    }
+
+    // 6. Issue #28 Regression: GP1(08) PAL bit (bit 3 = 0x08) toggles 50 Hz PAL timing
+    //    (677,376 cyc / 314 scanlines) vs NTSC 60 Hz (564,480 cyc / 263 scanlines).
+    {
+        psx::System sys;
+        psx::Gpu pal_gpu;
+        sys.reset();
+        pal_gpu.reset();
+        sys.gpu = &pal_gpu;
+        // Place a simple NOP loop at 0x80010000: 00000000; 1000FFFE (beq zero, zero, -4); 00000000
+        const std::uint32_t loop_code[3] = {0x00000000u, 0x1000FFFEu, 0x00000000u};
+        std::memcpy(sys.mem.ram + 0x00010000u, loop_code, sizeof(loop_code));
+        sys.cpu.pc = 0x80010000u;
+
+        // NTSC default (bit 3 == 0)
+        pal_gpu.write_gp1(0x08000001u);  // 320x240 NTSC
+        check_eq("GP1(08) NTSC is_pal() == 0", pal_gpu.is_pal() ? 1u : 0u, 0u);
+        const std::uint64_t ntsc_c0 = sys.cpu.cycles;
+        sys.run_frame();
+        const std::uint64_t ntsc_dt = sys.cpu.cycles - ntsc_c0;
+        check_eq("NTSC run_frame executes ~564480 cycles",
+                 (ntsc_dt >= psx::kCyclesPerFrameNtsc - 64u && ntsc_dt <= psx::kCyclesPerFrameNtsc + 64u) ? 1u : 0u, 1u);
+
+        // PAL mode (bit 3 == 1 -> 0x08)
+        pal_gpu.write_gp1(0x08000009u);  // 320x256 PAL 50 Hz
+        check_eq("GP1(08) PAL is_pal() == 1", pal_gpu.is_pal() ? 1u : 0u, 1u);
+        const std::uint64_t pal_c0 = sys.cpu.cycles;
+        sys.run_frame();
+        const std::uint64_t pal_dt = sys.cpu.cycles - pal_c0;
+        check_eq("PAL run_frame executes ~677376 cycles",
+                 (pal_dt >= psx::kCyclesPerFramePal - 64u && pal_dt <= psx::kCyclesPerFramePal + 64u) ? 1u : 0u, 1u);
+    }
+
+    // 7. Issue #21 Regression: Koudelka PC defaults (Sharp-3D, 16x AF, 24-bit De-Dither ON) + setter clamping
+    {
+        psx::Gpu def_gpu;
+        check_eq("PS1 default filter_3d == 2 (Sharp-3D)", static_cast<std::uint32_t>(def_gpu.filter_3d), 2u);
+        check_eq("PS1 default sharp_3d == 1", def_gpu.sharp_3d ? 1u : 0u, 1u);
+        check_eq("PS1 default anisotropy == 16", static_cast<std::uint32_t>(def_gpu.anisotropy), 16u);
+        check_eq("PS1 default disable_dithering == 1", def_gpu.disable_dithering ? 1u : 0u, 1u);
+
+        def_gpu.set_anisotropy(0);
+        check_eq("set_anisotropy(0) clamps to 1", static_cast<std::uint32_t>(def_gpu.anisotropy), 1u);
+        def_gpu.set_anisotropy(3);
+        check_eq("set_anisotropy(3) clamps to 1", static_cast<std::uint32_t>(def_gpu.anisotropy), 1u);
+        def_gpu.set_anisotropy(4);
+        check_eq("set_anisotropy(4) == 4", static_cast<std::uint32_t>(def_gpu.anisotropy), 4u);
+        def_gpu.set_anisotropy(8);
+        check_eq("set_anisotropy(8) == 8", static_cast<std::uint32_t>(def_gpu.anisotropy), 8u);
+        def_gpu.set_anisotropy(32);
+        check_eq("set_anisotropy(32) clamps to 16", static_cast<std::uint32_t>(def_gpu.anisotropy), 16u);
+
+        def_gpu.set_filter_3d(-1);
+        check_eq("set_filter_3d(-1) clamps to 0", static_cast<std::uint32_t>(def_gpu.filter_3d), 0u);
+        check_eq("set_filter_3d(0) sets sharp_3d=false", def_gpu.sharp_3d ? 1u : 0u, 0u);
+        def_gpu.set_filter_3d(1);
+        check_eq("set_filter_3d(1) == 1", static_cast<std::uint32_t>(def_gpu.filter_3d), 1u);
+        check_eq("set_filter_3d(1) sets sharp_3d=false", def_gpu.sharp_3d ? 1u : 0u, 0u);
+        def_gpu.set_filter_3d(9);
+        check_eq("set_filter_3d(9) clamps to 2", static_cast<std::uint32_t>(def_gpu.filter_3d), 2u);
+        check_eq("set_filter_3d(2) sets sharp_3d=true", def_gpu.sharp_3d ? 1u : 0u, 1u);
+
+        // Real-Time FMV Enhancer v2 defaults (Off, 50% deblock, 50% sharpness) and Cinema (3) state
+        check_eq("PS1 default fmv_upscale == 0 (Off)", static_cast<std::uint32_t>(def_gpu.fmv_upscale), 0u);
+        check_eq("PS1 default fmv_deblock == 50", static_cast<std::uint32_t>(def_gpu.fmv_deblock), 50u);
+        check_eq("PS1 default fmv_sharpness == 50", static_cast<std::uint32_t>(def_gpu.fmv_sharpness), 50u);
+        check_eq("PS1 default fmv_split_pos == 0 (Off)", static_cast<std::uint32_t>(def_gpu.fmv_split_pos), 0u);
+        def_gpu.fmv_upscale = 3;
+        def_gpu.fmv_deblock = 80;
+        def_gpu.fmv_sharpness = 30;
+        def_gpu.fmv_split_pos = 65;
+        check_eq("PS1 fmv_upscale accepts Cinema 2-Pass (3)", static_cast<std::uint32_t>(def_gpu.fmv_upscale), 3u);
+        check_eq("PS1 fmv_deblock accepts 80", static_cast<std::uint32_t>(def_gpu.fmv_deblock), 80u);
+        check_eq("PS1 fmv_sharpness accepts 30", static_cast<std::uint32_t>(def_gpu.fmv_sharpness), 30u);
+        check_eq("PS1 fmv_split_pos accepts 65", static_cast<std::uint32_t>(def_gpu.fmv_split_pos), 65u);
     }
 }
 
 }  // namespace
 
+void test_hdr_swap_policy() {
+    using namespace psx::hdr;
+    // Auto on an HDR display whose HDR swapchain gets refused: one attempt, then no rebuild every frame.
+    SwapState s;
+    check_eq("HDR first present on Auto probes", begin_present(s, 1, false, false) ? 1u : 0u, 1u);
+    bool want = want_hdr(s, 1, true);
+    check_eq("HDR wanted on an HDR display", want ? 1u : 0u, 1u);
+    check_eq("HDR first attempt rebuilds", needs_recreate(want, false, false) ? 1u : 0u, 1u);
+    after_create(s, want, false);  // refused, fell back to SDR
+    int rebuilds = 0;
+    for (int f = 0; f < 120; ++f) {
+        begin_present(s, 1, false, false);
+        if (needs_recreate(want_hdr(s, 1, true), false, false)) ++rebuilds;
+    }
+    check_eq("HDR refused: no rebuild on the next 120 frames", static_cast<std::uint32_t>(rebuilds), 0u);
+    // Something changes (Windows HDR toggled, another monitor, the setting): exactly one fresh attempt.
+    check_eq("HDR display change probes again", begin_present(s, 1, false, true) ? 1u : 0u, 1u);
+    check_eq("HDR display change allows one retry", needs_recreate(want_hdr(s, 1, true), false, false) ? 1u : 0u, 1u);
+    // HDR active, then Windows HDR turned off: the re-probe reports no HDR, so the swapchain goes back to SDR.
+    SwapState t;
+    begin_present(t, 2, false, false);
+    after_create(t, true, true);
+    check_eq("HDR steady state: no rebuild", needs_recreate(want_hdr(t, 2, true), true, false) ? 1u : 0u, 0u);
+    check_eq("HDR toggled off in Windows probes", begin_present(t, 2, false, true) ? 1u : 0u, 1u);
+    check_eq("HDR toggled off in Windows rebuilds to SDR", needs_recreate(want_hdr(t, 2, false), true, false) ? 1u : 0u, 1u);
+    // Off never wants HDR and does not probe on display changes.
+    SwapState u;
+    begin_present(u, 0, false, false);
+    check_eq("HDR Off ignores display changes", begin_present(u, 0, true, true) ? 1u : 0u, 0u);
+    check_eq("HDR Off never wants HDR", want_hdr(u, 0, true) ? 1u : 0u, 0u);
+    // A low-latency change alone still rebuilds (waitable swapchain flag).
+    check_eq("Low-latency change rebuilds", needs_recreate(false, false, true) ? 1u : 0u, 1u);
+}
+
+void test_hdr_levels() {
+    namespace H = psx::hdr;
+    auto u = [](int v) { return static_cast<std::uint32_t>(v); };
+    auto n = [](float v) { return static_cast<std::uint32_t>(v + 0.5f); };
+    // keys.ini values: "auto" (atoi 0) and anything <= 0 are Auto; numbers clamp to the manual range.
+    check_eq("HDR peak 0 is Auto", u(H::peak_setting(0)), 0u);
+    check_eq("HDR peak negative is Auto", u(H::peak_setting(-5)), 0u);
+    check_eq("HDR peak 100 clamps to 200", u(H::peak_setting(100)), 200u);
+    check_eq("HDR peak 800 kept", u(H::peak_setting(800)), 800u);
+    check_eq("HDR peak 5000 clamps to 1600", u(H::peak_setting(5000)), 1600u);
+    check_eq("HDR paper 0 is Auto", u(H::paper_setting(0)), 0u);
+    check_eq("HDR paper 40 clamps to 80", u(H::paper_setting(40)), 80u);
+    check_eq("HDR paper 999 clamps to 400", u(H::paper_setting(999)), 400u);
+    check_eq("HDR Auto writes \"auto\"", H::setting_text(0) == "auto" ? 1u : 0u, 1u);
+    check_eq("HDR 240 writes \"240\"", H::setting_text(240) == "240" ? 1u : 0u, 1u);
+    // Slider steps: Auto sits left of the minimum, the ends do not wrap.
+    check_eq("HDR peak Auto right -> 200", u(H::step_peak(0, +1)), 200u);
+    check_eq("HDR peak 200 left -> Auto", u(H::step_peak(200, -1)), 0u);
+    check_eq("HDR peak Auto left stays Auto", u(H::step_peak(0, -1)), 0u);
+    check_eq("HDR peak 800 right -> 850", u(H::step_peak(800, +1)), 850u);
+    check_eq("HDR peak 1600 right stays 1600", u(H::step_peak(1600, +1)), 1600u);
+    check_eq("HDR paper Auto right -> 80", u(H::step_paper(0, +1)), 80u);
+    check_eq("HDR paper 80 left -> Auto", u(H::step_paper(80, -1)), 0u);
+    check_eq("HDR paper 400 right stays 400", u(H::step_paper(400, +1)), 400u);
+    check_eq("HDR paper 200 left -> 180", u(H::step_paper(200, -1)), 180u);
+    // Auto resolves from the display (peak) and the Windows SDR content brightness (paper white).
+    check_eq("HDR Auto peak follows the display (320)", n(H::resolve_peak(0.0f, 320.0f)), 320u);
+    check_eq("HDR Auto peak, unknown display -> 800", n(H::resolve_peak(0.0f, 0.0f)), 800u);
+    check_eq("HDR Auto peak, nonsense display -> 800", n(H::resolve_peak(0.0f, 50000.0f)), 800u);
+    check_eq("HDR manual peak ignores the display", n(H::resolve_peak(1000.0f, 320.0f)), 1000u);
+    check_eq("HDR Auto paper follows Windows (240)", n(H::resolve_paper(0.0f, 240.0f)), 240u);
+    check_eq("HDR Auto paper at Windows base (80)", n(H::resolve_paper(0.0f, 80.0f)), 80u);
+    check_eq("HDR Auto paper, unknown -> 200", n(H::resolve_paper(0.0f, 0.0f)), 200u);
+    check_eq("HDR manual paper ignores Windows", n(H::resolve_paper(160.0f, 240.0f)), 160u);
+}
+
+void test_pgxp_watertight_snap() {
+    namespace P = psx::pgxp;
+    auto bits = [](float f) { return static_cast<std::uint32_t>(f * 1000.0f + 0.5f); };
+    P::snap_new_frame();
+    // Two mesh vertices on the same pixel: the second takes the first one's precise position, so shared corners meet.
+    float ax = 118.24f, ay = 131.16f, bx = 118.72f, by = 131.17f;
+    check_eq("PGXP snap: first vertex recorded", P::snap_xy(118, 131, ax, ay) ? 1u : 0u, 1u);
+    check_eq("PGXP snap: first vertex keeps x", bits(ax), bits(118.24f));
+    check_eq("PGXP snap: same pixel accepted", P::snap_xy(118, 131, bx, by) ? 1u : 0u, 1u);
+    check_eq("PGXP snap: same pixel gets the first x", bits(bx), bits(118.24f));
+    check_eq("PGXP snap: same pixel gets the first y", bits(by), bits(131.16f));
+    // Another pixel is independent.
+    float cx = 119.40f, cy = 131.30f;
+    P::snap_xy(119, 131, cx, cy);
+    check_eq("PGXP snap: other pixel keeps its own x", bits(cx), bits(119.40f));
+    // Not believable (more than 1.5 px from the pixel): rejected, not recorded, not changed.
+    float dx = 125.0f, dy = 131.0f;
+    check_eq("PGXP snap: far precise position rejected", P::snap_xy(122, 131, dx, dy) ? 1u : 0u, 0u);
+    check_eq("PGXP snap: rejected value unchanged", bits(dx), bits(125.0f));
+    float ex = 122.30f, ey = 131.20f;
+    P::snap_xy(122, 131, ex, ey);
+    check_eq("PGXP snap: rejected value was not recorded", bits(ex), bits(122.30f));
+    // Negative coordinates (off-screen left/top) key correctly.
+    float nx = -3.40f, ny = -2.20f, mx = -3.10f, my = -2.90f;
+    P::snap_xy(-3, -2, nx, ny);
+    P::snap_xy(-3, -2, mx, my);
+    check_eq("PGXP snap: negative pixel shares x", bits(mx + 10.0f), bits(-3.40f + 10.0f));
+    // A new frame forgets the old positions.
+    P::snap_new_frame();
+    float fx = 118.90f, fy = 131.90f;
+    P::snap_xy(118, 131, fx, fy);
+    check_eq("PGXP snap: new frame starts fresh", bits(fx), bits(118.90f));
+    P::snap_new_frame();
+
+    // Small polygons keep whole pixels and pin their corners for the frame, so a bigger neighbour sharing a corner
+    // meets them exactly (the seam by Koudelka's nose).
+    {
+        int x[3] = {112, 113, 112}, y[3] = {128, 131, 130};  // 3 px tall
+        float px[3] = {112.37f, 113.87f, 112.44f}, py[3] = {128.94f, 131.85f, 130.10f};
+        P::snap_polygon(x, y, px, py, 3);
+        check_eq("PGXP small polygon: whole-pixel x", bits(px[0]), bits(112.0f));
+        check_eq("PGXP small polygon: whole-pixel y", bits(py[2]), bits(130.0f));
+        int bx4[4] = {112, 124, 112, 124}, by4[4] = {130, 130, 140, 140};  // 12 px: keeps precise corners
+        float bpx[4] = {112.60f, 124.30f, 112.20f, 124.70f}, bpy[4] = {130.50f, 130.20f, 140.40f, 140.10f};
+        P::snap_polygon(bx4, by4, bpx, bpy, 4);
+        check_eq("PGXP big polygon: shared corner meets the small one (x)", bits(bpx[0]), bits(112.0f));
+        check_eq("PGXP big polygon: shared corner meets the small one (y)", bits(bpy[0]), bits(130.0f));
+        check_eq("PGXP big polygon: own corner keeps sub-pixel x", bits(bpx[1]), bits(124.30f));
+        check_eq("PGXP big polygon: own corner keeps sub-pixel y", bits(bpy[3]), bits(140.10f));
+        // Exactly kWholePixelMaxSpan is still small.
+        int ex3[3] = {50, 50 + P::kWholePixelMaxSpan, 50}, ey3[3] = {60, 60, 61};
+        float epx[3] = {50.5f, 56.5f, 50.5f}, epy[3] = {60.5f, 60.5f, 61.5f};
+        P::snap_polygon(ex3, ey3, epx, epy, 3);
+        check_eq("PGXP small polygon at the size limit: whole-pixel x", bits(epx[1]), bits(56.0f));
+    }
+    P::snap_new_frame();
+    // With Seam Fill drawing, small polygons stay precise: near-identical corners merge, others keep their own place.
+    {
+        int x[3] = {112, 113, 112}, y[3] = {128, 131, 130};
+        float px[3] = {112.37f, 113.87f, 112.44f}, py[3] = {128.94f, 131.85f, 130.10f};
+        P::snap_polygon(x, y, px, py, 3, true);
+        check_eq("PGXP filled: small polygon keeps sub-pixel x", bits(px[0]), bits(112.37f));
+        check_eq("PGXP filled: small polygon keeps sub-pixel y", bits(py[2]), bits(130.10f));
+        float qx[3] = {112.57f, 113.10f, 112.44f}, qy[3] = {128.80f, 131.85f, 130.10f};
+        P::snap_polygon(x, y, qx, qy, 3, true);
+        check_eq("PGXP filled: a corner 0.2 px away is the same corner", bits(qx[0]), bits(112.37f));
+        check_eq("PGXP filled: a corner 0.77 px away keeps its own place", bits(qx[1]), bits(113.10f));
+        float rx[3] = {112.37f, 113.20f, 112.44f}, ry[3] = {128.94f, 131.85f, 130.10f};
+        P::snap_polygon(x, y, rx, ry, 3, true);
+        check_eq("PGXP filled: the second corner on a pixel is remembered too", bits(rx[1]), bits(113.10f));
+    }
+    P::snap_new_frame();
+}
+
+void test_backdrop_canvas() {
+    namespace B = psx::backdrop;
+    // Which sprites count as backdrop tiles (measured 2026-12-12: 16x16, 8-bit, grid, no window).
+    check_eq("Backdrop: grid 8-bit 16x16 tile", B::is_backdrop_tile(true, 16, 16, 1, false, 0u, 144, 32) ? 1u : 0u, 1u);
+    check_eq("Backdrop: other draw buffer (x 320+)", B::is_backdrop_tile(true, 16, 16, 1, false, 0u, 320, 0) ? 1u : 0u, 1u);
+    check_eq("Backdrop: 4-bit HUD glyph is not", B::is_backdrop_tile(true, 16, 16, 0, false, 0u, 16, 16) ? 1u : 0u, 0u);
+    check_eq("Backdrop: off-grid sprite is not", B::is_backdrop_tile(true, 16, 16, 1, false, 0u, 22, 16) ? 1u : 0u, 0u);
+    check_eq("Backdrop: texture window is not", B::is_backdrop_tile(true, 16, 16, 1, false, 0x40000u, 16, 16) ? 1u : 0u, 0u);
+    check_eq("Backdrop: semi-transparent is not", B::is_backdrop_tile(true, 16, 16, 1, true, 0u, 16, 16) ? 1u : 0u, 0u);
+    check_eq("Backdrop: 8x8 sprite is not", B::is_backdrop_tile(true, 8, 8, 1, false, 0u, 16, 16) ? 1u : 0u, 0u);
+    check_eq("Backdrop: untextured is not", B::is_backdrop_tile(false, 16, 16, 1, false, 0u, 16, 16) ? 1u : 0u, 0u);
+
+    // Decode: an 8-bit page at (256, 256) with CLUT row at (0, 246).
+    std::vector<std::uint16_t> vram(1024 * 512, 0);
+    for (int i = 0; i < 256; ++i) vram[246 * 1024 + i] = static_cast<std::uint16_t>(i == 0 ? 0 : 0x1000 + i);
+    for (int y = 0; y < 16; ++y)
+        for (int x = 0; x < 8; ++x) {  // 16 texels = 8 halfwords per row; texel index = row * 16 + column
+            const int t0 = y * 16 + x * 2, t1 = t0 + 1;
+            vram[(256 + y) * 1024 + 256 + x] = static_cast<std::uint16_t>(t0 | (t1 << 8));
+        }
+    auto c = std::make_unique<B::Canvas>();
+    const int l0 = c->pick_layer(32, 48);
+    check_eq("Backdrop: first draw of a cell is the room layer", static_cast<std::uint32_t>(l0), 0u);
+    c->write_tile(vram.data(), l0, 32, 48, 0, 0, 256, 256, 0, 246);
+    check_eq("Backdrop: transparent texel stays 0", c->at(0, 32, 48) & 0xFFFFu, 0u);
+    check_eq("Backdrop: texel (5,2) decoded through the CLUT", c->at(0, 37, 50) & 0xFFFFu, 0x1000u + 37u);
+    check_eq("Backdrop: carries the vblank stamp", c->at(0, 37, 50) >> 16, c->stamp());
+    check_eq("Backdrop: written cell is pending", c->pending(0, 32, 48) ? 1u : 0u, 1u);
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    c->mark_uploaded();
+    check_eq("Backdrop: upload clears pending", c->pending(0, 32, 48) ? 1u : 0u, 0u);
+    check_eq("Backdrop: upload clears dirty", c->dirty(0, x0, y0, x1, y1) ? 1u : 0u, 0u);
+
+    // Scenery drawn again over the characters in the same frame goes to layer 1, and only dirties layer 1.
+    const int l1 = c->pick_layer(32, 48);
+    check_eq("Backdrop: redraw in the same vblank is the front layer", static_cast<std::uint32_t>(l1), 1u);
+    c->write_tile(vram.data(), l1, 32, 48, 0, 0, 256, 256, 0, 246);
+    check_eq("Backdrop: front layer dirty", c->dirty(1, x0, y0, x1, y1) ? 1u : 0u, 1u);
+    check_eq("Backdrop: front layer dirty rect", static_cast<std::uint32_t>(x0 + y0 * 1000 + x1 * 7 + y1 * 13),
+             static_cast<std::uint32_t>(32 + 48 * 1000 + 48 * 7 + 64 * 13));
+    check_eq("Backdrop: room layer untouched", c->dirty(0, x0, y0, x1, y1) ? 1u : 0u, 0u);
+
+    // One vblank later still counts as the same frame (a frame drawn across a vblank); two later is a new frame.
+    c->begin_frame();
+    check_eq("Backdrop: next vblank still front layer", static_cast<std::uint32_t>(c->pick_layer(32, 48)), 1u);
+    c->begin_frame();
+    c->begin_frame();
+    check_eq("Backdrop: two vblanks on is a new frame", static_cast<std::uint32_t>(c->pick_layer(32, 48)), 0u);
+
+    // Stamps wrap without ever being 0.
+    for (int i = 0; i < 70000; ++i) c->begin_frame();
+    check_eq("Backdrop: stamp never 0", c->stamp() != 0 ? 1u : 0u, 1u);
+    check_eq("Backdrop: stamp diff wraps", B::stamp_diff(2, 65535), 3u);
+}
+
+void test_seam_fill_expand() {
+    namespace S = psx::seam_fill;
+    using psx::HwVertex;
+    auto inside = [](const HwVertex &a, const HwVertex &b, const HwVertex &c, float x, float y) {
+        auto e = [](const HwVertex &p, const HwVertex &q, float px, float py) {
+            return (q.x - p.x) * (py - p.y) - (q.y - p.y) * (px - p.x);
+        };
+        const float d0 = e(a, b, x, y), d1 = e(b, c, x, y), d2 = e(c, a, x, y);
+        return (d0 >= 0.0f && d1 >= 0.0f && d2 >= 0.0f) || (d0 <= 0.0f && d1 <= 0.0f && d2 <= 0.0f);
+    };
+    auto vert = [](float x, float y) {
+        HwVertex v;
+        v.x = x; v.y = y; v.u = x * 10.0f; v.v = y * 10.0f;  // UV follows position, so extrapolation is checkable
+        v.r = 0.95f; v.g = 0.5f; v.b = 0.05f; v.z = 2.0f;
+        return v;
+    };
+    auto near = [](float x, float y) { return std::fabs(x - y) < 0.01f ? 1u : 0u; };
+    const float k = 0.70710678f;  // 1/sqrt(2)
+    // Right triangle. With no miter clamp the hypotenuse x + y = 204 moves out by exactly `grow`.
+    {
+        HwVertex a = vert(100.0f, 100.0f), b = vert(104.0f, 100.0f), c = vert(100.0f, 104.0f);
+        check_eq("Seam fill: point 0.3 px past the edge is outside before", inside(a, b, c, 102.0f + 0.3f * k, 102.0f + 0.3f * k) ? 1u : 0u, 0u);
+        S::expand(a, b, c, S::kGrow, 10.0f);
+        check_eq("Seam fill: point 0.3 px past the edge is covered", inside(a, b, c, 102.0f + 0.3f * k, 102.0f + 0.3f * k) ? 1u : 0u, 1u);
+        check_eq("Seam fill: point 0.4 px past the edge is not", inside(a, b, c, 102.0f + 0.4f * k, 102.0f + 0.4f * k) ? 1u : 0u, 0u);
+    }
+    // Shipped settings: the 45 degree corners hit the miter clamp, so that edge moves ~0.2 px, the right-angle corner
+    // moves its full miter (0.35 * sqrt 2).
+    HwVertex a = vert(100.0f, 100.0f), b = vert(104.0f, 100.0f), c = vert(100.0f, 104.0f);
+    S::expand(a, b, c, S::kGrow);
+    check_eq("Seam fill: clamped edge still grows 0.15 px", inside(a, b, c, 102.0f + 0.15f * k, 102.0f + 0.15f * k) ? 1u : 0u, 1u);
+    check_eq("Seam fill: clamped edge stops short of 0.3 px", inside(a, b, c, 102.0f + 0.3f * k, 102.0f + 0.3f * k) ? 1u : 0u, 0u);
+    check_eq("Seam fill: right-angle corner x", near(a.x, 100.0f - S::kGrow), 1u);
+    check_eq("Seam fill: right-angle corner y", near(a.y, 100.0f - S::kGrow), 1u);
+    // UV is extrapolated from the original triangle, so the texture does not slide.
+    check_eq("Seam fill: u follows x", near(b.u, b.x * 10.0f), 1u);
+    check_eq("Seam fill: v follows y", near(c.v, c.y * 10.0f), 1u);
+    check_eq("Seam fill: flat colour kept", near(a.g, 0.5f), 1u);
+    check_eq("Seam fill: depth kept", near(a.z, 2.0f), 1u);
+    // Every corner stays within the miter limit, even on a thin sliver with sharp corners.
+    HwVertex s0 = vert(10.0f, 10.0f), s1 = vert(16.0f, 10.2f), s2 = vert(10.0f, 10.4f);
+    const HwVertex o0 = s0, o1 = s1, o2 = s2;
+    S::expand(s0, s1, s2, S::kGrow);
+    auto moved = [](const HwVertex &p, const HwVertex &q) { return std::sqrt((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y)); };
+    const float lim = S::kMiterLimit * S::kGrow + 1e-4f;
+    check_eq("Seam fill: sliver corner 0 within miter limit", moved(s0, o0) <= lim ? 1u : 0u, 1u);
+    check_eq("Seam fill: sliver corner 1 within miter limit", moved(s1, o1) <= lim ? 1u : 0u, 1u);
+    check_eq("Seam fill: sliver corner 2 within miter limit", moved(s2, o2) <= lim ? 1u : 0u, 1u);
+    check_eq("Seam fill: extrapolated colour stays in range", (s1.r >= 0.0f && s1.r <= 1.0f && s1.b >= 0.0f) ? 1u : 0u, 1u);
+    // Degenerate (zero-area) triangles are left alone.
+    HwVertex d0 = vert(5.0f, 5.0f), d1 = vert(7.0f, 5.0f), d2 = vert(9.0f, 5.0f);
+    S::expand(d0, d1, d2, S::kGrow);
+    check_eq("Seam fill: degenerate triangle unchanged", near(d1.x, 7.0f) & near(d1.y, 5.0f), 1u);
+}
+
+// A state that stops short must leave the running game exactly as it was (audit A2, 2026-12-06).
+void test_state_load_rollback() {
+    namespace fs = std::filesystem;
+    psx::System sys;
+    psx::Gpu gpu;
+    psx::Mdec mdec;
+    psx::Spu spu;
+    sys.gpu = &gpu;
+    sys.mdec = &mdec;
+    sys.spu = &spu;
+
+    sys.cpu.r[16] = 0x11111111u;
+    sys.mem.ram[0x1000] = 0xAAu;
+    gpu.vram[42] = 0x1111u;
+    std::vector<std::uint8_t> good;
+    check_eq("rollback: save to memory", psx::save_state_to_memory(good, sys, gpu, mdec, spu) ? 1u : 0u, 1u);
+
+    // The running game moves on.
+    sys.cpu.r[16] = 0x22222222u;
+    sys.mem.ram[0x1000] = 0xBBu;
+    gpu.vram[42] = 0x2222u;
+
+    // Cut the state inside VRAM: CPU and RAM are read before the cut, so without a rollback they would be the old ones.
+    const std::size_t cut = 8u + sizeof(sys.cpu) + sizeof(sys.gte) + psx::kRamSize + psx::kScratchpadSize + 4096u;
+    check_eq("rollback: cut point inside the state", cut < good.size() ? 1u : 0u, 1u);
+    const fs::path path = fs::temp_directory_path() / "psx_test_truncated.state";
+    {
+        std::FILE *f = std::fopen(path.string().c_str(), "wb");
+        check_eq("rollback: temp state written", f ? 1u : 0u, 1u);
+        if (f) {
+            std::fwrite(good.data(), 1, cut, f);
+            std::fclose(f);
+        }
+    }
+    check_eq("rollback: truncated file does not load",
+             psx::load_state_file(path.string(), sys, gpu, mdec, spu) ? 1u : 0u, 0u);
+    check_eq("rollback: CPU kept after failed file load", sys.cpu.r[16], 0x22222222u);
+    check_eq("rollback: RAM kept after failed file load", sys.mem.ram[0x1000], 0xBBu);
+    check_eq("rollback: VRAM kept after failed file load", gpu.vram[42], 0x2222u);
+    std::error_code ec;
+    fs::remove(path, ec);
+
+    check_eq("rollback: truncated memory state does not load",
+             psx::load_state_from_memory(good.data(), cut, sys, gpu, mdec, spu) ? 1u : 0u, 0u);
+    check_eq("rollback: CPU kept after failed memory load", sys.cpu.r[16], 0x22222222u);
+    check_eq("rollback: RAM kept after failed memory load", sys.mem.ram[0x1000], 0xBBu);
+
+    const std::uint8_t junk[16] = {'N', 'O', 'T', 'A', 'S', 'T', 'A', 'T', 1, 2, 3, 4, 5, 6, 7, 8};
+    check_eq("rollback: non-state bytes rejected", psx::load_state_from_memory(junk, sizeof(junk), sys, gpu, mdec, spu) ? 1u : 0u, 0u);
+    check_eq("rollback: CPU kept after junk", sys.cpu.r[16], 0x22222222u);
+
+    // And a whole state still loads.
+    check_eq("rollback: full state loads", psx::load_state_from_memory(good.data(), good.size(), sys, gpu, mdec, spu) ? 1u : 0u, 1u);
+    check_eq("rollback: CPU from full state", sys.cpu.r[16], 0x11111111u);
+    check_eq("rollback: RAM from full state", sys.mem.ram[0x1000], 0xAAu);
+    check_eq("rollback: VRAM from full state", gpu.vram[42], 0x1111u);
+}
+
+// A memcard.mcr that exists but will not open must not be replaced by a blank card (audit A1, 2026-12-06).
+void test_memcard_unopenable_kept() {
+#ifdef _WIN32
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "nfg_psx_mc_lock_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    const fs::path card = dir / "memcard.mcr";
+    const fs::path fresh = dir / "memcard.fresh.mcr";
+    check_eq("memcard: fresh path name", psx::Memcard::fresh_path_for(card.string()) == fresh.string() ? 1u : 0u, 1u);
+
+    std::vector<std::uint8_t> saves(psx::kMemcardSize, 0x5Au);
+    saves[0] = 'M';
+    saves[1] = 'C';
+    {
+        std::FILE *f = std::fopen(card.string().c_str(), "wb");
+        if (f) {
+            std::fwrite(saves.data(), 1, saves.size(), f);
+            std::fclose(f);
+        }
+    }
+    // Another program holds the card with no sharing, as a sync tool or scanner can.
+    HANDLE held = CreateFileW(card.wstring().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    check_eq("memcard: card held exclusively", held != INVALID_HANDLE_VALUE ? 1u : 0u, 1u);
+
+    psx::Memcard mc;
+    check_eq("memcard: held card reports not loaded", mc.load(card.string()) ? 1u : 0u, 0u);
+    check_eq("memcard: run moves to the fresh card", mc.path == fresh.string() ? 1u : 0u, 1u);
+    check_eq("memcard: fresh card made", fs::exists(fresh, ec) ? 1u : 0u, 1u);
+    if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
+
+    std::vector<std::uint8_t> after(psx::kMemcardSize, 0);
+    if (std::FILE *f = std::fopen(card.string().c_str(), "rb")) {
+        const std::size_t got = std::fread(after.data(), 1, after.size(), f);
+        std::fclose(f);
+        check_eq("memcard: original size kept", static_cast<std::uint32_t>(got), psx::kMemcardSize);
+    }
+    check_eq("memcard: original saves untouched", after == saves ? 1u : 0u, 1u);
+
+    // A save in this run goes to the fresh card, never the original.
+    mc.data[200] = 0x77u;
+    check_eq("memcard: save to fresh card", mc.save() ? 1u : 0u, 1u);
+    std::vector<std::uint8_t> again(psx::kMemcardSize, 0);
+    if (std::FILE *f = std::fopen(card.string().c_str(), "rb")) {
+        std::fread(again.data(), 1, again.size(), f);
+        std::fclose(f);
+    }
+    check_eq("memcard: original still untouched after save", again == saves ? 1u : 0u, 1u);
+
+    // Once the card opens again, it is the one used.
+    psx::Memcard mc2;
+    check_eq("memcard: readable card loads", mc2.load(card.string()) ? 1u : 0u, 1u);
+    check_eq("memcard: readable card keeps its path", mc2.path == card.string() ? 1u : 0u, 1u);
+    check_eq("memcard: readable card data", mc2.data[300], 0x5Au);
+    fs::remove_all(dir, ec);
+#endif
+}
+
+// Memory card slot 2 (memcard2.mcr): empty on a bare machine, a card once the host gave it a file, and still a card after a reset.
+void test_memcard_slot2() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "nfg_psx_mc_slot2_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    psx::System sys;
+    sys.reset();
+    check_eq("memcard slot 2: empty on a bare machine", sys.hw.memcards[1].present ? 1u : 0u, 0u);
+    const fs::path card2 = dir / "memcard2.mcr";
+    check_eq("memcard slot 2: first run reports no card read", sys.hw.memcards[1].load(card2.string()) ? 1u : 0u, 0u);
+    sys.hw.memcards[1].present = true;
+    check_eq("memcard slot 2: a formatted card file is made", fs::file_size(card2, ec) == psx::kMemcardSize ? 1u : 0u, 1u);
+    sys.reset();
+    check_eq("memcard slot 2: still in its slot after a reset", sys.hw.memcards[1].present ? 1u : 0u, 1u);
+    check_eq("memcard slot 2: card data kept over a reset", sys.hw.memcards[1].data[0] == 'M' && sys.hw.memcards[1].data[1] == 'C' ? 1u : 0u, 1u);
+    // a damaged slot 2 card is backed up under its own name, not memcard_corrupt_*
+    {
+        std::FILE *f = std::fopen(card2.string().c_str(), "wb");
+        if (f) {
+            std::fwrite("junk", 1, 4, f);
+            std::fclose(f);
+        }
+    }
+    psx::Memcard mc;
+    mc.load(card2.string());
+    bool named = false;
+    for (fs::directory_iterator it(dir / "backups", ec), end; !ec && it != end; it.increment(ec))
+        named = named || it->path().filename().string().rfind("memcard2_corrupt_", 0) == 0;
+    check_eq("memcard slot 2: damaged card backed up as memcard2_corrupt_*", named ? 1u : 0u, 1u);
+    fs::remove_all(dir, ec);
+}
+
+namespace {
+
+// A GP0/GP1 stream with every framing case the GPU thread must mirror: all packet sizes, flat and shaded polylines,
+// odd and even CPU-to-VRAM transfers (some sent as blocks), VRAM reads, IRQ, GP1 resets in the middle of packets.
+struct GpuOp {
+    enum Kind { Gp0, Block, Gp1, Vblank, Read, Glow } kind = Gp0;
+    std::vector<std::uint32_t> words;
+};
+
+std::vector<GpuOp> make_gpu_stream(std::uint32_t seed, int packets) {
+    std::uint32_t r = seed;
+    auto rnd = [&](std::uint32_t n) { r = r * 1664525u + 1013904223u; return (r >> 8) % n; };
+    auto xy = [&] { return (rnd(240) << 16) | rnd(320); };
+    std::vector<GpuOp> ops;
+    auto gp0 = [&](std::uint32_t w) { ops.push_back({GpuOp::Gp0, {w}}); };
+    for (int p = 0; p < packets; ++p) {
+        switch (rnd(12)) {
+        case 0: gp0((0xE1u + rnd(6)) << 24 | rnd(0x1000000u)); break;
+        case 1: {
+            const std::uint32_t cmd = 0x20u + rnd(32);
+            const int n = psx::Gpu::command_arg_count(static_cast<std::uint8_t>(cmd));
+            gp0(cmd << 24 | rnd(0x1000000u));
+            for (int i = 1; i < n; ++i) gp0((i % 2) ? xy() : ((rnd(16) << 16) | rnd(0x10000u)));
+            break;
+        }
+        case 2: {
+            const bool shaded = rnd(2) != 0;
+            const std::uint32_t cmd = (shaded ? 0x58u : 0x48u) | rnd(8);
+            gp0(cmd << 24 | rnd(0x1000000u));
+            const int verts = 2 + static_cast<int>(rnd(5));
+            for (int v = 0; v < verts; ++v) {
+                if (shaded && v > 0) gp0(rnd(0x1000000u));
+                gp0(xy());
+            }
+            gp0(0x55555555u);
+            break;
+        }
+        case 3: {
+            const std::uint32_t cmd = 0x60u + rnd(32);
+            const int n = psx::Gpu::command_arg_count(static_cast<std::uint8_t>(cmd));
+            gp0(cmd << 24 | rnd(0x1000000u));
+            for (int i = 1; i < n; ++i) gp0(i == 1 ? xy() : ((rnd(32) << 16) | rnd(32)));
+            break;
+        }
+        case 4: {
+            const std::uint32_t w = 1 + rnd(9), h = 1 + rnd(7);
+            gp0(0xA0000000u);
+            gp0(xy());
+            gp0((h << 16) | w);
+            const std::uint32_t words = (w * h + 1) / 2;
+            if (rnd(2)) {
+                GpuOp b{GpuOp::Block, {}};
+                for (std::uint32_t i = 0; i < words; ++i) b.words.push_back(rnd(0x10000u) * 0x10001u);
+                if (rnd(2)) b.words.push_back(0xE1000000u | rnd(0x800u));  // a command right after, same block
+                ops.push_back(b);
+            } else {
+                for (std::uint32_t i = 0; i < words; ++i) gp0(rnd(0x10000u) * 0x10001u);
+            }
+            break;
+        }
+        case 5: {
+            const std::uint32_t w = 1 + rnd(5), h = 1 + rnd(3);
+            gp0(0xC0000000u);
+            gp0(xy());
+            gp0((h << 16) | w);
+            for (std::uint32_t i = 0, n = rnd(6); i < n; ++i) ops.push_back({GpuOp::Read, {}});
+            break;
+        }
+        case 6: gp0(0x02000000u | rnd(0x1000000u)); gp0(xy() & 0x01FF03F0u); gp0((rnd(32) << 16) | rnd(64)); break;
+        case 7: gp0(0x1F000000u); break;
+        case 8: {
+            static const std::uint32_t kGp1[] = {0x02000000u, 0x03000000u, 0x03000001u, 0x04000002u, 0x05000000u,
+                                                 0x06C60260u, 0x07042018u, 0x08000001u, 0x08000037u, 0x10000003u};
+            ops.push_back({GpuOp::Gp1, {kGp1[rnd(10)]}});
+            break;
+        }
+        case 9: ops.push_back({GpuOp::Vblank, {}}); break;
+        case 10: {  // a packet cut short by GP1(01) or GP1(00)
+            gp0(0x38000000u | rnd(0x1000000u));
+            gp0(xy());
+            ops.push_back({GpuOp::Gp1, {rnd(4) == 0 ? 0x00000000u : 0x01000000u}});
+            break;
+        }
+        default:
+            if (rnd(2)) gp0(rnd(0xFFFFFFFFu));                    // anything at all
+            else ops.push_back({GpuOp::Glow, {rnd(100), rnd(0x1000000u)}});
+            break;
+        }
+    }
+    return ops;
+}
+
+void check_stream_state(const char *label, const psx::Gpu::StreamState &a, const psx::Gpu::StreamState &b) {
+    bool same = a.phase == b.phase && a.args_have == b.args_have && a.gpustat == b.gpustat &&
+                a.polyline_shaded == b.polyline_shaded && a.polyline_expect_color == b.polyline_expect_color &&
+                a.xfer_halfwords_left == b.xfer_halfwords_left && a.read_fifo_size == b.read_fifo_size &&
+                a.read_fifo_pos == b.read_fifo_pos;
+    if (a.phase != 0) same = same && a.cur_cmd == b.cur_cmd && a.args_needed == b.args_needed;
+    for (int i = 0; i < 3 && i < a.args_have; ++i) same = same && a.head[i] == b.head[i];
+    if (!same) {
+        std::fprintf(stderr, "[FAIL] %s: phase %d/%d have %d/%d stat %08X/%08X xfer %d/%d fifo %zu,%zu/%zu,%zu\n", label,
+                     a.phase, b.phase, a.args_have, b.args_have, a.gpustat, b.gpustat, a.xfer_halfwords_left,
+                     b.xfer_halfwords_left, a.read_fifo_pos, a.read_fifo_size, b.read_fifo_pos, b.read_fifo_size);
+        ++g_failures;
+    }
+}
+
+void test_gpu_stream_tracker() {
+    for (std::uint32_t seed = 1; seed <= 3; ++seed) {
+        auto gpu = std::make_unique<psx::Gpu>();
+        gpu->set_scale(1);
+        gpu->set_pgxp_enabled(false);
+        psx::GpuStreamTracker t;
+        t.load(gpu->stream_state());
+        int fails_before = g_failures;
+        for (const GpuOp &op : make_gpu_stream(seed, 3000)) {
+            switch (op.kind) {
+            case GpuOp::Gp0: gpu->write_gp0(op.words[0]); t.gp0(op.words[0]); break;
+            case GpuOp::Block: {
+                const std::uint32_t *w = op.words.data();
+                std::uint32_t n = static_cast<std::uint32_t>(op.words.size());
+                const std::uint32_t take = std::min(n, t.cpu_to_vram_words_left());
+                gpu->write_gp0_words(w, n);
+                t.gp0_transfer(take);
+                for (std::uint32_t i = take; i < n; ++i) t.gp0(w[i]);
+                break;
+            }
+            case GpuOp::Gp1: gpu->write_gp1(op.words[0]); t.gp1(op.words[0]); break;
+            case GpuOp::Vblank: gpu->on_vblank(); t.vblank(); break;
+            case GpuOp::Read: gpu->read_data(); t.load(gpu->stream_state()); break;
+            case GpuOp::Glow: break;
+            }
+            check_stream_state("GPU thread: tracker follows the GPU word for word", gpu->stream_state(), t.state());
+            check_eq("GPU thread: tracker GPUSTAT", t.read_stat(), gpu->read_stat());
+            if (g_failures > fails_before + 5) return;
+        }
+    }
+}
+
+void test_gpu_thread_matches_direct() {
+    auto direct = std::make_unique<psx::Gpu>();
+    auto queued = std::make_unique<psx::Gpu>();
+    for (psx::Gpu *g : {direct.get(), queued.get()}) {
+        g->set_scale(1);
+        g->set_pgxp_enabled(false);
+    }
+    psx::GpuThread link(*queued);
+    link.set_threaded(true);
+    psx::GpuSink &a = *direct;
+    psx::GpuSink &b = link;
+    std::uint32_t stat_mismatch = 0, read_mismatch = 0;
+    int ops = 0;
+    for (const GpuOp &op : make_gpu_stream(7, 6000)) {
+        switch (op.kind) {
+        case GpuOp::Gp0: a.write_gp0(op.words[0]); b.write_gp0(op.words[0]); break;
+        case GpuOp::Block: {
+            // As Hardware::execute_dma sends it: the transfer as a block, the rest word by word.
+            for (psx::GpuSink *s : {&a, &b}) {
+                std::size_t i = 0;
+                if (s->in_cpu_to_vram()) {
+                    s->write_gp0_words(op.words.data(), static_cast<std::uint32_t>(op.words.size()));
+                    i = op.words.size();
+                }
+                for (; i < op.words.size(); ++i) s->write_gp0(op.words[i]);
+            }
+            break;
+        }
+        case GpuOp::Gp1: a.write_gp1(op.words[0]); b.write_gp1(op.words[0]); break;
+        case GpuOp::Vblank: a.on_vblank(); b.on_vblank(); break;
+        case GpuOp::Read: if (a.read_data() != b.read_data()) ++read_mismatch; break;
+        case GpuOp::Glow:
+            direct->item_glow_strength = static_cast<float>(op.words[0]) * 0.01f;
+            direct->item_glow_rgb = op.words[1];
+            link.set_item_glow(static_cast<float>(op.words[0]) * 0.01f, op.words[1], 1.0f);
+            break;
+        }
+        if (a.read_stat() != b.read_stat()) ++stat_mismatch;
+        if (a.in_cpu_to_vram() != b.in_cpu_to_vram()) ++stat_mismatch;
+        if (++ops % 997 == 0) link.sync();  // the host syncs now and then; nothing may change when it does
+    }
+    link.sync();
+    check_eq("GPU thread: GPUSTAT never differs from the direct GPU", stat_mismatch, 0u);
+    check_eq("GPU thread: GPUREAD never differs from the direct GPU", read_mismatch, 0u);
+    check_eq("GPU thread: same VRAM as the direct GPU", direct->vram == queued->vram ? 1u : 0u, 1u);
+    check_eq("GPU thread: same glow strength", direct->item_glow_strength == queued->item_glow_strength ? 1u : 0u, 1u);
+    check_stream_state("GPU thread: same stream state after sync", direct->stream_state(), queued->stream_state());
+    link.set_threaded(false);
+    direct->write_gp0(0xE1000123u);
+    link.write_gp0(0xE1000123u);
+    check_eq("GPU thread: off again, straight through", queued->read_stat(), direct->read_stat());
+}
+
+}  // namespace
+
 int main() {
+    test_gpu_stream_tracker();
+    test_gpu_thread_matches_direct();
     test_gpu_vram_primitives_and_scaling();
+    test_gpu_polygon_edge_rule();
     test_mdec_decode();
     test_spu_voice_and_savestate();
+    test_spu_hardware_paths();
     test_pgxp_and_d3d11_hw_renderer();
+    test_hdr_swap_policy();
+    test_hdr_levels();
+    test_pgxp_watertight_snap();
+    test_seam_fill_expand();
+    test_backdrop_canvas();
+    {
+        auto g = std::make_unique<psx::Gpu>();
+        g->set_pgxp_enabled(false);
+        g->seam_fill_enabled = false;
+        check_eq("Seam fill: off with both switches off", g->seam_fill_active() ? 1u : 0u, 0u);
+        g->seam_fill_enabled = true;
+        check_eq("Seam fill: its own switch works without PGXP", g->seam_fill_active() ? 1u : 0u, 1u);
+        g->seam_fill_enabled = false;
+        g->set_pgxp_enabled(true);
+        check_eq("Seam fill: PGXP brings it along", g->seam_fill_active() ? 1u : 0u, 1u);
+        check_eq("Seam fill: the player's own switch is untouched", g->seam_fill_enabled ? 1u : 0u, 0u);
+    }
+    test_state_load_rollback();
+    test_memcard_unopenable_kept();
+    test_memcard_slot2();
 
     if (g_failures != 0) {
-        std::fprintf(stderr, "psxgpusputest FAILED (%d failure(s))\n", g_failures);
+        std::fprintf(stderr, "nfg_psxgpuspu_test FAILED (%d failure(s))\n", g_failures);
         return 1;
     }
-    std::printf("psxgpusputest PASSED (PS1 GPU 1x-8x D3D11+SW, PGXP Subpixel+PerspUV, MDEC IDCT, SPU1 24-voice ADPCM, Save State verified)\n");
+    std::printf("nfg_psxgpuspu_test PASSED (PS1 GPU 1x-8x D3D11+SW, PGXP Subpixel+PerspUV, MDEC IDCT, SPU1 24-voice ADPCM, Save State verified)\n");
     return 0;
 }

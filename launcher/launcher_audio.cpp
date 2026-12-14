@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "launcher_audio.hpp"
 
 #include <algorithm>
@@ -113,29 +114,26 @@ ChimeAudio::~ChimeAudio() {
 
 void ChimeAudio::set_volume(int percent) {
     const int clamped = std::clamp(percent, 0, 100);
-    if (clamped == volume_) return;
-    {
-        std::lock_guard<std::mutex> lk(voice_mu_);
-        volume_ = clamped;
-        voices_.clear();
-        synthesize_all();
-    }
+    if (clamped == volume_.load(std::memory_order_relaxed)) return;
+    volume_.store(clamped, std::memory_order_relaxed);
     apply_music_volume();
 }
 
 void ChimeAudio::synthesize_all() {
-    const double vol = static_cast<double>(volume_) / 100.0;
-    pcm_buffers_[0]  = synth_chord(0.055, 0.10 * vol, {{1174.66, 0.65}, {2349.32, 0.35}}, 0.002, 48.0);
-    pcm_buffers_[1]  = synth_chord(0.095, 0.18 * vol, {{659.25, 0.60}, {987.77, 0.30}, {1975.53, 0.10}}, 0.002, 28.0);
-    pcm_buffers_[2]  = synth_chord(0.135, 0.17 * vol, {{440.0, 0.50}, {659.25, 0.35}, {1318.51, 0.15}}, 0.004, 18.0);
-    pcm_buffers_[3]  = synth_chord(0.460, 0.28 * vol, {{293.66, 0.38}, {440.0, 0.28}, {659.25, 0.20}, {880.0, 0.14}}, 0.012, 6.2);
-    pcm_buffers_[4]  = synth_page_turn(0.24 * vol);
-    pcm_buffers_[5]  = synth_impact_slam(0.16, 0.32 * vol, 185.0, 58.0, 880.0);
-    pcm_buffers_[6]  = synth_arpeggio(0.055, 0.24 * vol, {329.63, 440.0, 554.37, 659.25, 880.0}, 8.5);
-    pcm_buffers_[7]  = synth_impact_slam(0.18, 0.34 * vol, 260.0, 72.0, 1174.66);
-    pcm_buffers_[8]  = synth_chord(0.24, 0.25 * vol, {{1046.50, 0.45}, {1567.98, 0.35}, {2093.0, 0.20}}, 0.002, 11.0);
-    pcm_buffers_[9]  = synth_chord(0.20, 0.22 * vol, {{1318.51, 0.50}, {1975.53, 0.32}, {2637.02, 0.18}}, 0.002, 15.0);
-    pcm_buffers_[10] = synth_arpeggio(0.085, 0.26 * vol, {293.66, 369.99, 440.0, 587.33, 739.99}, 5.2);
+    pcm_buffers_[0]  = synth_chord(0.055, 0.10, {{1174.66, 0.65}, {2349.32, 0.35}}, 0.002, 48.0);
+    pcm_buffers_[1]  = synth_chord(0.095, 0.18, {{659.25, 0.60}, {987.77, 0.30}, {1975.53, 0.10}}, 0.002, 28.0);
+    pcm_buffers_[2]  = synth_chord(0.135, 0.17, {{440.0, 0.50}, {659.25, 0.35}, {1318.51, 0.15}}, 0.004, 18.0);
+    pcm_buffers_[3]  = synth_chord(0.460, 0.28, {{293.66, 0.38}, {440.0, 0.28}, {659.25, 0.20}, {880.0, 0.14}}, 0.012, 6.2);
+    pcm_buffers_[4]  = synth_page_turn(0.24);
+    pcm_buffers_[5]  = synth_impact_slam(0.16, 0.32, 185.0, 58.0, 880.0);
+    pcm_buffers_[6]  = synth_arpeggio(0.055, 0.24, {329.63, 440.0, 554.37, 659.25, 880.0}, 8.5);
+    pcm_buffers_[7]  = synth_impact_slam(0.18, 0.34, 260.0, 72.0, 1174.66);
+    pcm_buffers_[8]  = synth_chord(0.24, 0.25, {{1046.50, 0.45}, {1567.98, 0.35}, {2093.0, 0.20}}, 0.002, 11.0);
+    pcm_buffers_[9]  = synth_chord(0.20, 0.22, {{1318.51, 0.50}, {1975.53, 0.32}, {2637.02, 0.18}}, 0.002, 15.0);
+    pcm_buffers_[10] = synth_arpeggio(0.085, 0.26, {293.66, 369.99, 440.0, 587.33, 739.99}, 5.2);
+    pcm_buffers_[11] = synth_chord(0.115, 0.16, {{587.33, 0.55}, {440.0, 0.35}, {293.66, 0.10}}, 0.003, 22.0);
+    pcm_buffers_[12] = synth_impact_slam(0.16, 0.24, 165.0, 92.0, 220.0);
+    pcm_buffers_[13] = synth_impact_slam(0.13, 0.20, 210.0, 110.0, 311.13);
 }
 
 void ChimeAudio::ensure_mixer_started() {
@@ -150,7 +148,11 @@ void ChimeAudio::ensure_mixer_started() {
 
 void ChimeAudio::stop_mixer() {
 #ifdef _WIN32
-    mixer_running_.store(false);
+    {
+        std::lock_guard<std::mutex> lk(voice_mu_);
+        mixer_running_.store(false);
+    }
+    voice_cv_.notify_all();
     if (mixer_thread_.joinable()) mixer_thread_.join();
 #endif
 }
@@ -184,6 +186,13 @@ void ChimeAudio::mixer_loop() {
 
     int cur = 0;
     while (mixer_running_.load(std::memory_order_relaxed)) {
+        {
+            std::unique_lock<std::mutex> lk(voice_mu_);
+            voice_cv_.wait(lk, [&]() {
+                return !mixer_running_.load(std::memory_order_relaxed) || !voices_.empty();
+            });
+            if (!mixer_running_.load(std::memory_order_relaxed)) break;
+        }
         WAVEHDR &h = hdrs[static_cast<std::size_t>(cur)];
         if ((h.dwFlags & WHDR_DONE) == 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(4));
@@ -191,6 +200,7 @@ void ChimeAudio::mixer_loop() {
         }
         auto &out = bufs[static_cast<std::size_t>(cur)];
         bool had_audio = false;
+        const int vol_pct = std::clamp(volume_.load(std::memory_order_relaxed), 0, 100);
         {
             std::lock_guard<std::mutex> lk(voice_mu_);
             if (!voices_.empty()) {
@@ -201,7 +211,8 @@ void ChimeAudio::mixer_loop() {
                         const auto &src = pcm_buffers_[v.cue_idx];
                         if (v.pos < src.size()) acc += src[v.pos++];
                     }
-                    out[static_cast<std::size_t>(s)] = static_cast<std::int16_t>(std::clamp(acc, -32767, 32767));
+                    const int scaled = (acc * vol_pct + 50) / 100;
+                    out[static_cast<std::size_t>(s)] = static_cast<std::int16_t>(std::clamp(scaled, -32767, 32767));
                 }
                 voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [&](const ActiveVoice &v) {
                     return v.cue_idx < 0 || v.pos >= pcm_buffers_[v.cue_idx].size();
@@ -211,8 +222,6 @@ void ChimeAudio::mixer_loop() {
         if (had_audio) {
             waveOutWrite(hwo, &h, sizeof(WAVEHDR));
             cur = (cur + 1) % kBufCount;
-        } else {
-            std::this_thread::sleep_for(std::chrono::milliseconds(8));
         }
     }
 
@@ -225,14 +234,18 @@ void ChimeAudio::mixer_loop() {
 }
 
 void ChimeAudio::play(SoundCue cue) {
-    if (!enabled_ || volume_ <= 0) return;
+    if (!enabled_ || volume_.load(std::memory_order_relaxed) <= 0) return;
     const int idx = static_cast<int>(cue);
     if (idx < 0 || idx >= static_cast<int>(SoundCue::Count)) return;
 #ifdef _WIN32
     ensure_mixer_started();
-    std::lock_guard<std::mutex> lk(voice_mu_);
-    if (voices_.size() >= kMaxPolyVoices) voices_.erase(voices_.begin());
-    voices_.push_back({idx, 0});
+    {
+        std::lock_guard<std::mutex> lk(voice_mu_);
+        if (voices_.size() >= kMaxPolyVoices) voices_.erase(voices_.begin());
+        voices_.push_back({idx, 0});
+    }
+    play_seq_.fetch_add(1, std::memory_order_relaxed);
+    voice_cv_.notify_one();
 #else
     (void)idx;
 #endif
@@ -242,7 +255,7 @@ void ChimeAudio::apply_music_volume() {
 #ifdef _WIN32
     if (!music_open_) return;
     // MCI volume is 0..1000; scale gently to ~65% so Duel SFX stay punchy over music
-    const int mci_vol = std::clamp(volume_ * 7, 0, 1000);
+    const int mci_vol = std::clamp(volume_.load(std::memory_order_relaxed) * 7, 0, 1000);
     const std::wstring cmd = L"setaudio nocturne_card_bgm volume to " + std::to_wstring(mci_vol);
     mciSendStringW(cmd.c_str(), nullptr, 0, nullptr);
 #endif

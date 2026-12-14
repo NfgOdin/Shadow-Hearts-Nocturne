@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Zero-dependency LZ4 block compressor & decompressor for compact PS2 save states.

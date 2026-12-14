@@ -71,18 +71,42 @@ std::uint32_t stream_full() {
     return (g_stream_banks - 1) * (g_stream_buffer / g_stream_banks);
 }
 
+}
+
+// Shadow Hearts: Covenant (NTSC-U): SSHSys::DiskChange (marker string at 0x00435000) sets state 3 at 0x0043FC68 and the
+// wanted disc (0 or 1) at 0x0043FC70. In state 3 the game's disc thread waits for the tray to open and close and only then
+// reads the new disc's PVD. Measured 2026-12-13 at the end of disc 1: it polls the status calls of server 0x80000593 for
+// that and never reads sector 16 first, so swapping only on the PVD read left a black screen. Swapping as soon as either
+// is asked starts the faked tray cycle (disc::switch_disc), so the game sees the tray open and close on the new disc.
+bool cdvdfsv_follow_disc_change() {
+    if (disc::disc_count() < 2 || std::memcmp(ps2::g_ram + 0x00435000u, "##SSHSys::DiskChange", 20) != 0) return false;
+    if (ee32(0x0043FC68u) != 3u) return false;
+    const std::uint32_t target = ee32(0x0043FC70u);
+    if (target >= static_cast<std::uint32_t>(disc::disc_count()) || static_cast<int>(target) == disc::active_disc()) return false;
+    return disc::switch_disc(static_cast<int>(target));
+}
+
+namespace {
+
 std::uint64_t delay(std::uint32_t sectors) {
     if (disc::fast_loading())
-        return usec_to_cycles(100) + static_cast<std::uint64_t>(sectors) * usec_to_cycles(12);
+        return usec_to_cycles(20) + static_cast<std::uint64_t>(sectors) * usec_to_cycles(2);
     return usec_to_cycles(400) + static_cast<std::uint64_t>(sectors) * usec_to_cycles(200);
 }
 
 void read_to_ee(std::uint32_t sector, std::uint32_t count, std::uint32_t dst) {
-    std::vector<std::uint8_t> data(static_cast<std::size_t>(count) * disc::kSector);
-    disc::read(sector, count, data.data());
     const std::uint32_t at = dst & (ps2::kRamSize - 1);
-    std::memcpy(ps2::g_ram + at, data.data(), std::min<std::size_t>(data.size(), ps2::kRamSize - at));
-    ps2::watch_span(at, static_cast<std::uint32_t>(std::min<std::size_t>(data.size(), ps2::kRamSize - at)), "cdvd:read");
+    const std::size_t total = static_cast<std::size_t>(count) * disc::kSector;
+    const std::size_t writable = std::min<std::size_t>(total, ps2::kRamSize - at);
+    if (total <= ps2::kRamSize - at) {
+        disc::read(sector, count, ps2::g_ram + at);
+    } else {
+        static std::vector<std::uint8_t> scratch;
+        scratch.resize(total);
+        disc::read(sector, count, scratch.data());
+        std::memcpy(ps2::g_ram + at, scratch.data(), writable);
+    }
+    ps2::watch_span(at, static_cast<std::uint32_t>(writable), "cdvd:read");
 }
 
 }
@@ -109,9 +133,24 @@ void install_cdvdfsv() {
             schedule(now() + usec_to_cycles(1000), j);
             return;
         }
-        std::vector<std::uint8_t> data(static_cast<std::size_t>(j.b) * disc::kSector);
-        disc::read(j.a, j.b, data.data());
-        for (std::size_t i = 0; i < data.size(); ++i) write8(j.c + static_cast<std::uint32_t>(i), data[i]);
+        const std::size_t bytes = static_cast<std::size_t>(j.b) * disc::kSector;
+        static std::vector<std::uint8_t> iop_scratch;
+        iop_scratch.resize(bytes);
+        disc::read(j.a, j.b, iop_scratch.data());
+        if (g_watch_lo != g_watch_hi) {
+            for (std::size_t i = 0; i < bytes; ++i) write8(j.c + static_cast<std::uint32_t>(i), iop_scratch[i]);
+        } else {
+            std::uint32_t off = phys(j.c) & (kRamSize - 1u);
+            std::size_t rem = bytes;
+            const std::uint8_t *src = iop_scratch.data();
+            while (rem > 0) {
+                const std::size_t chunk = std::min<std::size_t>(rem, kRamSize - off);
+                std::memcpy(g_ram + off, src, chunk);
+                src += chunk;
+                rem -= chunk;
+                off = 0u;
+            }
+        }
         sif::complete_call(0x80000595u);
     });
     sif::register_hle_server(0x80000592u, [](std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t ret, std::uint32_t ret_size) {
@@ -119,6 +158,7 @@ void install_cdvdfsv() {
         return true;
     });
     sif::register_hle_server(0x80000593u, [](std::uint32_t method, std::uint32_t args, std::uint32_t, std::uint32_t ret, std::uint32_t ret_size) {
+        cdvdfsv_follow_disc_change();
         switch (method) {
         case 0x01: {
             // in Japan time (UTC+9) as the console's clock chip keeps it, the whole date shifted (cdvd.cpp write_clock)
@@ -179,12 +219,7 @@ void install_cdvdfsv() {
             {
                 if (sector == 16u && count == 1u && disc::disc_count() > 1) {
                     if (std::memcmp(ps2::g_ram + 0x00435000u, "##SSHSys::DiskChange", 20) == 0) {
-                        const std::uint32_t change_state = ee32(0x0043FC68u);
-                        const std::uint32_t target_disc = ee32(0x0043FC70u);
-                        if (change_state == 3u && target_disc < static_cast<std::uint32_t>(disc::disc_count()) &&
-                            static_cast<int>(target_disc) != disc::active_disc()) {
-                            disc::switch_disc(static_cast<int>(target_disc));
-                        }
+                        cdvdfsv_follow_disc_change();
                     } else {
                         if (!g_sh2_marker_found) {
                             constexpr const char kSig[] = "##SSHSys::DiskChange";

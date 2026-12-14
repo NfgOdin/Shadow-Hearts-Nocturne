@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Unpack Koudelka (PS1 NTSC-U, 4 discs: SLUS-01051 / 01100 / 01101 / 01102)
 from Redump Mode 2/2352 .bin/.cue images into a deduplicated, ISO-free 4-disc
 virtual folder under games/koudelka/disc_files/ with bit-exact XA/STR streams
@@ -36,6 +37,8 @@ KOUDELKA_SERIALS = {
     "SLES_028.99": 1, "SLES_128.99": 2, "SLES_228.99": 3, "SLES_328.99": 4,
     "SLES_029.00": 1, "SLES_129.00": 2, "SLES_229.00": 3, "SLES_329.00": 4,
     "SLES_029.01": 1, "SLES_129.01": 2, "SLES_229.01": 3, "SLES_329.01": 4,
+    # NTSC-J (Japan)
+    "SLPS_024.60": 1, "SLPS_024.61": 2, "SLPS_024.62": 3, "SLPS_024.63": 4,
 }
 
 OVERLAY_NAMES = {
@@ -566,8 +569,18 @@ def unpack_discs(discs: dict[int, dict], out_game_dir: str, verify: bool = False
         with open(manifest_path, "w", encoding="utf-8", newline="\n") as mf:
             mf.write("\n".join(manifest_rows) + "\n")
 
+        boot1 = str(disc_infos.get("1", {}).get("boot_exe", "")).upper()
+        region_labels = {
+            "SLUS_010.51": "Koudelka (USA)",
+            "SLES_028.97": "Koudelka (PAL UK/EU)",
+            "SLES_028.98": "Koudelka (PAL FR)",
+            "SLES_028.99": "Koudelka (PAL DE)",
+            "SLES_029.00": "Koudelka (PAL IT)",
+            "SLES_029.01": "Koudelka (PAL ES)",
+            "SLPS_024.60": "Koudelka (Japan)",
+        }
         summary = {
-            "game": "Koudelka (USA)",
+            "game": region_labels.get(boot1, "Koudelka"),
             "platform": "PS1",
             "disc_count": len(discs),
             "discs": disc_infos,

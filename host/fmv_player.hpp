@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 #include "ps2/video.hpp"
@@ -26,8 +27,8 @@ struct Stats {
     std::uint32_t video_h = 0;
 };
 
-// Initialize/configure the HD FMV mod directory (default "mods/fmv") and scan for <16hex>*.mp4 files.
-void configure(const std::filesystem::path &mods_fmv_dir, bool enabled);
+// Initialize/configure the HD FMV mod directory (default "mods/fmv") and scan for <16hex>*.mp4 or named .mp4 files.
+void configure(const std::filesystem::path &mods_fmv_dir, bool enabled, bool scan_default_dir = true);
 void set_extra_dirs(const std::vector<std::filesystem::path> &extra_dirs);
 void set_enabled(bool enabled);
 bool is_enabled();
@@ -39,6 +40,13 @@ void shutdown();
 // (eliminates any raw-pointer UAF when stop()/set_enabled(false) runs concurrently).
 // Returns nullptr when no replacement is active.
 std::shared_ptr<const VideoFrame> poll_frame(const ps2::FmvStreamInfo &info);
+
+// Name/path-based lookup for PS1 ISO streams (e.g. "MOVIE/OP.STR" on disc 3).
+// Resolution priority: disc<N>/<iso_no_ext>, disc<N>/<stem>, <iso_no_ext>, <stem>.
+std::filesystem::path resolve_video_by_name(const std::string &iso_path, int disc_num);
+std::shared_ptr<const VideoFrame> poll_frame_by_name(bool active, const std::string &iso_path,
+                                                     int disc_num, double elapsed_sec,
+                                                     bool *matched_out = nullptr);
 
 // Test helper: verify Media Foundation startup/shutdown works on this host.
 bool self_test_backend();

@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // High-resolution software RGBA2D renderer, cached Win32 TrueType typography, ornate vector
@@ -39,6 +40,7 @@ struct Surface {
     void set_clip(int x, int y, int w, int h);
     void reset_clip();
     void blend_px(int x, int y, std::uint32_t col, float extra_alpha = 1.0f);
+    void blend_px_u8(int x, int y, std::uint32_t col, std::uint8_t extra_alpha);
     void fill_rect(int x, int y, int w, int h, std::uint32_t col);
     void fill_vgrad_rect(int x, int y, int w, int h, std::uint32_t top_col, std::uint32_t bot_col);
     void fill_rounded_rect(int x, int y, int w, int h, float radius, std::uint32_t col);

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Optional xdelta3 / VCDIFF patcher helper for fan translations in Shadow Hearts: Nocturne.
 
 Applies a user-supplied `.xdelta` / `.xdelta3` / `.vcdiff` patch to a clean disc image

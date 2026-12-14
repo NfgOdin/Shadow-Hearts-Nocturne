@@ -1,22 +1,101 @@
-MIT License
+Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)
 
-Copyright (c) 2026 Samir Nuri
-Copyright (c) 2026 exoteric33
+Copyright (c) 2026 NfgOdin
+Copyright (c) 2026 NfgAnarchy
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Scope & Upstream Attribution Notice:
+  This CC BY-NC-SA 4.0 license governs all original Shadow Hearts: Nocturne
+  (NFG) source code, shaders, tooling, documentation, and assets in this
+  repository, including nfg_psxruntime/, recomp/nfg_psxrecomp/, launcher/, host/,
+  tools/, scripts/, assets/, sdk/, tests/, and NFG runtime additions such as
+  NFG-HWGS (runtime/src/gs/gpu/nfg_hwgs.*).
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+  Upstream PS2 static recompilation components inherited from
+  exoteric33/ps2-native-recomp (eerecomp, vurecomp, chdunpack, and the upstream
+  runtime/ ps2runtime core) remain separately licensed under the MIT License
+  with their original copyright notices preserved verbatim in
+  LICENSE-MIT-UPSTREAM.txt (Copyright (c) 2026 Samir Nuri; Copyright (c) 2026
+  exoteric33).
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+  Third-party dependencies in third_party/ remain subject to their respective
+  licenses. No copyrighted retail game assets, BIOS dumps, or proprietary SDKs
+  are included in or covered by this repository.
+
+================================================================================
+
+Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International Public License
+
+By exercising the Licensed Rights (defined below), You accept and agree to be
+bound by the terms and conditions of this Creative Commons
+Attribution-NonCommercial-ShareAlike 4.0 International Public License ("Public
+License").
+
+You are free to:
+  * Share: copy and redistribute the material in any medium or format.
+  * Adapt: remix, transform, and build upon the material.
+
+Under the following terms:
+  * Attribution: You must give appropriate credit (including NfgOdin,
+    NfgAnarchy, and upstream MIT notices where applicable), provide a link to
+    the license, and indicate if changes were made.
+  * NonCommercial: You may not use the material for commercial purposes
+    (meaning any use primarily intended for or directed toward commercial
+    advantage or monetary compensation).
+  * ShareAlike: If you remix, transform, or build upon the material, you must
+    distribute your contributions under the same license (CC BY-NC-SA 4.0) as
+    the original.
+  * No additional restrictions: You may not apply legal terms or technological
+    measures that legally restrict others from doing anything the license
+    permits.
+
+Full legal code:
+https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
+
+Summary & notices:
+  * You do not have to comply with the license for elements of the material in
+    the public domain or where your use is permitted by an applicable exception
+    or limitation.
+  * No warranties are given. The license may not give you all of the
+    permissions necessary for your intended use. To the extent permitted by law,
+    the Licensed Material is offered as-is and as-available without warranty or
+    liability of any kind.
+
+================================================================================
+NFG Software Addendum
+
+This addendum belongs to the CC BY-NC-SA 4.0 license above and covers the same
+original NFG work. It only gives extra permissions and explains how we, the
+licensors, read the license for software. It takes nothing away from the
+license. If anything here conflicts with the license, the license wins, except
+for the extra permissions granted below.
+
+1. Software is covered
+   Source code, shaders, build scripts, tools, and programs compiled from them
+   are all Licensed Material. A modified version of any of them, or a program
+   built from modified code, is Adapted Material.
+
+2. Patent permission (extra permission)
+   Each contributor to the NFG work grants you a worldwide, royalty-free,
+   non-exclusive, irrevocable license under any patent claims they control
+   that their contribution necessarily infringes, to make, use, copy, modify
+   and share the work for noncommercial purposes under this license. This
+   patent permission ends for you if you start a patent lawsuit claiming the
+   work infringes a patent.
+
+3. How we read NonCommercial for this project
+   Not allowed: selling builds, paid early access, paywalled or subscription
+   downloads, bundling the work into anything you charge for, and locking
+   features or builds behind donations or a membership.
+   Allowed: optional tip links that buy nothing, using the work at schools,
+   clubs or nonprofits, and playing, recording or streaming games with it.
+
+4. What we ask of forks (a request, not a condition)
+   If you share a program built from modified NFG code, please publish the
+   matching source code under this same license, so the community can keep
+   learning from and fixing it.
+
+5. Not covered
+   Game modules and other files a user builds on their own machine from their
+   own disc are not part of this work and are not distributed by us. Do not
+   share them. Upstream MIT components (LICENSE-MIT-UPSTREAM.txt) and
+   third-party code in third_party/ keep their own licenses.

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Quick zero-dependency .glb (glTF 2.0) Rig & Texture Inspector for Meshy.ai / Blender models.
 
 Usage:

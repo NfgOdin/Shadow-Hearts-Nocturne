@@ -18,6 +18,10 @@ local SH1_PARENT_PTR    = 0x00AEA474
 local SH1_FAST_OBJ      = 0x00AEBD60
 local sh1_cached_obj    = 0
 local sh1_scan_cd       = 0
+local SH1_SCAN_LO       = 0x00500000
+local SH1_SCAN_HI       = 0x01E00000
+local SH1_SCAN_CHUNK    = 0x00400000
+local sh1_scan_next     = SH1_SCAN_LO
 local sh1_speed_patched = false
 local sh1_fired         = {}
 local sh1_prev_raw      = nil
@@ -103,11 +107,31 @@ local function detect_profile()
     return nil
 end
 
+-- A ring counts once its base revolution time is set (+0x6C). That happens while the ring is still opening,
+-- before the needle moves (+0x70 is 0 until then), so the search below finds it before the first zone comes round.
 local function is_valid_sh1_ring(obj)
-    if obj < 0x00500000 or obj >= 0x01E00000 or (obj % 4) ~= 0 then return false end
+    if obj < SH1_SCAN_LO or obj >= SH1_SCAN_HI or (obj % 4) ~= 0 then return false end
     if read_u32(obj) ~= SH1_VTABLE then return false end
-    local rev = read_f32(obj + 0x070)
+    local rev = read_f32(obj + 0x06C)
     return rev > 0.15 and rev < 20.0
+end
+
+-- SH1 allocates the ring on the heap and nothing in the game's fixed data points at it (seen at 0x00E23160 in a
+-- field battle, outside the old 0x00AEBD60 guess). One scan_bytes call looks at 4 MB at most, so the heap is
+-- searched one 4 MB piece every few frames, round robin, starting from where the last ring was found.
+local function scan_sh1_chunk()
+    local lo = sh1_scan_next
+    local hi = min(lo + SH1_SCAN_CHUNK, SH1_SCAN_HI)
+    sh1_scan_next = (hi >= SH1_SCAN_HI) and SH1_SCAN_LO or hi
+    local pos = lo
+    for _ = 1, 8 do
+        local f = scan_bytes("60 4A 4D 00", pos, hi)
+        if not f or f < 0 then return 0 end
+        if is_valid_sh1_ring(f) then return f end
+        pos = f + 4
+        if pos >= hi then return 0 end
+    end
+    return 0
 end
 
 local function get_active_sh1_obj()
@@ -127,10 +151,11 @@ local function get_active_sh1_obj()
         sh1_scan_cd = sh1_scan_cd - 1
         return 0
     end
-    sh1_scan_cd = 15
-    local found = scan_bytes("60 4A 4D 00", 0x00800000, 0x01400000)
-    if found and found > 0 and is_valid_sh1_ring(found) then
+    sh1_scan_cd = 3
+    local found = scan_sh1_chunk()
+    if found ~= 0 then
         sh1_cached_obj = found
+        sh1_scan_next = found - (found - SH1_SCAN_LO) % SH1_SCAN_CHUNK  -- next time, look where this one was first
         return found
     end
     return 0

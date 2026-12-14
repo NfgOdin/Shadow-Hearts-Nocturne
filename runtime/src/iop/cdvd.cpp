@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <map>
 #include <memory>
@@ -87,7 +88,7 @@ void finish_cd(std::uint32_t func = 1) {
 
 std::uint64_t read_cycles(std::uint32_t sectors) {
     if (disc::fast_loading())
-        return usec_to_cycles(100) + static_cast<std::uint64_t>(sectors) * usec_to_cycles(15);
+        return usec_to_cycles(20) + static_cast<std::uint64_t>(sectors) * usec_to_cycles(1);
     return usec_to_cycles(400) + static_cast<std::uint64_t>(sectors) * usec_to_cycles(250);
 }
 
@@ -147,6 +148,25 @@ bool start_read(std::uint32_t lsn, std::uint32_t sectors, std::uint32_t buffer, 
     return true;
 }
 
+std::vector<std::uint8_t> g_cd_scratch;
+
+void copy_to_iop_ram(std::uint32_t dst_addr, const std::uint8_t *src, std::size_t len) {
+    if (len == 0) return;
+    if (g_watch_lo != g_watch_hi) {
+        for (std::size_t i = 0; i < len; ++i) write8(dst_addr + static_cast<std::uint32_t>(i), src[i]);
+        return;
+    }
+    std::uint32_t off = phys(dst_addr) & (kRamSize - 1u);
+    std::size_t rem = len;
+    while (rem > 0) {
+        const std::size_t chunk = std::min<std::size_t>(rem, kRamSize - off);
+        std::memcpy(g_ram + off, src, chunk);
+        src += chunk;
+        rem -= chunk;
+        off = 0u;
+    }
+}
+
 }
 
 void install_cdvd() {
@@ -162,9 +182,10 @@ void install_cdvd() {
             schedule(now() + usec_to_cycles(1000), j);
             return;
         }
-        std::vector<std::uint8_t> data(static_cast<std::size_t>(j.b) * disc::kSector);
-        disc::read(j.a, j.b, data.data());
-        for (std::size_t i = 0; i < data.size(); ++i) write8(j.c + static_cast<std::uint32_t>(i), data[i]);
+        const std::size_t bytes = static_cast<std::size_t>(j.b) * disc::kSector;
+        g_cd_scratch.resize(bytes);
+        disc::read(j.a, j.b, g_cd_scratch.data());
+        copy_to_iop_ram(j.c, g_cd_scratch.data(), bytes);
         finish_cd(1);
     });
     register_hle_library("cdvdman", 0x0101);
@@ -179,7 +200,7 @@ void install_cdvd() {
         g_cd.busy = true;
         g_cd.error = 0;
         g_cd.read_sectors = 0;
-        schedule(now() + usec_to_cycles(disc::fast_loading() ? 100 : 400), Job{kJobCdRead, arg(c, 0), 0, 0, 4});
+        schedule(now() + usec_to_cycles(disc::fast_loading() ? 20 : 400), Job{kJobCdRead, arg(c, 0), 0, 0, 4});
         c.r[2] = 1;
     });
     def("cdvdman", 8, "sceCdGetError", [](Cpu &c) { c.r[2] = g_cd.error; });
@@ -301,9 +322,10 @@ void install_cdvd() {
         if (trace_cd()) std::fprintf(stderr, "[cd] StRead %u sectors from %u to 0x%08X mode %u\n", sectors, g_st.position, dst, arg(c, 2));
         if (error) write32(error, 0);
         if (!g_st.active || sectors == 0 || (dst & 0x1FFFFFFFu) >= kRamSize) { c.r[2] = 0; return; }
-        std::vector<std::uint8_t> data(static_cast<std::size_t>(sectors) * disc::kSector);
-        disc::read(g_st.position, sectors, data.data());
-        for (std::size_t i = 0; i < data.size(); ++i) write8(dst + static_cast<std::uint32_t>(i), data[i]);
+        const std::size_t bytes = static_cast<std::size_t>(sectors) * disc::kSector;
+        g_cd_scratch.resize(bytes);
+        disc::read(g_st.position, sectors, g_cd_scratch.data());
+        copy_to_iop_ram(dst, g_cd_scratch.data(), bytes);
         g_st.position += sectors;
         c.r[2] = sectors;
     });

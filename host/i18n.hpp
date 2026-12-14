@@ -1,8 +1,9 @@
+// Written by NFG.
 #pragma once
 
 // Shadow Hearts: Nocturne — Shared Lightweight UTF-8 Localization Engine.
-// Header-only, zero external dependencies; shared by sh2launcher (DirectWrite)
-// and nocturne_ps2 / nocturne_psx (ui_draw TrueType).
+// Header-only, zero external dependencies; shared by nocturne_launcher (DirectWrite)
+// and nfg_ps2 / nfg_psx (ui_draw TrueType).
 //
 // Language packs live in `<install_root>/assets/lang/<code>.json`:
 //   {
@@ -440,20 +441,6 @@ inline std::string tr_fmt(std::string_view key, std::string_view fallback,
         out.push_back(tmpl[i++]);
     }
     return out;
-}
-
-inline std::string tr_ach_title(std::string_view ach_id, std::string_view fallback) {
-    std::string key = "ach.";
-    key.append(ach_id);
-    key.append(".title");
-    return tr(key, fallback);
-}
-
-inline std::string tr_ach_desc(std::string_view ach_id, std::string_view fallback) {
-    std::string key = "ach.";
-    key.append(ach_id);
-    key.append(".desc");
-    return tr(key, fallback);
 }
 
 }  // namespace nocturne::i18n

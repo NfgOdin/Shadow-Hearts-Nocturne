@@ -24,10 +24,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Cache portable toolchain & SDKs
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             tools/portable
@@ -49,7 +49,7 @@ jobs:
             bash scripts/fetch_wgpu.sh
           }
 
-      - name: Build sh2launcher, nocturne_ps2, nocturne_psx
+      - name: Build nocturne_launcher, nfg_ps2, nfg_psx, nfg_texconv & recompilers
         shell: pwsh
         run: |
           . .\tools\portable\env.ps1
@@ -58,7 +58,7 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang++ `
             -DPS2_WGPU_DIR="$PWD/third_party/wgpu-native" `
             -DCMAKE_PREFIX_PATH="$PWD/third_party/sdl2"
-          ninja -C build/engine sh2launcher nocturne_ps2 nocturne_psx nocturne_texconv eerecomp psxrecomp vurecomp chdunpack
+          ninja -j 2 -C build/engine nocturne_launcher nfg_ps2 nfg_psx nfg_texconv eerecomp nfg_psxrecomp vurecomp chdunpack
 
       - name: Package Portable Quiver-Compatible ZIP & Publish Release
         shell: pwsh
@@ -75,10 +75,10 @@ jobs:
           if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
           New-Item -ItemType Directory -Force -Path "$stage/engine", "$stage/assets/lang", "$stage/scripts" | Out-Null
 
-          Copy-Item "build/engine/sh2launcher.exe" "$stage/Shadow Hearts Nocturne.exe"
-          Copy-Item "build/engine/nocturne_ps2.exe" "$stage/engine/nocturne_ps2.exe"
-          Copy-Item "build/engine/nocturne_psx.exe" "$stage/engine/nocturne_psx.exe"
-          Copy-Item "build/engine/nocturne_texconv.exe" "$stage/engine/nocturne_texconv.exe"
+          Copy-Item "build/engine/nocturne_launcher.exe" "$stage/Shadow Hearts Nocturne.exe"
+          Copy-Item "build/engine/nfg_ps2.exe" "$stage/engine/nfg_ps2.exe"
+          Copy-Item "build/engine/nfg_psx.exe" "$stage/engine/nfg_psx.exe"
+          Copy-Item "build/engine/nfg_texconv.exe" "$stage/engine/nfg_texconv.exe"
           Copy-Item "Shadow Hearts Nocturne Setup.cmd" "$stage/"
           Copy-Item "Install Shadow Hearts Nocturne.cmd" "$stage/"
           if (Test-Path "Launch Mod Studio.cmd") { Copy-Item "Launch Mod Studio.cmd" "$stage/" }
@@ -99,20 +99,44 @@ jobs:
           }
 
           if (Test-Path "assets/lang") { Copy-Item "assets/lang/*.json" "$stage/assets/lang/" -Force }
+          if (Test-Path "assets/credits.json") { Copy-Item "assets/credits.json" "$stage/assets/credits.json" -Force }
+          if (Test-Path "assets/icons") { Copy-Item "assets/icons" "$stage/assets/icons" -Recurse -Force }
           if (Test-Path "assets/mods/catalog.json") {
             New-Item -ItemType Directory -Force -Path "$stage/assets/mods" | Out-Null
             Copy-Item "assets/mods/catalog.json" "$stage/assets/mods/" -Force
           }
           Copy-Item "scripts/*.py" "$stage/scripts/" -Force
           if (Test-Path "scripts/portable.ps1") { Copy-Item "scripts/portable.ps1" "$stage/scripts/" -Force }
+          if (Test-Path "scripts/fetch_lib.sh") { Copy-Item "scripts/fetch_lib.sh" "$stage/scripts/" -Force }
           if (Test-Path "scripts/fetch_sdl2.sh") { Copy-Item "scripts/fetch_sdl2.sh" "$stage/scripts/" -Force }
           if (Test-Path "scripts/fetch_wgpu.sh") { Copy-Item "scripts/fetch_wgpu.sh" "$stage/scripts/" -Force }
+          if (Test-Path "scripts/fetch_dxc.sh") { Copy-Item "scripts/fetch_dxc.sh" "$stage/scripts/" -Force }
           if (Test-Path "CMakeLists.txt") { Copy-Item "CMakeLists.txt" "$stage/" -Force }
+          if (Test-Path "cmake") { Copy-Item "cmake" "$stage/cmake" -Recurse -Force }
+          if (Test-Path "sdk") { Copy-Item "sdk" "$stage/sdk" -Recurse -Force }
+          if (Test-Path "tools/nfg_texconv.cpp") {
+            New-Item -ItemType Directory -Force -Path "$stage/tools" | Out-Null
+            Copy-Item "tools/nfg_texconv.cpp" "$stage/tools/nfg_texconv.cpp" -Force
+          }
+          if (Test-Path "tools/nfg_disc_toolkit") {
+            New-Item -ItemType Directory -Force -Path "$stage/tools/nfg_disc_toolkit" | Out-Null
+            Copy-Item "tools/nfg_disc_toolkit/*" "$stage/tools/nfg_disc_toolkit/" -Recurse -Force
+          }
+          if (Test-Path "tools/mod_studio") {
+            New-Item -ItemType Directory -Force -Path "$stage/tools/mod_studio" | Out-Null
+            Copy-Item "tools/mod_studio/*" "$stage/tools/mod_studio/" -Recurse -Force
+          }
+          foreach ($tp in @("cgltf", "stb", "lua")) {
+            if (Test-Path "third_party/$tp") {
+              New-Item -ItemType Directory -Force -Path "$stage/third_party" | Out-Null
+              Copy-Item "third_party/$tp" "$stage/third_party/$tp" -Recurse -Force
+            }
+          }
           New-Item -ItemType Directory -Force -Path "$stage/build/engine" | Out-Null
-          foreach ($tool in @("eerecomp.exe", "psxrecomp.exe", "vurecomp.exe", "chdunpack.exe")) {
+          foreach ($tool in @("eerecomp.exe", "nfg_psxrecomp.exe", "vurecomp.exe", "chdunpack.exe")) {
             if (Test-Path "build/engine/$tool") { Copy-Item "build/engine/$tool" "$stage/build/engine/" -Force }
           }
-          foreach ($srcDir in @("runtime", "psxruntime", "recomp", "host", "launcher")) {
+          foreach ($srcDir in @("runtime", "nfg_psxruntime", "recomp", "host", "launcher")) {
             if (Test-Path $srcDir) { Copy-Item $srcDir "$stage/$srcDir" -Recurse -Force }
           }
           if ($chan -eq "nightly") {
@@ -135,23 +159,24 @@ jobs:
           Compress-Archive -Path "$msStage/*" -DestinationPath $modStudioZip -Force
 
           $notes = @(
-            "## Shadow Hearts: Nocturne — Portable Windows x64 Release (``$tag``)",
+            "## Shadow Hearts: Nocturne - Portable Windows x64 Release (``$tag``)",
             "",
-            "> **Created by the NfgBro's — NfgOdin & NfgAnarchy**",
+            "> **Created by The NFG Bros (NfgOdin & NfgAnarchy)**",
             "> **100% Portable & Bring Your Own Discs (BYOD):** Zero copyrighted game files included. All saves, states, screenshots, mods, and configs stay strictly inside the extracted folder (nothing written to Documents, Pictures, AppData, or ProgramData). Compatible with **Quiver** and other recompilation launchers.",
+            "> **Upgrading from v1.0.0 / Older Builds (One-Time Fresh ZIP Notice):** Engine executables were rebranded under the NFG prefix (``engine/nfg_psx.exe``, ``engine/nfg_ps2.exe``, ``engine/nfg_texconv.exe``). Old Quick Updaters will not find the renamed files automatically. Download this ZIP once and unzip it over your existing folder (or copy your ``games/`` folder in). **All saves, memory cards, save states, settings, mods, and compiled ``game.dll`` files stay 100% safe.**",
             "",
             "### Quick Start",
-            "1. Download and unzip **``$zipName``** anywhere on your PC.",
-            "2. Double-click **``Shadow Hearts Nocturne.exe``** — the built-in **3-Step Setup Walkthrough** opens automatically on first run.",
-            "3. Click **Scan ROM Folder...** (or pick your retail discs manually), click **Install & Build Games**, and play **Koudelka (1898)**, **Shadow Hearts (1913)**, **Covenant (1915)**, and **From the New World (1929)** from the Soul Chronicle Hub!",
-            "   *(First-time installs automatically download the portable toolchain inside the folder — no Git, Python, or Visual Studio required.)*",
+            "1. Download and unzip **``$zipName``** anywhere on your Windows 10/11 PC.",
+            "2. Double-click **``Shadow Hearts Nocturne.exe``** (the built-in **3-Step Setup Walkthrough** opens automatically on first run).",
+            "3. Click **Scan ROM Folder...** (or pick your retail discs manually), click **Install & Build Games**, and play **Koudelka (1898)**, **Shadow Hearts (1913)**, **Covenant (1915)**, and **From the New World (1929)** from the Soul Chronicle Hub.",
+            "   *(First-time installs automatically download the portable toolchain inside the folder. No Git, Python, or Visual Studio required.)*",
             "",
-            "### Modders — Nocturne Mod Studio (Beta)",
-            "- Download **``$modStudioZip``** (or run **``Launch Mod Studio.cmd``** inside the main portable bundle) to start creating, validating, and hot-reloading Lua/PNACH/C++ mods for all 4 games.",
+            "### Modders: Nocturne Mod Studio (Active Beta)",
+            "- Download **``$modStudioZip``** (or run **``Launch Mod Studio.cmd``** inside the main portable bundle) to create, validate, and hot-reload Lua/PNACH/C++ mods and HD texture packs for all 4 games.",
             "",
             "### Community, Mods & Bug Reports",
-            "- **Community, Mods & Feature Ideas:** Join [**r/ShadowHeartsNocturne**](https://www.reddit.com/r/ShadowHeartsNocturne/) on Reddit!",
-            "- **Report a Bug:** Click the **Bug icon** in the top bar of **``Shadow Hearts Nocturne.exe``** to auto-collect diagnostics and open a pre-filled GitHub Issue."
+            "- **Community, Mods & Feature Ideas:** Join [**r/ShadowHeartsNocturne**](https://www.reddit.com/r/ShadowHeartsNocturne/) on Reddit.",
+            "- **Report a Bug:** Press **``F1 -> Capture Bug Snapshot``** in-game or click the **Bug icon** in the top bar of **``Shadow Hearts Nocturne.exe``**."
           ) -join "`n"
           Set-Content -Encoding UTF8 "release_notes.md" $notes
 

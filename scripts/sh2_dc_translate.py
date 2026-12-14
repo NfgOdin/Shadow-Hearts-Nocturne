@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Shadow Hearts: Covenant — Clean-Room Hash-Keyed English Translation & 40x3 Wrapper Engine.
 
 Zero copyrighted game text is stored in this repository. Translations are keyed
@@ -50,6 +51,8 @@ _SH2_PROPER_NOUNS: List[Tuple[str, str]] = [
     ("ナハシュ", "Nahash"),
     ("樹海", "Sea of Woods"),
     ("ネアム", "Neam"),
+    ("七福神", "Seven Gods of Luck"),
+    ("マリス", "Malice"),
     ("サント・マルグリット", "Sainte-Marguerite"),
     ("カンヌ", "Cannes"),
     ("フィレンツェ", "Florence"),

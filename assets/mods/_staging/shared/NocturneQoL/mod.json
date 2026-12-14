@@ -6,7 +6,7 @@
   "game": "all",
   "coop_safe": false,
   "category": "QoL",
-  "description": "Configurable RPG Quality-of-Life suite across Koudelka, SH1, SH2: Covenant & SH3: FTNW: Post-Battle HP & MP recovery, cross-Quadrilogy Bench EXP Share, and optional Sanctuary Heal hotkey.",
+  "description": "Configurable RPG Quality-of-Life suite across Koudelka, SH1, SH2: Covenant & SH3: FTNW: Post-Battle HP & MP recovery, cross-Collection Bench EXP Share, and optional Sanctuary Heal hotkey.",
   "settings": [
     {
       "key": "post_battle_hp",

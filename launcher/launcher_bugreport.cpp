@@ -1,5 +1,7 @@
+// Written by NFG.
 #include "launcher_bugreport.hpp"
 #include "launcher_internal.hpp"
+#include "../host/build_stamp.hpp"
 #include "../host/i18n.hpp"
 
 #include <algorithm>
@@ -284,9 +286,9 @@ std::string summarize_keys_ini(const std::filesystem::path &keys_path) {
     static const char *kInteresting[] = {
         "scale", "aspect", "true_widescreen", "hud_anchor", "deinterlace", "look",
         "sharp_2d", "sharp_3d", "anisotropy", "force_bilinear_3d", "ssaa_downsample",
-        "fmv_keep_43", "fmv_upscale", "adaptive_scale", "present_mode", "gpu_api",
-        "experimental_beta", "hd_textures", "hd_fmvs", "pgxp", "hdr", "kdl_pad_modern",
-        "ssao", "ssgi", "bloom", "fsr_upscale", "aa_mode", "enabled_mods",
+        "fmv_keep_43", "arachnophobia", "foliage_sway", "gameplay_60fps", "fmv_upscale", "fmv_deblock", "fmv_sharpness", "adaptive_scale", "present_mode", "gpu_api",
+        "experimental_beta", "hd_textures", "hd_fmv", "pgxp", "seam_fill", "bg_upscale", "gpu_thread", "hdr_mode", "kdl_pad_modern", "kdl_save_hint", "kdl_item_desc",
+        "ssao", "ssgi", "bloom", "fsr_upscale", "aa_mode", "turbo_loads", "stutter_log", "low_latency", "button_icons", "turbo_ring_pause", "mods_enabled", "active_mods", "active_cheats",
     };
     std::ostringstream oss;
     std::istringstream iss(raw);
@@ -341,7 +343,7 @@ std::string redact_user_paths(const std::string &text) {
                 std::size_t name_end = name_start;
                 while (name_end < text.size() && text[name_end] != '\\' && text[name_end] != '/' &&
                        text[name_end] != '"' && text[name_end] != '\'' && text[name_end] != '\r' &&
-                       text[name_end] != '\n' && text[name_end] != ' ' && text[name_end] != ')') {
+                       text[name_end] != '\n' && text[name_end] != ')') {
                     ++name_end;
                 }
                 if (name_end > name_start) {
@@ -476,13 +478,21 @@ BugReportResult collect_bug_report_sync(
            nocturne::i18n::tr("launcher.bug.step2_detail", "Checking engine binaries, SYSTEM.CNF disc serials, keys.ini & active mods"));
 
     std::error_code ec;
-    const std::string upd_json = read_file_head(root_dir / "nocturne_version.json", 8192);
-    const std::string inst_commit = json_str_val(upd_json, "commit");
-    const std::string inst_date = json_str_val(upd_json, "date");
-    const std::string chan = update_channel.empty() ? "main" : update_channel;
+    const std::string upd_json = read_file_head(root_dir / "install_config.json", 8192);
+    std::string inst_commit = json_str_val(upd_json, "installed_commit");
+    std::string inst_date = json_str_val(upd_json, "installed_date");
+    if (inst_commit.empty()) {
+        const std::string ver_json = read_file_head(root_dir / "nocturne_version.json", 8192);
+        inst_commit = json_str_val(ver_json, "commit");
+        if (inst_date.empty()) inst_date = json_str_val(ver_json, "updated_at");
+    }
+    const std::string chan = nocturne::build_stamp::canonical_channel(update_channel);
+    const auto build_audit = nocturne::build_stamp::audit_install(root_dir);
 
-    std::string short_commit = inst_commit.size() >= 7 ? inst_commit.substr(0, 7) : (inst_commit.empty() ? "local" : inst_commit);
-    res.system_line = hw.os_str + " • " + hw.gpu_str + " • " + hw.display_str + " • " + chan + " (" + short_commit + ")";
+    std::string short_commit = inst_commit.size() >= 7 ? inst_commit.substr(0, 7) : (inst_commit.empty() ? nocturne::build_stamp::current_commit() : inst_commit);
+    res.system_line = hw.os_str + " • " + hw.gpu_str + " • " + hw.display_str + " • " +
+                      (build_audit.is_dev ? "[DEV] " : "") + chan + " (" + short_commit + ")" +
+                      (build_audit.any_mismatch ? " [MISMATCH]" : "");
 
     struct GameRow {
         const char *name;
@@ -514,8 +524,9 @@ BugReportResult collect_bug_report_sync(
         return std::to_string(bytes / 1024ull) + " KB (" + format_file_time_utc(p) + ")";
     };
     stats_md << "- **Engine Binaries:** Launcher=" << bin_stat(root_dir / "Shadow Hearts Nocturne.exe")
-             << " | PS2=" << bin_stat(root_dir / "engine" / "nocturne_ps2.exe")
-             << " | PSX=" << bin_stat(root_dir / "engine" / "nocturne_psx.exe") << "\n\n"
+             << " | PS2=" << bin_stat(root_dir / "engine" / "nfg_ps2.exe")
+             << " | PSX=" << bin_stat(root_dir / "engine" / "nfg_psx.exe") << "\n\n"
+             << nocturne::build_stamp::format_markdown_section(build_audit)
              << "### Installed Games & Disc Serials\n"
              << "| Game | Installed | Serial | Extra / Mods | Key Settings |\n"
              << "|---|---|---|---|---|\n";
@@ -831,15 +842,27 @@ void LauncherApp::render_bug_report_modal(ID2D1RenderTarget *rt, float w, float 
     if (!open) return;
 
     hits_.clear();
+    hover_tooltip_text_.clear();
+    hover_credit_active_ = false;
+    has_clip_rect_ = false;
     if (ID2D1SolidColorBrush *dim = solid_brush(rt, col_rgba(4, 4, 8, 0.78f))) {
         rt->FillRectangle(D2D1::RectF(0, 0, w, h), dim);
     }
 
-    const float mw = std::min(680.0f, w - 60.0f);
-    const float mh = done ? 440.0f : (running ? 360.0f : 430.0f);
+    const float mw = std::min(680.0f, w - 36.0f);
+    const float mh = std::min(done ? 440.0f : (running ? 360.0f : 430.0f), h - 36.0f);
     const float mx = (w - mw) * 0.5f;
     const float my = (h - mh) * 0.5f;
     const D2D1_RECT_F card{mx, my, mx + mw, my + mh};
+    if (!running) {
+        hits_.push_back({"bug_backdrop", D2D1::RectF(0.0f, 0.0f, w, h), [this]() {
+            std::lock_guard<std::mutex> lk(bug_mu_);
+            bug_modal_open_ = false;
+        }, nullptr, false});
+    } else {
+        hits_.push_back({"bug_backdrop", D2D1::RectF(0.0f, 0.0f, w, h), []() {}, nullptr, false});
+    }
+    hits_.push_back({"bug_body", card, []() {}, nullptr, false});
 
     if (ID2D1SolidColorBrush *bg = solid_brush(rt, col_rgba(15, 14, 24, 0.98f))) {
         rt->FillRoundedRectangle(D2D1::RoundedRect(card, 12.0f, 12.0f), bg);

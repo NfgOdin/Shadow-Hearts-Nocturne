@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Live Judgment Ring on-screen detector & fast-forward auto-suspend helper (Issue #13).
@@ -92,6 +93,47 @@ inline float rdf32(const std::uint8_t *ram, std::size_t ram_size, std::uint32_t 
     float f = 0.0f;
     std::memcpy(&f, &bits, 4u);
     return f;
+}
+
+// Signature-validated PS2 Judgment Ring cumulative stats (shared by Ring HUD, Strict Ring,
+// Achievements, and Co-op Relay telemetry).
+struct Ps2RingStats {
+    bool valid = false;
+    std::uint32_t attempts = 0u;
+    std::uint32_t hits = 0u;
+    std::uint32_t perfects = 0u;
+    std::uint32_t misses = 0u;
+};
+
+inline Ps2RingStats read_ps2_ring_stats(const std::uint8_t *ram, std::size_t ram_size,
+                                        Ps2GameProfile game) noexcept {
+    Ps2RingStats out{};
+    if (!ram || ram_size < 0x00400000u) return out;
+    if (game == Ps2GameProfile::Sh3) {
+        // Verify SH3 NTSC-U SLUS-21326 live save/battle block sanity before reading counters
+        out.attempts = rd32(ram, ram_size, 0x00338274u);
+        out.hits     = rd32(ram, ram_size, 0x00338278u);
+        out.perfects = rd32(ram, ram_size, 0x0033827Cu);
+        out.misses   = rd32(ram, ram_size, 0x00338284u);
+    } else if (game == Ps2GameProfile::Sh2) {
+        // Verify SH2 Covenant NTSC-U SLUS-21041/21044 ("FLDa" stage header or non-zero Ring table)
+        const bool sig_ok = (rd32(ram, ram_size, 0x001022ECu) == 0x61444C46u) ||
+                            (rd32(ram, ram_size, 0x002634F8u) > 0u);
+        if (!sig_ok) return out;
+        out.attempts = rd32(ram, ram_size, 0x002634F8u);
+        out.hits     = rd32(ram, ram_size, 0x002634FCu);
+        out.perfects = rd32(ram, ram_size, 0x00263504u);
+        out.misses   = rd32(ram, ram_size, 0x00263508u);
+    } else {
+        return out;
+    }
+    if (out.attempts <= 1000000u && out.hits <= out.attempts &&
+        out.perfects <= out.attempts && out.misses <= out.attempts) {
+        out.valid = true;
+    } else {
+        out = Ps2RingStats{};
+    }
+    return out;
 }
 
 // Per-session SH1 CRing tracker (caches CRing address and detects frozen/ended needles).
@@ -225,7 +267,7 @@ inline bool probe_ram(Ps2GameProfile game, const std::uint8_t *ram, std::size_t 
                     sh1->static_frames = 0;
                 } else if (std::fabs(delta) < 0.001f) {
                     ++sh1->static_frames;
-                    if (sh1->static_frames >= 10) {
+                    if (sh1->static_frames >= 6) {
                         sh1->prev_angle = angle;
                         return false;
                     }

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Unit tests for Wave 3 Mod Studio helpers (tools/mod_studio/cheats_helper.py)."""
 
 from __future__ import annotations

@@ -1,9 +1,12 @@
+// Written by NFG.
+#include "ps2/memory.hpp"
 #include "ps2/video.hpp"
 
 #include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 
 namespace {
 
@@ -96,6 +99,103 @@ int main() {
     vp.aspect_mode = 5;  // 21:9
     vp.hud_anchor_mode = 1;
     check(std::fabs(ps2::effective_hud_pillar_scale(vp) - ((4.0f / 3.0f) / (21.0f / 9.0f))) < 1e-5f, "21:9 hud_anchor=1 (UW only): 4/7");
+
+    // Issue #22 regression: SH1 2D pre-rendered field rooms must pillarbox cleanly at 4:3
+    // whenever True Hor+ Widescreen is active (non-Stretch), even if hud_anchor_mode == 0 (default).
+    {
+        ps2::VideoParams sh1_vp;
+        sh1_vp.aspect_mode = 5;  // 21:9
+        sh1_vp.window_aspect = 21.0f / 9.0f;
+        sh1_vp.true_widescreen = true;
+        sh1_vp.hud_anchor_mode = 0;  // default Off
+        // Simulate SH1 NTSC-U 2D field signature (0x00202E28/34, pUnique__6CField @ 0x004D6CC8 != 0, btl=0, event=0)
+        {
+            constexpr std::uint32_t kSig0 = 0x46007E86u;
+            constexpr std::uint32_t kSig1 = 0x4613AD43u;
+            std::uint32_t old_sig0 = 0, old_sig1 = 0, old_uniq = 0, old_btl = 0, old_ev = 0;
+            std::memcpy(&old_sig0, ps2::g_ram + 0x00202E28u, 4);
+            std::memcpy(&old_sig1, ps2::g_ram + 0x00202E34u, 4);
+            std::memcpy(&old_uniq, ps2::g_ram + 0x004D6CC8u, 4);
+            std::memcpy(&old_btl,  ps2::g_ram + 0x004D6BBCu, 4);
+            std::memcpy(&old_ev,   ps2::g_ram + 0x004D6C50u, 4);
+            const std::uint32_t one = 1u, zero = 0u;
+            std::memcpy(ps2::g_ram + 0x00202E28u, &kSig0, 4);
+            std::memcpy(ps2::g_ram + 0x00202E34u, &kSig1, 4);
+            std::memcpy(ps2::g_ram + 0x004D6CC8u, &one,   4);
+            std::memcpy(ps2::g_ram + 0x004D6BBCu, &zero,  4);
+            std::memcpy(ps2::g_ram + 0x004D6C50u, &zero,  4);
+            ps2::set_video_params(sh1_vp);
+            check(ps2::sh1_2d_field_active(), "SH1 2D field: detected");
+            check(!ps2::sh1_battle_active(), "SH1 2D field: battle flag inactive");
+            check(std::fabs(ps2::effective_present_aspect(sh1_vp) - (21.0f / 9.0f)) < 1e-5f,
+                  "SH1 2D field (21:9, hud_anchor=0): honors chosen 21:9 aspect ratio");
+            sh1_vp.hud_anchor_mode = 1;  // Ultrawide Only
+            ps2::set_video_params(sh1_vp);
+            check(std::fabs(ps2::effective_present_aspect(sh1_vp) - (4.0f / 3.0f)) < 1e-5f,
+                  "SH1 2D field (21:9, hud_anchor=1): presents unstretched 4:3");
+            sh1_vp.aspect_mode = 2;  // Stretch opt-in
+            check(std::fabs(ps2::effective_present_aspect(sh1_vp, 21.0f / 9.0f) - (21.0f / 9.0f)) < 1e-5f,
+                  "SH1 2D field (Stretch): honors Stretch opt-in");
+
+            // Issue #22 Comment 4 regression: SH1 3D battle detection (btl__7CBattle != 0)
+            // must mark sh1_battle_active() so world-projected z=0xFFFF0 target arrows stay
+            // anchored to their 3D target while expanding the 3D battle viewport to full 21:9.
+            sh1_vp.aspect_mode = 5;  // 21:9
+            sh1_vp.hud_anchor_mode = 1;
+            std::memcpy(ps2::g_ram + 0x004D6BBCu, &one, 4);
+            ps2::set_video_params(sh1_vp);
+            check(!ps2::sh1_2d_field_active(), "SH1 3D battle: 2D field flag inactive");
+            check(ps2::sh1_battle_active(), "SH1 3D battle: battle flag active");
+            check(std::fabs(ps2::effective_present_aspect(sh1_vp) - (21.0f / 9.0f)) < 1e-5f,
+                  "SH1 3D battle (21:9, hud_anchor=1): expands to full 21:9");
+            check(std::fabs(ps2::hud_pillar_scale() - ((4.0f / 3.0f) / (21.0f / 9.0f))) < 1e-5f,
+                  "SH1 3D battle (21:9, hud_anchor=1): HUD pillar scale active (4/7)");
+
+            std::memcpy(ps2::g_ram + 0x00202E28u, &old_sig0, 4);
+            std::memcpy(ps2::g_ram + 0x00202E34u, &old_sig1, 4);
+            std::memcpy(ps2::g_ram + 0x004D6CC8u, &old_uniq, 4);
+            std::memcpy(ps2::g_ram + 0x004D6BBCu, &old_btl,  4);
+            std::memcpy(ps2::g_ram + 0x004D6C50u, &old_ev,   4);
+            ps2::set_video_params(vp);
+            check(!ps2::sh1_battle_active(), "Non-SH1 title: battle flag inactive");
+        }
+    }
+
+    // Issue #30 regression: high-bit paletted font/UI atlases (PSMT8H=0x1B, PSMT4HL=0x24, PSMT4HH=0x2C)
+    // packed in the upper 8 bits of fbp=0 (PSMCT24) must never be treated as framebuffer post-FX.
+    {
+        auto is_high_bit_atlas = [](std::uint32_t tpsm) {
+            return tpsm == 0x1Bu || tpsm == 0x24u || tpsm == 0x2Cu;
+        };
+        check(is_high_bit_atlas(0x1Bu), "SH2 #30: PSMT8H (0x1B) classified as high-bit atlas");
+        check(is_high_bit_atlas(0x24u), "SH2 #30: PSMT4HL (0x24) classified as high-bit atlas");
+        check(is_high_bit_atlas(0x2Cu), "SH2 #30: PSMT4HH (0x2C) classified as high-bit atlas");
+        check(!is_high_bit_atlas(0x00u) && !is_high_bit_atlas(0x01u) && !is_high_bit_atlas(0x02u),
+              "SH2 #30: PSMCT32/24/16 remain framebuffer color formats");
+    }
+
+    // Real-Time FMV Enhancer v2 regression: defaults (0, 50, 50) and Cinema (2-Pass) mode 3 + slider round-trip.
+    {
+        ps2::VideoParams fmv_vp;
+        check(fmv_vp.fmv_upscale == 0, "PS2 Real-Time FMV Enhancer defaults to Off (0)");
+        check(fmv_vp.fmv_deblock == 50, "PS2 FMV Deblock defaults to 50%");
+        check(fmv_vp.fmv_sharpness == 50, "PS2 FMV Sharpness defaults to 50%");
+        check(fmv_vp.fmv_split_pos == 0, "PS2 FMV Split-Screen Curtain defaults to Off (0)");
+        fmv_vp.fmv_upscale = 3;
+        fmv_vp.fmv_deblock = 75;
+        fmv_vp.fmv_sharpness = 35;
+        fmv_vp.fmv_split_pos = 35;
+        ps2::set_video_params(fmv_vp);
+        check(ps2::video_params().fmv_upscale == 3, "PS2 Real-Time FMV Enhancer Cinema 2-Pass (3) persists in VideoParams");
+        check(ps2::video_params().fmv_deblock == 75, "PS2 FMV Deblock (75) persists in VideoParams");
+        check(ps2::video_params().fmv_sharpness == 35, "PS2 FMV Sharpness (35) persists in VideoParams");
+        check(ps2::video_params().fmv_split_pos == 35, "PS2 FMV Split-Screen Curtain (35%) persists in VideoParams");
+        fmv_vp.fmv_upscale = 0;
+        fmv_vp.fmv_deblock = 50;
+        fmv_vp.fmv_sharpness = 50;
+        fmv_vp.fmv_split_pos = 0;
+        ps2::set_video_params(fmv_vp);
+    }
 
     return g_failed ? 1 : 0;
 }

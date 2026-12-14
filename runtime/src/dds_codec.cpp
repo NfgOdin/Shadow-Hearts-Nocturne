@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "ps2/dds_codec.hpp"
 
 #include <algorithm>
@@ -42,10 +43,10 @@ inline std::uint8_t extract_channel(std::uint32_t px, std::uint32_t mask) {
     std::uint32_t bits = 0;
     while (shift + bits < 32u && ((mask >> (shift + bits)) & 1u) != 0u) ++bits;
     if (bits == 0u) return 0u;
-    const std::uint32_t max_v = (bits >= 32u) ? 0xFFFFFFFFu : ((1u << bits) - 1u);
-    const std::uint32_t v = (px & mask) >> shift;
+    const std::uint64_t max_v = (bits >= 32u) ? 0xFFFFFFFFull : ((1ull << bits) - 1ull);
+    const std::uint64_t v = (px & mask) >> shift;
     if (bits == 8u) return static_cast<std::uint8_t>(v);
-    return static_cast<std::uint8_t>((v * 255u + (max_v >> 1)) / max_v);
+    return static_cast<std::uint8_t>((v * 255ull + (max_v >> 1)) / max_v);
 }
 
 // ---- BC1 / BC2 / BC3 / BC4 / BC5 ------------------------------------------------------------------------------------------
@@ -376,6 +377,7 @@ struct DdsInfo {
     std::uint32_t g_mask = 0;
     std::uint32_t b_mask = 0;
     std::uint32_t a_mask = 0;
+    std::uint32_t row_pitch = 0;
     bool has_alpha_mask = false;
     bool is_luminance = false;
 };
@@ -385,9 +387,11 @@ bool parse_dds_header(const std::uint8_t *data, std::size_t len, DdsInfo &out) {
     if (rd32(data + 0) != make_fourcc('D', 'D', 'S', ' ')) return false;
     if (rd32(data + 4) != 124u) return false;
 
+    const std::uint32_t hdr_flags = rd32(data + 8);
     out.height = rd32(data + 12);
     out.width = rd32(data + 16);
-    if (out.width == 0u || out.height == 0u || out.width > 16384u || out.height > 16384u) return false;
+    out.row_pitch = ((hdr_flags & 0x8u) != 0u) ? rd32(data + 20) : 0u;  // DDSD_PITCH
+    if (out.width == 0u || out.height == 0u || out.width > 8192u || out.height > 8192u) return false;
 
     const std::uint8_t *pf = data + 76;
     if (rd32(pf + 0) != 32u) return false;
@@ -431,9 +435,9 @@ bool parse_dds_header(const std::uint8_t *data, std::size_t len, DdsInfo &out) {
             const std::uint32_t dxgi = rd32(data + 128);
             out.pixel_offset = 148;
             switch (dxgi) {
-            case 28u: case 29u: out.fmt = DdsFmt::RGBA8; return true;
-            case 87u: case 91u: out.fmt = DdsFmt::BGRA8; return true;
-            case 88u: case 93u: out.fmt = DdsFmt::BGRX8; return true;
+            case 27u: case 28u: case 29u: out.fmt = DdsFmt::RGBA8; return true;
+            case 87u: case 90u: case 91u: out.fmt = DdsFmt::BGRA8; return true;
+            case 88u: case 92u: case 93u: out.fmt = DdsFmt::BGRX8; return true;
             case 61u: out.fmt = DdsFmt::R8; return true;
             case 70u: case 71u: case 72u: out.fmt = DdsFmt::BC1; return true;
             case 73u: case 74u: case 75u: out.fmt = DdsFmt::BC2; return true;
@@ -482,16 +486,22 @@ bool decode_rgba_bytes(const std::uint8_t *data, std::size_t len, std::uint32_t 
     const std::size_t avail = len - info.pixel_offset;
 
     if (info.fmt == DdsFmt::RGBA8 || info.fmt == DdsFmt::BGRA8 || info.fmt == DdsFmt::BGRX8) {
-        if (avail < px_count * 4u) return false;
+        const std::size_t min_stride = static_cast<std::size_t>(w) * 4u;
+        const std::size_t stride = (info.row_pitch >= min_stride) ? info.row_pitch : min_stride;
+        if (avail < stride * static_cast<std::size_t>(h - 1u) + min_stride) return false;
         out_words.resize(px_count);
-        for (std::size_t i = 0; i < px_count; ++i) {
-            const std::uint8_t *p = src + i * 4u;
-            if (info.fmt == DdsFmt::RGBA8) {
-                out_words[i] = pack_rgba(p[0], p[1], p[2], p[3], ps2_alpha);
-            } else if (info.fmt == DdsFmt::BGRA8) {
-                out_words[i] = pack_rgba(p[2], p[1], p[0], p[3], ps2_alpha);
-            } else {
-                out_words[i] = pack_rgba(p[2], p[1], p[0], 255u, ps2_alpha);
+        for (std::uint32_t y = 0; y < h; ++y) {
+            const std::uint8_t *row = src + static_cast<std::size_t>(y) * stride;
+            std::uint32_t *dst = out_words.data() + static_cast<std::size_t>(y) * w;
+            for (std::uint32_t x = 0; x < w; ++x) {
+                const std::uint8_t *p = row + static_cast<std::size_t>(x) * 4u;
+                if (info.fmt == DdsFmt::RGBA8) {
+                    dst[x] = pack_rgba(p[0], p[1], p[2], p[3], ps2_alpha);
+                } else if (info.fmt == DdsFmt::BGRA8) {
+                    dst[x] = pack_rgba(p[2], p[1], p[0], p[3], ps2_alpha);
+                } else {
+                    dst[x] = pack_rgba(p[2], p[1], p[0], 255u, ps2_alpha);
+                }
             }
         }
         out_w = w;
@@ -500,11 +510,17 @@ bool decode_rgba_bytes(const std::uint8_t *data, std::size_t len, std::uint32_t 
     }
 
     if (info.fmt == DdsFmt::R8) {
-        if (avail < px_count) return false;
+        const std::size_t min_stride = static_cast<std::size_t>(w);
+        const std::size_t stride = (info.row_pitch >= min_stride) ? info.row_pitch : min_stride;
+        if (avail < stride * static_cast<std::size_t>(h - 1u) + min_stride) return false;
         out_words.resize(px_count);
-        for (std::size_t i = 0; i < px_count; ++i) {
-            const std::uint8_t v = src[i];
-            out_words[i] = pack_rgba(v, v, v, 255u, ps2_alpha);
+        for (std::uint32_t y = 0; y < h; ++y) {
+            const std::uint8_t *row = src + static_cast<std::size_t>(y) * stride;
+            std::uint32_t *dst = out_words.data() + static_cast<std::size_t>(y) * w;
+            for (std::uint32_t x = 0; x < w; ++x) {
+                const std::uint8_t v = row[x];
+                dst[x] = pack_rgba(v, v, v, 255u, ps2_alpha);
+            }
         }
         out_w = w;
         out_h = h;
@@ -513,23 +529,30 @@ bool decode_rgba_bytes(const std::uint8_t *data, std::size_t len, std::uint32_t 
 
     if (info.fmt == DdsFmt::UncompressedMasks) {
         const std::size_t bpp = info.rgb_bits / 8u;
-        if (avail < px_count * bpp) return false;
+        const std::size_t min_stride = static_cast<std::size_t>(w) * bpp;
+        const std::size_t stride = (info.row_pitch >= min_stride) ? info.row_pitch : min_stride;
+        if (avail < stride * static_cast<std::size_t>(h - 1u) + min_stride) return false;
         out_words.resize(px_count);
-        for (std::size_t i = 0; i < px_count; ++i) {
-            std::uint32_t raw = 0;
-            for (std::size_t k = 0; k < bpp; ++k) {
-                raw |= static_cast<std::uint32_t>(src[i * bpp + k]) << (8u * k);
-            }
-            if (info.is_luminance) {
-                const std::uint8_t lum = extract_channel(raw, info.r_mask ? info.r_mask : 0xFFu);
-                const std::uint8_t a = info.has_alpha_mask ? extract_channel(raw, info.a_mask) : 255u;
-                out_words[i] = pack_rgba(lum, lum, lum, a, ps2_alpha);
-            } else {
-                const std::uint8_t r = extract_channel(raw, info.r_mask);
-                const std::uint8_t g = extract_channel(raw, info.g_mask);
-                const std::uint8_t b = extract_channel(raw, info.b_mask);
-                const std::uint8_t a = info.has_alpha_mask ? extract_channel(raw, info.a_mask) : 255u;
-                out_words[i] = pack_rgba(r, g, b, a, ps2_alpha);
+        for (std::uint32_t y = 0; y < h; ++y) {
+            const std::uint8_t *row = src + static_cast<std::size_t>(y) * stride;
+            std::uint32_t *dst = out_words.data() + static_cast<std::size_t>(y) * w;
+            for (std::uint32_t x = 0; x < w; ++x) {
+                const std::uint8_t *p = row + static_cast<std::size_t>(x) * bpp;
+                std::uint32_t raw = 0;
+                for (std::size_t k = 0; k < bpp; ++k) {
+                    raw |= static_cast<std::uint32_t>(p[k]) << (8u * k);
+                }
+                if (info.is_luminance) {
+                    const std::uint8_t lum = extract_channel(raw, info.r_mask ? info.r_mask : 0xFFu);
+                    const std::uint8_t a = info.has_alpha_mask ? extract_channel(raw, info.a_mask) : 255u;
+                    dst[x] = pack_rgba(lum, lum, lum, a, ps2_alpha);
+                } else {
+                    const std::uint8_t r = extract_channel(raw, info.r_mask);
+                    const std::uint8_t g = extract_channel(raw, info.g_mask);
+                    const std::uint8_t b = extract_channel(raw, info.b_mask);
+                    const std::uint8_t a = info.has_alpha_mask ? extract_channel(raw, info.a_mask) : 255u;
+                    dst[x] = pack_rgba(r, g, b, a, ps2_alpha);
+                }
             }
         }
         out_w = w;

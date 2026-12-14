@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "launcher_internal.hpp"
 
 #include <algorithm>
@@ -62,7 +63,7 @@ void LauncherApp::start_mod_catalog_fetch() {
     const std::filesystem::path install_dir = state_.paths.root_dir;
     const std::filesystem::path script = state_.paths.mods_script;
     const std::string slug = game_profile(active_game_).slug;
-    const std::string channel = (global_cfg_.update_channel == "nightly") ? "nightly" : "main";
+    const std::string channel = global_cfg_.update_channel.empty() ? "main" : global_cfg_.update_channel;
     HWND target_hwnd = hwnd_;
 
     catalog_thread_ = std::thread([this, root_dir, install_dir, script, slug, channel, target_hwnd]() {
@@ -106,7 +107,7 @@ void LauncherApp::start_mod_catalog_install(const std::string &mod_id) {
     const std::filesystem::path install_dir = state_.paths.root_dir;
     const std::filesystem::path script = state_.paths.mods_script;
     const std::string slug = game_profile(active_game_).slug;
-    const std::string channel = (global_cfg_.update_channel == "nightly") ? "nightly" : "main";
+    const std::string channel = global_cfg_.update_channel.empty() ? "main" : global_cfg_.update_channel;
     HWND target_hwnd = hwnd_;
 
     catalog_thread_ = std::thread([this, root_dir, install_dir, script, slug, channel, mod_id, target_hwnd]() {
@@ -168,17 +169,32 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
     draw_text(rt, nocturne::i18n::tr("launcher.tools.subtitle", "Check GitHub updates (Stable or Nightly), manage HD packs, verify discs, or back up saves."),
               fmt_small_, D2D1::RectF(x, y + 32, x + w, y + 50), pal.text_dim);
 
-    // Subtab switcher (System Health | HD Packs & Mods | Updates) + Refresh button
-    draw_button(rt, "tool_tab_health", D2D1::RectF(x + w - 498, y + 2, x + w - 376, y + 32),
+    // Subtab switcher (System Health | [BETA] HD Packs & Mods | Updates) + Refresh button
+    const bool beta_on = global_cfg_.experimental_beta;
+    if (!beta_on && tools_subtab_ == 1) tools_subtab_ = 0;
+    if (tools_subtab_ == 2) tools_subtab_ = 0;
+
+    const D2D1_RECT_F th_r = beta_on
+        ? D2D1::RectF(x + w - 498, y + 2, x + w - 376, y + 32)
+        : D2D1::RectF(x + w - 358, y + 2, x + w - 236, y + 32);
+    draw_button(rt, "tool_tab_health", th_r,
                 nocturne::i18n::tr("launcher.tools.tab_health", "System Health"), tools_subtab_ == 0 ? with_a(pal.accent_crimson, 0.60f) : pal.card_bg,
                 tools_subtab_ == 0 ? pal.border_hi : pal.border, pal.text, false, [this]() { tools_subtab_ = 0; });
-    draw_button(rt, "tool_tab_mods", D2D1::RectF(x + w - 368, y + 2, x + w - 236, y + 32),
-                nocturne::i18n::tr("launcher.tools.tab_mods", "HD Packs & Mods"), tools_subtab_ == 1 ? with_a(pal.accent_crimson, 0.60f) : pal.card_bg,
-                tools_subtab_ == 1 ? pal.border_hi : pal.border, pal.text, false, [this]() { tools_subtab_ = 1; });
+    if (beta_on) {
+        const D2D1_RECT_F tm_r{x + w - 368, y + 2, x + w - 236, y + 32};
+        draw_button(rt, "tool_tab_mods", tm_r,
+                    "[BETA] " + nocturne::i18n::tr("launcher.tools.tab_mods", "HD Packs & Mods"), tools_subtab_ == 1 ? with_a(pal.accent_crimson, 0.60f) : pal.card_bg,
+                    tools_subtab_ == 1 ? pal.border_hi : pal.border, pal.text, false, [this]() { tools_subtab_ = 1; });
+        register_tooltip(tm_r, nocturne::i18n::tr("launcher.tools.tab_mods_tip",
+            "[BETA] Manage HD Texture Packs (.png/.dds), HD Video Packs, Gameplay Mods, and PS2/PS1 Cheats."));
+    }
     draw_button(rt, "tool_tab_updates", D2D1::RectF(x + w - 228, y + 2, x + w - 108, y + 32),
-                nocturne::i18n::tr("launcher.tools.tab_updates", "Updates"), tools_subtab_ == 2 ? with_a(pal.accent_crimson, 0.60f) : pal.card_bg,
-                tools_subtab_ == 2 ? pal.border_hi : pal.border, pal.text, false, [this]() {
-                    tools_subtab_ = 2;
+                nocturne::i18n::tr("launcher.tools.tab_updates", "Updates"), pal.card_bg,
+                pal.border, pal.text, false, [this]() {
+                    audio_.play(SoundCue::TabSwitch);
+                    updates_page_active_ = true;
+                    page_ = Page::Settings;
+                    focused_id_.clear();
                     bool need_check = false;
                     {
                         std::lock_guard<std::mutex> lk(update_mu_);
@@ -190,7 +206,6 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                 nocturne::i18n::tr("launcher.tools.refresh", "Refresh"), pal.card_bg, pal.border, pal.text, false, [this]() {
                     clear_bitmap_caches();
                     refresh_all(state_);
-                    if (tools_subtab_ == 2) start_update_check();
                     show_toast(nocturne::i18n::tr("launcher.tools.refreshed_toast", "Status refreshed"));
                 });
     y += 62.0f;
@@ -201,184 +216,14 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
     const float right_w = w - left_w - gap;
     const float panel_h = area.bottom - y - 20.0f;
 
-    if (tools_subtab_ == 2) {
-        UpdateCheckResult uinfo;
-        {
-            std::lock_guard<std::mutex> lk(update_mu_);
-            uinfo = update_info_;
-        }
-        const bool is_nightly = (global_cfg_.update_channel == "nightly");
-
-        // Left: Release Channel & Build Status Card
-        const D2D1_RECT_F uc{x, y, x + left_w, y + panel_h};
-        ID2D1SolidColorBrush *b = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(pal.card_bg, &b)) && b) {
-            rt->FillRoundedRectangle(D2D1::RoundedRect(uc, 11, 11), b);
-            b->Release();
-        }
-        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.border, 0.55f), &b)) && b) {
-            rt->DrawRoundedRectangle(D2D1::RoundedRect(uc, 11, 11), b, 1.0f);
-            b->Release();
-        }
-        draw_text(rt, "RELEASE CHANNEL & GITHUB BUILD STATUS", fmt_pill_,
-                  D2D1::RectF(uc.left + 16, uc.top + 14, uc.right - 16, uc.top + 30), pal.accent);
-
-        float uy = uc.top + 42.0f;
-        draw_segmented_row(rt, "upd_chan", uc.left + 12, uy, left_w - 24, "Update Channel",
-                           {"Stable (main)", "Nightly (Opt-In)"}, is_nightly ? 1 : 0, pal, [this](int idx) {
-                               const std::string next = (idx == 1) ? "nightly" : "main";
-                               if (global_cfg_.update_channel != next) {
-                                   global_cfg_.update_channel = next;
-                                   save_global_config(state_.paths.root_dir, global_cfg_);
-                                   // Mirror choice into install_config.json via nocturne_update.py --set-channel
-                                   std::error_code ec;
-                                   const std::filesystem::path sr = state_.paths.scripts_root.empty() ? state_.paths.root_dir : state_.paths.scripts_root;
-                                   if (std::filesystem::is_regular_file(state_.paths.update_script, ec)) {
-                                       const std::filesystem::path py = sr / "tools" / "portable" / "python" / "python.exe";
-                                       const std::wstring py_exe = std::filesystem::is_regular_file(py, ec) ? py.wstring() : L"python.exe";
-                                       const std::wstring params = L"\"" + state_.paths.update_script.wstring() + L"\" --set-channel " +
-                                                                   (next == "nightly" ? L"nightly" : L"main");
-                                       ShellExecuteW(nullptr, L"open", py_exe.c_str(), params.c_str(),
-                                                     sr.c_str(), SW_HIDE);
-                                   }
-                                   show_toast(next == "nightly"
-                                                  ? "Opted into Nightly builds — checking GitHub..."
-                                                  : "Switched to Stable (main) — checking GitHub...");
-                                   start_update_check();
-                               }
-                           });
-        uy += 62.0f;
-        draw_text(rt, is_nightly
-                          ? "Nightly receives the latest Koudelka, SH1/SH3, and Launcher updates as soon as they pass tests."
-                          : "Stable tracks verified main-branch releases. Opt into Nightly anytime for early fixes.",
-                  fmt_small_, D2D1::RectF(uc.left + 18, uy, uc.right - 18, uy + 24), pal.text_dim);
-        uy += 36.0f;
-
-        // Status readout box
-        const D2D1_RECT_F sbox{uc.left + 16, uy, uc.right - 16, uy + 152.0f};
-        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.card_hover, 0.72f), &b)) && b) {
-            rt->FillRoundedRectangle(D2D1::RoundedRect(sbox, 9, 9), b);
-            b->Release();
-        }
-        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(uinfo.update_available ? pal.border_hi : pal.border, 0.7f), &b)) && b) {
-            rt->DrawRoundedRectangle(D2D1::RoundedRect(sbox, 9, 9), b, 1.0f);
-            b->Release();
-        }
-
-        std::string status_text = "Click 'Check for Updates' to compare against GitHub.";
-        D2D1_COLOR_F status_col = pal.text_dim;
-        if (uinfo.checking) {
-            status_text = "Checking GitHub (" + uinfo.channel + ")...";
-            status_col = pal.accent;
-        } else if (uinfo.checked && !uinfo.ok) {
-            status_text = uinfo.error.empty() ? "Could not check GitHub updates." : uinfo.error;
-            status_col = pal.warn;
-        } else if (uinfo.checked && uinfo.ok && uinfo.update_available) {
-            status_text = "UPDATE AVAILABLE on " + uinfo.channel + " (" + uinfo.remote_short + ")";
-            status_col = pal.accent;
-        } else if (uinfo.checked && uinfo.ok) {
-            status_text = "UP TO DATE on " + uinfo.channel + " (" + uinfo.local_short + ")";
-            status_col = pal.good;
-        }
-        float st_tx = sbox.left + 14.0f;
-        if (uinfo.checking) {
-            draw_spinner(rt, sbox.left + 23.0f, sbox.top + 23.0f, 8.0f, pal, 2.0f);
-            st_tx = sbox.left + 38.0f;
-        }
-        draw_text(rt, status_text, fmt_card_title_,
-                  D2D1::RectF(st_tx, sbox.top + 12, sbox.right - 14, sbox.top + 36), status_col);
-        if (uinfo.checking) {
-            draw_activity_bar(rt, D2D1::RectF(sbox.left + 14, sbox.bottom - 14, sbox.right - 14, sbox.bottom - 6),
-                              -1.0f, true, false, pal);
-        }
-
-        const std::string loc_str = uinfo.local_short.empty()
-                                        ? "Installed Build: (click Check for Updates)"
-                                        : ("Installed Build:  " + uinfo.local_short +
-                                           (uinfo.local_date.empty() ? "" : ("  (" + uinfo.local_date + ")")));
-        const std::string rem_str = uinfo.remote_short.empty()
-                                        ? "Latest on GitHub:  —"
-                                        : ("Latest on GitHub:  " + uinfo.remote_short +
-                                           (uinfo.remote_date.empty() ? "" : ("  (" + uinfo.remote_date + ")")));
-        draw_text(rt, loc_str, fmt_body_, D2D1::RectF(sbox.left + 14, sbox.top + 48, sbox.right - 14, sbox.top + 70), pal.text);
-        draw_text(rt, rem_str, fmt_body_, D2D1::RectF(sbox.left + 14, sbox.top + 74, sbox.right - 14, sbox.top + 96), pal.text);
-        if (!uinfo.remote_subject.empty()) {
-            draw_text(rt, "Latest change: " + uinfo.remote_subject, fmt_small_,
-                      D2D1::RectF(sbox.left + 14, sbox.top + 106, sbox.right - 14, sbox.top + 136), pal.text_dim);
-        }
-        if (!state_.paths.scripts_root.empty() && state_.paths.scripts_root != state_.paths.root_dir) {
-            draw_text(rt, "Standalone Install: " + state_.paths.root_dir.string(), fmt_small_,
-                      D2D1::RectF(uc.left + 18, sbox.bottom + 14, uc.right - 18, sbox.bottom + 34), pal.text_dim);
-            draw_text(rt, "Source / Tools Repo: " + state_.paths.scripts_root.string(), fmt_small_,
-                      D2D1::RectF(uc.left + 18, sbox.bottom + 34, uc.right - 18, sbox.bottom + 54), pal.text_dim);
-        }
-
-        // Right: Update & Setup Actions Card
-        const D2D1_RECT_F ac{right_x, y, right_x + right_w, y + panel_h};
-        if (SUCCEEDED(rt->CreateSolidColorBrush(pal.card_bg, &b)) && b) {
-            rt->FillRoundedRectangle(D2D1::RoundedRect(ac, 11, 11), b);
-            b->Release();
-        }
-        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.border, 0.55f), &b)) && b) {
-            rt->DrawRoundedRectangle(D2D1::RoundedRect(ac, 11, 11), b, 1.0f);
-            b->Release();
-        }
-        draw_text(rt, "UPDATE & INSTALLER ACTIONS", fmt_pill_,
-                  D2D1::RectF(ac.left + 16, ac.top + 14, ac.right - 16, ac.top + 30), pal.accent);
-
-        float ay = ac.top + 42.0f;
-        const float bw = right_w - 32.0f;
-        draw_button(rt, "upd_check_now", D2D1::RectF(ac.left + 16, ay, ac.left + 16 + bw, ay + 42),
-                    uinfo.checking ? "Checking GitHub..." : "Check for Updates Now",
-                    pal.card_hover, pal.border_hi, pal.text, false, [this]() {
-                        start_update_check();
-                        show_toast("Checking GitHub (" + global_cfg_.update_channel + ")...");
-                    });
-        ay += 54.0f;
-
-        const bool hi_upd = uinfo.checked && uinfo.ok && uinfo.update_available;
-        const std::string upd_lbl = hi_upd
-            ? ("Quick Update (" + uinfo.remote_short + ") — Restarts Launcher")
-            : ("Check & Apply Engine Update (" + global_cfg_.update_channel + ")");
-        draw_button(rt, "upd_install_now", D2D1::RectF(ac.left + 16, ay, ac.left + 16 + bw, ay + 44),
-                    upd_lbl,
-                    hi_upd ? with_a(pal.accent_crimson, 0.80f) : with_a(pal.accent_crimson, 0.40f),
-                    hi_upd ? pal.accent : pal.border_hi, pal.text, hi_upd, [this]() {
-                        start_quick_update();
-                    });
-        ay += 58.0f;
-
-        draw_button(rt, "upd_open_wizard", D2D1::RectF(ac.left + 16, ay, ac.left + 16 + bw, ay + 40),
-                    "Run 6-Step Setup Walkthrough (Closes Launcher)",
-                    pal.card_hover, pal.border, pal.text, false, [this]() {
-                        std::error_code ec;
-                        if (state_.paths.build_cmd.empty() || !std::filesystem::is_regular_file(state_.paths.build_cmd, ec)) {
-                            show_toast("Shadow Hearts Nocturne Setup.cmd not found in this folder.");
-                            return;
-                        }
-                        const std::filesystem::path sr = state_.paths.scripts_root.empty() ? state_.paths.root_dir : state_.paths.scripts_root;
-                        const std::wstring params = L"/c \"timeout /t 1 /nobreak >nul & call \"" +
-                                                    state_.paths.build_cmd.wstring() + L"\" wizard\"";
-                        ShellExecuteW(nullptr, L"open", L"cmd.exe", params.c_str(), sr.c_str(), SW_SHOWNORMAL);
-                        if (hwnd_) PostMessageW(hwnd_, WM_CLOSE, 0, 0);
-                    });
-        ay += 54.0f;
-        draw_text(rt, "Updates only rebuild the games you already installed. Memory cards, save states, keys.ini, mods, and unpacked discs are never deleted.",
-                  fmt_small_, D2D1::RectF(ac.left + 16, ay, ac.right - 16, ay + 48), pal.text_dim);
-        return;
-    }
-
     if (tools_subtab_ == 1) {
         // Left: 3-Mode Content Manager: Texture Packs (texture_packs/) | Video Packs (video_packs/) | Gameplay Mods (mods/)
         const D2D1_RECT_F pc{x, y, x + left_w, y + panel_h};
-        ID2D1SolidColorBrush *b = nullptr;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(pal.card_bg, &b)) && b) {
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, pal.card_bg)) {
             rt->FillRoundedRectangle(D2D1::RoundedRect(pc, 11, 11), b);
-            b->Release();
         }
-        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.border, 0.55f), &b)) && b) {
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.border, 0.55f))) {
             rt->DrawRoundedRectangle(D2D1::RoundedRect(pc, 11, 11), b, 1.0f);
-            b->Release();
         }
 
         // Top 5-way subtab selector inside left card: Textures | Videos | Mods | Cheats | Catalog
@@ -502,13 +347,11 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                 const auto &cm = cat_snap.mods[ci];
                 const D2D1_RECT_F rr{list_view.left + 4.0f, py, list_view.right - 4.0f, py + 76.0f};
                 if (rr.bottom >= list_view.top && rr.top <= list_view.bottom) {
-                    if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.card_hover, 0.72f), &b)) && b) {
+                    if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.card_hover, 0.72f))) {
                         rt->FillRoundedRectangle(D2D1::RoundedRect(rr, 8, 8), b);
-                        b->Release();
                     }
-                    if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.border, 0.65f), &b)) && b) {
+                    if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.border, 0.65f))) {
                         rt->DrawRoundedRectangle(D2D1::RoundedRect(rr, 8, 8), b, 1.0f);
-                        b->Release();
                     }
                     const std::string title = cm.name + "  v" + cm.version;
                     draw_text(rt, title, fmt_body_, D2D1::RectF(rr.left + 12, rr.top + 7, rr.right - 122, rr.top + 27), pal.text);
@@ -692,13 +535,11 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                 const auto &sd = cm.settings[si];
                 const D2D1_RECT_F row{pc.left + 12.0f, py, list_view.right - 4.0f, py + 54.0f};
                 if (row.bottom >= list_view.top - 4.0f && row.top <= list_view.bottom + 4.0f) {
-                    if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.card_hover, 0.85f), &b)) && b) {
+                    if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.card_hover, 0.85f))) {
                         rt->FillRoundedRectangle(D2D1::RoundedRect(row, 8, 8), b);
-                        b->Release();
                     }
-                    if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.border, 0.45f), &b)) && b) {
+                    if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.border, 0.45f))) {
                         rt->DrawRoundedRectangle(D2D1::RoundedRect(row, 8, 8), b, 1.0f);
-                        b->Release();
                     }
                     const std::string sub = !sd.description.empty()
                         ? sd.description
@@ -763,9 +604,8 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
 
             if (tools_mods_max_scroll_ > 1.0f) {
                 const D2D1_RECT_F sb{pc.right - 12.0f, list_view.top, pc.right - 6.0f, list_view.bottom};
-                if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(22, 24, 38, 0.85f), &b)) && b) {
+                if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(22, 24, 38, 0.85f))) {
                     rt->FillRoundedRectangle(D2D1::RoundedRect(sb, 3, 3), b);
-                    b->Release();
                 }
                 const float th = std::max(30.0f, list_h * (list_h / std::max(1.0f, total_h)));
                 const float ty = list_view.top + (list_h - th) * (tools_mods_scroll_ / tools_mods_max_scroll_);
@@ -818,14 +658,12 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                 const float rh = is_mod ? 84.0f : 52.0f;
                 const D2D1_RECT_F row{pc.left + 12.0f, py, list_view.right - 4.0f, py + rh};
                 if (row.bottom >= list_view.top - 4.0f && row.top <= list_view.bottom + 4.0f) {
-                    if (SUCCEEDED(rt->CreateSolidColorBrush(en ? with_a(pal.card_hover, 0.9f) : with_a(pal.card_bg, 0.5f), &b)) && b) {
+                    if (ID2D1SolidColorBrush *b = solid_brush(rt, en ? with_a(pal.card_hover, 0.9f) : with_a(pal.card_bg, 0.5f))) {
                         rt->FillRoundedRectangle(D2D1::RoundedRect(row, 8, 8), b);
-                        b->Release();
                     }
                     const D2D1_COLOR_F bdr_c = has_conflict ? pal.warn : (en ? with_a(pal.border_hi, 0.5f) : with_a(pal.border, 0.35f));
-                    if (SUCCEEDED(rt->CreateSolidColorBrush(bdr_c, &b)) && b) {
+                    if (ID2D1SolidColorBrush *b = solid_brush(rt, bdr_c)) {
                         rt->DrawRoundedRectangle(D2D1::RoundedRect(row, 8, 8), b, has_conflict ? 1.5f : 1.0f);
-                        b->Release();
                     }
                     draw_button(rt, "pk_tog_" + std::to_string(i), D2D1::RectF(row.left + 8, row.top + 11, row.left + 58, row.top + 41),
                                 en ? "ON" : "OFF", en ? with_a(pal.good, 0.30f) : pal.card_bg,
@@ -947,9 +785,8 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
 
             if (tools_mods_max_scroll_ > 1.0f) {
                 const D2D1_RECT_F sb{pc.right - 12.0f, list_view.top, pc.right - 6.0f, list_view.bottom};
-                if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(22, 24, 38, 0.85f), &b)) && b) {
+                if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(22, 24, 38, 0.85f))) {
                     rt->FillRoundedRectangle(D2D1::RoundedRect(sb, 3, 3), b);
-                    b->Release();
                 }
                 const float th = std::max(30.0f, list_h * (list_h / std::max(1.0f, total_h)));
                 const float ty = list_view.top + (list_h - th) * (tools_mods_scroll_ / tools_mods_max_scroll_);
@@ -960,24 +797,28 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
 
         // Right: HD Toggles, FMV Summary & Batch Upscaler Actions
         const D2D1_RECT_F mc{right_x, y, right_x + right_w, y + panel_h};
-        if (SUCCEEDED(rt->CreateSolidColorBrush(pal.card_bg, &b)) && b) {
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, pal.card_bg)) {
             rt->FillRoundedRectangle(D2D1::RoundedRect(mc, 11, 11), b);
-            b->Release();
         }
-        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.border, 0.55f), &b)) && b) {
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.border, 0.55f))) {
             rt->DrawRoundedRectangle(D2D1::RoundedRect(mc, 11, 11), b, 1.0f);
-            b->Release();
         }
+        const D2D1_RECT_F mclip{mc.left + 4.0f, mc.top + 4.0f, mc.right - 4.0f, mc.bottom - 4.0f};
+        rt->PushAxisAlignedClip(mclip, D2D1_ANTIALIAS_MODE_ALIASED);
+        has_clip_rect_ = true;
+        active_clip_rect_ = mclip;
         draw_text(rt, "CONTENT PACKS, MOD ENGINE & AI UPSCALERS", fmt_pill_, D2D1::RectF(mc.left + 16, mc.top + 12, mc.right - 16, mc.top + 28), pal.accent);
 
-        float my = mc.top + 32.0f;
+        const bool mod_compact = (panel_h < 570.0f);
+        const float tog_gap = mod_compact ? 36.0f : 42.0f;
+        float my = mc.top + (mod_compact ? 28.0f : 32.0f);
         const float mw = right_w - 32.0f;
         draw_toggle_row(rt, "mod_hd_tex", mc.left + 16, my, mw, "HD Texture Packs (texture_packs/)",
                         "Async zero-hitch 2x/4x/8x texture loading", state_.settings.hd_textures, pal, [this](bool v) {
                             state_.settings.hd_textures = v;
                             persist_settings(v ? "HD Texture Packs enabled" : "HD Texture Packs disabled");
                         });
-        my += 42.0f;
+        my += tog_gap;
         const std::string fmv_sub = state_.fmv_mods.mp4_count > 0
             ? (std::to_string(state_.fmv_mods.mp4_count) + " .mp4 cutscene(s) in video_packs/ (" + format_bytes(state_.fmv_mods.bytes) + ")")
             : "Drop <hash>.mp4 cutscenes in video_packs/ (WMF HW decode)";
@@ -986,21 +827,24 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                             state_.settings.hd_fmv = v;
                             persist_settings(v ? "HD Video Packs enabled" : "HD Video Packs disabled");
                         });
-        my += 42.0f;
-        draw_toggle_row(rt, "mod_tex_dump", mc.left + 16, my, mw, "Runtime GPU Texture Dumping",
-                        "Saves static textures to dumps/textures/ (" + std::to_string(state_.dumped_tex_count) + " PNGs)",
+        my += tog_gap;
+        draw_toggle_row(rt, "mod_tex_dump", mc.left + 16, my, mw,
+                        nocturne::i18n::tr("launcher.mods.tex_dump", "Runtime GPU Texture Dumping"),
+                        nocturne::i18n::tr_fmt("launcher.mods.tex_dump_sub", "Saves static textures to dumps/textures/ ({0} PNGs)",
+                                               {std::to_string(state_.dumped_tex_count)}),
                         state_.settings.tex_dump, pal, [this](bool v) {
                             state_.settings.tex_dump = v;
-                            persist_settings(v ? "Texture dumping ON (skips render targets & FMVs)" : "Texture dumping OFF");
+                            persist_settings(v ? nocturne::i18n::tr("launcher.mods.tex_dump_on", "Texture dumping ON (skips render targets & FMVs)")
+                                               : nocturne::i18n::tr("launcher.mods.tex_dump_off", "Texture dumping OFF"));
                         });
-        my += 42.0f;
+        my += tog_gap;
         draw_toggle_row(rt, "mod_fmv_dump", mc.left + 16, my, mw, "Log & Dump FMV Streams",
                         "Saves cutscene dumps in dumps/fmv/ (" + std::to_string(state_.dumped_fmv_count) + " saved)",
                         state_.settings.fmv_dump, pal, [this](bool v) {
                             state_.settings.fmv_dump = v;
                             persist_settings(v ? "FMV stream dumping ON" : "FMV stream dumping OFF");
                         });
-        my += 46.0f;
+        my += mod_compact ? 40.0f : 46.0f;
 
         auto resolve_disc1_and_py = [this](std::filesystem::path &disc_layer0, std::wstring &py_exe) -> bool {
             std::error_code ec;
@@ -1083,7 +927,8 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
         };
 
         // --- Textures Section ---
-        const char *tex_hdr = (game_profile(active_game_).disc_count >= 2) ? "TEXTURES (DISC 1 & 2)" : "TEXTURES (DISC 1)";
+        const int dc = game_profile(active_game_).disc_count;
+        const char *tex_hdr = (dc >= 4) ? "TEXTURES (DISC 1-4)" : (dc >= 2 ? "TEXTURES (DISC 1 & 2)" : "TEXTURES (DISC 1)");
         draw_text(rt, tex_hdr, fmt_pill_, D2D1::RectF(mc.left + 16, my, mc.right - 16, my + 16), pal.text_dim);
         my += 18.0f;
 
@@ -1108,60 +953,63 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                             : std::wstring(L"python");
                         const std::wstring params = L"/k \"" + py_exe + L" \"" + state_.paths.upscale_script.wstring() + L"\" --input \"" +
                                                     state_.paths.dumps_textures_dir.wstring() + L"\" --output \"" +
-                                                    (state_.paths.texture_packs_dir / hd_pack_wname).wstring() + L"\" --scale 4 --auto-setup\"";
+                                                    (state_.paths.texture_packs_dir / hd_pack_wname).wstring() + L"\" --scale 4 --auto-setup --repair\"";
                         ShellExecuteW(hwnd_, L"open", L"cmd.exe", params.c_str(), sr.c_str(), SW_SHOWNORMAL);
                         show_toast("Launched AI Texture Upscaler console");
                     });
         my += 36.0f;
 
-        const D2D1_RECT_F pcsx2_btn{mc.left + 16, my, mc.left + 16 + mw, my + 30};
-        draw_button(rt, "mod_convert_pcsx2_dds", pcsx2_btn,
-                    nocturne::i18n::tr("launcher.mods.btn_convert_pcsx2", "Import / Convert PCSX2 Pack (.dds / .png)"),
-                    with_a(pal.accent_crimson, 0.42f), pal.border_hi, pal.accent, false, [this]() {
-                        IFileOpenDialog *dlg = nullptr;
-                        if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))) && dlg) {
-                            DWORD opts = 0;
-                            if (SUCCEEDED(dlg->GetOptions(&opts))) dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-                            dlg->SetTitle(L"Select PCSX2 Texture Pack Folder (.dds / .png)");
-                            if (SUCCEEDED(dlg->Show(hwnd_))) {
-                                IShellItem *item = nullptr;
-                                if (SUCCEEDED(dlg->GetResult(&item)) && item) {
-                                    PWSTR wpath = nullptr;
-                                    if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &wpath)) && wpath) {
-                                        std::error_code ec;
-                                        const std::filesystem::path sr = state_.paths.scripts_root.empty() ? state_.paths.root_dir : state_.paths.scripts_root;
-                                        const std::filesystem::path portable_py = sr / "tools" / "portable" / "python" / "python.exe";
-                                        const std::wstring py_exe = std::filesystem::is_regular_file(portable_py, ec)
-                                            ? (L"\"" + portable_py.wstring() + L"\"")
-                                            : std::wstring(L"python");
-                                        const std::filesystem::path conv_script = sr / "scripts" / "pcsx2_pack_convert.py";
-                                        const std::wstring slug_w = utf8_to_wide(game_profile(active_game_).slug);
-                                        const std::wstring params =
-                                            L"/k \"" + py_exe + L" -X utf8 \"" + conv_script.wstring() +
-                                            L"\" --install-dir \"" + state_.paths.root_dir.wstring() +
-                                            L"\" --game " + slug_w +
-                                            L" --input \"" + std::wstring(wpath) + L"\"\"";
-                                        if (!state_.settings.hd_textures) {
-                                            state_.settings.hd_textures = true;
-                                            persist_settings(nocturne::i18n::tr("launcher.mods.pcsx2_started", "Started PCSX2 .dds/.png pack conversion -> texture_packs/"));
-                                        } else {
-                                            show_toast(nocturne::i18n::tr("launcher.mods.pcsx2_started", "Started PCSX2 .dds/.png pack conversion -> texture_packs/"));
+        if (active_game_ != GameId::Koudelka) {
+            const D2D1_RECT_F pcsx2_btn{mc.left + 16, my, mc.left + 16 + mw, my + 30};
+            draw_button(rt, "mod_convert_pcsx2_dds", pcsx2_btn,
+                        nocturne::i18n::tr("launcher.mods.btn_convert_pcsx2", "Import / Convert PCSX2 Pack (.dds / .png)"),
+                        with_a(pal.accent_crimson, 0.42f), pal.border_hi, pal.accent, false, [this]() {
+                            IFileOpenDialog *dlg = nullptr;
+                            if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))) && dlg) {
+                                DWORD opts = 0;
+                                if (SUCCEEDED(dlg->GetOptions(&opts))) dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+                                dlg->SetTitle(L"Select PCSX2 Texture Pack Folder (.dds / .png)");
+                                if (SUCCEEDED(dlg->Show(hwnd_))) {
+                                    IShellItem *item = nullptr;
+                                    if (SUCCEEDED(dlg->GetResult(&item)) && item) {
+                                        PWSTR wpath = nullptr;
+                                        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &wpath)) && wpath) {
+                                            std::error_code ec;
+                                            const std::filesystem::path sr = state_.paths.scripts_root.empty() ? state_.paths.root_dir : state_.paths.scripts_root;
+                                            const std::filesystem::path portable_py = sr / "tools" / "portable" / "python" / "python.exe";
+                                            const std::wstring py_exe = std::filesystem::is_regular_file(portable_py, ec)
+                                                ? (L"\"" + portable_py.wstring() + L"\"")
+                                                : std::wstring(L"python");
+                                            const std::filesystem::path conv_script = sr / "scripts" / "pcsx2_pack_convert.py";
+                                            const std::wstring slug_w = utf8_to_wide(game_profile(active_game_).slug);
+                                            const std::wstring params =
+                                                L"/k \"" + py_exe + L" -X utf8 \"" + conv_script.wstring() +
+                                                L"\" --install-dir \"" + state_.paths.root_dir.wstring() +
+                                                L"\" --game " + slug_w +
+                                                L" --input \"" + std::wstring(wpath) + L"\"\"";
+                                            if (!state_.settings.hd_textures) {
+                                                state_.settings.hd_textures = true;
+                                                persist_settings(nocturne::i18n::tr("launcher.mods.pcsx2_started", "Started PCSX2 .dds/.png pack conversion -> texture_packs/"));
+                                            } else {
+                                                show_toast(nocturne::i18n::tr("launcher.mods.pcsx2_started", "Started PCSX2 .dds/.png pack conversion -> texture_packs/"));
+                                            }
+                                            ShellExecuteW(hwnd_, L"open", L"cmd.exe", params.c_str(), sr.c_str(), SW_SHOWNORMAL);
+                                            CoTaskMemFree(wpath);
                                         }
-                                        ShellExecuteW(hwnd_, L"open", L"cmd.exe", params.c_str(), sr.c_str(), SW_SHOWNORMAL);
-                                        CoTaskMemFree(wpath);
+                                        item->Release();
                                     }
-                                    item->Release();
                                 }
+                                dlg->Release();
                             }
-                            dlg->Release();
-                        }
-                    });
-        register_tooltip(pcsx2_btn, nocturne::i18n::tr("launcher.mods.btn_convert_pcsx2_tip",
-            "Converts a PCSX2 .dds or .png HD texture pack into Nocturne's hash format (supports RGBA8, BC1/DXT1, BC2/DXT3, BC3/DXT5, BC7) and installs it into texture_packs/."));
-        my += 36.0f;
+                        });
+            register_tooltip(pcsx2_btn, nocturne::i18n::tr("launcher.mods.btn_convert_pcsx2_tip",
+                "Converts a PCSX2 .dds or .png HD texture pack into Nocturne's hash format (supports RGBA8, BC1/DXT1, BC2/DXT3, BC3/DXT5, BC7) and installs it into texture_packs/."));
+            my += 36.0f;
+        }
 
         // --- FMV Cutscenes Section ---
-        const char *fmv_hdr = (game_profile(active_game_).disc_count >= 2) ? "FMV CUTSCENES (DISC 1 & 2)" : "FMV CUTSCENES (DISC 1)";
+        const int dcv = game_profile(active_game_).disc_count;
+        const char *fmv_hdr = (dcv >= 4) ? "FMV CUTSCENES (DISC 1-4)" : (dcv >= 2 ? "FMV CUTSCENES (DISC 1 & 2)" : "FMV CUTSCENES (DISC 1)");
         draw_text(rt, fmv_hdr, fmt_pill_, D2D1::RectF(mc.left + 16, my + 4, mc.left + 16 + mw - 180, my + 22), pal.text_dim);
         draw_text(rt, "AI Scale:", fmt_small_, D2D1::RectF(mc.right - 196, my + 3, mc.right - 134, my + 22), pal.text_dim,
                   DWRITE_TEXT_ALIGNMENT_TRAILING);
@@ -1259,35 +1107,39 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                     });
         draw_button(rt, "mod_new_scaffold", D2D1::RectF(mc.left + 24 + iw, my, mc.left + 16 + mw, my + 32),
                     "New Mod Scaffold", pal.card_hover, pal.border, pal.text, false, [this]() {
+                        std::string mod_name = "MyCustomMod";
+                        std::error_code ec;
+                        const auto mods_root = state_.paths.game_dir / "mods";
+                        for (int n = 2; n < 100 && std::filesystem::exists(mods_root / mod_name, ec); ++n) {
+                            mod_name = "MyCustomMod_" + std::to_string(n);
+                        }
                         std::string msg;
-                        if (create_mod_scaffold(state_.paths, "MyCustomMod", &msg)) {
+                        if (create_mod_scaffold(state_.paths, mod_name, &msg)) {
                             refresh_all(state_);
                             packs_view_mode_ = 2;
                         }
                         show_toast(msg);
                     });
+        has_clip_rect_ = false;
+        rt->PopAxisAlignedClip();
         return;
     }
 
     // Left: Health Checklist Card
     const D2D1_RECT_F hc{x, y, x + left_w, y + panel_h};
-    ID2D1SolidColorBrush *b = nullptr;
-    if (SUCCEEDED(rt->CreateSolidColorBrush(pal.card_bg, &b)) && b) {
+    if (ID2D1SolidColorBrush *b = solid_brush(rt, pal.card_bg)) {
         rt->FillRoundedRectangle(D2D1::RoundedRect(hc, 11, 11), b);
-        b->Release();
     }
-    if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.border, 0.55f), &b)) && b) {
+    if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.border, 0.55f))) {
         rt->DrawRoundedRectangle(D2D1::RoundedRect(hc, 11, 11), b, 1.0f);
-        b->Release();
     }
     draw_text(rt, "INSTALLATION & DISC HEALTH", fmt_pill_, D2D1::RectF(hc.left + 16, hc.top + 14, hc.right - 16, hc.top + 30), pal.accent);
 
     float hy = hc.top + 38.0f;
     const float row_pitch = state_.health.size() >= 8 ? 48.0f : 56.0f;
     for (const auto &item : state_.health) {
-        if (SUCCEEDED(rt->CreateSolidColorBrush(item.ok ? pal.good : pal.warn, &b)) && b) {
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, item.ok ? pal.good : pal.warn)) {
             rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(hc.left + 24, hy + 10), 4.5f, 4.5f), b);
-            b->Release();
         }
         draw_text(rt, item.label, fmt_body_, D2D1::RectF(hc.left + 38, hy, hc.right - 16, hy + 19), pal.text);
         draw_text(rt, item.detail, fmt_small_, D2D1::RectF(hc.left + 38, hy + 19, hc.right - 16, hy + 36), pal.text_dim);
@@ -1296,52 +1148,21 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
 
     // Right: Maintenance Actions & Quick Folders
     const D2D1_RECT_F ac{right_x, y, right_x + right_w, y + panel_h};
-    if (SUCCEEDED(rt->CreateSolidColorBrush(pal.card_bg, &b)) && b) {
+    if (ID2D1SolidColorBrush *b = solid_brush(rt, pal.card_bg)) {
         rt->FillRoundedRectangle(D2D1::RoundedRect(ac, 11, 11), b);
-        b->Release();
     }
-    if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.border, 0.55f), &b)) && b) {
+    if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.border, 0.55f))) {
         rt->DrawRoundedRectangle(D2D1::RoundedRect(ac, 11, 11), b, 1.0f);
-        b->Release();
     }
     draw_text(rt, "MAINTENANCE ACTIONS", fmt_pill_, D2D1::RectF(ac.left + 16, ac.top + 14, ac.right - 16, ac.top + 30), pal.accent);
 
     float ay = ac.top + 38.0f;
     const float bw = right_w - 32.0f;
-    const bool show_dc_btn = (active_game_ == GameId::Covenant);
-    const float btn_h = show_dc_btn ? 34.0f : 40.0f;
-    const float btn_step = show_dc_btn ? 40.0f : 48.0f;
-    if (show_dc_btn) {
-        const std::string dc_btn_lbl = state_.dc_upgraded
-            ? (state_.dc_edition == "undub"
-                   ? "Director's Cut (UnDub) Active — Re-run / Switch Audio"
-                   : "Director's Cut Active — Re-run / Switch to UnDub")
-            : "Upgrade Covenant to Director's Cut (Scan JP ISOs)";
-        draw_button(rt, "tool_dc_upgrade", D2D1::RectF(ac.left + 16, ay, ac.left + 16 + bw, ay + btn_h),
-                    dc_btn_lbl,
-                    state_.dc_upgraded ? with_a(pal.accent, 0.22f) : with_a(pal.accent_crimson, 0.78f),
-                    pal.accent, pal.text, !state_.dc_upgraded, [this]() {
-                        std::error_code ec;
-                        if (state_.paths.dc_upgrade_script.empty() || !std::filesystem::is_regular_file(state_.paths.dc_upgrade_script, ec)) {
-                            show_toast("scripts/sh2_dc_upgrade.py not found in Nocturne folder");
-                            return;
-                        }
-                        const std::filesystem::path sr = state_.paths.scripts_root.empty() ? state_.paths.root_dir : state_.paths.scripts_root;
-                        const std::filesystem::path portable_py = sr / "tools" / "portable" / "python" / "python.exe";
-                        const std::wstring py_exe = std::filesystem::is_regular_file(portable_py, ec) ? portable_py.wstring() : L"python";
-                        wchar_t self_exe[MAX_PATH * 4] = {};
-                        GetModuleFileNameW(nullptr, self_exe, static_cast<DWORD>(std::size(self_exe)));
-                        std::wstring params = L"\"" + state_.paths.dc_upgrade_script.wstring() + L"\" --install-dir \"" +
-                                              state_.paths.root_dir.wstring() + L"\" --relaunch --wait-pid " +
-                                              std::to_wstring(GetCurrentProcessId());
-                        if (self_exe[0] != L'\0') {
-                            params += L" --launcher-exe \"" + std::wstring(self_exe) + L"\"";
-                        }
-                        ShellExecuteW(nullptr, L"open", py_exe.c_str(), params.c_str(), sr.c_str(), SW_SHOWNORMAL);
-                        if (hwnd_) PostMessageW(hwnd_, WM_CLOSE, 0, 0);
-                    });
-        ay += btn_step;
-    }
+    // Version content (Director's Cut, Koudelka extras) + VU1 bake + 4 fixed actions share the panel height.
+    const int n_btns = version_content_button_count() + (active_game_ != GameId::Koudelka ? 1 : 0) + 4;
+    const float btn_h = n_btns >= 7 ? 30.0f : (n_btns >= 6 ? 34.0f : 40.0f);
+    const float btn_step = n_btns >= 7 ? 36.0f : (n_btns >= 6 ? 40.0f : 48.0f);
+    ay = draw_version_content_buttons(rt, ac.left + 16, ay, bw, btn_h, btn_step, pal);
     if (active_game_ != GameId::Koudelka) {
         const bool has_unbaked_vu1 = state_.vu1_cache.unbaked_count > 0;
         const std::string vu_btn_lbl = has_unbaked_vu1

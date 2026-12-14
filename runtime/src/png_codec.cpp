@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "ps2/png_codec.hpp"
 
 #include "ps2/os.hpp"
@@ -503,7 +504,7 @@ bool decode_rgba_bytes(const std::uint8_t *data, std::size_t len, std::uint32_t 
     }
     const std::uint8_t *idat_ptr = multi_idat ? sc.idat.data() : single_idat;
     const std::size_t idat_len = multi_idat ? sc.idat.size() : single_idat_len;
-    if (!w || !h || w > 16384 || h > 16384 || bit_depth != 8 || interlace != 0 || !idat_ptr || idat_len < 6) return false;
+    if (!w || !h || w > 8192 || h > 8192 || bit_depth != 8 || interlace != 0 || !idat_ptr || idat_len < 6) return false;
     const std::size_t bpp = (color_type == 6) ? 4 : (color_type == 2) ? 3 : (color_type == 4) ? 2 : (color_type == 0 || color_type == 3) ? 1 : 0;
     if (!bpp) return false;
     const std::size_t z_start = (idat_ptr[0] & 0x0Fu) == 8 && (idat_ptr[1] & 0x20u) ? 6 : 2;

@@ -340,6 +340,12 @@ void state(ps2::state::Stream &s) {
         s.pod(f.position);
         s.vec(f.memory);
         s.pod(f.in_memory);
+        if (s.loading() && f.in_memory && f.size > f.memory.size()) {
+            f.size = static_cast<std::uint32_t>(f.memory.size());
+        }
+        if (s.loading() && f.position > f.size) {
+            f.position = f.size;
+        }
     });
 }
 

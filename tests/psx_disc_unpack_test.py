@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Disc-free unit test for scripts/koudelka_prepare.py using synthetic Mode 2/2352 PS1 .bin images."""
 from __future__ import annotations
 
@@ -145,7 +146,84 @@ def main() -> int:
         info = json.loads(open(os.path.join(out_dir, "disc_files", "disc_info.json"), "r", encoding="utf-8").read())
         assert info["discs"]["4"]["boot_exe"] == "SLUS_011.02"
 
-        print("PASS: psx_disc_unpack_test (4 synthetic Mode 2/2352 discs, dedup, RAW2352 XA/STR, FILL, PS-X EXE)")
+        # Dynamic Koudelka overlay base-address discovery regression (PAL/JP shifted bases)
+        import koudelka_build as kb
+
+        def make_mips_overlay(base_addr: int, n_funcs: int, extra_jals: list[int] | None = None) -> bytes:
+            # Realistic variable-length MIPS R3000A functions (prologues + internal/external JALs + epilogues).
+            offsets: list[int] = []
+            cur_off = 0
+            pad_counts: list[int] = []
+            for fi in range(n_funcs):
+                offsets.append(cur_off)
+                pads = (fi * fi + 3 * fi + 1) % 13  # non-periodic variable body length
+                pad_counts.append(pads)
+                cur_off += (8 + pads) * 4
+
+            words: list[int] = []
+            extras = extra_jals or []
+            for fi in range(n_funcs):
+                tgt1 = base_addr + offsets[(fi + 1) % n_funcs]
+                tgt2 = extras[fi % len(extras)] if extras else (base_addr + offsets[(fi + 3) % n_funcs])
+                words.extend([
+                    0x27BDFFE0,                                  # addiu $sp, $sp, -0x20
+                    0x0C000000 | ((tgt1 >> 2) & 0x03FFFFFF),     # jal tgt1
+                    0x00000000,                                  # nop
+                    0x0C000000 | ((tgt2 >> 2) & 0x03FFFFFF),     # jal tgt2
+                    0x00000000,                                  # nop
+                ])
+                words.extend([0x24840001] * pad_counts[fi])      # addiu $a0, $a0, 1 (variable body)
+                words.extend([
+                    0x27BD0020,                                  # addiu $sp, $sp, 0x20
+                    0x03E00008,                                  # jr $ra
+                    0x00000000,                                  # nop
+                ])
+            return struct.pack(f"<{len(words)}I", *words)
+
+        pal_dir = os.path.join(tmp, "pal_ovl_test")
+        pal_ovl_dir = os.path.join(pal_dir, "overlays")
+        os.makedirs(pal_ovl_dir, exist_ok=True)
+        pal_exe_path = os.path.join(pal_dir, "SLES_029.01")
+        pal_exe = bytearray(2048)
+        pal_exe[0:8] = b"PS-X EXE"
+        struct.pack_into("<II", pal_exe, 0x18, 0x80010000, 0xA8000)  # exe_end = 0x800B8000
+        with open(pal_exe_path, "wb") as ef:
+            ef.write(pal_exe)
+        assert kb.read_psx_exe_end(pal_exe_path) == 0x800B8000
+
+        pal_primary = 0x800B9200
+        pal_effect = 0x800D8400
+        battle_bin = make_mips_overlay(pal_primary, 24, extra_jals=[0x80020000, 0x80030000])
+        field_bin = make_mips_overlay(pal_primary, 20, extra_jals=[0x80020000])
+        movie_bin = b"\x00" * 128  # inconclusive -> must inherit shared primary-slot base
+        effect_bin = make_mips_overlay(pal_effect, 18, extra_jals=[0x80020000, pal_primary + 32])
+        for name, blob in (
+            ("BATTLE.BIN", battle_bin),
+            ("FIELD.BIN", field_bin),
+            ("MOVIE.BIN", movie_bin),
+            ("EFFECT.BIN", effect_bin),
+        ):
+            with open(os.path.join(pal_ovl_dir, name), "wb") as of:
+                of.write(blob)
+
+        resolved = {name: (addr, note) for name, addr, note in kb.resolve_overlay_specs(pal_exe_path, pal_ovl_dir)}
+        assert resolved["BATTLE.BIN"][0] == f"0x{pal_primary:08X}", resolved
+        assert resolved["FIELD.BIN"][0] == f"0x{pal_primary:08X}", resolved
+        assert resolved["MOVIE.BIN"][0] == f"0x{pal_primary:08X}", resolved
+        assert "shared" in resolved["MOVIE.BIN"][1], resolved
+        assert resolved["EFFECT.BIN"][0] == f"0x{pal_effect:08X}", resolved
+
+        # Fallback check: all-zero overlays must fall back cleanly to NTSC-U defaults
+        fb_dir = os.path.join(tmp, "fallback_ovl")
+        os.makedirs(fb_dir, exist_ok=True)
+        for name in ("BATTLE.BIN", "EFFECT.BIN"):
+            with open(os.path.join(fb_dir, name), "wb") as of:
+                of.write(b"\x00" * 256)
+        fb_res = {name: addr for name, addr, _ in kb.resolve_overlay_specs(pal_exe_path, fb_dir)}
+        assert fb_res["BATTLE.BIN"] == "0x800B6DF0", fb_res
+        assert fb_res["EFFECT.BIN"] == "0x800D5DAC", fb_res
+
+        print("PASS: psx_disc_unpack_test (4 synthetic Mode 2/2352 discs, dedup, RAW2352 XA/STR, FILL, PS-X EXE, dynamic PAL overlay bases)")
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

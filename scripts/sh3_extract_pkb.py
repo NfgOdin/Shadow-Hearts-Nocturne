@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """
 Shadow Hearts: From the New World (SLUS-21326) — Offline .PKB / .CPX / PKFINFO.TBL Extractor
 
@@ -15,7 +16,7 @@ hashes and power-of-two canvases as:
 Usage:
   python scripts/sh3_extract_pkb.py --disc games/sh3-ftnw/disc_files/layer0 --info
   python scripts/sh3_extract_pkb.py --disc games/sh3-ftnw/disc_files/layer0 --extract-tex games/sh3-ftnw/dumps/textures --clean
-  python scripts/sh3_extract_pkb.py --disc games/sh3-ftnw/disc_files/layer0 --extract-tex games/sh3-ftnw/dumps/textures --clean --upscale --output games/sh3-ftnw/mods/textures/SH3_HD_Pack --scale 4
+  python scripts/sh3_extract_pkb.py --disc games/sh3-ftnw/disc_files/layer0 --extract-tex games/sh3-ftnw/dumps/textures --clean --upscale --output games/sh3-ftnw/texture_packs/SH3_HD_Pack --scale 4
   python scripts/sh3_extract_pkb.py --disc games/sh3-ftnw/disc_files/layer0 --extract-fmv games/sh3-ftnw/dumps/fmv --clean
   python scripts/sh3_extract_pkb.py --self-test
 """
@@ -579,7 +580,7 @@ def main() -> int:
                 "--input", str(args.extract_tex),
                 "--output", str(out_pack),
                 "--scale", str(args.scale),
-                "--auto-setup",
+                "--auto-setup", "--repair",
             ]
             print(f"[sh3-pkb] Launching AI upscaler -> {out_pack} ...")
             subprocess.run(cmd, check=True)

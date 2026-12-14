@@ -1,4 +1,5 @@
 #include "keymap.hpp"
+#include "button_prompts.hpp"
 
 #include "ps2/pace.hpp"
 
@@ -489,7 +490,12 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             else config.toast_theme = 0;
             continue;
         }
-        if (name == "mastervolume") { config.master_volume = std::clamp(std::atoi(value.c_str()), 0, 100); continue; }
+        if (name == "mastervolume") { config.master_volume = std::clamp(std::atoi(value.c_str()), 0, 200); continue; }
+        if (name == "volumeboost") {
+            const std::string v = squash(value);
+            config.volume_boost = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
         if (name == "mute") {
             const std::string v = squash(value);
             config.mute = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
@@ -557,9 +563,40 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             else bad("true_widescreen is on or off, ignored");
             continue;
         }
+        if (name == "foliagesway") {
+            const std::string v = squash(value);
+            config.foliage_sway = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
+        if (name == "arachnophobia") {
+            const std::string v = squash(value);
+            config.arachnophobia = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
         if (name == "fmvkeep43") {
             const std::string v = squash(value);
             config.fmv_keep_43 = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
+        if (name == "fmvupscale") {
+            const std::string v = squash(value);
+            if (v == "standard" || v == "1" || v == "on" || v == "true") config.fmv_upscale = 1;
+            else if (v == "strong" || v == "2" || v == "high") config.fmv_upscale = 2;
+            else if (v == "cinema" || v == "3" || v == "2pass" || v == "twopass") config.fmv_upscale = 3;
+            else config.fmv_upscale = 0;
+            continue;
+        }
+        if (name == "fmvdeblock") {
+            config.fmv_deblock = std::clamp(std::atoi(value.c_str()), 0, 100);
+            continue;
+        }
+        if (name == "fmvsharpness") {
+            config.fmv_sharpness = std::clamp(std::atoi(value.c_str()), 0, 100);
+            continue;
+        }
+        if (name == "gameplay60fps") {
+            const std::string v = squash(value);
+            config.gameplay_60fps = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
             continue;
         }
         if (name == "forcebilinear3d") {
@@ -570,6 +607,18 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
         if (name == "ssaadownsample") {
             const std::string v = squash(value);
             config.ssaa_downsample = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
+        if (name == "nfghwgs") {
+            const std::string v = squash(value);
+            config.nfg_hwgs = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
+        if (name == "nfghwgsmsaa") {
+            {
+            const int n = std::atoi(value.c_str());
+            config.nfg_hwgs_msaa = (n == 4 || n == 2) ? n : 1;
+        }
             continue;
         }
         if (name == "autosave") {
@@ -637,6 +686,14 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             config.settings_schema = std::atoi(value.c_str());
             continue;
         }
+        if (name == "menuposx") {
+            config.menu_pos_x = std::atoi(value.c_str());
+            continue;
+        }
+        if (name == "menuposy") {
+            config.menu_pos_y = std::atoi(value.c_str());
+            continue;
+        }
         if (name == "sharp3d") {
             const std::string v = squash(value);
             config.sharp_3d = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
@@ -669,6 +726,25 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             }
             continue;
         }
+        if (name == "stutterlog") {
+            const std::string v = squash(value);
+            config.stutter_log = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
+        if (name == "turboloads") {
+            const std::string v = squash(value);
+            config.turbo_loads = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
+        if (name == "buttonicons") {
+            config.button_icons = nocturne::prompts::parse_mode(value);
+            continue;
+        }
+        if (name == "lowlatency") {
+            const std::string v = squash(value);
+            config.low_latency = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
         if (name == "turboringpause") {
             const std::string v = squash(value);
             config.turbo_ring_pause = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
@@ -682,7 +758,7 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
         if (name == "renderer" || name == "pgxp" || name == "filter3d" || name == "vsync" ||
             name == "psxbloom" || name == "psxfxaa" || name == "psxvignette" || name == "dedither" ||
             name == "visualpreset" || name == "hdrmode" || name == "hdrpeaknits" || name == "hdrpaperwhite" ||
-            name == "fmvupscale") {
+            name == "fmvupscale" || name == "fmvdeblock" || name == "fmvsharpness") {
             continue;  // Koudelka PS1 keys.ini settings shared in common keys.ini
         }
         if (name.rfind("launcher", 0) == 0 || name == "covermode" || name.rfind("hotkey", 0) == 0) {
@@ -729,6 +805,9 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
         }
         config.inputs[it->second] = inputs;
     }
+    if (!config.volume_boost) {
+        config.master_volume = std::clamp(config.master_volume, 0, 100);
+    }
 }
 
 namespace {
@@ -754,10 +833,13 @@ std::string default_file_text(bool is_ps1) {
         "# and mean the place on the keyboard, whatever is printed there: on a German keyboard 'Z' is the key labelled Y.\n"
         "# Mouse: Left Mouse, Right Mouse, Middle Mouse, Mouse X1 and Mouse X2 (the two side buttons), Wheel Up, Wheel Down.\n" +
         std::string(is_ps1
-            ? "# F1, F6, F7, F11 and F12 belong to the program (quick menu, prev/next slot, full screen, screenshot),\n"
-              "# and Ctrl+Numpad 0-9 / Shift+Numpad 0-9 quick-save / quick-load slots 0-9. On some laptops F-keys need Fn.\n"
-            : "# F1, F2, F5, F6, F7, F8, F9, F11 and F12 belong to the program (quick menu, picture look, quick save, prev/next slot,\n"
-              "# quick load, problem report, full screen, screenshot). On some laptops they need Fn: Fn + F1 opens the quick menu.\n") +
+            ? "# F1-F12 and the number pad digits belong to the program and are ignored here (F1 quick menu, F4 photo mode,\n"
+              "# F6/F7 prev/next save slot, F9 problem report, F10 debug HUD, F11 full screen, F12 screenshot).\n"
+              "# Ctrl+Numpad 0-9 / Shift+Numpad 0-9 quick-save / quick-load slots 0-9. On some laptops F-keys need Fn.\n"
+            : "# F1-F12 and the number pad digits belong to the program and are ignored here (F1 quick menu, F2 picture look,\n"
+              "# F4 photo mode, F6/F7 prev/next save slot, F9 problem report, F10 debug HUD, F11 full screen, F12 screenshot).\n"
+              "# Ctrl+Numpad 0-9 / Shift+Numpad 0-9 quick-save / quick-load slots 0-9. On some laptops F-keys need Fn:\n"
+              "# Fn + F1 opens the quick menu.\n") +
         "# A line that cannot be read is ignored and written to the log (logs folder); the rest still works.\n"
         "\n";
     for (int a = 0; a < ActionCount; ++a) {

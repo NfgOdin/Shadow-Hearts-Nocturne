@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "game_profile.hpp"
 #include "ps2/game_dll_abi.hpp"
 #include "psx/game_dll_abi.hpp"

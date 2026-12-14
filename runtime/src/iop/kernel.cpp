@@ -330,11 +330,17 @@ std::vector<int> thread_ids() {
 std::uint64_t switch_count() { return g_switch_count; }
 
 int create_thread(std::uint32_t entry, std::uint32_t stack_size, int priority, std::uint32_t gp, std::uint32_t attr, std::uint32_t option) {
+    const std::uint32_t aligned_stack = (stack_size + 0xFFu) & ~0xFFu;
+    const std::uint32_t stack = alloc(aligned_stack, 1);
+    if (!stack) {
+        std::fprintf(stderr, "[iop] create_thread failed: out of IOP memory (stack 0x%X)\n", aligned_stack);
+        return -400;  // KE_NO_MEMORY
+    }
     Thread t;
     t.id = g_next_thread++;
     t.entry = entry;
-    t.stack_size = (stack_size + 0xFFu) & ~0xFFu;
-    t.stack = alloc(t.stack_size, 1);
+    t.stack_size = aligned_stack;
+    t.stack = stack;
     t.priority = t.init_priority = priority;
     t.gp = gp;
     t.attr = attr;
@@ -863,6 +869,10 @@ bool start_module(int id, const std::string &args, std::function<void(int, int)>
     std::uint32_t argv_size = 4u * static_cast<std::uint32_t>(argv.size() + 1);
     for (const auto &s : argv) argv_size += static_cast<std::uint32_t>(s.size() + 1);
     const std::uint32_t argv_at = alloc(argv_size);
+    if (!argv_at) {
+        std::fprintf(stderr, "[iop] start_module failed: out of IOP memory for argv (%u bytes)\n", argv_size);
+        return false;
+    }
     std::uint32_t text = argv_at + 4u * static_cast<std::uint32_t>(argv.size() + 1);
     for (std::size_t i = 0; i < argv.size(); ++i) {
         set_ram32(argv_at + 4u * static_cast<std::uint32_t>(i), text);
@@ -872,6 +882,10 @@ bool start_module(int id, const std::string &args, std::function<void(int, int)>
     set_ram32(argv_at + 4u * static_cast<std::uint32_t>(argv.size()), 0);
 
     const int tid = create_thread(entry, 0x4000u, kDefaultModulePriority, gp, 0x02000000u, 0);
+    if (tid < 0) {
+        free(argv_at);
+        return false;
+    }
     Thread *t = thread(tid);
     t->on_exit = [id, tid, argv_at, done]() {
         const std::uint32_t result = thread(tid)->context.r[2];

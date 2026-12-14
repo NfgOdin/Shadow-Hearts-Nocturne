@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Shared Gothic overlays for the Nocturne Mod Engine:

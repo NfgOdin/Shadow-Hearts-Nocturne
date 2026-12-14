@@ -1,4 +1,6 @@
+// Written by NFG.
 #include "launcher_internal.hpp"
+#include "../host/button_prompts.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +14,18 @@
 #include <mmsystem.h>
 
 namespace launcher {
+
+namespace {
+// The reader's page turning hint: the D-pad for a controller, otherwise the keys, the wheel and the page edges.
+std::string reader_turn_hint() {
+    namespace pr = nocturne::prompts;
+    const pr::Look l = pr::look();
+    if (l.kind == pr::Look::Pad) {
+        return nocturne::i18n::tr_fmt("launcher.reader.turn_pad", "{0} to turn pages", {pr::icon(l.family, pr::Button::LeftRight)});
+    }
+    return nocturne::i18n::tr_fmt("launcher.reader.turn_keys", "{0} or click the edges to turn pages", {pr::words("{arrows} / {wheel}")});
+}
+}  // namespace
 
 std::filesystem::path LauncherApp::pick_book_file_dialog(const std::wstring &title) {
     wchar_t path_buf[4096] = {};
@@ -99,7 +113,6 @@ void LauncherApp::reader_turn_page(int delta) {
 void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal) {
     const float w_full = area.right - area.left;
     const float h_full = area.bottom - area.top;
-    ID2D1SolidColorBrush *b = nullptr;
 
     // 1. 1890s Victorian / Gothic Library Backdrop (warm candlelit mahogany + arched mullioned windows)
     {
@@ -120,21 +133,19 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
             const float ww = 128.0f, wh = h_full * 0.52f;
             fill_radial_glow(rt, wx, wy + wh * 0.32f, 150.0f, wh * 0.65f,
                              col_rgba(110, 130, 168, 0.09f), col_rgba(20, 14, 18, 0.0f));
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(92, 68, 52, 0.14f), &b)) && b) {
+            if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(92, 68, 52, 0.14f))) {
                 rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(wx - ww * 0.5f, wy, wx + ww * 0.5f, wy + wh), ww * 0.5f, ww * 0.5f), b, 1.6f);
                 rt->DrawLine(D2D1::Point2F(wx, wy + 12.0f), D2D1::Point2F(wx, wy + wh), b, 1.2f);
                 rt->DrawLine(D2D1::Point2F(wx - ww * 0.46f, wy + wh * 0.42f), D2D1::Point2F(wx + ww * 0.46f, wy + wh * 0.42f), b, 1.2f);
                 rt->DrawLine(D2D1::Point2F(wx - ww * 0.46f, wy + wh * 0.72f), D2D1::Point2F(wx + ww * 0.46f, wy + wh * 0.72f), b, 1.2f);
-                b->Release();
             }
         }
         // Subtle recessed dark mahogany wall paneling / wainscoting & warm candle reading-lamp glow
         fill_radial_glow(rt, area.left + w_full * 0.5f, area.top + h_full * 0.55f,
                          w_full * 0.55f, h_full * 0.55f,
                          col_rgba(218, 156, 82, 0.10f), col_rgba(12, 8, 10, 0.0f));
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(58, 34, 24, 0.32f), &b)) && b) {
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(58, 34, 24, 0.32f))) {
             rt->DrawLine(D2D1::Point2F(area.left, area.top + 114.0f), D2D1::Point2F(area.right, area.top + 114.0f), b, 1.4f);
-            b->Release();
         }
     }
 
@@ -143,19 +154,36 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
     const float w = w_full - pad * 2.0f;
     float y = area.top + 16.0f;
 
-    draw_button(rt, "lib_back_quad", D2D1::RectF(x, y + 4.0f, x + 132.0f, y + 38.0f),
-                "< Quadrilogy", pal.card_hover, pal.border_hi, pal.accent, false, [this]() {
-                    audio_.play(SoundCue::TabSwitch);
-                    page_ = Page::Trilogy;
-                });
-
-    draw_text(rt, "LIBRARY", fmt_h1_, D2D1::RectF(x + 148.0f, y, x + w - 600.0f, y + 32.0f), pal.accent);
-    draw_text(rt, "1898 Nemeton Collection  •  Select a category & open any leather-bound tome",
-              fmt_small_, D2D1::RectF(x + 148.0f, y + 34.0f, x + w - 600.0f, y + 52.0f), pal.text_dim);
+    if (card_album_from_trilogy_) {
+        draw_button(rt, "lib_back_quad", D2D1::RectF(x, y + 4.0f, x + 174.0f, y + 38.0f),
+                    nocturne::i18n::tr("launcher.back_collection", "< Émigré Collection"),
+                    pal.card_hover, pal.border_hi, pal.accent, false, [this]() {
+                        audio_.play(SoundCue::TabSwitch);
+                        page_ = Page::Trilogy;
+                    });
+    }
+    const bool wrap_bar = (w < 840.0f);
+    const float title_x = card_album_from_trilogy_ ? (x + 190.0f) : x;
+    const float title_r = wrap_bar ? (x + w) : std::max(title_x + 120.0f, x + w - 600.0f);
+    draw_text(rt, nocturne::i18n::tr("launcher.library.title", "LIBRARY"), fmt_h1_,
+              D2D1::RectF(title_x, y, title_r, y + 32.0f), pal.accent,
+              DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, true);
+    draw_text(rt, nocturne::i18n::tr("launcher.library.subtitle", "1898 Nemeton Collection  •  Select a category & open any leather-bound tome"),
+              fmt_small_, D2D1::RectF(title_x, y + 34.0f, title_r, y + 52.0f), pal.text_dim,
+              DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, true);
 
     // Top-right controls: Hide Unshelved toggle, Animations toggle, + Import Custom Book, Open library/
-    draw_button(rt, "lib_hide_unshelved", D2D1::RectF(x + w - 594.0f, y + 6.0f, x + w - 458.0f, y + 40.0f),
-                global_cfg_.library_hide_unshelved ? "Hide Unshelved: ON" : "Hide Unshelved: OFF",
+    const float bar_y = wrap_bar ? (y + 54.0f) : (y + 6.0f);
+    const float bar_gap = 8.0f;
+    const float b_w1 = wrap_bar ? std::floor((w - bar_gap * 3.0f) * 0.24f) : 136.0f;
+    const float b_w2 = wrap_bar ? std::floor((w - bar_gap * 3.0f) * 0.18f) : 112.0f;
+    const float b_w3 = wrap_bar ? std::floor((w - bar_gap * 3.0f) * 0.30f) : 166.0f;
+    const float b_w4 = wrap_bar ? std::max(80.0f, w - b_w1 - b_w2 - b_w3 - bar_gap * 3.0f) : 156.0f;
+    float bx_bar = wrap_bar ? x : (x + w - b_w1 - b_w2 - b_w3 - b_w4 - bar_gap * 3.0f);
+    draw_button(rt, "lib_hide_unshelved", D2D1::RectF(bx_bar, bar_y, bx_bar + b_w1, bar_y + 34.0f),
+                global_cfg_.library_hide_unshelved
+                    ? nocturne::i18n::tr("launcher.library.hide_unshelved_on", "Hide Unshelved: ON")
+                    : nocturne::i18n::tr("launcher.library.hide_unshelved_off", "Hide Unshelved: OFF"),
                 global_cfg_.library_hide_unshelved ? with_a(pal.accent_crimson, 0.62f) : pal.card_bg,
                 global_cfg_.library_hide_unshelved ? pal.border_hi : pal.border,
                 global_cfg_.library_hide_unshelved ? pal.text : pal.text_dim, false, [this]() {
@@ -164,8 +192,11 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                     library_scroll_ = 0.0f;
                     show_toast(global_cfg_.library_hide_unshelved ? "Hiding unshelved books & empty categories" : "Showing all library categories & slots");
                 });
-    draw_button(rt, "lib_anim_tog", D2D1::RectF(x + w - 450.0f, y + 6.0f, x + w - 338.0f, y + 40.0f),
-                global_cfg_.library_animations ? "Anim: ON" : "Anim: OFF",
+    bx_bar += b_w1 + bar_gap;
+    draw_button(rt, "lib_anim_tog", D2D1::RectF(bx_bar, bar_y, bx_bar + b_w2, bar_y + 34.0f),
+                global_cfg_.library_animations
+                    ? nocturne::i18n::tr("launcher.library.anim_on", "Anim: ON")
+                    : nocturne::i18n::tr("launcher.library.anim_off", "Anim: OFF"),
                 global_cfg_.library_animations ? with_a(pal.accent_crimson, 0.55f) : pal.card_bg,
                 global_cfg_.library_animations ? pal.border_hi : pal.border,
                 global_cfg_.library_animations ? pal.text : pal.text_dim, false, [this]() {
@@ -173,8 +204,10 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                     save_global_config(state_.paths.root_dir, global_cfg_);
                     show_toast(global_cfg_.library_animations ? "Book & page-turn animations: ON" : "Book & page-turn animations: OFF (Instant)");
                 });
-    draw_button(rt, "lib_import_custom", D2D1::RectF(x + w - 330.0f, y + 6.0f, x + w - 164.0f, y + 40.0f),
-                "+ Import Custom Book", with_a(pal.accent, 0.22f), pal.accent, pal.text, false, [this]() {
+    bx_bar += b_w2 + bar_gap;
+    draw_button(rt, "lib_import_custom", D2D1::RectF(bx_bar, bar_y, bx_bar + b_w3, bar_y + 34.0f),
+                nocturne::i18n::tr("launcher.library.import_custom", "+ Import Custom Book"),
+                with_a(pal.accent, 0.22f), pal.accent, pal.text, false, [this]() {
                     const auto picked = pick_book_file_dialog(L"Import Custom PDF or CBZ Book / Manga");
                     if (!picked.empty()) {
                         std::string cid, msg;
@@ -187,15 +220,17 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                         }
                     }
                 });
-    draw_button(rt, "lib_open_dir", D2D1::RectF(x + w - 156.0f, y + 6.0f, x + w, y + 40.0f),
-                "Open library/ Folder", pal.card_bg, pal.border, pal.text_dim, false, [this]() {
+    bx_bar += b_w3 + bar_gap;
+    draw_button(rt, "lib_open_dir", D2D1::RectF(bx_bar, bar_y, bx_bar + b_w4, bar_y + 34.0f),
+                nocturne::i18n::tr("launcher.library.open_folder", "Open library/ Folder"),
+                pal.card_bg, pal.border, pal.text_dim, false, [this]() {
                     std::error_code ec;
                     std::filesystem::create_directories(state_.paths.library_dir, ec);
                     open_in_explorer(state_.paths.library_dir);
                 });
 
     // Strictly Categorized Tabs (Game Manuals live exclusively on each game's Home Hub)
-    y += 58.0f;
+    y += wrap_bar ? 96.0f : 58.0f;
     const char *const kCats[4] = {"Manga", "Strategy Guides", "Novels & Lore", "Custom"};
     const auto matches_cat = [](LibraryKind k, int cat) -> bool {
         if (cat == 0) return k == LibraryKind::Manga;
@@ -263,7 +298,7 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
         return;
     }
 
-    // Quadrilogy-Style Portrait Grimoire / Tome Grid standing on mahogany shelves
+    // Émigré Collection Portrait Grimoire / Tome Grid standing on mahogany shelves
     const int cols = (filtered.size() <= 3) ? static_cast<int>(filtered.size()) : 4;
     const float col_gap = 20.0f;
     const float tome_w = std::min(276.0f, (view_w - col_gap * static_cast<float>(cols - 1)) / static_cast<float>(cols));
@@ -304,9 +339,8 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
         if (shelf_y + 18.0f >= shelf_view.top && row_y <= shelf_view.bottom) {
             fill_hgrad_rounded(rt, D2D1::RoundedRect(D2D1::RectF(shelf_view.left, shelf_y, shelf_view.right - 4.0f, shelf_y + 14.0f), 4, 4),
                                col_rgba(68, 38, 24, 0.95f), col_rgba(42, 22, 14, 0.95f));
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(168, 124, 68, 0.45f), &b)) && b) {
+            if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(168, 124, 68, 0.45f))) {
                 rt->DrawLine(D2D1::Point2F(shelf_view.left + 2, shelf_y + 1), D2D1::Point2F(shelf_view.right - 6, shelf_y + 1), b, 1.2f);
-                b->Release();
             }
         }
 
@@ -332,21 +366,18 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
             if (ready && item.has_progress && item.last_page > 0) {
                 const float rbx = tr.left + tome_w * 0.62f;
                 const D2D1_RECT_F rib{rbx, tr.bottom - 2.0f, rbx + 14.0f, tr.bottom + 15.0f};
-                if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(156, 26, 36, 0.96f), &b)) && b) {
+                if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(156, 26, 36, 0.96f))) {
                     rt->FillRectangle(rib, b);
-                    b->Release();
                 }
-                if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.accent, 0.75f), &b)) && b) {
+                if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.accent, 0.75f))) {
                     rt->DrawLine(D2D1::Point2F(rib.left + 2, rib.top), D2D1::Point2F(rib.left + 2, rib.bottom - 2), b, 0.9f);
                     rt->DrawLine(D2D1::Point2F(rib.right - 2, rib.top), D2D1::Point2F(rib.right - 2, rib.bottom - 2), b, 0.9f);
-                    b->Release();
                 }
             }
 
             // Book cast shadow on shelf
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(0, 0, 0, 0.55f), &b)) && b) {
+            if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(0, 0, 0, 0.55f))) {
                 rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(tr.left + 5, tr.top + 6, tr.right + 7, tr.bottom + 7), 8, 8), b);
-                b->Release();
             }
 
             // Main leather grimoire cover
@@ -360,17 +391,16 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
             const float spine_w = 22.0f;
             fill_hgrad_rounded(rt, D2D1::RoundedRect(D2D1::RectF(tr.left, tr.top, tr.left + spine_w, tr.bottom), 6, 6),
                                col_rgba(0, 0, 0, 0.35f), col_rgba(0, 0, 0, 0.08f));
-            if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.accent, 0.55f), &b)) && b) {
+            if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.accent, 0.55f))) {
                 rt->DrawLine(D2D1::Point2F(tr.left + spine_w, tr.top + 4), D2D1::Point2F(tr.left + spine_w, tr.bottom - 4), b, 1.1f);
                 for (int rib = 0; rib < 5; ++rib) {
                     const float ry = tr.top + 28.0f + static_cast<float>(rib) * ((tome_h - 56.0f) / 4.0f);
                     rt->DrawLine(D2D1::Point2F(tr.left + 2, ry), D2D1::Point2F(tr.left + spine_w - 2, ry), b, 2.0f);
                 }
-                b->Release();
             }
 
             // Outer gilded border + double-line leather tooling + brass corner clasps
-            if (SUCCEEDED(rt->CreateSolidColorBrush(hov ? pal.border_hi : with_a(pal.accent, ready ? 0.72f : 0.42f), &b)) && b) {
+            if (ID2D1SolidColorBrush *b = solid_brush(rt, hov ? pal.border_hi : with_a(pal.accent, ready ? 0.72f : 0.42f))) {
                 rt->DrawRoundedRectangle(trr, b, hov ? 2.0f : 1.2f);
                 rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(tr.left + spine_w + 6, tr.top + 7, tr.right - 7, tr.bottom - 7), 4, 4), b, 0.85f);
                 const float cl = 14.0f;
@@ -380,7 +410,6 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                 };
                 clasp(tr.right - 3, tr.top + 3, -1, +1);
                 clasp(tr.right - 3, tr.bottom - 3, -1, -1);
-                b->Release();
             }
 
             // Front cover inset: framed Page 1 cover thumbnail if cached, else gothic occult crest
@@ -391,9 +420,8 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
             const std::filesystem::path cov_path = ready ? find_cached_cover_page(state_.paths.library_dir, item.id) : std::filesystem::path{};
             ID2D1Bitmap *cov_bmp = !cov_path.empty() ? load_bitmap_cached(rt, cov_path, 320, 420) : nullptr;
 
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(10, 7, 10, 0.72f), &b)) && b) {
+            if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(10, 7, 10, 0.72f))) {
                 rt->FillRoundedRectangle(D2D1::RoundedRect(art_r, 5, 5), b);
-                b->Release();
             }
             if (cov_bmp) {
                 rt->PushAxisAlignedClip(art_r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -410,20 +438,18 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                 const float cx = (art_r.left + art_r.right) * 0.5f;
                 const float cy = (art_r.top + art_r.bottom) * 0.5f;
                 const float rad = std::min(fw_in, art_r.bottom - art_r.top) * 0.30f;
-                if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.accent, ready ? 0.65f : 0.38f), &b)) && b) {
+                if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.accent, ready ? 0.65f : 0.38f))) {
                     rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad, rad), b, 1.5f);
                     rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad * 0.72f, rad * 0.72f), b, 1.0f);
                     rt->DrawLine(D2D1::Point2F(cx, cy - rad * 1.15f), D2D1::Point2F(cx, cy + rad * 1.15f), b, 1.2f);
                     rt->DrawLine(D2D1::Point2F(cx - rad * 1.15f, cy), D2D1::Point2F(cx + rad * 1.15f, cy), b, 1.2f);
-                    b->Release();
                 }
                 draw_text(rt, ready ? "OPEN TO READ" : "UNSHELVED", fmt_pill_,
                           D2D1::RectF(art_r.left + 6, art_r.bottom - 22, art_r.right - 6, art_r.bottom - 4),
                           ready ? pal.accent : pal.text_dim, DWRITE_TEXT_ALIGNMENT_CENTER);
             }
-            if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.accent, 0.58f), &b)) && b) {
+            if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.accent, 0.58f))) {
                 rt->DrawRoundedRectangle(D2D1::RoundedRect(art_r, 5, 5), b, 1.1f);
-                b->Release();
             }
 
             // Embossed gold title plate & metadata below the cover inset
@@ -446,7 +472,7 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
             // Clicking the grimoire opens it (if imported) or prompts to import
             const std::string item_id = item.id;
             const D2D1_RECT_F main_click_r{tr.left, tr.top, tr.right, ready ? (tr.bottom - 38.0f) : tr.bottom};
-            hits_.push_back({tid, main_click_r, [this, item_id, ready]() {
+            push_hit({tid, main_click_r, [this, item_id, ready]() {
                 if (ready) {
                     open_library_reader(item_id);
                 } else {
@@ -475,8 +501,19 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                                     show_toast(msg);
                                 }
                             });
+                const bool rm_armed = (lib_armed_remove_id_ == item_id);
                 draw_button(rt, "lib_rm_" + item_id, D2D1::RectF(fx0 + half_b + 8.0f, btn_y, fx1, btn_y + 24.0f),
-                            "Remove", col_rgba(22, 14, 16, 0.85f), pal.border, pal.warn, false, [this, item_id]() {
+                            rm_armed ? nocturne::i18n::tr("launcher.mc.confirm_del", "Confirm?")
+                                     : nocturne::i18n::tr("launcher.library.remove_btn", "Remove"),
+                            rm_armed ? col_rgba(170, 32, 46, 0.90f) : col_rgba(22, 14, 16, 0.85f),
+                            rm_armed ? pal.border_hi : pal.border,
+                            rm_armed ? col_rgba(255, 250, 240) : pal.warn, false, [this, item_id]() {
+                                if (lib_armed_remove_id_ != item_id) {
+                                    lib_armed_remove_id_ = item_id;
+                                    show_toast("Click Confirm? again to remove library file.");
+                                    return;
+                                }
+                                lib_armed_remove_id_.clear();
                                 std::string msg;
                                 if (remove_library_file(state_, item_id, &msg)) show_toast(msg);
                             });
@@ -489,9 +526,8 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
 
     if (library_max_scroll_ > 1.0f) {
         const D2D1_RECT_F sb{x + w - 8.0f, shelf_view.top, x + w - 2.0f, shelf_view.bottom};
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(22, 24, 38, 0.85f), &b)) && b) {
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(22, 24, 38, 0.85f))) {
             rt->FillRoundedRectangle(D2D1::RoundedRect(sb, 3, 3), b);
-            b->Release();
         }
         const float th = std::max(30.0f, view_h * (view_h / std::max(1.0f, total_h)));
         const float ty = shelf_view.top + (view_h - th) * (library_scroll_ / library_max_scroll_);
@@ -506,22 +542,21 @@ void LauncherApp::render_reader_overlay(ID2D1RenderTarget *rt, float w, float h,
 
     // Replace underlying page hits so clicks stay inside the Tome Reader
     hits_.clear();
+    hover_tooltip_text_.clear();
+    hover_credit_active_ = false;
+    has_clip_rect_ = false;
 
-    ID2D1SolidColorBrush *b = nullptr;
-    if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(7, 5, 8, 0.96f), &b)) && b) {
+    if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(7, 5, 8, 0.96f))) {
         rt->FillRectangle(D2D1::RectF(0, 0, w, h), b);
-        b->Release();
     }
 
     // Top Gothic Reader Toolbar
     const float bar_h = 50.0f;
-    if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(20, 14, 18, 0.98f), &b)) && b) {
+    if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(20, 14, 18, 0.98f))) {
         rt->FillRectangle(D2D1::RectF(0, 0, w, bar_h), b);
-        b->Release();
     }
-    if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.border_hi, 0.55f), &b)) && b) {
+    if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.border_hi, 0.55f))) {
         rt->DrawLine(D2D1::Point2F(0, bar_h), D2D1::Point2F(w, bar_h), b, 1.0f);
-        b->Release();
     }
 
     const int total = library_reader_.page_count();
@@ -542,7 +577,7 @@ void LauncherApp::render_reader_overlay(ID2D1RenderTarget *rt, float w, float h,
 
     draw_text(rt, reader_title_, fmt_card_title_, D2D1::RectF(16, 6, w - 664.0f, 26), pal.accent);
     draw_text(rt, page_lbl + "   •   " + (reader_rtl_ ? "RTL (Manga)" : "LTR (Book)") +
-                  "   •   Arrows / Wheel / Click Edges to turn pages",
+                  "   •   " + reader_turn_hint(),
               fmt_small_, D2D1::RectF(16, 26, w - 664.0f, 46), pal.text_dim);
 
     float bx = w - 654.0f;
@@ -579,7 +614,12 @@ void LauncherApp::render_reader_overlay(ID2D1RenderTarget *rt, float w, float h,
     bar_btn("rdr_ext", 104, "Open External", false, [this]() {
         ShellExecuteW(nullptr, L"open", reader_file_path_.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     });
-    bar_btn("rdr_close", 98, "Close (Esc)", true, [this]() { close_library_reader(); });
+    {
+        namespace pr = nocturne::prompts;
+        const std::string close = nocturne::i18n::tr("launcher.reader.close", "Close");
+        bar_btn("rdr_close", 98, pr::look().kind == pr::Look::Pad ? pr::tagged(close, pr::act(pr::Act::Back)) : close + " (Esc)", true,
+                [this]() { close_library_reader(); });
+    }
 
     // Page viewport
     const D2D1_RECT_F vp{16.0f, bar_h + 10.0f, w - 16.0f, h - 16.0f};
@@ -639,22 +679,20 @@ void LauncherApp::render_reader_overlay(ID2D1RenderTarget *rt, float w, float h,
     const bool is_manual = (reader_item_id_.rfind("manual_", 0) == 0);
     const auto draw_leather_tome_frame = [&](D2D1_RECT_F pages_rect) {
         if (is_manual) {
-            if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.border_hi, 0.55f * open_alpha), &b)) && b) {
+            if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.border_hi, 0.55f * open_alpha))) {
                 rt->DrawRectangle(pages_rect, b, 1.2f);
-                b->Release();
             }
             return;
         }
         const float pad_x = 18.0f, pad_y = 14.0f;
         const D2D1_RECT_F cover{pages_rect.left - pad_x, pages_rect.top - pad_y,
                                 pages_rect.right + pad_x, pages_rect.bottom + pad_y};
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(0, 0, 0, 0.65f * open_alpha), &b)) && b) {
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(0, 0, 0, 0.65f * open_alpha))) {
             rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cover.left + 6, cover.top + 8, cover.right + 10, cover.bottom + 12), 10, 10), b);
-            b->Release();
         }
         fill_hgrad_rounded(rt, D2D1::RoundedRect(cover, 9.0f, 9.0f),
                            col_rgba(56, 20, 24, 0.98f * open_alpha), col_rgba(34, 13, 18, 0.98f * open_alpha));
-        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.accent, 0.74f * open_alpha), &b)) && b) {
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.accent, 0.74f * open_alpha))) {
             rt->DrawRoundedRectangle(D2D1::RoundedRect(cover, 9.0f, 9.0f), b, 1.8f);
             rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cover.left + 4, cover.top + 4, cover.right - 4, cover.bottom - 4), 6.0f, 6.0f), b, 0.9f);
             const float c = 16.0f;
@@ -666,15 +704,13 @@ void LauncherApp::render_reader_overlay(ID2D1RenderTarget *rt, float w, float h,
             corner(cover.right - 3, cover.top + 3, -1, +1);
             corner(cover.left + 3, cover.bottom - 3, +1, -1);
             corner(cover.right - 3, cover.bottom - 3, -1, -1);
-            b->Release();
         }
         for (int s = 3; s >= 1; --s) {
             const float off = static_cast<float>(s) * 2.5f;
             const float shade = 0.88f - static_cast<float>(s) * 0.08f;
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(222 * shade, 206 * shade, 178 * shade, 0.92f * open_alpha), &b)) && b) {
+            if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(222 * shade, 206 * shade, 178 * shade, 0.92f * open_alpha))) {
                 rt->FillRectangle(D2D1::RectF(pages_rect.left - off, pages_rect.top + 2, pages_rect.left - off + 2.2f, pages_rect.bottom - 2), b);
                 rt->FillRectangle(D2D1::RectF(pages_rect.right + off - 2.2f, pages_rect.top + 2, pages_rect.right + off, pages_rect.bottom - 2), b);
-                b->Release();
             }
         }
     };
@@ -687,28 +723,24 @@ void LauncherApp::render_reader_overlay(ID2D1RenderTarget *rt, float w, float h,
                            col_rgba(0, 0, 0, 0.0f), col_rgba(8, 4, 6, 0.42f * open_alpha));
         fill_hgrad_rounded(rt, D2D1::RoundedRect(D2D1::RectF(spine_x, top_y, spine_x + sw, bot_y), 0, 0),
                            col_rgba(8, 4, 6, 0.42f * open_alpha), col_rgba(0, 0, 0, 0.0f));
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(12, 6, 8, 0.65f * open_alpha), &b)) && b) {
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(12, 6, 8, 0.65f * open_alpha))) {
             rt->DrawLine(D2D1::Point2F(spine_x, top_y), D2D1::Point2F(spine_x, bot_y), b, 1.2f);
-            b->Release();
         }
         // Crimson silk bookmark ribbon draped from top of spine
         const float rw = 10.0f;
         const float rh = std::min(72.0f, (bot_y - top_y) * 0.14f);
         const D2D1_RECT_F rib{spine_x - rw * 0.5f, top_y - 12.0f, spine_x + rw * 0.5f, top_y + rh};
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(154, 24, 34, 0.94f * open_alpha), &b)) && b) {
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(154, 24, 34, 0.94f * open_alpha))) {
             rt->FillRectangle(rib, b);
-            b->Release();
         }
-        if (SUCCEEDED(rt->CreateSolidColorBrush(with_a(pal.accent, 0.72f * open_alpha), &b)) && b) {
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.accent, 0.72f * open_alpha))) {
             rt->DrawLine(D2D1::Point2F(rib.left + 1.5f, rib.top), D2D1::Point2F(rib.left + 1.5f, rib.bottom - 5), b, 0.8f);
             rt->DrawLine(D2D1::Point2F(rib.right - 1.5f, rib.top), D2D1::Point2F(rib.right - 1.5f, rib.bottom - 5), b, 0.8f);
-            b->Release();
         }
         // Classic V-notch shadow at ribbon tip
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(14, 8, 10, 0.85f * open_alpha), &b)) && b) {
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(14, 8, 10, 0.85f * open_alpha))) {
             rt->DrawLine(D2D1::Point2F(rib.left, rib.bottom), D2D1::Point2F(spine_x, rib.bottom - 6.0f), b, 2.2f);
             rt->DrawLine(D2D1::Point2F(rib.right, rib.bottom), D2D1::Point2F(spine_x, rib.bottom - 6.0f), b, 2.2f);
-            b->Release();
         }
     };
 
@@ -742,9 +774,8 @@ void LauncherApp::render_reader_overlay(ID2D1RenderTarget *rt, float w, float h,
         }
         // Subtle parchment curl highlight + outer page edge line
         const float edge_x = on_right ? leaf_r.right : leaf_r.left;
-        if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(255, 246, 224, 0.38f * std::sin(flip_t * 3.14159265f)), &b)) && b) {
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(255, 246, 224, 0.38f * std::sin(flip_t * 3.14159265f)))) {
             rt->DrawLine(D2D1::Point2F(edge_x, top_y), D2D1::Point2F(edge_x, top_y + leaf_h), b, 2.2f);
-            b->Release();
         }
     };
 
@@ -805,9 +836,8 @@ void LauncherApp::render_reader_overlay(ID2D1RenderTarget *rt, float w, float h,
                 : D2D1::RectF(hinge_x - cur_w, dy, hinge_x, dy + dh);
             rt->DrawBitmap(from_bmp1, leaf_r, open_alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
             const float edge_x = sweep_r2l ? leaf_r.right : leaf_r.left;
-            if (SUCCEEDED(rt->CreateSolidColorBrush(col_rgba(255, 246, 224, 0.40f * std::sin(flip_t * 3.14159265f)), &b)) && b) {
+            if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(255, 246, 224, 0.40f * std::sin(flip_t * 3.14159265f)))) {
                 rt->DrawLine(D2D1::Point2F(edge_x, dy), D2D1::Point2F(edge_x, dy + dh), b, 2.2f);
-                b->Release();
             }
         }
         draw_spine_and_ribbon(reader_rtl_ ? (dx + dw) : dx, dy, dy + dh);

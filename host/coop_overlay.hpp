@@ -1,7 +1,8 @@
+// Written by NFG.
 #pragma once
 
 // Shared in-game Co-op Chat (F8) and Emote Picker (F7) overlay rendered via ui_draw::Surface
-// for both nocturne_ps2 (host/window.cpp) and nocturne_psx (host/psx_main.cpp).
+// for both nfg_ps2 (host/window.cpp) and nfg_psx (host/psx_main.cpp).
 
 #include "coop_session.hpp"
 #include "ui_draw.hpp"

@@ -135,6 +135,7 @@ void ctc2(Cpu &c, std::uint32_t reg, std::uint32_t value) {
     case 24: g_vi24 = value & 0x0C0Cu; break;
     case 27: v.cmsar0 = value & 0xFFFFu; break;
     case 31:
+        drain_vu_thread();
         vu::regs(1).cmsar0 = value & 0xFFFFu;
         start_vu1(value & 0xFFFFu);
         break;

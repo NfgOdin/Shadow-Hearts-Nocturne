@@ -1,0 +1,11 @@
+{
+  "id": "nfg_ai_player",
+  "name": "AI Player Bridge [BETA]",
+  "version": "0.1.0",
+  "author": "NFG",
+  "game": "koudelka",
+  "coop_safe": false,
+  "default_enabled": false,
+  "category": "Tools",
+  "description": "[BETA] Lets the AI Player program on this PC watch the game and hold controller 1. Does nothing on its own. Needs allow_native_plugins = 1 in keys.ini. Achievements pause while it is on, and it is off in online co-op. Touch your controller to take over at any time."
+}

@@ -1,23 +1,73 @@
-name: Playtest Report
-description: Share how a game ran for you from start to finish (smooth or with issues).
+name: Playtest & Playability Milestone Report
+description: Log a verified start-to-finish milestone for PLAYABILITY.md or report how a game ran for you.
 title: "[Playtest] "
 labels: ["playtest"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thank you for playtesting **Shadow Hearts: Nocturne**! Every report helps us hit 100% start-to-finish playability across the entire Quadrilogy — *"it ran great!"* reports help too.
-        Please do **not** attach disc images, BIOS files, or game assets.
+        Thank you for playtesting **Shadow Hearts: Nocturne**! Reports submitted here help update [`PLAYABILITY.md`](https://github.com/NfgOdin/Shadow-Hearts-Nocturne/blob/nightly/PLAYABILITY.md) toward verified 100% start-to-finish playability across all four games.
+        - **Safe-mode rule:** To mark a milestone `[x] Verified`, please test with **Experimental / Beta Features** set to **OFF** (the default baseline).
+        - Please do **not** attach disc images, BIOS files, or copyrighted game assets.
 
   - type: dropdown
     id: game
     attributes:
       label: Game
       options:
-        - Koudelka (1898, PS1 NTSC-U)
-        - Shadow Hearts (1913, PS2 NTSC-U / PAL)
-        - Shadow Hearts: Covenant (1915, PS2 NTSC-U / PAL / Director's Cut)
-        - Shadow Hearts: From the New World (1929, PS2 NTSC-U / PAL)
+        - "Koudelka (PS1, 4 Discs)"
+        - "Shadow Hearts (PS2, 1 Disc)"
+        - "Shadow Hearts: Covenant (PS2, 2 Discs)"
+        - "Shadow Hearts: From the New World (PS2, 1 Disc)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: region
+    attributes:
+      label: Disc Region / Edition
+      options:
+        - NTSC-U
+        - PAL
+        - NTSC-U + JP Director's Cut Upgrader (Beta)
+    validations:
+      required: true
+
+  - type: input
+    id: build
+    attributes:
+      label: Nocturne Build / Commit Hash
+      description: Found in Launcher -> Tools -> Updates (e.g., `nightly @ 49201a9` or `main v1.0.0`).
+      placeholder: nightly @ 49201a9
+    validations:
+      required: true
+
+  - type: dropdown
+    id: beta_mode
+    attributes:
+      label: Experimental / Beta Features
+      options:
+        - OFF, Default Safe-Mode Baseline (required for PLAYABILITY.md Verified sign-off)
+        - ON, Experimental / Beta Features enabled
+    validations:
+      required: true
+
+  - type: dropdown
+    id: result
+    attributes:
+      label: Milestone Result
+      options:
+        - "[x] Verified: Cleared milestone cleanly (no blocking bugs)"
+        - "[~] Playable with Known Issues: Progressed, but hit visual/audio/minor bugs"
+        - "[ ] Blocked: Crash, freeze, or softlock prevented progress"
+    validations:
+      required: true
+
+  - type: textarea
+    id: far
+    attributes:
+      label: Milestone / How Far Did You Get?
+      description: Match a milestone from PLAYABILITY.md if possible (e.g., "Disc 1 -> Disc 2 Auto Disc Swap", "Asia Arc, Zhaoyang to Kowloon", "Full start-to-finish playthrough").
     validations:
       required: true
 
@@ -35,7 +85,7 @@ body:
     id: pc
     attributes:
       label: PC Specs (CPU & GPU)
-      placeholder: Ryzen 5 5600, GeForce RTX 3060, 1440p / 21:9
+      placeholder: Ryzen 5 5600, GeForce RTX 3060, 1440p / 16:9
 
   - type: dropdown
     id: controls
@@ -46,29 +96,21 @@ body:
         - Keyboard & Mouse
         - Both
 
-  - type: textarea
-    id: far
-    attributes:
-      label: How Far Did You Get?
-      description: e.g., "Disc 1 Nemeton Monastery", "Trans-Siberian train & first boss", "Completed full playthrough".
-    validations:
-      required: true
-
   - type: input
     id: speed
     attributes:
       label: Performance / FPS & Resolution Scale
-      description: e.g., "Locked 60 FPS at 4x", "Slight stutter on battle transitions at 8x".
+      description: e.g., "Locked 60 FPS at 4x", "50 Hz PAL at 2x", "Slight stutter on battle transitions".
 
   - type: textarea
     id: problems
     attributes:
       label: Visual, Audio, Text, or Gameplay Notes
-      description: Note anything odd you saw or heard (tip — press F9 in-game or click the Bug icon in the Launcher to generate a diagnostic report!).
+      description: Note anything odd you saw or heard. In-game, press F1 -> Capture Bug Snapshot (or click the Bug icon in the Launcher) to generate a privacy-scrubbed report + screenshot in `bug_reports\`.
 
   - type: textarea
     id: log
     attributes:
       label: Diagnostic Report / Log (Optional)
-      description: Paste or drag-and-drop a `.md` report from `bug_reports\` or an `F9` report from `reports\`.
+      description: Paste a `.md` report from `bug_reports\` (you can also drag-and-drop screenshots directly into this box).
       render: text

@@ -1,0 +1,12 @@
+{
+  "id": "nfg_model_overhauls",
+  "name": "NFG Model Overhauls",
+  "version": "2.0.0",
+  "author": "NFG",
+  "game": "koudelka",
+  "coop_safe": true,
+  "optional": true,
+  "default_enabled": false,
+  "category": "Visual",
+  "description": "Swap the 3D models of Koudelka, Edward and James. The mod comes without models: put your own rigged koudelka.glb, edward.glb or james.glb in its models folder. Anyone without a file keeps the original look. Needs the Direct3D 11 renderer and PGXP."
+}

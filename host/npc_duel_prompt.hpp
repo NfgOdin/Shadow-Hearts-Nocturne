@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Shadow Hearts: Nocturne — Controller-Friendly Gothic In-Game NPC Challenge Prompt & Bridge
@@ -12,6 +13,7 @@
 //       * Hard:   +75% Bonus (Win: get bet back + 175% profit; Lose: lose bet)
 //   - True Triple Triad Card Bet: Winner picks 1 card from Loser's match hand!
 
+#include "button_prompts.hpp"
 #include "card_album.hpp"
 #include "card_game.hpp"
 
@@ -24,6 +26,7 @@
 #include <fstream>
 #include <functional>
 #include <string>
+#include <vector>
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -123,6 +126,12 @@ inline XInputGetStateFn resolve_xinput() {
     return fn;
 }
 
+// The controller family the last poll read, for Button Icons on Auto (Generic until a pad answers).
+inline nocturne::prompts::Family &modal_pad_family() {
+    static nocturne::prompts::Family f = nocturne::prompts::Family::Generic;
+    return f;
+}
+
 inline std::uint32_t poll_modal_gamepad_mask() {
     if (auto fn = resolve_xinput()) {
         for (DWORD idx = 0; idx < 4; ++idx) {
@@ -139,6 +148,7 @@ inline std::uint32_t poll_modal_gamepad_mask() {
                 if (b & 0x8000) m |= MGP_Y;
                 if (b & 0x0100) m |= MGP_LB;
                 if (b & 0x0200) m |= MGP_RB;
+                modal_pad_family() = nocturne::prompts::Family::Xbox;
                 return m;
             }
         }
@@ -150,12 +160,13 @@ inline std::uint32_t poll_modal_gamepad_mask() {
         ji.dwFlags = JOY_RETURNALL;
         if (joyGetPosEx(id, &ji) == JOYERR_NOERROR) {
             std::uint32_t m = 0;
-            bool is_sony = false;
+            // Only a device with a stick and buttons is a pad: WinMM also lists the joystick interface some gaming mice add
+            // (0 axes, 0 buttons, Y 0, POV 0), which read as Up held (same filter as launcher/launcher_gamepad.cpp).
             JOYCAPSW caps{};
-            if (joyGetDevCapsW(id, &caps, sizeof(caps)) == JOYERR_NOERROR) {
-                is_sony = (caps.wMid == 0x054Cu);
-            }
-            if (ji.dwPOV != 65535u && ji.dwPOV <= 36000u) {
+            if (joyGetDevCapsW(id, &caps, sizeof(caps)) != JOYERR_NOERROR || caps.wNumAxes < 2u || caps.wNumButtons < 4u) continue;
+            const bool is_sony = (caps.wMid == 0x054Cu);
+            modal_pad_family() = nocturne::prompts::family_for_usb(caps.wMid, caps.wPid);
+            if ((caps.wCaps & JOYCAPS_HASPOV) && ji.dwPOV != 65535u && ji.dwPOV <= 36000u) {
                 if (ji.dwPOV <= 4500u || ji.dwPOV >= 31500u) m |= MGP_UP;
                 if (ji.dwPOV >= 4500u && ji.dwPOV <= 13500u) m |= MGP_RIGHT;
                 if (ji.dwPOV >= 13500u && ji.dwPOV <= 22500u) m |= MGP_DOWN;
@@ -244,6 +255,77 @@ struct GothicPromptState {
     }
 };
 
+// One line of UTF-8 text with Button Icons, centred in `r`: the text with the DC's font and colour, the icons with ui_draw
+// into the 32-bit back buffer `surf` wraps. ui_draw keeps red in the low byte and a DIB keeps blue there, so the icons are
+// drawn on a converted copy of the line. Without a buffer the icons become the letters on the buttons.
+inline void draw_prompt_line(HDC dc, ui_draw::Surface &surf, const RECT &r, const std::string &utf8) {
+    namespace glyph = ui_draw::glyph;
+    if (!surf.pixels || !glyph::any(utf8)) {
+        const std::wstring w = detail::utf8_to_wide(nocturne::prompts::plain(utf8));
+        RECT rr = r;
+        DrawTextW(dc, w.c_str(), -1, &rr, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+        return;
+    }
+    TEXTMETRICW tm{};
+    GetTextMetricsW(dc, &tm);
+    const int px = std::max(9, static_cast<int>(tm.tmHeight - tm.tmInternalLeading));
+    struct Part {
+        std::wstring text;
+        glyph::Family f = glyph::Family::Generic;
+        glyph::Button b = glyph::Button::A;
+        bool icon = false;
+        int w = 0;
+    };
+    std::vector<Part> parts;
+    glyph::split(
+        utf8,
+        [&](const std::string &t) {
+            Part p;
+            p.text = detail::utf8_to_wide(t);
+            SIZE sz{};
+            GetTextExtentPoint32W(dc, p.text.c_str(), static_cast<int>(p.text.size()), &sz);
+            p.w = sz.cx;
+            parts.push_back(std::move(p));
+        },
+        [&](glyph::Family f, glyph::Button b) {
+            Part p;
+            p.f = f;
+            p.b = b;
+            p.icon = true;
+            p.w = glyph::advance(f, b, px);
+            parts.push_back(std::move(p));
+        });
+    int total = 0;
+    for (const Part &p : parts) total += p.w;
+    const int cy = (r.top + r.bottom) / 2;
+    int x = r.left + std::max(0, (static_cast<int>(r.right - r.left) - total) / 2);
+    const int x0 = x;
+    for (const Part &p : parts) {
+        if (!p.icon) TextOutW(dc, x, cy - tm.tmHeight / 2, p.text.c_str(), static_cast<int>(p.text.size()));
+        x += p.w;
+    }
+    GdiFlush();  // GDI is done with the pixels before we touch them
+    const int left = std::max(0, static_cast<int>(r.left)), top = std::max(0, static_cast<int>(r.top));
+    const int right = std::min(surf.width, static_cast<int>(r.right)), bottom = std::min(surf.height, static_cast<int>(r.bottom));
+    if (right <= left || bottom <= top) return;
+    const int lw = right - left, lh = bottom - top;
+    const auto swap_rb = [](std::uint32_t c) { return (c & 0xFF00FF00u) | ((c & 0xFFu) << 16) | ((c >> 16) & 0xFFu); };
+    std::vector<std::uint32_t> line(static_cast<std::size_t>(lw) * static_cast<std::size_t>(lh));
+    for (int y = 0; y < lh; ++y)
+        for (int xx = 0; xx < lw; ++xx)
+            line[static_cast<std::size_t>(y) * lw + xx] =
+                swap_rb(surf.pixels[static_cast<std::size_t>(top + y) * surf.width + left + xx]) | 0xFF000000u;
+    ui_draw::Surface tmp(line.data(), lw, lh);
+    x = x0;
+    for (const Part &p : parts) {
+        if (p.icon) glyph::draw(tmp, x - left, cy - top, px, p.f, p.b, 255);
+        x += p.w;
+    }
+    for (int y = 0; y < lh; ++y)
+        for (int xx = 0; xx < lw; ++xx)
+            surf.pixels[static_cast<std::size_t>(top + y) * surf.width + left + xx] = swap_rb(line[static_cast<std::size_t>(y) * lw + xx]);
+}
+
 inline void draw_gothic_prompt(HWND hwnd, HDC hdc, GothicPromptState *st) {
     RECT rc{};
     GetClientRect(hwnd, &rc);
@@ -251,7 +333,18 @@ inline void draw_gothic_prompt(HWND hwnd, HDC hdc, GothicPromptState *st) {
     const int H = rc.bottom - rc.top;
 
     HDC mem = CreateCompatibleDC(hdc);
-    HBITMAP bmp = CreateCompatibleBitmap(hdc, W, H);
+    // A 32-bit DIB, so Button Icons can be drawn straight into it with ui_draw (0xAARRGGBB is its BGRA in memory).
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+    bi.bmiHeader.biWidth = W;
+    bi.bmiHeader.biHeight = -H;  // top-down
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void *bits = nullptr;
+    HBITMAP bmp = (W > 0 && H > 0) ? CreateDIBSection(hdc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
+    if (!bmp) bits = nullptr, bmp = CreateCompatibleBitmap(hdc, W, H);  // no icons then, only their letters
+    ui_draw::Surface icon_surf(static_cast<std::uint32_t *>(bits), bits ? W : 0, bits ? H : 0);
     HGDIOBJ old_bmp = SelectObject(mem, bmp);
 
     // 1. Deep Shadow Hearts Gothic Obsidian-Crimson Gradient Backdrop
@@ -467,7 +560,7 @@ inline void draw_gothic_prompt(HWND hwnd, HDC hdc, GothicPromptState *st) {
         draw_rect_pen(fbox.left - 4, fbox.top - 4, fbox.right + 4, fbox.bottom + 4, RGB(255, 222, 124), 2);
     }
 
-    auto draw_action_btn = [&](const RECT &brc, const wchar_t *lbl, bool enabled, bool primary, bool hov) {
+    auto draw_action_btn = [&](const RECT &brc, const std::string &lbl, bool enabled, bool primary, bool hov) {
         COLORREF bg = !enabled ? RGB(24, 20, 28)
                     : (primary ? (hov ? RGB(154, 34, 56) : RGB(114, 24, 42))
                                : (hov ? RGB(58, 28, 44) : RGB(32, 20, 34)));
@@ -478,20 +571,26 @@ inline void draw_gothic_prompt(HWND hwnd, HDC hdc, GothicPromptState *st) {
         draw_rect_pen(brc.left, brc.top, brc.right, brc.bottom, bdr, primary ? 2 : 1);
         SelectObject(mem, f_badge);
         SetTextColor(mem, enabled ? RGB(255, 246, 224) : RGB(118, 108, 124));
-        RECT tr = brc;
-        DrawTextW(mem, lbl, -1, &tr, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+        draw_prompt_line(mem, icon_surf, brc, lbl);
     };
-    draw_action_btn(st->rc_start, L"Start Duel  [A / Enter]", st->can_start(), true,
-                    st->hovered_id == 20 || (st->focus_row == 2 && st->action_col == 0));
-    draw_action_btn(st->rc_decline, L"Decline  [B / Esc]", true, false,
-                    st->hovered_id == 21 || (st->focus_row == 2 && st->action_col == 1));
+    namespace pr = nocturne::prompts;
+    using pr::Act;
+    draw_action_btn(st->rc_start, pr::tagged(nocturne::i18n::tr("prompts.duel.start", "Start Duel"), pr::act(Act::Ok)),
+                    st->can_start(), true, st->hovered_id == 20 || (st->focus_row == 2 && st->action_col == 0));
+    draw_action_btn(st->rc_decline, pr::tagged(nocturne::i18n::tr("prompts.duel.decline", "Decline"), pr::act(Act::Back)), true,
+                    false, st->hovered_id == 21 || (st->focus_row == 2 && st->action_col == 1));
 
     // Bottom Controller & Keyboard Legend
     SelectObject(mem, f_small);
     SetTextColor(mem, RGB(156, 146, 168));
     RECT r_hint{16, H - 26, W - 16, H - 8};
-    DrawTextW(mem, L"[D-Pad] Select / Adjust Bet   •   [LB/RB] ±250   •   [Y] Max Bet   •   [A/Enter] Start   •   [B/Esc] Back",
-              -1, &r_hint, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    const std::string legend = pr::hint({{Act::Navigate, "duel_select", "Select / Adjust Bet"},
+                                         {Act::Bet250, "duel_bet250", "Bet ±250"},
+                                         {Act::MaxBet, "duel_max_bet", "Max Bet"},
+                                         {Act::Digits, "duel_type_bet", "Type Bet"},
+                                         {Act::Ok, "duel_start", "Start"},
+                                         {Act::Back, "back", "Back"}});
+    draw_prompt_line(mem, icon_surf, r_hint, legend);
 
     BitBlt(hdc, 0, 0, W, H, mem, 0, 0, SRCCOPY);
 
@@ -542,6 +641,11 @@ inline LRESULT CALLBACK gothic_prompt_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, L
         }
         st->prev_gp = m;
         if (trig == 0) return 0;
+        // Button Icons on Auto: a controller press here shows controller buttons, if a key was the last thing used.
+        if (nocturne::prompts::look().kind == nocturne::prompts::Look::Keys &&
+            nocturne::prompts::used_controller(modal_pad_family())) {
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
 
         bool dirty = false;
         if (p & MGP_B) {
@@ -640,6 +744,7 @@ inline LRESULT CALLBACK gothic_prompt_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, L
     }
     case WM_KEYDOWN: {
         if (!st) return 0;
+        if (nocturne::prompts::used_keyboard()) InvalidateRect(hwnd, nullptr, FALSE);
         if (wp == VK_ESCAPE) {
             st->accepted = false; st->done = true; DestroyWindow(hwnd);
         } else if (wp == VK_RETURN) {

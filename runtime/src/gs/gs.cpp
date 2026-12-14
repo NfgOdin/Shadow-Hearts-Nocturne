@@ -48,6 +48,7 @@ namespace {
 alignas(64) std::uint8_t g_memory[kMemorySize];
 
 std::uint64_t g_pmode, g_smode1, g_smode2, g_srfsh, g_synch1, g_synch2, g_syncv;
+std::atomic<std::uint64_t> g_smode2_atomic{0};
 std::uint64_t g_dispfb[2], g_display[2], g_extbuf, g_extdata, g_extwrite, g_bgcolor;
 std::uint64_t g_csr = 0x551B4000ull, g_imr = 0x7F00ull, g_busdir, g_siglblid;
 std::uint32_t g_finish_pending = 0;  // FINISH events that arrived while CSR.FINISH was still set; raised as the game clears the bit
@@ -284,7 +285,13 @@ void download_source(const State &s) {
         return;
     }
     const std::pair<std::uint32_t, std::uint32_t> range{first, end - first};
-    if (queue::active() && std::find(g_seen_ranges.begin(), g_seen_ranges.end(), range) != g_seen_ranges.end()) {
+    const bool seen = queue::active() && std::find(g_seen_ranges.begin(), g_seen_ranges.end(), range) != g_seen_ranges.end();
+    // PS2_READBACK_LOG: what the game reads back (buffer, format, rectangle), to tell a picture grab from a small read.
+    static const bool log_reads = std::getenv("PS2_READBACK_LOG") != nullptr;
+    if (log_reads)
+        std::fprintf(stderr, "[readback] frame %llu reads base 0x%X width %u format 0x%02X at %u,%u size %ux%u (%u bytes of graphics memory, %s)\n",
+                     static_cast<unsigned long long>(frames_run()), sbp, sbw * 64, spsm, x, y, w, h, end - first, seen ? "copy started early" : "first time: waits now");
+    if (seen) {
         gpu::download_async(g_memory, first, end - first, g_transfer_serial);
         g_transfer_stale = true;
         g_stale_first = first;
@@ -325,7 +332,74 @@ void transfer_pixel(std::uint32_t value) {
 std::uint8_t g_carry[4];
 std::size_t g_carried = 0;
 
+// PS2_READBACK_LOG: a fingerprint of every read the game makes and of the big uploads in the 10 s after one, to see
+// whether a game reads a picture only to send the same bytes back (then the engine could keep it on the card).
+namespace rbtrace {
+bool on() {
+    static const bool enabled = std::getenv("PS2_READBACK_LOG") != nullptr;
+    return enabled;
+}
+constexpr std::uint64_t kFnvStart = 1469598103934665603ull;
+void hash(std::uint64_t &h, const std::uint8_t *data, std::size_t bytes) {
+    for (std::size_t i = 0; i < bytes; ++i) h = (h ^ data[i]) * 1099511628211ull;
+}
+struct Pass {
+    bool active = false;
+    std::uint64_t h = kFnvStart, bytes = 0, want = 0;
+    std::uint32_t base = 0, width = 0, psm = 0, x = 0, y = 0, w = 0, h_px = 0;
+};
+Pass g_read, g_write;
+std::uint64_t g_last_read_frame = 0;
+bool g_any_read = false;
+
+std::uint64_t transfer_bytes(std::uint32_t psm, std::uint32_t w, std::uint32_t h) { return static_cast<std::uint64_t>(w) * h * bits_per_pixel(psm) / 8; }
+
+void report(const char *what, const Pass &p) {
+    std::fprintf(stderr, "[readback] frame %llu %s base 0x%X width %u format 0x%02X at %u,%u size %ux%u: %llu bytes, fingerprint %016llX%s\n",
+                 static_cast<unsigned long long>(frames_run()), what, p.base, p.width, p.psm, p.x, p.y, p.w, p.h_px, static_cast<unsigned long long>(p.bytes),
+                 static_cast<unsigned long long>(p.h), p.bytes == p.want ? "" : " (stopped early)");
+}
+
+void start(Pass &p, bool dest, const State &s) {
+    const std::uint64_t buf = s.bitbltbuf, pos = s.trxpos, reg = s.trxreg;
+    p = Pass{};
+    p.active = true;
+    p.base = static_cast<std::uint32_t>(buf >> (dest ? 32 : 0)) & 0x3FFFu;
+    p.width = (static_cast<std::uint32_t>(buf >> (dest ? 48 : 16)) & 0x3Fu) * 64;
+    p.psm = static_cast<std::uint32_t>(buf >> (dest ? 56 : 24)) & 0x3Fu;
+    p.x = static_cast<std::uint32_t>(pos >> (dest ? 32 : 0)) & 0x7FFu;
+    p.y = static_cast<std::uint32_t>(pos >> (dest ? 48 : 16)) & 0x7FFu;
+    p.w = static_cast<std::uint32_t>(reg) & 0xFFFu;
+    p.h_px = static_cast<std::uint32_t>(reg >> 32) & 0xFFFu;
+    p.want = transfer_bytes(p.psm, p.w, p.h_px);
+}
+
+// a new transfer: close the one before, open this one if it is a read or a big upload soon after a read
+void on_transfer(const State &s, std::uint64_t dir) {
+    if (!on()) return;
+    if (g_read.active) report("read (game got)", g_read), g_read.active = false;
+    if (g_write.active) report("upload after a read", g_write), g_write.active = false;
+    if (dir == 1) {
+        start(g_read, false, s);
+        g_last_read_frame = frames_run();
+        g_any_read = true;
+    } else if (dir == 0 && g_any_read && frames_run() - g_last_read_frame <= 600) {
+        start(g_write, true, s);
+        if (g_write.want < 16384) g_write.active = false;  // small uploads (palettes, fonts) are not a picture coming back
+    }
+}
+
+void add(Pass &p, const char *what, const std::uint8_t *data, std::size_t bytes) {
+    if (!p.active) return;
+    const std::size_t take = static_cast<std::size_t>(std::min<std::uint64_t>(bytes, p.want - p.bytes));
+    hash(p.h, data, take);
+    p.bytes += take;
+    if (p.bytes >= p.want) report(what, p), p.active = false;
+}
+}  // namespace rbtrace
+
 void feed_image(const std::uint8_t *data, std::size_t bytes) {
+    if (rbtrace::g_write.active && (g_state.trxdir & 3u) == 0) rbtrace::add(rbtrace::g_write, "upload after a read", data, bytes);
 #ifdef PS2_GPU
     if (gpu_on() && (g_state.trxdir & 3u) == 0) gpu::image_data(data, bytes);
 #endif
@@ -591,6 +665,8 @@ void reset() {
     }
     g_csr = 0x551B4000ull;
     g_imr = 0x7F00ull;
+    g_smode2 = 0u;
+    g_smode2_atomic.store(0u, std::memory_order_relaxed);
     g_finish_pending = 0;
     g_finish_queued = 0;
     if (queue::active()) queue::post(queue::kReset, 0, 0, nullptr, 0);
@@ -867,7 +943,7 @@ void write(std::uint32_t reg, std::uint64_t value) {
         // of field polarity (avoiding EE/render-thread g_odd_field phase inversion where games like
         // Shadow Hearts 1 write ofy=0x7908 on even fields and 0x7900 on odd fields).
         std::uint64_t xyoff = value;
-        if (gpu_on() && (g_smode2 & 1u) != 0u && ps2::deinterlace_active()) {
+        if (gpu_on() && (g_smode2_atomic.load(std::memory_order_relaxed) & 1u) != 0u && ps2::deinterlace_active()) {
             const std::uint32_t ofy = static_cast<std::uint32_t>((xyoff >> 32) & 0xFFFFu);
             if ((ofy & 0xFu) == 8u) {
                 xyoff = (xyoff & 0x00000000FFFFFFFFull) | (static_cast<std::uint64_t>((ofy - 8u) & 0xFFFFu) << 32);
@@ -908,6 +984,7 @@ void write(std::uint32_t reg, std::uint64_t value) {
                          static_cast<unsigned long long>(s.bitbltbuf), static_cast<unsigned long long>(s.trxpos), static_cast<unsigned long long>(s.trxreg));
         }
         trace::transfer(s, value);
+        rbtrace::on_transfer(s, value & 3u);
         s.trxdir = value;
         g_transfer = Transfer{};
         g_carried = 0;
@@ -1469,7 +1546,7 @@ void note_transfer(std::uint32_t reg, std::uint64_t value) {
     }
 }
 
-void render_read_image(std::uint8_t *data, std::uint32_t qwords) {
+void render_read_image_raw(std::uint8_t *data, std::uint32_t qwords) {
     const std::size_t bytes = static_cast<std::size_t>(qwords) * 16;
     std::memset(data, 0, bytes);
     if (!g_transfer.active || (g_state.trxdir & 3u) != 1) return;
@@ -1507,6 +1584,12 @@ void render_read_image(std::uint8_t *data, std::uint32_t qwords) {
     }
 }
 
+void render_read_image(std::uint8_t *data, std::uint32_t qwords) {
+    const bool was = g_transfer.active;
+    render_read_image_raw(data, qwords);
+    if (was && rbtrace::g_read.active) rbtrace::add(rbtrace::g_read, "read (game got)", data, static_cast<std::size_t>(qwords) * 16);
+}
+
 std::uint64_t read_privileged(std::uint32_t address) {
     switch (address & 0x1FFFu) {
     case 0x1000: return g_csr | (g_odd_field ? 0x2000u : 0u);
@@ -1527,6 +1610,7 @@ void write_privileged(std::uint32_t address, std::uint64_t value) {
     case 0x0020:
         if (trace_display() && value != g_smode2) std::fprintf(stderr, "[gs] smode2 0x%llX\n", static_cast<unsigned long long>(value));
         g_smode2 = value;
+        g_smode2_atomic.store(value, std::memory_order_relaxed);
         break;
     case 0x0030: g_srfsh = value; break;
     case 0x0040: g_synch1 = value; break;
@@ -1790,7 +1874,8 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
     static double busy[16] = {};
     static std::uint32_t messages[16] = {}, last_frame = 0;
     static double cpu_at_start = 0;
-    const bool hitch_on = hitch::on();
+    const bool hitch_print = hitch::on();
+    const bool hitch_on = hitch_print || hitch::picture_hook_set();  // the stutter log times the same steps and prints nothing
     trip::serve_all();
     for (std::uint32_t n = 1; queue::render().peek(h, payload); ++n) {
         trip::serve_all();  // a thread that touched a depth download's memory waits for its bytes
@@ -1800,8 +1885,10 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         double step_cpu = 0;
         if (hitch_on) {
             step_start = hitch::Clock::now();
-            step_cpu = hitch::thread_cpu_ms();
-            if (!cpu_at_start) cpu_at_start = step_cpu;
+            if (hitch_print) {
+                step_cpu = hitch::thread_cpu_ms();
+                if (!cpu_at_start) cpu_at_start = step_cpu;
+            }
         }
         switch (h.type) {
         case queue::kGif: gif::render(static_cast<int>(h.arg0), payload, h.arg1); break;
@@ -1857,12 +1944,25 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             busy[kind] += ms;
             ++messages[kind];
             if (h.type == queue::kVblank) last_frame = h.arg0;
-            if (ms > hitch::threshold_ms())
+            if (hitch_print && ms > hitch::threshold_ms())
                 std::fprintf(stderr, "[hitch] window thread: one message of kind %u (arg %u, %u bytes) took %.1f ms (its CPU time %.1f ms), around frame %u\n", h.type, h.arg0, h.arg1, ms,
                              hitch::thread_cpu_ms() - step_cpu, last_frame);
             if (presented) {
                 double total = 0;
                 for (const double b : busy) total += b;
+                static hitch::Clock::time_point last_report{};
+                const auto report_now = hitch::Clock::now();
+                if (const hitch::PictureHook hook = hitch::picture_hook().load(std::memory_order_acquire)) {
+                    hitch::PictureReport r;
+                    r.frame = last_frame;
+                    r.gap_ms = last_report == hitch::Clock::time_point{} ? 0.0 : std::chrono::duration<double, std::milli>(report_now - last_report).count();
+                    r.gif_ms = busy[queue::kGif];
+                    r.gif_msgs = messages[queue::kGif];
+                    r.other_ms = total - busy[queue::kGif] - busy[queue::kPresent];
+                    r.hand_over = hitch::picture_times();
+                    hook(r);
+                }
+                last_report = report_now;
                 static std::FILE *const table = [] {  // PS2_HITCH_PICTURES=<file>: one line per picture
                     const std::string path = os::env("PS2_HITCH_PICTURES");
                     std::FILE *f = path.empty() ? nullptr : os::open(path.c_str(), "w");
@@ -1877,7 +1977,7 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
                                  busy[queue::kGif], total - busy[queue::kGif] - busy[queue::kPresent], pt.flush, pt.acquire, pt.submit, pt.present);
                     last_picture = now;
                 }
-                if (total > hitch::threshold_ms()) {
+                if (hitch_print && total > hitch::threshold_ms()) {
                     std::fprintf(stderr, "[hitch] window thread, picture after frame %u: %.1f ms busy (CPU %.1f ms):", last_frame, total, hitch::thread_cpu_ms() - cpu_at_start);
                     static const char *const names[] = {"wrap", "gif", "gif-reset", "reset", "soft-reset", "vblank", "present", "download", "vif1", "vif1-write", "vu-reset", "state", "vu-fence", "download-async", "path3-idle"};
                     for (unsigned k = 0; k < 16; ++k)
@@ -1974,6 +2074,7 @@ void render_state(ps2::state::Stream &s) {
     s.pod(g_pmode);
     s.pod(g_smode1);
     s.pod(g_smode2);
+    if (s.loading()) g_smode2_atomic.store(g_smode2, std::memory_order_relaxed);
     s.pod(g_srfsh);
     s.pod(g_synch1);
     s.pod(g_synch2);

@@ -25,10 +25,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Cache portable toolchain
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: tools/portable
           key: portable-win64-${{ hashFiles('scripts/portable.ps1') }}
@@ -36,6 +36,15 @@ jobs:
       - name: Bootstrap portable llvm-mingw, CMake, Ninja & Python
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File scripts/portable.ps1 -SkipBusyBox
+
+      - name: Fail-fast CI target & localization parity checks
+        shell: pwsh
+        run: |
+          $PY = "$($PWD.Path.Replace('\', '/'))/tools/portable/python/python.exe"
+          & $PY scripts/check_ci_parity.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $PY scripts/check_lang.py --strict
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Configure & build Windows disc-free targets
         shell: pwsh
@@ -47,11 +56,11 @@ jobs:
             -DCMAKE_MAKE_PROGRAM="$REPO/tools/portable/ninja/ninja.exe" `
             -DCMAKE_CXX_COMPILER="$REPO/tools/portable/llvm-mingw/bin/clang++.exe"
           & "$REPO/tools/portable/ninja/ninja.exe" -j 2 -C build/ci `
-            eerecomp vurecomp psxrecomp chdunpack ps2runtime psxruntime sh2launcher `
+            eerecomp vurecomp nfg_psxrecomp chdunpack ps2runtime nfg_psxruntime nocturne_launcher nfg_texconv nocturne_ai_bridge `
             ps2thbasetest ps2sifcmdtest ps2savetest ps2discinputtest ps2iopboundstest `
             ps2vuregtest ps2queuestresstest ps2vucleanuptest ps2decodecachetest `
-            ps2drawsetuptest ps2tilelisttest ps2trustedtest ps2pacetest ps2displaylinestest `
-            psxgtetest psxrecomptest psxdisctest psxgpusputest ps2launchertest ps2cooptest ps2widescreentest mod_engine_test ps2hotkeystest ps2i18ntest ps2gamedlltest
+            ps2drawsetuptest ps2tilelisttest ps2trustedtest ps2pacetest ps2foliagetest ps2displaylinestest `
+            nfg_psxgte_test nfg_psxrecomp_test nfg_psxdisc_test nfg_psxgpuspu_test nfg_psxtexdump_test nocturne_launcher_test nfg_coop_test nocturne_widescreen_test mod_engine_test nocturne_hotkeys_test nocturne_stutter_test nocturne_i18n_test nocturne_debug_hud_test nocturne_button_prompts_test nocturne_gamedll_test nfg_memcard_test nfg_hwgs_test nocturne_ra_test nocturne_ai_bridge_test
 
       - name: Run Windows CTest & Python regression suites
         shell: pwsh
@@ -70,11 +79,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $PY tests/chd_check.py --chdunpack build/ci/chdunpack.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $PY tests/nocturne_update_test.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $PY tests/sh2_dc_test.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $PY tests/fan_translation_test.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($pt in @("nocturne_update_test","sh2_dc_test","fan_translation_test","mod_studio_test","nocturne_mods_test","setup_installer_test","sync_credits_test","psx_disc_unpack_test","koudelka_versions_test","ra_hash_test","kdl_ram_diff_test","state_regress_test")) {
+            if (Test-Path "tests/$pt.py") {
+              & $PY "tests/$pt.py"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+          if (Test-Path "tests/texconv_test.py") {
+            & $PY tests/texconv_test.py --texconv build/ci/nfg_texconv.exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           & $PY scripts/check_lang.py --strict
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

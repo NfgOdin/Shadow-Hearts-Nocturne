@@ -1,8 +1,9 @@
+// Written by NFG.
 #pragma once
 
 // Minecraft F3-inspired expanded Debug HUD overlay shared by PS2 (SH1/SH2/SH3) and PS1 (Koudelka) hosts.
 // Renders split Left + Right translucent Nocturne panels with color-coded live telemetry and a rolling
-// 90-frame frame-time bar graph at the bottom of the left column.
+// 180-frame (3s) frame-time bar graph at the bottom of the left column.
 
 #include "ui_draw.hpp"
 
@@ -50,6 +51,14 @@ inline const char *mode_label_en(int mode) noexcept {
 
 int parse_mode(const std::string &raw) noexcept;
 
+// Whether a frame's time belongs in the frame graph, the 1% low and the hitch count. Frames where the host itself holds or speeds
+// the game say nothing about how smoothly it runs: the quick menu or frozen Photo Mode, the Power-Save throttle (15 FPS while the
+// window is unfocused, paused while minimized), and fast forward or Turbo Load Screens. Counting the throttle made the hitch count
+// climb while the player typed in another window. The stutter log leaves out the same frames (stutter_log.cpp, Analyzer::add).
+inline bool frame_counts_for_stats(bool menu_or_photo, bool power_save_throttled, bool speed_unlocked) noexcept {
+    return !menu_or_photo && !power_save_throttled && !speed_unlocked;
+}
+
 enum class Tone : std::uint8_t {
     Normal = 0,
     Accent = 1,
@@ -83,15 +92,17 @@ struct Snapshot {
 
 class FrameTimeHistory {
 public:
-    static constexpr int kCapacity = 90;
+    static constexpr int kCapacity = 180;
 
     struct Stats {
         float avg_ms = 0.0f;
         float min_ms = 0.0f;
         float max_ms = 0.0f;
         float p99_ms = 0.0f;
+        float jitter_ms = 0.0f;
         float fps_avg = 0.0f;
         float fps_1pct_low = 0.0f;
+        int hitches_10s = 0;
         int count = 0;
     };
 
@@ -106,6 +117,10 @@ private:
     std::array<float, kCapacity> ring_{};
     int write_pos_ = 0;
     int count_ = 0;
+    std::array<std::uint64_t, 64> hitch_frames_{};
+    int hitch_write_ = 0;
+    int hitch_count_ = 0;
+    std::uint64_t total_pushes_ = 0;
 };
 
 // Lightweight process CPU % and Resident RAM (MB) sampler (used by PS1 & PS2 hosts).
@@ -122,8 +137,37 @@ private:
     double logical_cores_ = 1.0;
 };
 
+class FullHudCache;
+
 // Render the full Minecraft F3-style split-column Debug Overlay directly onto `surf`.
 // `top_offset` reserves vertical space at the top if another banner occupies the top edge.
-void draw_full(ui_draw::Surface &surf, const Snapshot &snap, const FrameTimeHistory &hist, int top_offset = 0);
+// Pass a FullHudCache that lives across redraws to skip re-blending the card backgrounds; the pixels written are the
+// same as without it.
+void draw_full(ui_draw::Surface &surf, const Snapshot &snap, const FrameTimeHistory &hist, int top_offset = 0,
+               FullHudCache *cache = nullptr);
+
+// Keeps the Full HUD's card backgrounds (gradient fill + border) between redraws. They only change when the layout
+// does, and re-blending them was most of the cost of a redraw: 5-8 ms of CPU at 1536x864 to 1600x1200, every 0.2 s,
+// on the thread that runs the game. The cached layer is used only where the target pixels are still empty (alpha 0),
+// which is exactly what drawing the cards directly onto those pixels would give; anything else falls back to direct
+// drawing. One cache per call site, since the live and frozen HUDs have different layouts.
+class FullHudCache {
+public:
+    void reset() noexcept {
+        valid_ = false;
+        cards_overlap_ = false;
+        key_.clear();
+        layer_.clear();
+        rects_.clear();
+    }
+
+private:
+    friend void draw_full(ui_draw::Surface &, const Snapshot &, const FrameTimeHistory &, int, FullHudCache *);
+    bool valid_ = false;
+    bool cards_overlap_ = false;  // tiny windows: the two columns overlap, so draw order matters; draw directly
+    std::vector<int> key_;                      // everything the card positions and sizes depend on
+    std::vector<std::uint32_t> layer_;           // the cards alone, drawn onto an empty surface
+    std::vector<std::array<int, 4>> rects_;      // x0, y0, x1, y1 of each card in layer_ (clipped to the surface)
+};
 
 }  // namespace debug_hud

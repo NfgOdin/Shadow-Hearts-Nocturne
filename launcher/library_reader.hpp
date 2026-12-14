@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Shadow Hearts: Nocturne — Zero-Dependency Embedded PDF & CBZ Page Renderer
@@ -354,14 +355,14 @@ private:
                 << "$doc = Await ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($pdfFile)) ([Windows.Data.Pdf.PdfDocument])\n"
                 << "$total = [int]$doc.PageCount\n"
                 << "$outDir = '" << ps_escape_sq(path_to_utf8(cdir)) << "'\n"
-                << "Set-Content -Path (Join-Path $outDir 'count.txt') -Value $total -Encoding ASCII\n"
+                << "Set-Content -LiteralPath (Join-Path $outDir 'count.txt') -Value $total -Encoding ASCII\n"
                 << "$folder = Await ([Windows.Storage.StorageFolder]::GetFolderFromPathAsync($outDir)) ([Windows.Storage.StorageFolder])\n"
                 << "$start = " << std::max(0, start_page) << "\n"
                 << "$end = [Math]::Min($total - 1, $start + " << std::max(1, count) - 1 << ")\n"
                 << "for ($p = $start; $p -le $end; $p++) {\n"
                 << "  $name = ('page_{0:D4}.png' -f ($p + 1))\n"
                 << "  $finalPath = Join-Path $outDir $name\n"
-                << "  if (Test-Path $finalPath) { continue }\n"
+                << "  if (Test-Path -LiteralPath $finalPath) { continue }\n"
                 << "  $tmpName = $name + '.tmp'\n"
                 << "  $page = $doc.GetPage([uint32]$p)\n"
                 << "  $opts = New-Object Windows.Data.Pdf.PdfPageRenderOptions\n"
@@ -371,7 +372,7 @@ private:
                 << "  AwaitAction ($page.RenderToStreamAsync($stream, $opts))\n"
                 << "  $stream.Dispose()\n"
                 << "  $page.Dispose()\n"
-                << "  Move-Item -Force -Path (Join-Path $outDir $tmpName) -Destination $finalPath\n"
+                << "  Move-Item -Force -LiteralPath (Join-Path $outDir $tmpName) -Destination $finalPath\n"
                 << "}\n";
         }
 
@@ -440,11 +441,11 @@ private:
                     << "  $dest = [System.IO.Path]::GetFullPath((Join-Path $outDir $rel))\n"
                     << "  if (!$dest.StartsWith($outDir, [System.StringComparison]::OrdinalIgnoreCase)) { continue }\n"
                     << "  $parent = Split-Path -Parent $dest\n"
-                    << "  if (!(Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }\n"
-                    << "  if (!(Test-Path $dest)) { [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dest, $true) }\n"
+                    << "  if (!(Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }\n"
+                    << "  if (!(Test-Path -LiteralPath $dest)) { [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dest, $true) }\n"
                     << "}\n"
                     << "$zip.Dispose()\n"
-                    << "Set-Content -Path (Join-Path $outDir '_cbz_ready.txt') -Value 'ok' -Encoding ASCII\n";
+                    << "Set-Content -LiteralPath (Join-Path $outDir '_cbz_ready.txt') -Value 'ok' -Encoding ASCII\n";
             }
             run_hidden_powershell(ps1);
             std::filesystem::remove(ps1, ec);

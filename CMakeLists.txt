@@ -13,6 +13,23 @@ endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Build stamp (branch + short commit SHA) linked into every NFG program; host/build_stamp.hpp reads it.
+# cmake/nocturne_build_stamp.cmake writes it on every build, so the stamp follows the commit actually built instead of the
+# one the build folder was configured at. Pass -DNOCTURNE_BUILD_BRANCH=... -DNOCTURNE_BUILD_COMMIT=... for builds from a
+# ZIP without .git. The file goes into every executable at the end of this file.
+set(NOCTURNE_BUILD_BRANCH "" CACHE STRING "Build branch/channel embedded into binaries (empty: read from git at build time)")
+set(NOCTURNE_BUILD_COMMIT "" CACHE STRING "Build short commit SHA embedded into binaries (empty: read from git at build time)")
+find_package(Git QUIET)
+set(NOCTURNE_STAMP_CPP "${CMAKE_BINARY_DIR}/nocturne_stamp/nocturne_build_stamp.cpp")
+add_custom_target(nocturne_build_stamp ALL
+    COMMAND "${CMAKE_COMMAND}"
+            "-DOUT=${NOCTURNE_STAMP_CPP}" "-DSRC_DIR=${CMAKE_SOURCE_DIR}" "-DGIT=${GIT_EXECUTABLE}"
+            "-DBRANCH_OVERRIDE=${NOCTURNE_BUILD_BRANCH}" "-DCOMMIT_OVERRIDE=${NOCTURNE_BUILD_COMMIT}"
+            -P "${CMAKE_SOURCE_DIR}/cmake/nocturne_build_stamp.cmake"
+    BYPRODUCTS "${NOCTURNE_STAMP_CPP}"
+    COMMENT "Build stamp"
+    VERBATIM)
+
 if(IS_DIRECTORY "${CMAKE_SOURCE_DIR}/tests")
     set(NOCTURNE_HAS_TESTS ON)
 else()
@@ -51,6 +68,48 @@ if(NOT EMSCRIPTEN AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/lua/nocturne_lua.c
     target_compile_definitions(nocturne_lua54 PUBLIC NOCTURNE_MOD_ENGINE_WITH_LUA54=1)
     target_compile_options(nocturne_lua54 PRIVATE -w)
 endif()
+
+# rcheevos (RetroAchievements client library, MIT, third_party/rcheevos/NFG_VENDOR.md). It is C, the only C in the tree,
+# so C is switched on here. With llvm-mingw only clang++ is named on the command line: its clang sits beside it.
+if(NOT EMSCRIPTEN AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/rcheevos/src/rc_client.c")
+    if(NOT CMAKE_C_COMPILER AND CMAKE_CXX_COMPILER MATCHES "clang\\+\\+(\\.exe)?$")
+        string(REGEX REPLACE "clang\\+\\+(\\.exe)?$" "clang\\1" NOCTURNE_SIBLING_CC "${CMAKE_CXX_COMPILER}")
+        if(EXISTS "${NOCTURNE_SIBLING_CC}")
+            set(CMAKE_C_COMPILER "${NOCTURNE_SIBLING_CC}")
+        endif()
+    endif()
+    enable_language(C)
+    set(RC_DIR "${CMAKE_SOURCE_DIR}/third_party/rcheevos/src")
+    add_library(nocturne_rcheevos STATIC
+        ${RC_DIR}/rc_client.c ${RC_DIR}/rc_compat.c ${RC_DIR}/rc_util.c ${RC_DIR}/rc_version.c
+        ${RC_DIR}/rapi/rc_api_common.c ${RC_DIR}/rapi/rc_api_info.c ${RC_DIR}/rapi/rc_api_runtime.c ${RC_DIR}/rapi/rc_api_user.c
+        ${RC_DIR}/rcheevos/alloc.c ${RC_DIR}/rcheevos/condition.c ${RC_DIR}/rcheevos/condset.c ${RC_DIR}/rcheevos/consoleinfo.c
+        ${RC_DIR}/rcheevos/format.c ${RC_DIR}/rcheevos/lboard.c ${RC_DIR}/rcheevos/memref.c ${RC_DIR}/rcheevos/operand.c
+        ${RC_DIR}/rcheevos/rc_validate.c ${RC_DIR}/rcheevos/richpresence.c ${RC_DIR}/rcheevos/runtime.c
+        ${RC_DIR}/rcheevos/runtime_progress.c ${RC_DIR}/rcheevos/trigger.c ${RC_DIR}/rcheevos/value.c
+        ${RC_DIR}/rhash/aes.c ${RC_DIR}/rhash/cdreader.c ${RC_DIR}/rhash/hash.c ${RC_DIR}/rhash/hash_disc.c
+        ${RC_DIR}/rhash/hash_encrypted.c ${RC_DIR}/rhash/hash_rom.c ${RC_DIR}/rhash/hash_zip.c ${RC_DIR}/rhash/md5.c)
+    set_target_properties(nocturne_rcheevos PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
+    target_include_directories(nocturne_rcheevos PUBLIC "${CMAKE_SOURCE_DIR}/third_party/rcheevos/include")
+    target_compile_options(nocturne_rcheevos PRIVATE -w)
+    if(MINGW)
+        # MinGW's time.h pulls in winpthread's clock_gettime, which would tie every program to libwinpthread-1.dll.
+        # IN_WINPTHREAD stops that include (and nothing else here: rcheevos uses Win32 locks on _WIN32), so rc_client
+        # takes its own _WIN32 clock path (QueryPerformanceCounter), the one MSVC builds use.
+        target_compile_definitions(nocturne_rcheevos PRIVATE IN_WINPTHREAD)
+    endif()
+endif()
+
+# RetroAchievements in the engines (casual only, see .agents/rules/retroachievements-compliance.md): the shared sources
+# and libraries, added to every program that builds host/window.cpp or host/psx_main.cpp.
+set(NOCTURNE_RA_SRC host/achievements.cpp host/achievements_cache.cpp host/ra_engine.cpp host/retro_achievements.cpp
+    host/ra_http_win.cpp host/ra_credentials.cpp)
+function(nocturne_link_ra target)
+    target_link_libraries(${target} PRIVATE nocturne_rcheevos)
+    if(WIN32)
+        target_link_libraries(${target} PRIVATE winhttp crypt32)
+    endif()
+endfunction()
 
 # Apply ThinLTO ONLY to core runtime & engine executables (NEVER to 300+ generated PS2 game.dll units,
 # where ThinLTO causes massive RAM spikes / lld OOM crashes at the 99.5% final link step on fresh installs).
@@ -104,61 +163,70 @@ if(NOT EMSCRIPTEN)
         target_link_options(chdunpack PRIVATE -static)
     endif()
 
-    # psxrecomp: PS1 (MIPS R3000A + GTE) static C++20 recompiler for Koudelka (SLUS-01051..01102).
-    add_executable(psxrecomp
-        recomp/psxrecomp/main.cpp
-        recomp/psxrecomp/psx_exe.cpp
-        recomp/psxrecomp/analysis.cpp
-        recomp/psxrecomp/codegen.cpp)
-    target_include_directories(psxrecomp PRIVATE psxruntime/include recomp/psxrecomp)
-    target_compile_options(psxrecomp PRIVATE -Wall -Wextra)
+    # nfg_psxrecomp: NFG-PSXRecomp PS1 (MIPS R3000A + GTE) static C++20 recompiler for Koudelka (SLUS-01051..01102).
+    add_executable(nfg_psxrecomp
+        recomp/nfg_psxrecomp/main.cpp
+        recomp/nfg_psxrecomp/psx_exe.cpp
+        recomp/nfg_psxrecomp/analysis.cpp
+        recomp/nfg_psxrecomp/codegen.cpp)
+    target_include_directories(nfg_psxrecomp PRIVATE nfg_psxruntime/include recomp/nfg_psxrecomp)
+    target_compile_options(nfg_psxrecomp PRIVATE -Wall -Wextra)
 
-    # psxruntime: PlayStation 1 core runtime (2 MB RAM, Scratchpad, GTE, BIOS HLE, DMA 0-6, Timers, SIO0, 4-disc virtual CD-ROM, GPU, MDEC, SPU1, Save States).
-    add_library(psxruntime STATIC
-        psxruntime/src/gte.cpp
-        psxruntime/src/memory.cpp
-        psxruntime/src/cdrom.cpp
-        psxruntime/src/hw.cpp
-        psxruntime/src/bios.cpp
-        psxruntime/src/interpreter.cpp
-        psxruntime/src/system.cpp
-        psxruntime/src/gpu.cpp
-        psxruntime/src/gpu_hw_d3d11.cpp
-        psxruntime/src/model_swap.cpp
-        psxruntime/src/mdec.cpp
-        psxruntime/src/spu.cpp
-        psxruntime/src/state.cpp)
-    target_include_directories(psxruntime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/psxruntime/include")
-    target_include_directories(psxruntime PRIVATE
+    # nfg_psxruntime: NFG-PSXRuntime PlayStation 1 core runtime (2 MB RAM, Scratchpad, GTE, BIOS HLE, DMA 0-6, Timers, SIO0, 4-disc virtual CD-ROM, GPU, MDEC, SPU1, Save States).
+    add_library(nfg_psxruntime STATIC
+        nfg_psxruntime/src/gte.cpp
+        nfg_psxruntime/src/memory.cpp
+        nfg_psxruntime/src/cdrom.cpp
+        nfg_psxruntime/src/hw.cpp
+        nfg_psxruntime/src/bios.cpp
+        nfg_psxruntime/src/heap_rescue.cpp
+        nfg_psxruntime/src/interpreter.cpp
+        nfg_psxruntime/src/system.cpp
+        nfg_psxruntime/src/gpu.cpp
+        nfg_psxruntime/src/gpu_thread.cpp
+        nfg_psxruntime/src/clut_census.cpp
+        nfg_psxruntime/src/gpu_hw_d3d11.cpp
+        nfg_psxruntime/src/model_swap.cpp
+        nfg_psxruntime/src/gpu_model_swap.cpp
+        nfg_psxruntime/src/mdec.cpp
+        nfg_psxruntime/src/spu.cpp
+        nfg_psxruntime/src/state.cpp
+        nfg_psxruntime/src/tex_dump.cpp)
+    target_include_directories(nfg_psxruntime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/nfg_psxruntime/include")
+    target_include_directories(nfg_psxruntime PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cgltf"
         "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb")
-    target_compile_options(psxruntime PRIVATE -Wall -Wextra)
+    target_compile_options(nfg_psxruntime PRIVATE -Wall -Wextra)
     if(WIN32)
-        target_link_libraries(psxruntime PUBLIC d3d11 dxgi d3dcompiler)
+        target_link_libraries(nfg_psxruntime PUBLIC d3d11 dxgi d3dcompiler)
     endif()
 
-    # PS1 disc-free unit & regression tests: ninja psxgtetest psxrecomptest psxdisctest psxgpusputest
+    # NFG PS1 disc-free unit & regression tests: ninja nfg_psxgte_test nfg_psxrecomp_test nfg_psxdisc_test nfg_psxgpuspu_test nfg_psxtexdump_test
     if(NOCTURNE_HAS_TESTS)
-        add_executable(psxgtetest EXCLUDE_FROM_ALL tests/psx_gte_test.cpp)
-        target_link_libraries(psxgtetest PRIVATE psxruntime)
-        target_compile_options(psxgtetest PRIVATE -Wall -Wextra)
+        add_executable(nfg_psxgte_test EXCLUDE_FROM_ALL tests/psx_gte_test.cpp)
+        target_link_libraries(nfg_psxgte_test PRIVATE nfg_psxruntime)
+        target_compile_options(nfg_psxgte_test PRIVATE -Wall -Wextra)
 
-        add_executable(psxrecomptest EXCLUDE_FROM_ALL
+        add_executable(nfg_psxrecomp_test EXCLUDE_FROM_ALL
             tests/psx_recomp_test.cpp
-            recomp/psxrecomp/psx_exe.cpp
-            recomp/psxrecomp/analysis.cpp
-            recomp/psxrecomp/codegen.cpp)
-        target_include_directories(psxrecomptest PRIVATE recomp/psxrecomp)
-        target_link_libraries(psxrecomptest PRIVATE psxruntime)
-        target_compile_options(psxrecomptest PRIVATE -Wall -Wextra)
+            recomp/nfg_psxrecomp/psx_exe.cpp
+            recomp/nfg_psxrecomp/analysis.cpp
+            recomp/nfg_psxrecomp/codegen.cpp)
+        target_include_directories(nfg_psxrecomp_test PRIVATE recomp/nfg_psxrecomp)
+        target_link_libraries(nfg_psxrecomp_test PRIVATE nfg_psxruntime)
+        target_compile_options(nfg_psxrecomp_test PRIVATE -Wall -Wextra)
 
-        add_executable(psxdisctest EXCLUDE_FROM_ALL tests/psx_disc_test.cpp)
-        target_link_libraries(psxdisctest PRIVATE psxruntime)
-        target_compile_options(psxdisctest PRIVATE -Wall -Wextra)
+        add_executable(nfg_psxdisc_test EXCLUDE_FROM_ALL tests/psx_disc_test.cpp)
+        target_link_libraries(nfg_psxdisc_test PRIVATE nfg_psxruntime)
+        target_compile_options(nfg_psxdisc_test PRIVATE -Wall -Wextra)
 
-        add_executable(psxgpusputest EXCLUDE_FROM_ALL tests/psx_gpu_spu_test.cpp)
-        target_link_libraries(psxgpusputest PRIVATE psxruntime)
-        target_compile_options(psxgpusputest PRIVATE -Wall -Wextra)
+        add_executable(nfg_psxgpuspu_test EXCLUDE_FROM_ALL tests/psx_gpu_spu_test.cpp)
+        target_link_libraries(nfg_psxgpuspu_test PRIVATE nfg_psxruntime)
+        target_compile_options(nfg_psxgpuspu_test PRIVATE -Wall -Wextra)
+
+        add_executable(nfg_psxtexdump_test EXCLUDE_FROM_ALL tests/psx_tex_dump_test.cpp)
+        target_link_libraries(nfg_psxtexdump_test PRIVATE nfg_psxruntime)
+        target_compile_options(nfg_psxtexdump_test PRIVATE -Wall -Wextra)
     endif()
 endif()
 
@@ -181,6 +249,7 @@ else()
         runtime/src/disc.cpp
         runtime/src/disc_folder.cpp
         runtime/src/disc_bundle.cpp
+        runtime/src/disc_patches.cpp
         runtime/src/dmac.cpp
         runtime/src/vif.cpp
         runtime/src/vu_micro.cpp
@@ -270,6 +339,9 @@ if(NOT EMSCRIPTEN AND NOCTURNE_HAS_TESTS)
     # the picture pace's hold (runtime/include/ps2/pace.hpp) with made-up games, no game and no runtime needed: ninja ps2pacetest
     add_executable(ps2pacetest EXCLUDE_FROM_ALL tests/pace.cpp)
     target_include_directories(ps2pacetest PRIVATE runtime/include)
+    # the foliage sway's breeze and its leaf list (runtime/src/gs/gpu/foliage.hpp), no game needed: ninja ps2foliagetest
+    add_executable(ps2foliagetest EXCLUDE_FROM_ALL tests/foliage_sway.cpp runtime/src/gs/gpu/foliage.cpp)
+    target_include_directories(ps2foliagetest PRIVATE runtime/src)
     # the lines of the picture each video mode shows (480p must not be cut like a TV picture): ninja ps2displaylinestest
     add_executable(ps2displaylinestest EXCLUDE_FROM_ALL tests/display_lines.cpp)
     target_include_directories(ps2displaylinestest PRIVATE runtime/src)
@@ -291,7 +363,8 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
         DEPENDS runtime/src/gs/gpu/blit.wgsl cmake/embed.cmake)
     # The experimental hardware drawing path (hwdraw*, hwcache*, hwstat*): off unless PS2_GPU_HW=1 is set. The browser build
     # compiles the three files as empty stubs and embeds none of its shaders.
-    set(PS2_HW_SOURCES runtime/src/gs/gpu/hwdraw.cpp runtime/src/gs/gpu/hwstat.cpp runtime/src/gs/gpu/hwcache.cpp)
+    # NFG-HWGS (nfg_hwgs*): standalone [BETA] hardware GS path off unless NFG_HWGS=1 is set.
+    set(PS2_HW_SOURCES runtime/src/gs/gpu/hwdraw.cpp runtime/src/gs/gpu/hwstat.cpp runtime/src/gs/gpu/hwcache.cpp runtime/src/gs/gpu/nfg_hwgs.cpp runtime/src/gs/gpu/nfg_hwgs_prof.cpp runtime/src/gs/gpu/nfg_hwgs_census.cpp runtime/src/gs/gpu/nfg_hwgs_depth.cpp)
     if(NOT EMSCRIPTEN)
         set(PS2_HW_WGSL "${CMAKE_BINARY_DIR}/hw_wgsl.cpp")
         add_custom_command(OUTPUT "${PS2_HW_WGSL}"
@@ -305,10 +378,18 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
         add_custom_command(OUTPUT "${PS2_HW_SYNC_WGSL}"
             COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/hwdraw_sync.wgsl -DOUT=${PS2_HW_SYNC_WGSL} -DNAME=kHwSyncShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
             DEPENDS runtime/src/gs/gpu/hwdraw_sync.wgsl cmake/embed.cmake)
-        list(APPEND PS2_HW_SOURCES "${PS2_HW_WGSL}" "${PS2_HW_SYNC_WGSL}" "${PS2_CACHE_WGSL}")
+        set(PS2_NFG_HWGS_WGSL "${CMAKE_BINARY_DIR}/nfg_hwgs_wgsl.cpp")
+        add_custom_command(OUTPUT "${PS2_NFG_HWGS_WGSL}"
+            COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/nfg_hwgs.wgsl -DOUT=${PS2_NFG_HWGS_WGSL} -DNAME=kNfgHwgsShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+            DEPENDS runtime/src/gs/gpu/nfg_hwgs.wgsl cmake/embed.cmake)
+        set(PS2_NFG_HWGS_SYNC_WGSL "${CMAKE_BINARY_DIR}/nfg_hwgs_sync_wgsl.cpp")
+        add_custom_command(OUTPUT "${PS2_NFG_HWGS_SYNC_WGSL}"
+            COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/nfg_hwgs_sync.wgsl -DOUT=${PS2_NFG_HWGS_SYNC_WGSL} -DNAME=kNfgHwgsSyncShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+            DEPENDS runtime/src/gs/gpu/nfg_hwgs_sync.wgsl cmake/embed.cmake)
+        list(APPEND PS2_HW_SOURCES "${PS2_HW_WGSL}" "${PS2_HW_SYNC_WGSL}" "${PS2_CACHE_WGSL}" "${PS2_NFG_HWGS_WGSL}" "${PS2_NFG_HWGS_SYNC_WGSL}")
     endif()
     if(NOT PS2_PREBUILT)
-        target_sources(ps2runtime PRIVATE runtime/src/gs/gpu/gpu.cpp runtime/src/gs/gpu/tex_pack.cpp runtime/src/gs/gpu/tiles.cpp "${PS2_GS_WGSL}" "${PS2_BLIT_WGSL}" ${PS2_HW_SOURCES})
+        target_sources(ps2runtime PRIVATE runtime/src/gs/gpu/gpu.cpp runtime/src/gs/gpu/tex_pack.cpp runtime/src/gs/gpu/tex_census.cpp runtime/src/gs/gpu/arachno.cpp runtime/src/gs/gpu/foliage.cpp runtime/src/gs/gpu/native_scale.cpp runtime/src/gs/gpu/tiles.cpp "${PS2_GS_WGSL}" "${PS2_BLIT_WGSL}" ${PS2_HW_SOURCES})
     endif()
     target_compile_definitions(ps2runtime ${PS2_API} PS2_GPU)
     if(EMSCRIPTEN)
@@ -666,7 +747,8 @@ if(PS2_GENERATED)
         else()
             set(PS2_FMV_PLAYER_SRC host/fmv_player_stub.cpp)
         endif()
-        target_sources(ps2run PRIVATE host/window.cpp host/coop_net.cpp host/coop_session.cpp host/keymap.cpp host/quickmenu.cpp host/stretch.cpp host/screenshot.cpp host/achievements.cpp host/ui_draw.cpp host/debug_hud.cpp ${PS2_FMV_PLAYER_SRC})
+        target_sources(ps2run PRIVATE host/window.cpp host/window_pad_script.cpp host/mod_engine.cpp host/mod_runtime.cpp host/coop_net.cpp host/coop_session.cpp host/keymap.cpp host/quickmenu.cpp host/stretch.cpp host/stutter_log.cpp host/screenshot.cpp ${NOCTURNE_RA_SRC} host/ui_draw.cpp host/debug_hud.cpp ${PS2_FMV_PLAYER_SRC})
+        nocturne_link_ra(ps2run)
         set(PS2_GAME_ID "sh2" CACHE STRING "Active game profile id (sh1, sh2, sh3)")
         target_compile_definitions(ps2run PRIVATE PS2_WINDOW)
         if(PS2_GAME_ID STREQUAL "sh1")
@@ -698,65 +780,83 @@ if(PS2_GENERATED)
             set_target_properties(ps2run PROPERTIES WIN32_EXECUTABLE ON)
         endif()
         # the game controller path tested with SDL's virtual controllers, no game needed: ninja -C build/native-<game> ps2padtest
-        add_executable(ps2padtest EXCLUDE_FROM_ALL host/pad_test.cpp host/window.cpp host/coop_net.cpp host/coop_session.cpp host/keymap.cpp host/quickmenu.cpp host/stretch.cpp host/screenshot.cpp host/achievements.cpp host/ui_draw.cpp host/debug_hud.cpp ${PS2_FMV_PLAYER_SRC})
+        add_executable(ps2padtest EXCLUDE_FROM_ALL host/pad_test.cpp host/window.cpp host/window_pad_script.cpp host/mod_engine.cpp host/mod_runtime.cpp host/coop_net.cpp host/coop_session.cpp host/keymap.cpp host/quickmenu.cpp host/stretch.cpp host/stutter_log.cpp host/screenshot.cpp ${NOCTURNE_RA_SRC} host/ui_draw.cpp host/debug_hud.cpp ${PS2_FMV_PLAYER_SRC})
         target_include_directories(ps2padtest PRIVATE runtime/src)
+        nocturne_link_ra(ps2padtest)
         target_link_libraries(ps2padtest PRIVATE ps2runtime SDL2::SDL2)
         if(WIN32)
             target_link_libraries(ps2padtest PRIVATE shell32 ole32 gdi32 dwmapi windowscodecs uuid winmm ws2_32 mfplat mfreadwrite mfuuid)
         endif()
         if(NOCTURNE_HAS_TESTS)
             # HD texture pack loader, CLUT hashing, buddy+LRU pool, async PNG codec, IPU FMV hashing, SoundPipe seqlock & WMF backend test
-            add_executable(ps2texpacktest EXCLUDE_FROM_ALL tests/tex_pack_test.cpp host/stretch.cpp ${PS2_FMV_PLAYER_SRC})
-            target_include_directories(ps2texpacktest PRIVATE host runtime/include runtime/src)
-            target_link_libraries(ps2texpacktest PRIVATE ps2runtime)
+            add_executable(nocturne_texpack_test EXCLUDE_FROM_ALL tests/tex_pack_test.cpp host/stretch.cpp ${PS2_FMV_PLAYER_SRC})
+            target_include_directories(nocturne_texpack_test PRIVATE host runtime/include runtime/src)
+            target_link_libraries(nocturne_texpack_test PRIVATE ps2runtime)
             if(WIN32)
-                target_link_libraries(ps2texpacktest PRIVATE ole32 uuid mfplat mfreadwrite mfuuid synchronization)
-            endif()
-            # achievements catalog, RAM tracker, burst coalescing & Trophy Gallery GUI test: ninja -C build/native-<game> ps2achievementstest
-            add_executable(ps2achievementstest EXCLUDE_FROM_ALL tests/achievements_test.cpp host/achievements.cpp host/ui_draw.cpp host/quickmenu.cpp host/screenshot.cpp)
-            target_include_directories(ps2achievementstest PRIVATE host runtime/include runtime/src)
-            target_link_libraries(ps2achievementstest PRIVATE ps2runtime)
-            if(WIN32)
-                target_link_libraries(ps2achievementstest PRIVATE shell32 ole32 gdi32 windowscodecs uuid synchronization)
+                target_link_libraries(nocturne_texpack_test PRIVATE ole32 uuid mfplat mfreadwrite mfuuid synchronization)
             endif()
         endif()
-        if(WIN32 AND NOT TARGET sh2launcher)
+        if(WIN32 AND NOT TARGET nocturne_launcher)
             set(NOCTURNE_LAUNCHER_CORE_SOURCES
                 launcher/launcher_app.cpp
+                launcher/launcher_home.cpp
+                launcher/launcher_gamepad.cpp
                 launcher/launcher_chronicle.cpp
                 launcher/launcher_settings.cpp
                 launcher/launcher_pages.cpp
+                launcher/nfg_memcard_suite.cpp
+                launcher/nfg_memcard_slots.cpp
+                launcher/nfg_memcard_transfer.cpp
+                launcher/launcher_memcard_ui.cpp
+                launcher/launcher_memcard_transfer.cpp
                 launcher/launcher_setup_wizard.cpp
                 launcher/launcher_bugreport.cpp
+                launcher/launcher_credits.cpp
                 launcher/launcher_trophies.cpp
+                launcher/launcher_retroachievements.cpp
+                host/achievements_cache.cpp
+                host/retro_achievements.cpp
+                host/ra_http_win.cpp
+                host/ra_credentials.cpp
                 launcher/launcher_mods.cpp
+                launcher/launcher_extras.cpp
                 launcher/launcher_library.cpp
                 launcher/launcher_cards.cpp
+                launcher/launcher_card_packs_modal.cpp
+                launcher/nfg_card_packs.cpp
                 launcher/launcher_coop.cpp
                 launcher/launcher_data.cpp
+                launcher/launcher_mods_data.cpp
+                launcher/launcher_library_data.cpp
                 launcher/launcher_audio.cpp
                 host/coop_net.cpp
-                host/coop_session.cpp)
+                host/coop_session.cpp
+                host/mod_engine.cpp
+                host/mod_runtime.cpp
+                host/ui_draw.cpp
+                launcher/launcher_prompts.cpp)
             # Standalone Native C++ Direct2D/DirectWrite Launcher (staged as "Shadow Hearts Nocturne.exe")
-            add_executable(sh2launcher WIN32
+            add_executable(nocturne_launcher WIN32
                 launcher/main.cpp
                 ${NOCTURNE_LAUNCHER_CORE_SOURCES}
                 launcher/launcher.rc)
-            target_include_directories(sh2launcher PRIVATE host launcher)
-            target_compile_options(sh2launcher PRIVATE -Wall -Wextra)
-            target_link_options(sh2launcher PRIVATE -municode)
-            target_link_libraries(sh2launcher PRIVATE d2d1 dwrite dwmapi windowscodecs uuid ole32 shell32 comdlg32 winmm gdi32 ws2_32)
+            target_include_directories(nocturne_launcher PRIVATE host launcher)
+            target_compile_options(nocturne_launcher PRIVATE -Wall -Wextra)
+            target_link_options(nocturne_launcher PRIVATE -municode)
+            target_link_libraries(nocturne_launcher PRIVATE d2d1 dwrite dwmapi windowscodecs uuid ole32 shell32 comdlg32 winmm gdi32 ws2_32)
+            nocturne_link_ra(nocturne_launcher)
 
             if(NOCTURNE_HAS_TESTS)
-                # Launcher data, keys.ini, save-slot, backup & headless Direct2D render test: ninja -C build/native-<game> ps2launchertest
-                add_executable(ps2launchertest EXCLUDE_FROM_ALL
+                # Launcher data, keys.ini, save-slot, backup & headless Direct2D render test: ninja -C build/native-<game> nocturne_launcher_test
+                add_executable(nocturne_launcher_test EXCLUDE_FROM_ALL
                     tests/launcher_test.cpp
                     ${NOCTURNE_LAUNCHER_CORE_SOURCES})
-                target_include_directories(ps2launchertest PRIVATE host launcher)
-                target_compile_options(ps2launchertest PRIVATE -Wall -Wextra)
-                target_link_libraries(ps2launchertest PRIVATE d2d1 dwrite dwmapi windowscodecs uuid ole32 shell32 comdlg32 winmm gdi32 ws2_32)
+                target_include_directories(nocturne_launcher_test PRIVATE host launcher)
+                target_compile_options(nocturne_launcher_test PRIVATE -Wall -Wextra)
+                target_link_libraries(nocturne_launcher_test PRIVATE d2d1 dwrite dwmapi windowscodecs uuid ole32 shell32 comdlg32 winmm gdi32 ws2_32)
+                nocturne_link_ra(nocturne_launcher_test)
                 if(TARGET nocturne_lua54)
-                    target_link_libraries(ps2launchertest PRIVATE nocturne_lua54)
+                    target_link_libraries(nocturne_launcher_test PRIVATE nocturne_lua54)
                 endif()
             endif()
         endif()
@@ -777,15 +877,15 @@ if(PS2_GENERATED)
 endif()
 
 # PlayStation 1 Native Executable (Koudelka.exe / psxrun)
-set(PSX_GENERATED "" CACHE PATH "Folder with the C++20 units generated by psxrecomp for a PS1 game")
+set(PSX_GENERATED "" CACHE PATH "Folder with the C++20 units generated by nfg_psxrecomp for a PS1 game")
 if(PSX_GENERATED AND NOT EMSCRIPTEN)
     file(GLOB PSX_UNITS CONFIGURE_DEPENDS "${PSX_GENERATED}/*.cpp")
     if(NOT PSX_UNITS)
-        message(STATUS "PSX_GENERATED (${PSX_GENERATED}) has no .cpp units yet — skipping psxgame/psxrun until psxrecomp runs.")
+        message(STATUS "PSX_GENERATED (${PSX_GENERATED}) has no .cpp units yet — skipping psxgame/psxrun until nfg_psxrecomp runs.")
     else()
         add_library(psxgame STATIC ${PSX_UNITS})
         target_include_directories(psxgame PUBLIC "${PSX_GENERATED}")
-        target_link_libraries(psxgame PUBLIC psxruntime)
+        target_link_libraries(psxgame PUBLIC nfg_psxruntime)
         target_compile_options(psxgame PRIVATE -Wno-unused-label -Wno-unused-variable)
 
         if(WIN32)
@@ -794,85 +894,120 @@ if(PSX_GENERATED AND NOT EMSCRIPTEN)
         endif()
         find_package(SDL2 QUIET)
         if(SDL2_FOUND)
+            if(WIN32)
+                set(PSX_FMV_PLAYER_SRC host/fmv_player_win.cpp)
+            else()
+                set(PSX_FMV_PLAYER_SRC host/fmv_player_stub.cpp)
+            endif()
             add_executable(psxrun
                 host/psx_main.cpp
+                host/psx_host_ui.cpp
+                host/psx_photo_freecam.cpp
+                host/mod_engine.cpp
+                host/mod_runtime.cpp
                 host/coop_net.cpp
                 host/coop_session.cpp
                 host/keymap.cpp
+                host/quickmenu.cpp
                 host/stretch.cpp
                 host/screenshot.cpp
                 host/ui_draw.cpp
                 host/debug_hud.cpp
                 runtime/src/os.cpp
                 runtime/src/png_codec.cpp
-        runtime/src/dds_codec.cpp)
+                runtime/src/dds_codec.cpp
+                ${PSX_FMV_PLAYER_SRC})
             target_include_directories(psxrun PRIVATE host runtime/include runtime/src)
             target_compile_definitions(psxrun PRIVATE PSX_HAS_GENERATED=1)
             target_compile_options(psxrun PRIVATE -Wall -Wextra)
-            target_link_libraries(psxrun PRIVATE psxgame psxruntime SDL2::SDL2)
+            target_link_libraries(psxrun PRIVATE psxgame nfg_psxruntime SDL2::SDL2)
             if(TARGET nocturne_lua54)
                 target_link_libraries(psxrun PRIVATE nocturne_lua54)
             endif()
             if(WIN32)
                 target_sources(psxrun PRIVATE host/game.rc)
                 target_link_options(psxrun PRIVATE -Wl,--stack,16777216)
-                target_link_libraries(psxrun PRIVATE shell32 ole32 gdi32 dwmapi windowscodecs uuid winmm ws2_32)
+                target_link_libraries(psxrun PRIVATE shell32 ole32 gdi32 dwmapi windowscodecs uuid winmm ws2_32 mfplat mfreadwrite mfuuid)
                 add_custom_command(TARGET psxrun POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:psxrun>)
                 set_target_properties(psxrun PROPERTIES WIN32_EXECUTABLE ON)
             endif()
 
-            if(WIN32 AND NOT TARGET sh2launcher)
+            if(WIN32 AND NOT TARGET nocturne_launcher)
                 set(NOCTURNE_LAUNCHER_CORE_SOURCES
                     launcher/launcher_app.cpp
+                    launcher/launcher_home.cpp
+                    launcher/launcher_gamepad.cpp
                     launcher/launcher_chronicle.cpp
                     launcher/launcher_settings.cpp
                     launcher/launcher_pages.cpp
-                launcher/launcher_setup_wizard.cpp
-                launcher/launcher_bugreport.cpp
+                    launcher/nfg_memcard_suite.cpp
+                    launcher/nfg_memcard_slots.cpp
+                    launcher/nfg_memcard_transfer.cpp
+                    launcher/launcher_memcard_ui.cpp
+                    launcher/launcher_memcard_transfer.cpp
+                    launcher/launcher_setup_wizard.cpp
+                    launcher/launcher_bugreport.cpp
+                    launcher/launcher_credits.cpp
                     launcher/launcher_trophies.cpp
+                    launcher/launcher_retroachievements.cpp
+                    host/achievements_cache.cpp
+                    host/retro_achievements.cpp
+                    host/ra_http_win.cpp
+                    host/ra_credentials.cpp
                     launcher/launcher_mods.cpp
+                    launcher/launcher_extras.cpp
                     launcher/launcher_library.cpp
                     launcher/launcher_cards.cpp
+                    launcher/launcher_card_packs_modal.cpp
+                    launcher/nfg_card_packs.cpp
                     launcher/launcher_coop.cpp
                     launcher/launcher_data.cpp
+                    launcher/launcher_mods_data.cpp
+                    launcher/launcher_library_data.cpp
                     launcher/launcher_audio.cpp
                     host/coop_net.cpp
-                    host/coop_session.cpp)
-                add_executable(sh2launcher WIN32
+                    host/coop_session.cpp
+                    host/mod_engine.cpp
+                    host/mod_runtime.cpp
+                    host/ui_draw.cpp
+                    launcher/launcher_prompts.cpp)
+                add_executable(nocturne_launcher WIN32
                     launcher/main.cpp
                     ${NOCTURNE_LAUNCHER_CORE_SOURCES}
                     launcher/launcher.rc)
-                target_include_directories(sh2launcher PRIVATE host launcher)
-                target_compile_options(sh2launcher PRIVATE -Wall -Wextra)
-                target_link_options(sh2launcher PRIVATE -municode)
-                target_link_libraries(sh2launcher PRIVATE d2d1 dwrite dwmapi windowscodecs uuid ole32 shell32 comdlg32 winmm gdi32 ws2_32)
+                target_include_directories(nocturne_launcher PRIVATE host launcher)
+                target_compile_options(nocturne_launcher PRIVATE -Wall -Wextra)
+                target_link_options(nocturne_launcher PRIVATE -municode)
+                target_link_libraries(nocturne_launcher PRIVATE d2d1 dwrite dwmapi windowscodecs uuid ole32 shell32 comdlg32 winmm gdi32 ws2_32)
+                nocturne_link_ra(nocturne_launcher)
 
                 if(NOCTURNE_HAS_TESTS)
-                    add_executable(ps2launchertest EXCLUDE_FROM_ALL
+                    add_executable(nocturne_launcher_test EXCLUDE_FROM_ALL
                         tests/launcher_test.cpp
                         ${NOCTURNE_LAUNCHER_CORE_SOURCES})
-                    target_include_directories(ps2launchertest PRIVATE host launcher)
-                    target_compile_options(ps2launchertest PRIVATE -Wall -Wextra)
-                    target_link_libraries(ps2launchertest PRIVATE d2d1 dwrite dwmapi windowscodecs uuid ole32 shell32 comdlg32 winmm gdi32 ws2_32)
+                    target_include_directories(nocturne_launcher_test PRIVATE host launcher)
+                    target_compile_options(nocturne_launcher_test PRIVATE -Wall -Wextra)
+                    target_link_libraries(nocturne_launcher_test PRIVATE d2d1 dwrite dwmapi windowscodecs uuid ole32 shell32 comdlg32 winmm gdi32 ws2_32)
+                    nocturne_link_ra(nocturne_launcher_test)
                     if(TARGET nocturne_lua54)
-                        target_link_libraries(ps2launchertest PRIVATE nocturne_lua54)
+                        target_link_libraries(nocturne_launcher_test PRIVATE nocturne_lua54)
                     endif()
                 endif()
             endif()
         endif()
 
-        # Fast-Update Architecture: standalone PS1 game DLL (games/koudelka/game.dll) with zero psxruntime/SDL2 linkage.
+        # Fast-Update Architecture: standalone PS1 game DLL (games/koudelka/game.dll) with zero nfg_psxruntime/SDL2 linkage.
         add_library(psx_game_dll SHARED ${PSX_UNITS} host/psx_game_dll.cpp)
-        target_include_directories(psx_game_dll PRIVATE "${PSX_GENERATED}" "${CMAKE_CURRENT_SOURCE_DIR}/psxruntime/include")
+        target_include_directories(psx_game_dll PRIVATE "${PSX_GENERATED}" "${CMAKE_CURRENT_SOURCE_DIR}/nfg_psxruntime/include")
         target_compile_options(psx_game_dll PRIVATE -Wno-unused-label -Wno-unused-variable)
         set_target_properties(psx_game_dll PROPERTIES PREFIX "" OUTPUT_NAME "game")
     endif()
 endif()
 
 # Shared Engine Executables (require ZERO generated game code — ship via GitHub Releases or fast local incremental build):
-#   - sh2launcher   -> Shadow Hearts Nocturne.exe
-#   - nocturne_ps2  -> engine/nocturne_ps2.exe (loads games/<slug>/game.dll for SH1, SH2, SH3)
-#   - nocturne_psx  -> engine/nocturne_psx.exe (loads games/koudelka/game.dll for Koudelka)
+#   - nocturne_launcher -> Shadow Hearts Nocturne.exe
+#   - nfg_ps2           -> engine/nfg_ps2.exe (loads games/<slug>/game.dll for SH1, SH2, SH3)
+#   - nfg_psx           -> engine/nfg_psx.exe (loads games/koudelka/game.dll for Koudelka)
 if(NOT EMSCRIPTEN)
     if(WIN32)
         list(APPEND CMAKE_PREFIX_PATH "${CMAKE_SOURCE_DIR}/third_party/sdl2")
@@ -880,41 +1015,65 @@ if(NOT EMSCRIPTEN)
     endif()
     find_package(SDL2 QUIET)
 
-    if(WIN32 AND NOT TARGET sh2launcher)
+    if(WIN32 AND NOT TARGET nocturne_launcher)
         set(NOCTURNE_LAUNCHER_CORE_SOURCES
             launcher/launcher_app.cpp
+            launcher/launcher_home.cpp
+            launcher/launcher_gamepad.cpp
             launcher/launcher_chronicle.cpp
             launcher/launcher_settings.cpp
             launcher/launcher_pages.cpp
+            launcher/nfg_memcard_suite.cpp
+            launcher/nfg_memcard_slots.cpp
+            launcher/nfg_memcard_transfer.cpp
+            launcher/launcher_memcard_ui.cpp
+            launcher/launcher_memcard_transfer.cpp
             launcher/launcher_setup_wizard.cpp
             launcher/launcher_bugreport.cpp
+            launcher/launcher_credits.cpp
             launcher/launcher_trophies.cpp
+            launcher/launcher_retroachievements.cpp
+            host/achievements_cache.cpp
+            host/retro_achievements.cpp
+            host/ra_http_win.cpp
+            host/ra_credentials.cpp
             launcher/launcher_mods.cpp
+            launcher/launcher_extras.cpp
             launcher/launcher_library.cpp
             launcher/launcher_cards.cpp
+            launcher/launcher_card_packs_modal.cpp
+            launcher/nfg_card_packs.cpp
             launcher/launcher_coop.cpp
             launcher/launcher_data.cpp
+            launcher/launcher_mods_data.cpp
+            launcher/launcher_library_data.cpp
             launcher/launcher_audio.cpp
             host/coop_net.cpp
-            host/coop_session.cpp)
-        add_executable(sh2launcher WIN32
+            host/coop_session.cpp
+            host/mod_engine.cpp
+            host/mod_runtime.cpp
+            host/ui_draw.cpp
+            launcher/launcher_prompts.cpp)
+        add_executable(nocturne_launcher WIN32
             launcher/main.cpp
             ${NOCTURNE_LAUNCHER_CORE_SOURCES}
             launcher/launcher.rc)
-        target_include_directories(sh2launcher PRIVATE host launcher)
-        target_compile_options(sh2launcher PRIVATE -Wall -Wextra)
-        target_link_options(sh2launcher PRIVATE -municode)
-        target_link_libraries(sh2launcher PRIVATE d2d1 dwrite dwmapi windowscodecs uuid ole32 shell32 comdlg32 winmm gdi32 ws2_32)
+        target_include_directories(nocturne_launcher PRIVATE host launcher)
+        target_compile_options(nocturne_launcher PRIVATE -Wall -Wextra)
+        target_link_options(nocturne_launcher PRIVATE -municode)
+        target_link_libraries(nocturne_launcher PRIVATE d2d1 dwrite dwmapi windowscodecs uuid ole32 shell32 comdlg32 winmm gdi32 ws2_32)
+        nocturne_link_ra(nocturne_launcher)
 
         if(NOCTURNE_HAS_TESTS)
-            add_executable(ps2launchertest EXCLUDE_FROM_ALL
+            add_executable(nocturne_launcher_test EXCLUDE_FROM_ALL
                 tests/launcher_test.cpp
                 ${NOCTURNE_LAUNCHER_CORE_SOURCES})
-            target_include_directories(ps2launchertest PRIVATE host launcher)
-            target_compile_options(ps2launchertest PRIVATE -Wall -Wextra)
-            target_link_libraries(ps2launchertest PRIVATE d2d1 dwrite dwmapi windowscodecs uuid ole32 shell32 comdlg32 winmm gdi32 ws2_32)
+            target_include_directories(nocturne_launcher_test PRIVATE host launcher)
+            target_compile_options(nocturne_launcher_test PRIVATE -Wall -Wextra)
+            target_link_libraries(nocturne_launcher_test PRIVATE d2d1 dwrite dwmapi windowscodecs uuid ole32 shell32 comdlg32 winmm gdi32 ws2_32)
+            nocturne_link_ra(nocturne_launcher_test)
             if(TARGET nocturne_lua54)
-                target_link_libraries(ps2launchertest PRIVATE nocturne_lua54)
+                target_link_libraries(nocturne_launcher_test PRIVATE nocturne_lua54)
             endif()
         endif()
     endif()
@@ -926,70 +1085,83 @@ if(NOT EMSCRIPTEN)
             set(NOCTURNE_FMV_PLAYER_SRC host/fmv_player_stub.cpp)
         endif()
 
-        add_executable(nocturne_ps2
+        add_executable(nfg_ps2
             host/main.cpp
             host/crash.cpp
             host/window.cpp
+            host/window_pad_script.cpp
+            host/mod_engine.cpp
+            host/mod_runtime.cpp
+            host/coop_net.cpp
+            host/coop_session.cpp
+            host/keymap.cpp
+            host/quickmenu.cpp
+            host/stretch.cpp
+            host/stutter_log.cpp
+            host/screenshot.cpp
+            ${NOCTURNE_RA_SRC}
+            host/ui_draw.cpp
+            host/debug_hud.cpp
+            ${NOCTURNE_FMV_PLAYER_SRC})
+        target_compile_definitions(nfg_ps2 PRIVATE PS2_WINDOW PS2_DYNAMIC_GAME_DLL=1)
+        target_link_libraries(nfg_ps2 PRIVATE ps2runtime SDL2::SDL2)
+        nocturne_link_ra(nfg_ps2)
+        if(TARGET nocturne_lua54)
+            target_link_libraries(nfg_ps2 PRIVATE nocturne_lua54)
+        endif()
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+            target_sources(nfg_ps2 PRIVATE host/profile.cpp)
+            target_compile_definitions(nfg_ps2 PRIVATE PS2_PROFILE)
+        elseif(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+            target_sources(nfg_ps2 PRIVATE host/profile_win.cpp)
+            target_compile_definitions(nfg_ps2 PRIVATE PS2_PROFILE)
+            target_link_libraries(nfg_ps2 PRIVATE winmm)
+        endif()
+        if(WIN32)
+            target_sources(nfg_ps2 PRIVATE host/game.rc)
+            target_link_options(nfg_ps2 PRIVATE -Wl,--stack,16777216)
+            target_link_libraries(nfg_ps2 PRIVATE shell32 ole32 gdi32 dwmapi windowscodecs uuid winmm ws2_32 mfplat mfreadwrite mfuuid)
+            set_target_properties(nfg_ps2 PROPERTIES WIN32_EXECUTABLE ON)
+        endif()
+
+        add_executable(nfg_psx
+            host/psx_main.cpp
+            host/psx_host_ui.cpp
+            host/psx_photo_freecam.cpp
+            host/mod_engine.cpp
+            host/mod_runtime.cpp
             host/coop_net.cpp
             host/coop_session.cpp
             host/keymap.cpp
             host/quickmenu.cpp
             host/stretch.cpp
             host/screenshot.cpp
-            host/achievements.cpp
-            host/ui_draw.cpp
-            host/debug_hud.cpp
-            ${NOCTURNE_FMV_PLAYER_SRC})
-        target_compile_definitions(nocturne_ps2 PRIVATE PS2_WINDOW PS2_DYNAMIC_GAME_DLL=1)
-        target_link_libraries(nocturne_ps2 PRIVATE ps2runtime SDL2::SDL2)
-        if(TARGET nocturne_lua54)
-            target_link_libraries(nocturne_ps2 PRIVATE nocturne_lua54)
-        endif()
-        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-            target_sources(nocturne_ps2 PRIVATE host/profile.cpp)
-            target_compile_definitions(nocturne_ps2 PRIVATE PS2_PROFILE)
-        elseif(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-            target_sources(nocturne_ps2 PRIVATE host/profile_win.cpp)
-            target_compile_definitions(nocturne_ps2 PRIVATE PS2_PROFILE)
-            target_link_libraries(nocturne_ps2 PRIVATE winmm)
-        endif()
-        if(WIN32)
-            target_sources(nocturne_ps2 PRIVATE host/game.rc)
-            target_link_options(nocturne_ps2 PRIVATE -Wl,--stack,16777216)
-            target_link_libraries(nocturne_ps2 PRIVATE shell32 ole32 gdi32 dwmapi windowscodecs uuid winmm ws2_32 mfplat mfreadwrite mfuuid)
-            set_target_properties(nocturne_ps2 PROPERTIES WIN32_EXECUTABLE ON)
-        endif()
-
-        add_executable(nocturne_psx
-            host/psx_main.cpp
-            host/coop_net.cpp
-            host/coop_session.cpp
-            host/keymap.cpp
-            host/stretch.cpp
-            host/screenshot.cpp
+            ${NOCTURNE_RA_SRC}
             host/ui_draw.cpp
             host/debug_hud.cpp
             runtime/src/os.cpp
             runtime/src/png_codec.cpp
-        runtime/src/dds_codec.cpp)
-        target_include_directories(nocturne_psx PRIVATE host runtime/include runtime/src)
-        target_compile_definitions(nocturne_psx PRIVATE PSX_DYNAMIC_GAME_DLL=1)
-        target_compile_options(nocturne_psx PRIVATE -Wall -Wextra)
-        target_link_libraries(nocturne_psx PRIVATE psxruntime SDL2::SDL2)
+            runtime/src/dds_codec.cpp
+            ${NOCTURNE_FMV_PLAYER_SRC})
+        target_include_directories(nfg_psx PRIVATE host runtime/include runtime/src)
+        target_compile_definitions(nfg_psx PRIVATE PSX_DYNAMIC_GAME_DLL=1)
+        target_compile_options(nfg_psx PRIVATE -Wall -Wextra)
+        target_link_libraries(nfg_psx PRIVATE nfg_psxruntime SDL2::SDL2)
+        nocturne_link_ra(nfg_psx)
         if(TARGET nocturne_lua54)
-            target_link_libraries(nocturne_psx PRIVATE nocturne_lua54)
+            target_link_libraries(nfg_psx PRIVATE nocturne_lua54)
         endif()
         if(WIN32)
-            target_sources(nocturne_psx PRIVATE host/game.rc)
-            target_link_options(nocturne_psx PRIVATE -Wl,--stack,16777216)
-            target_link_libraries(nocturne_psx PRIVATE shell32 ole32 gdi32 dwmapi windowscodecs uuid winmm ws2_32)
-            set_target_properties(nocturne_psx PROPERTIES WIN32_EXECUTABLE ON)
+            target_sources(nfg_psx PRIVATE host/game.rc)
+            target_link_options(nfg_psx PRIVATE -Wl,--stack,16777216)
+            target_link_libraries(nfg_psx PRIVATE shell32 ole32 gdi32 dwmapi windowscodecs uuid winmm ws2_32 mfplat mfreadwrite mfuuid)
+            set_target_properties(nfg_psx PROPERTIES WIN32_EXECUTABLE ON)
         endif()
     endif()
 
     if(NOCTURNE_HAS_TESTS)
         # Mod Engine unit & security tests: ninja mod_engine_test
-        add_executable(mod_engine_test EXCLUDE_FROM_ALL tests/mod_engine_test.cpp)
+        add_executable(mod_engine_test EXCLUDE_FROM_ALL tests/mod_engine_test.cpp host/mod_engine.cpp host/mod_runtime.cpp)
         target_include_directories(mod_engine_test PRIVATE host)
         target_compile_options(mod_engine_test PRIVATE -Wall -Wextra)
         if(TARGET nocturne_lua54)
@@ -999,14 +1171,47 @@ if(NOT EMSCRIPTEN)
             target_link_libraries(mod_engine_test PRIVATE winmm)
         endif()
 
-        # Hotkey chord engine & UTF-8 localization tests: ninja ps2hotkeystest ps2i18ntest
-        add_executable(ps2hotkeystest EXCLUDE_FROM_ALL tests/hotkeys_test.cpp)
-        target_include_directories(ps2hotkeystest PRIVATE host)
-        target_compile_options(ps2hotkeystest PRIVATE -Wall -Wextra)
+        # Hotkey chord engine & UTF-8 localization tests: ninja nocturne_hotkeys_test nocturne_i18n_test
+        add_executable(nocturne_hotkeys_test EXCLUDE_FROM_ALL tests/hotkeys_test.cpp)
+        target_include_directories(nocturne_hotkeys_test PRIVATE host)
+        target_compile_options(nocturne_hotkeys_test PRIVATE -Wall -Wextra)
 
-        add_executable(ps2i18ntest EXCLUDE_FROM_ALL tests/i18n_test.cpp)
-        target_include_directories(ps2i18ntest PRIVATE host)
-        target_compile_options(ps2i18ntest PRIVATE -Wall -Wextra)
+        # Stutter log analysis and files (host/stutter_log.*): ninja nocturne_stutter_test
+        add_executable(nocturne_stutter_test EXCLUDE_FROM_ALL tests/stutter_log_test.cpp host/stutter_log.cpp)
+        target_include_directories(nocturne_stutter_test PRIVATE host)
+        target_compile_options(nocturne_stutter_test PRIVATE -Wall -Wextra)
+
+        add_executable(nocturne_i18n_test EXCLUDE_FROM_ALL tests/i18n_test.cpp)
+        target_include_directories(nocturne_i18n_test PRIVATE host)
+        target_compile_options(nocturne_i18n_test PRIVATE -Wall -Wextra)
+
+        # F10 Full Debug HUD: cached redraws must match direct drawing pixel for pixel: ninja nocturne_debug_hud_test
+        add_executable(nocturne_debug_hud_test EXCLUDE_FROM_ALL tests/debug_hud_test.cpp host/debug_hud.cpp host/ui_draw.cpp)
+        target_include_directories(nocturne_debug_hud_test PRIVATE host)
+        target_compile_options(nocturne_debug_hud_test PRIVATE -Wall -Wextra)
+        if(WIN32)
+            target_link_libraries(nocturne_debug_hud_test PRIVATE gdi32 ole32 windowscodecs uuid psapi)
+        endif()
+
+        # Button Icons: which device a prompt speaks to, and the icons in our own text: ninja nocturne_button_prompts_test
+        add_executable(nocturne_button_prompts_test EXCLUDE_FROM_ALL tests/button_prompts_test.cpp host/quickmenu.cpp host/ui_draw.cpp)
+        target_include_directories(nocturne_button_prompts_test PRIVATE host runtime/include runtime/src)
+        target_compile_options(nocturne_button_prompts_test PRIVATE -Wall -Wextra)
+        if(WIN32)
+            target_link_libraries(nocturne_button_prompts_test PRIVATE gdi32 ole32 windowscodecs uuid psapi)
+        endif()
+
+        # RetroAchievements (casual only): disc hash, memory maps, login and unlock against a fake server, saved login,
+        # the engine link, the achievement list, its popups and the launcher's metadata-only copy: ninja nocturne_ra_test
+        if(TARGET nocturne_rcheevos)
+            add_executable(nocturne_ra_test EXCLUDE_FROM_ALL tests/retro_achievements_test.cpp ${NOCTURNE_RA_SRC} host/ui_draw.cpp)
+            target_include_directories(nocturne_ra_test PRIVATE host)
+            target_compile_options(nocturne_ra_test PRIVATE -Wall -Wextra)
+            nocturne_link_ra(nocturne_ra_test)
+            if(WIN32)
+                target_link_libraries(nocturne_ra_test PRIVATE gdi32 ole32 windowscodecs uuid)
+            endif()
+        endif()
 
         enable_testing()
         add_test(NAME ps2thbasetest COMMAND ps2thbasetest)
@@ -1022,61 +1227,118 @@ if(NOT EMSCRIPTEN)
         add_test(NAME ps2tilelisttest COMMAND ps2tilelisttest)
         add_test(NAME ps2trustedtest COMMAND ps2trustedtest)
         add_test(NAME ps2pacetest COMMAND ps2pacetest)
+        add_test(NAME ps2foliagetest COMMAND ps2foliagetest)
         add_test(NAME ps2displaylinestest COMMAND ps2displaylinestest)
-        add_test(NAME psxgtetest COMMAND psxgtetest)
-        add_test(NAME psxrecomptest COMMAND psxrecomptest)
-        add_test(NAME psxdisctest COMMAND psxdisctest)
-        add_test(NAME psxgpusputest COMMAND psxgpusputest)
-        add_test(NAME ps2cooptest COMMAND ps2cooptest)
-        add_test(NAME ps2widescreentest COMMAND ps2widescreentest)
+        add_test(NAME nfg_psxgte_test COMMAND nfg_psxgte_test)
+        add_test(NAME nfg_psxrecomp_test COMMAND nfg_psxrecomp_test)
+        add_test(NAME nfg_psxdisc_test COMMAND nfg_psxdisc_test)
+        add_test(NAME nfg_psxgpuspu_test COMMAND nfg_psxgpuspu_test)
+        add_test(NAME nfg_psxtexdump_test COMMAND nfg_psxtexdump_test)
+        add_test(NAME nfg_coop_test COMMAND nfg_coop_test)
+        add_test(NAME nocturne_widescreen_test COMMAND nocturne_widescreen_test)
         add_test(NAME mod_engine_test COMMAND mod_engine_test)
-        add_test(NAME ps2hotkeystest COMMAND ps2hotkeystest)
-        add_test(NAME ps2i18ntest COMMAND ps2i18ntest WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-        add_test(NAME ps2gamedlltest COMMAND ps2gamedlltest)
-        if(WIN32 AND TARGET ps2launchertest)
-            add_test(NAME ps2launchertest COMMAND ps2launchertest WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        add_test(NAME nocturne_hotkeys_test COMMAND nocturne_hotkeys_test)
+        add_test(NAME nocturne_stutter_test COMMAND nocturne_stutter_test)
+        add_test(NAME nocturne_i18n_test COMMAND nocturne_i18n_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        add_test(NAME nocturne_debug_hud_test COMMAND nocturne_debug_hud_test)
+        add_test(NAME nocturne_button_prompts_test COMMAND nocturne_button_prompts_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        add_test(NAME nocturne_gamedll_test COMMAND nocturne_gamedll_test)
+        if(TARGET nocturne_ra_test)
+            add_test(NAME nocturne_ra_test COMMAND nocturne_ra_test)
         endif()
+        if(WIN32 AND TARGET nocturne_launcher_test)
+            add_test(NAME nocturne_launcher_test COMMAND nocturne_launcher_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        endif()
+        add_executable(nfg_memcard_test EXCLUDE_FROM_ALL
+            tests/memcard_suite_test.cpp
+            launcher/nfg_memcard_suite.cpp
+            launcher/nfg_memcard_slots.cpp
+            launcher/nfg_memcard_transfer.cpp)
+        target_include_directories(nfg_memcard_test PRIVATE launcher)
+        target_compile_options(nfg_memcard_test PRIVATE -Wall -Wextra)
+        if(WIN32)
+            target_link_libraries(nfg_memcard_test PRIVATE shell32)
+        endif()
+        add_test(NAME nfg_memcard_test COMMAND nfg_memcard_test)
+
+        add_executable(nfg_hwgs_test EXCLUDE_FROM_ALL
+            tests/nfg_hwgs_test.cpp
+            runtime/src/gs/gpu/nfg_hwgs.cpp
+            runtime/src/gs/gpu/nfg_hwgs_prof.cpp
+            runtime/src/gs/gpu/nfg_hwgs_census.cpp
+            runtime/src/gs/gpu/nfg_hwgs_depth.cpp
+            runtime/src/gs/gpu/native_scale.cpp
+            runtime/src/os.cpp)
+        target_include_directories(nfg_hwgs_test PRIVATE runtime/src/gs/gpu runtime/include)
+        target_compile_options(nfg_hwgs_test PRIVATE -Wall -Wextra)
+        add_test(NAME nfg_hwgs_test COMMAND nfg_hwgs_test)
     endif()
 
     # Enable ThinLTO on core runtime & engine targets only (keeps ps2_game_dll / psx_game_dll fast & low-RAM to link)
-    foreach(_lto_tgt ps2runtime psxruntime nocturne_ps2 nocturne_psx psxrun sh2launcher)
+    foreach(_lto_tgt ps2runtime nfg_psxruntime nfg_ps2 nfg_psx psxrun nocturne_launcher)
         nocturne_enable_thin_lto(${_lto_tgt})
     endforeach()
 endif()
 
-# Native multi-threaded PCSX2 (.dds/.png) -> Nocturne HD Texture Pack Converter
-if(NOT EMSCRIPTEN)
-    add_executable(nocturne_texconv
-        tools/nocturne_texconv.cpp
+# NFG TexConv: Native multi-threaded PCSX2 (.dds/.png) -> Nocturne HD Texture Pack Converter
+if(NOT EMSCRIPTEN AND EXISTS "${CMAKE_SOURCE_DIR}/tools/nfg_texconv.cpp")
+    add_executable(nfg_texconv
+        tools/nfg_texconv.cpp
         runtime/src/dds_codec.cpp
         runtime/src/png_codec.cpp
         runtime/src/os.cpp)
-    target_include_directories(nocturne_texconv PRIVATE runtime/include runtime/src)
-    target_compile_options(nocturne_texconv PRIVATE -Wall -Wextra)
+    target_include_directories(nfg_texconv PRIVATE runtime/include runtime/src)
+    target_compile_options(nfg_texconv PRIVATE -Wall -Wextra)
 endif()
 
-# Wave E: Disc-free Turn-Authority Co-op unit & loopback UDP integration test: ninja ps2cooptest
+# AI Player bridge: a native plugin (API v2) for tools/ai_player. The build lays it out as an installed mod under
+# build/ai_player_game/mods/NFG-AIPlayer/, which the test loads and `python -m ai_player install` copies from.
+if(WIN32 AND NOT EMSCRIPTEN AND EXISTS "${CMAKE_SOURCE_DIR}/tools/ai_player/bridge/ai_bridge.cpp")
+    set(NOCTURNE_AI_MOD_DIR "${CMAKE_BINARY_DIR}/ai_player_game/mods/NFG-AIPlayer")
+    add_library(nocturne_ai_bridge SHARED tools/ai_player/bridge/ai_bridge.cpp)
+    target_compile_options(nocturne_ai_bridge PRIVATE -Wall -Wextra)
+    target_link_libraries(nocturne_ai_bridge PRIVATE ws2_32)
+    set_target_properties(nocturne_ai_bridge PROPERTIES PREFIX "" OUTPUT_NAME ai_bridge
+        RUNTIME_OUTPUT_DIRECTORY "${NOCTURNE_AI_MOD_DIR}/plugins"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${NOCTURNE_AI_MOD_DIR}/plugins")
+    configure_file(tools/ai_player/mod/mod.json "${NOCTURNE_AI_MOD_DIR}/mod.json" COPYONLY)
+    if(NOCTURNE_HAS_TESTS)
+        # Loads the real plugin through the mod engine and talks to it over the socket: ninja nocturne_ai_bridge_test
+        add_executable(nocturne_ai_bridge_test EXCLUDE_FROM_ALL tests/ai_bridge_test.cpp host/mod_engine.cpp host/mod_runtime.cpp)
+        target_include_directories(nocturne_ai_bridge_test PRIVATE host)
+        target_compile_options(nocturne_ai_bridge_test PRIVATE -Wall -Wextra)
+        target_compile_definitions(nocturne_ai_bridge_test PRIVATE NOCTURNE_AI_GAME_DIR="${CMAKE_BINARY_DIR}/ai_player_game")
+        target_link_libraries(nocturne_ai_bridge_test PRIVATE ws2_32 winmm)
+        if(TARGET nocturne_lua54)
+            target_link_libraries(nocturne_ai_bridge_test PRIVATE nocturne_lua54)
+        endif()
+        add_dependencies(nocturne_ai_bridge_test nocturne_ai_bridge)
+        add_test(NAME nocturne_ai_bridge_test COMMAND nocturne_ai_bridge_test)
+    endif()
+endif()
+
+# NFG TurnSync: Disc-free Turn-Authority Co-op unit & loopback UDP integration test: ninja nfg_coop_test
 if(NOT EMSCRIPTEN AND NOCTURNE_HAS_TESTS)
-    add_executable(ps2cooptest EXCLUDE_FROM_ALL
+    add_executable(nfg_coop_test EXCLUDE_FROM_ALL
         tests/coop_test.cpp
         host/coop_net.cpp
         host/coop_session.cpp)
-    target_include_directories(ps2cooptest PRIVATE host)
-    target_compile_options(ps2cooptest PRIVATE -Wall -Wextra)
+    target_include_directories(nfg_coop_test PRIVATE host)
+    target_compile_options(nfg_coop_test PRIVATE -Wall -Wextra)
     if(WIN32)
-        target_link_libraries(ps2cooptest PRIVATE ws2_32)
+        target_link_libraries(nfg_coop_test PRIVATE ws2_32)
     endif()
 
-    add_executable(ps2gamedlltest EXCLUDE_FROM_ALL tests/game_dll_test.cpp)
-    target_include_directories(ps2gamedlltest PRIVATE host runtime/include psxruntime/include)
-    target_compile_options(ps2gamedlltest PRIVATE -Wall -Wextra)
+    add_executable(nocturne_gamedll_test EXCLUDE_FROM_ALL tests/game_dll_test.cpp)
+    target_include_directories(nocturne_gamedll_test PRIVATE host runtime/include nfg_psxruntime/include)
+    target_compile_options(nocturne_gamedll_test PRIVATE -Wall -Wextra)
 
-    add_executable(ps2widescreentest EXCLUDE_FROM_ALL tests/widescreen_test.cpp)
-    target_include_directories(ps2widescreentest PRIVATE runtime/include)
-    target_compile_options(ps2widescreentest PRIVATE -Wall -Wextra)
-    target_link_libraries(ps2widescreentest PRIVATE ps2runtime)
+    add_executable(nocturne_widescreen_test EXCLUDE_FROM_ALL tests/widescreen_test.cpp)
+    target_include_directories(nocturne_widescreen_test PRIVATE runtime/include)
+    target_compile_options(nocturne_widescreen_test PRIVATE -Wall -Wextra)
+    target_link_libraries(nocturne_widescreen_test PRIVATE ps2runtime)
     if(WIN32)
-        target_link_libraries(ps2widescreentest PRIVATE synchronization)
+        target_link_libraries(nocturne_widescreen_test PRIVATE synchronization)
     endif()
 endif()
 
@@ -1105,3 +1367,14 @@ if(WIN32 AND NOT EMSCRIPTEN AND NOCTURNE_RTX)
         target_compile_options(rtx_probe_test PRIVATE -Wall -Wextra)
     endif()
 endif()
+
+# Link the build stamp (see nocturne_build_stamp above) into every executable. Libraries and game modules stay out:
+# game.dll must not change when only the commit does.
+get_property(_nocturne_all_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_nocturne_t IN LISTS _nocturne_all_targets)
+    get_target_property(_nocturne_type ${_nocturne_t} TYPE)
+    if(_nocturne_type STREQUAL "EXECUTABLE")
+        target_sources(${_nocturne_t} PRIVATE "${NOCTURNE_STAMP_CPP}")
+        add_dependencies(${_nocturne_t} nocturne_build_stamp)
+    endif()
+endforeach()

@@ -1,6 +1,7 @@
+// Written by NFG.
 #pragma once
 
-// ABI between the shared PS2 engine executable (engine/nocturne_ps2.exe) and a
+// ABI between the shared PS2 engine executable (engine/nfg_ps2.exe) and a
 // locally-compiled per-game DLL (games/<slug>/game.dll).
 //
 // game.dll contains ONLY the statically recompiled EE & VU units for one game

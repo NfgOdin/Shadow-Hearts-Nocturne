@@ -1,13 +1,13 @@
 name: release-engine
 
 # Builds and publishes prebuilt Windows shared engine binaries (Shadow Hearts Nocturne.exe,
-# engine/nocturne_ps2.exe, engine/nocturne_psx.exe) on every push to main or nightly.
-# Contains ZERO copyrighted game code or assets — user-owned games remain locally compiled
+# engine/nfg_ps2.exe, engine/nfg_psx.exe, engine/nfg_texconv.exe) on every push to main or nightly.
+# Contains ZERO copyrighted game code or assets; user-owned games remain locally compiled
 # as games/<slug>/game.dll. Enables 2-5 second zero-compile updates for all players.
 
 on:
   push:
-    branches: [main, nightly, coop-tuning]
+    branches: [main, nightly]
     paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
 
@@ -24,10 +24,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # full history, so the release notes can list the commits since the last build
 
       - name: Cache portable toolchain & SDKs
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             tools/portable
@@ -49,7 +51,7 @@ jobs:
             bash scripts/fetch_wgpu.sh
           }
 
-      - name: Build sh2launcher, nocturne_ps2, nocturne_psx
+      - name: Build nocturne_launcher, nfg_ps2, nfg_psx, nfg_texconv
         shell: pwsh
         run: |
           . .\tools\portable\env.ps1
@@ -58,17 +60,17 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang++ `
             -DPS2_WGPU_DIR="$PWD/third_party/wgpu-native" `
             -DCMAKE_PREFIX_PATH="$PWD/third_party/sdl2"
-          ninja -C build/engine sh2launcher nocturne_ps2 nocturne_psx nocturne_texconv
+          ninja -j 2 -C build/engine nocturne_launcher nfg_ps2 nfg_psx nfg_texconv
 
       - name: Package nocturne-engine-win64.zip & engine-manifest.json
         shell: pwsh
         run: |
           $stage = Join-Path $env:RUNNER_TEMP "nocturne_engine_stage"
           New-Item -ItemType Directory -Force -Path "$stage/engine" | Out-Null
-          Copy-Item "build/engine/sh2launcher.exe" "$stage/Shadow Hearts Nocturne.exe"
-          Copy-Item "build/engine/nocturne_ps2.exe" "$stage/engine/nocturne_ps2.exe"
-          Copy-Item "build/engine/nocturne_psx.exe" "$stage/engine/nocturne_psx.exe"
-          Copy-Item "build/engine/nocturne_texconv.exe" "$stage/engine/nocturne_texconv.exe"
+          Copy-Item "build/engine/nocturne_launcher.exe" "$stage/Shadow Hearts Nocturne.exe"
+          Copy-Item "build/engine/nfg_ps2.exe" "$stage/engine/nfg_ps2.exe"
+          Copy-Item "build/engine/nfg_psx.exe" "$stage/engine/nfg_psx.exe"
+          Copy-Item "build/engine/nfg_texconv.exe" "$stage/engine/nfg_texconv.exe"
           if (Test-Path "third_party/sdl2/bin/SDL2.dll") {
             Copy-Item "third_party/sdl2/bin/SDL2.dll" "$stage/SDL2.dll"
           }
@@ -80,6 +82,10 @@ jobs:
             New-Item -ItemType Directory -Force -Path "$stage/assets/lang" | Out-Null
             Copy-Item "assets/lang/*.json" "$stage/assets/lang/" -Force
           }
+          if (Test-Path "assets/credits.json") {
+            New-Item -ItemType Directory -Force -Path "$stage/assets" | Out-Null
+            Copy-Item "assets/credits.json" "$stage/assets/credits.json" -Force
+          }
           if (Test-Path "scripts/nocturne_update.py") {
             New-Item -ItemType Directory -Force -Path "$stage/scripts" | Out-Null
             Copy-Item "scripts/*.py" "$stage/scripts/" -Force
@@ -90,12 +96,18 @@ jobs:
           }
 
           $env:PATH = "$stage;$env:PATH"
-          $ps2Abi = (& "$stage/engine/nocturne_ps2.exe" --print-abi | Out-String).Trim() | ConvertFrom-Json
-          $psxAbi = (& "$stage/engine/nocturne_psx.exe" --print-abi | Out-String).Trim() | ConvertFrom-Json
+          $ps2Abi = (& "$stage/engine/nfg_ps2.exe" --print-abi | Out-String).Trim() | ConvertFrom-Json
+          $psxAbi = (& "$stage/engine/nfg_psx.exe" --print-abi | Out-String).Trim() | ConvertFrom-Json
 
-          Compress-Archive -Path "$stage/*" -DestinationPath "nocturne-engine-win64.zip" -Force
           $quiverZip = "Nocturne-${{ github.ref_name }}-Win.zip"
-          Copy-Item "nocturne-engine-win64.zip" $quiverZip -Force
+          Compress-Archive -Path "$stage/*" -DestinationPath $quiverZip -Force
+          # Temporary Quick Updater transition bridge: include legacy engine filenames inside
+          # nocturne-engine-win64.zip so pre-rebrand v1.0.0 / nightly Quick Updaters pass validation,
+          # swap in the new Shadow Hearts Nocturne.exe, and let the new Launcher auto-prune legacy EXEs.
+          Copy-Item "$stage/engine/nfg_ps2.exe" "$stage/engine/nocturne_ps2.exe" -Force
+          Copy-Item "$stage/engine/nfg_psx.exe" "$stage/engine/nocturne_psx.exe" -Force
+          Copy-Item "$stage/engine/nfg_texconv.exe" "$stage/engine/nocturne_texconv.exe" -Force
+          Compress-Archive -Path "$stage/*" -DestinationPath "nocturne-engine-win64.zip" -Force
           $zipSha = (Get-FileHash -Algorithm SHA256 "nocturne-engine-win64.zip").Hash.ToLowerInvariant()
 
           $manifest = [ordered]@{
@@ -118,29 +130,54 @@ jobs:
           $channel = "${{ github.ref_name }}"
           $tag = "engine-$channel"
           $shortSha = "${{ github.sha }}".Substring(0, 7)
-          $title = "Nocturne Portable ($channel — $shortSha) [Pre-Release]"
+          # Changes since the commit the previous build of this feed was made from (its release target).
+          # Falls back to the last 10 commits when there is no previous build or its commit is not an ancestor.
+          $prevSha = ""
+          $prevTarget = gh release view $tag --json targetCommitish --jq '.targetCommitish' 2>$null
+          if ($LASTEXITCODE -eq 0 -and $prevTarget) {
+            git merge-base --is-ancestor $prevTarget "${{ github.sha }}" 2>$null
+            if ($LASTEXITCODE -eq 0) { $prevSha = $prevTarget }
+          }
+          $range = if ($prevSha) { "$prevSha..${{ github.sha }}" } else { "-10" }
+          # One line per commit: subject, short id and the Player-Notes trailer (docs/COMMITS.md), split on 0x1F.
+          # A note goes on its own line under the title (two trailing spaces = Markdown line break).
+          $changes = @(git log --no-merges --format="%s (%h)%x1f%(trailers:key=Player-Notes,valueonly,separator=%x20,unfold)" $range "${{ github.sha }}" |
+            Select-Object -First 40 | ForEach-Object {
+              $parts = $_ -split [char]0x1f, 2
+              $line = "- " + $parts[0]
+              if ($parts.Count -gt 1 -and $parts[1].Trim()) { $line += "  `n  " + $parts[1].Trim() }
+              $line
+            })
+          if ($prevSha -and $changes.Count -eq 0) { $changes = @("- No code changes since the last build (rebuild only).") }
+          $changeHdr = if ($prevSha) { "### Changes Since the Last Build" } else { "### Recent Changes" }
+          $global:LASTEXITCODE = 0
+          $title = "Nocturne Portable ($channel - $shortSha) [Pre-Release]"
           $notes = @(
-            "## Shadow Hearts: Nocturne — Portable Windows x64 ($channel · ``$shortSha``)",
+            "## Shadow Hearts: Nocturne - Portable Windows x64 ($channel · ``$shortSha``)",
             "",
-            "> **Created by the NfgBro's — NfgOdin & NfgAnarchy**",
-            "> **100% Portable & Bring Your Own Discs (BYOD):** Contains zero copyrighted game code, BIOS files, or disc images. All saves, states, screenshots, mods, and configs stay strictly inside the extracted folder — compatible with **Quiver** and other recompilation launchers.",
+            $changeHdr,
+            ($changes -join "`n"),
+            "",
+            "> **Created by The NFG Bros (NfgOdin & NfgAnarchy)**",
+            "> **100% Portable & Bring Your Own Discs (BYOD):** Contains zero copyrighted game code, BIOS files, or disc images. All saves, states, screenshots, mods, and configs stay strictly inside the extracted folder (compatible with **Quiver** and other recompilation launchers).",
+            "> **Upgrading from v1.0.0 / Older Builds (Seamless Quick Update Supported):** Engine executables were rebranded under the NFG prefix (``engine/nfg_psx.exe``, ``engine/nfg_ps2.exe``, ``engine/nfg_texconv.exe``). Existing ``v1.0.0`` and ``nightly`` players can update directly in 5 seconds via **Launcher -> Updates -> Quick Update** with no manual GitHub re-download needed. The new Launcher automatically migrates and cleans up legacy ``engine/nocturne_*.exe`` filenames on relaunch, and **all saves, memory cards, save states, settings, mods, and compiled ``game.dll`` files stay 100% safe.**",
             "",
             "### Quick Start (New Players)",
-            "1. Download and unzip **``Nocturne-$channel-Win.zip``** anywhere on your PC.",
-            "2. Double-click **``Shadow Hearts Nocturne.exe``** — the built-in **3-Step Setup Walkthrough** opens automatically on first run.",
+            "1. Download and unzip **``Nocturne-$channel-Win.zip``** anywhere on your Windows 10/11 PC.",
+            "2. Double-click **``Shadow Hearts Nocturne.exe``** (the built-in **3-Step Setup Walkthrough** opens automatically on first run).",
             "3. Click **Scan ROM Folder...** (or pick your discs manually), click **Install & Build Games**, and play!",
-            "   *(First-time installs automatically download the open-source build kit and portable toolchain inside the folder — no Git, Python, or Visual Studio required.)*",
+            "   *(First-time installs automatically download the open-source build kit and portable toolchain inside the folder. No Git, Python, or Visual Studio required.)*",
             "",
-            "### Existing Players (3–5 Second Quick Update)",
-            "- Open **Shadow Hearts Nocturne.exe → Updates → Quick Update** — the Launcher automatically pulls ``nocturne-engine-win64.zip`` and ``engine-manifest.json`` with SHA-256 & ABI verification.",
+            "### Existing Players (3-5 Second Quick Update)",
+            "- Open **Shadow Hearts Nocturne.exe -> Updates -> Quick Update**: the Launcher automatically pulls ``nocturne-engine-win64.zip`` and ``engine-manifest.json`` with SHA-256 & ABI verification.",
             "",
             "### What's Inside This Feed",
-            "- **``Nocturne-$channel-Win.zip``** — Full portable download for new players & Quiver.",
-            "- **``nocturne-engine-win64.zip`` & ``engine-manifest.json``** — Used automatically by the in-Launcher Quick Updater.",
+            "- **``Nocturne-$channel-Win.zip``**: Full portable download for new players & Quiver.",
+            "- **``nocturne-engine-win64.zip`` & ``engine-manifest.json``**: Used automatically by the in-Launcher Quick Updater.",
             "",
             "### Community & Support",
             "- **Mods, Suggestions & Discussion:** [**r/ShadowHeartsNocturne**](https://www.reddit.com/r/ShadowHeartsNocturne/) on Reddit.",
-            "- **Bug Reports:** Click the **Bug icon** in the top bar of **``Shadow Hearts Nocturne.exe``** for 1-click diagnostic collection."
+            "- **Bug Reports:** Press **``F1 -> Capture Bug Snapshot``** in-game or click the **Bug icon** in the top bar of **``Shadow Hearts Nocturne.exe``**."
           ) -join "`n"
           # Always mark rolling engine-* auto-updater feeds as prerelease so they never steal
           # GitHub's "Latest" badge from actual player-facing versioned releases.

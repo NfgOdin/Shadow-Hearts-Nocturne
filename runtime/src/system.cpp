@@ -126,18 +126,22 @@ std::mutex g_video_params_mutex;
 VideoParams g_video_params;
 std::atomic<bool> g_fmv_active{false};
 std::atomic<bool> g_sh1_2d_field_active{false};
+std::atomic<bool> g_sh1_battle_active{false};
 
 void refresh_sh1_2d_field_state() {
     if (load<std::uint32_t>(g_ram + 0x00202E28u) == 0x46007E86u &&
         load<std::uint32_t>(g_ram + 0x00202E34u) == 0x4613AD43u) {
-        // Shadow Hearts (SLUS-20347) 2D pre-rendered field room detection (matches recomp/codegen.cpp):
-        // pUnique__6CField (0x004D6CC8) != 0, btl__7CBattle (0x004D6BBC) == 0, sys__8C3DEvent (0x004D6C50) == 0.
+        // Shadow Hearts (SLUS-20347) 2D pre-rendered field room & 3D battle detection (matches recomp/codegen.cpp):
+        // pUnique__6CField (0x004D6CC8), btl__7CBattle (0x004D6BBC), sys__8C3DEvent (0x004D6C50).
+        const bool in_battle = (load<std::uint32_t>(g_ram + 0x004D6BBCu) != 0u);
         const bool in_2d_field = (load<std::uint32_t>(g_ram + 0x004D6CC8u) != 0u) &&
-                                 (load<std::uint32_t>(g_ram + 0x004D6BBCu) == 0u) &&
+                                 !in_battle &&
                                  (load<std::uint32_t>(g_ram + 0x004D6C50u) == 0u);
         g_sh1_2d_field_active.store(in_2d_field, std::memory_order_relaxed);
+        g_sh1_battle_active.store(in_battle, std::memory_order_relaxed);
     } else {
         g_sh1_2d_field_active.store(false, std::memory_order_relaxed);
+        g_sh1_battle_active.store(false, std::memory_order_relaxed);
     }
 }
 std::uint64_t g_last_ipu_cmds = 0;
@@ -453,7 +457,7 @@ void vblank() {
 void idle(Cpu &c) {
     std::uint64_t next = next_event_time();
     if (next == UINT64_MAX && iop::idle()) {
-        halt("deadlock: every thread waits and no event is pending");
+        halt_fault("deadlock: every thread waits and no event is pending");
         return;
     }
     next = std::min(next, now() + kEeClock / 2000);
@@ -530,6 +534,18 @@ void halt(const std::string &reason) {
     }
 }
 
+static std::atomic<bool> g_halt_fault{false};
+
+void halt_fault(const std::string &reason) {
+    {
+        std::lock_guard<std::mutex> lk(g_halt_mutex);
+        if (!g_halted.load(std::memory_order_relaxed)) g_halt_fault.store(true, std::memory_order_relaxed);
+    }
+    halt(reason);
+}
+
+bool halt_was_fault() { return g_halt_fault.load(std::memory_order_acquire); }
+
 bool halted() { return g_halted.load(std::memory_order_acquire); }
 const std::string &halt_reason() {
     std::lock_guard<std::mutex> lk(g_halt_mutex);
@@ -582,26 +598,41 @@ float effective_hud_pillar_scale(const VideoParams &params, float fallback_windo
 }
 
 float effective_present_aspect(const VideoParams &params, float fallback_window_aspect) {
-    if (params.aspect_mode == 2) {
-        return effective_target_aspect(params, fallback_window_aspect);
-    }
     if (params.fmv_keep_43 && fmv_active()) {
         return 4.0f / 3.0f;
     }
-    // In Shadow Hearts 1 2D pre-rendered field rooms, when 2D HUD/Background Pillar-Anchoring is active,
-    // present the full native 640x448 frame cleanly at 4:3 with hardware black pillarboxes so 3D field
-    // characters stay 1:1 aligned with 2D backgrounds & occlusion masks with zero stretching or side artifacts.
+    if (params.aspect_mode == 2) {
+        return effective_target_aspect(params, fallback_window_aspect);
+    }
+    // In Shadow Hearts 1 2D pre-rendered field rooms, when HUD Pillar-Anchor is active (non-Stretch),
+    // present the full native 640x448 frame cleanly at 4:3 with hardware black pillarboxes so 2D rooms
+    // stay unstretched while 3D battles & world map expand to full Hor+ widescreen. When HUD Pillar-Anchor
+    // is Off, honor the user's selected aspect ratio (16:9, 16:10, 21:9, 32:9, Auto, 4:3, Stretch).
     if (sh1_2d_field_active() && effective_hud_pillar_scale(params, fallback_window_aspect) < 0.999f) {
         return 4.0f / 3.0f;
     }
     return effective_target_aspect(params, fallback_window_aspect);
 }
 
+std::atomic<bool> g_force_bilinear_3d{false};
+std::atomic<std::uint32_t> g_aniso_level{16u};
+std::atomic<std::uint32_t> g_video_filter_gen{1u};
+
 void set_video_params(const VideoParams &params) {
+    refresh_sh1_2d_field_state();
     std::lock_guard<std::mutex> lock(g_video_params_mutex);
+    const bool filter_changed =
+        (g_video_params.force_bilinear_3d != params.force_bilinear_3d) ||
+        (g_video_params.anisotropic_filtering != params.anisotropic_filtering) ||
+        (g_video_params.lod_bias != params.lod_bias);
     g_video_params = params;
+    g_force_bilinear_3d.store(params.force_bilinear_3d, std::memory_order_relaxed);
+    g_aniso_level.store(static_cast<std::uint32_t>(std::clamp(params.anisotropic_filtering, 1, 16)), std::memory_order_relaxed);
+    if (filter_changed) {
+        g_video_filter_gen.fetch_add(1u, std::memory_order_release);
+    }
     g_photo_hide_hud.store(params.photo_mode && params.photo_hide_hud, std::memory_order_relaxed);
-    g_fmv_keep_43_active.store(params.fmv_keep_43 && params.aspect_mode != 2, std::memory_order_relaxed);
+    g_fmv_keep_43_active.store(params.fmv_keep_43, std::memory_order_relaxed);
     g_deinterlace_active.store(params.deinterlace, std::memory_order_relaxed);
     const float hud_scale = effective_hud_pillar_scale(params, params.window_aspect);
     g_hud_pillar_scale_bits.store(std::bit_cast<std::uint32_t>(hud_scale), std::memory_order_relaxed);
@@ -630,6 +661,10 @@ bool sh1_2d_field_active() {
     return g_sh1_2d_field_active.load(std::memory_order_relaxed);
 }
 
+bool sh1_battle_active() {
+    return g_sh1_battle_active.load(std::memory_order_relaxed);
+}
+
 bool deinterlace_active() {
     return g_deinterlace_active.load(std::memory_order_relaxed);
 }
@@ -645,6 +680,23 @@ std::int32_t lod_bias_fixed() {
     return g_lod_bias_fixed.load(std::memory_order_relaxed);
 }
 
+bool force_bilinear_3d_active() {
+    return g_force_bilinear_3d.load(std::memory_order_relaxed);
+}
+
+std::uint32_t anisotropic_filtering_level() {
+    return g_aniso_level.load(std::memory_order_relaxed);
+}
+
+std::uint32_t video_filter_generation() {
+    return g_video_filter_gen.load(std::memory_order_acquire);
+}
+
+void set_video_skip_present(bool skip) {
+    std::lock_guard<std::mutex> lock(g_video_params_mutex);
+    g_video_params.skip_present = skip;
+}
+
 VideoParams video_params() {
     std::lock_guard<std::mutex> lock(g_video_params_mutex);
     return g_video_params;
@@ -656,6 +708,30 @@ std::uint32_t true_widescreen_scale_bits() {
 
 std::uint32_t true_widescreen_clip_bits() {
     return g_true_widescreen_clip_bits.load(std::memory_order_relaxed);
+}
+
+namespace ee::live {
+void set_gameplay_60fps_flag(bool on);
+}  // namespace ee::live
+
+std::atomic<bool> g_gameplay_60fps_active{false};
+std::atomic<volatile std::uint8_t *> g_game_dll_60fps_flag{nullptr};
+
+bool gameplay_60fps_active() {
+    return g_gameplay_60fps_active.load(std::memory_order_relaxed);
+}
+
+void bind_game_dll_60fps_flag(volatile std::uint8_t *flag) {
+    g_game_dll_60fps_flag.store(flag, std::memory_order_release);
+    if (flag) *flag = g_gameplay_60fps_active.load(std::memory_order_relaxed) ? 1u : 0u;
+}
+
+void set_gameplay_60fps_active(bool on) {
+    g_gameplay_60fps_active.store(on, std::memory_order_relaxed);
+    ee::live::set_gameplay_60fps_flag(on);
+    if (volatile std::uint8_t *flag = g_game_dll_60fps_flag.load(std::memory_order_acquire)) {
+        *flag = on ? 1u : 0u;
+    }
 }
 
 bool true_widescreen_active() {
@@ -670,7 +746,7 @@ bool fmv_dump_enabled() { return ipu::fmv_dump_enabled(); }
 namespace {
 
 constexpr char kStateMagic[8] = {'P', 'S', '2', 'S', 'T', 'A', 'T', 'E'};
-constexpr std::uint32_t kStateVersion = 11;
+constexpr std::uint32_t kStateVersion = 13;
 
 std::function<void()> event_action(int id, std::uint64_t at) {
     if (id == hw::kEventVblank) return vblank;
@@ -702,6 +778,7 @@ void machine_state(state::Stream &s) {
     // 9 adds the count of GS FINISH events that wait until the game has cleared CSR.FINISH;
     // 10 adds the picture pace's last picture and a hold that is due (kernel.cpp, ps2/pace.hpp);
     // 11 adds GS CLUT cache (cbp0/cbp1), SPU2 last_echo, multi-disc active index, and per-endpoint held SIF call queues.
+    // 13 adds the page and terminator of the card in memory card slot 2 (sio2.cpp).
     if (version != kStateVersion && !(s.loading() && (version >= 4 && version < kStateVersion))) throw std::runtime_error("state file from another version");
     s.set_version(version);
     s.tag("ee");
@@ -960,6 +1037,7 @@ void boot(std::uint32_t entry, const std::vector<std::string> &args) {
     g_fmv_hold_frames = 0;
     g_fmv_active.store(false, std::memory_order_relaxed);
     g_sh1_2d_field_active.store(false, std::memory_order_relaxed);
+    g_sh1_battle_active.store(false, std::memory_order_relaxed);
     hw::reset();
     kernel::reset();
     if (!g_options.disc_path.empty() && (!g_options.disc_program || !disc::is_open()) && !disc::open(g_options.disc_path))

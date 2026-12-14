@@ -147,9 +147,10 @@ size_t fse_counts(const uint8_t *data, size_t dlen, size_t pos, int max_symbol, 
         }
         count -= 1;
         remaining -= count < 0 ? -count : count;
+        if (remaining < 1) bad("bad FSE table description");
         probs.push_back((int16_t)count);
         prev0 = count == 0;
-        while (remaining < threshold) {
+        while (remaining < threshold && threshold > 1) {
             --nb;
             threshold >>= 1;
         }

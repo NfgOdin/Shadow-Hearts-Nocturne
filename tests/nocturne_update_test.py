@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Regression tests for scripts/nocturne_update.py (bundled mod slug mapping & semver)."""
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ def test_sync_bundled_mods_uses_slugs() -> None:
         assert slug_map["sh3"] == "sh3-ftnw", f"unexpected sh3 slug: {slug_map['sh3']}"
 
         # Test public catalog mods across per-game dirs + shared dir (including legacy per-game sh2-covenant copy)
+        catalog = json.loads((ROOT / "assets" / "mods" / "catalog.json").read_text(encoding="utf-8"))
+        public = {m["folder"] for m in catalog["mods"]}
         tested: list[str] = []
         for gid in ("koudelka", "sh1", "sh2", "sh3"):
             slug = slug_map[gid]
@@ -39,7 +42,7 @@ def test_sync_bundled_mods_uses_slugs() -> None:
                     continue
                 for src_mod in sorted(src_root.iterdir()):
                     src_json = src_mod / "mod.json"
-                    if not src_json.is_file():
+                    if src_mod.name not in public or not src_json.is_file():
                         continue
                     dst_mod = install_dir / "games" / slug / "mods" / src_mod.name
                     dst_mod.mkdir(parents=True, exist_ok=True)
@@ -111,22 +114,564 @@ def test_staged_update_apply_and_cleanup() -> None:
         install = root / "install"
         (extract / "engine").mkdir(parents=True)
         (extract / "assets" / "lang").mkdir(parents=True)
+        (extract / "scripts").mkdir(parents=True)
         (extract / "Shadow Hearts Nocturne.exe").write_bytes(b"NEW_LAUNCHER_BIN")
-        (extract / "engine" / "nocturne_ps2.exe").write_bytes(b"NEW_PS2_BIN")
-        (extract / "engine" / "nocturne_psx.exe").write_bytes(b"NEW_PSX_BIN")
+        (extract / "engine" / "nfg_ps2.exe").write_bytes(b"NEW_PS2_BIN")
+        (extract / "engine" / "nfg_psx.exe").write_bytes(b"NEW_PSX_BIN")
+        (extract / "engine" / "nfg_texconv.exe").write_bytes(b"NEW_TEXCONV_BIN")
         (extract / "assets" / "lang" / "en.json").write_text('{"ok": true}\n', encoding="utf-8")
+        (extract / "assets" / "credits.json").write_text('{"entries": []}\n', encoding="utf-8")
+        (extract / "scripts" / "nocturne_update.py").write_text('# updated\n', encoding="utf-8")
+
+        # Seed legacy pre-rebrand executables to confirm they are pruned cleanly
+        (install / "engine").mkdir(parents=True, exist_ok=True)
+        (install / "engine" / "nocturne_ps2.exe").write_bytes(b"OLD_PS2")
+        (install / "engine" / "nocturne_psx.exe").write_bytes(b"OLD_PSX")
 
         ok = upd._apply_staged_extract(str(extract), str(install))
         assert ok, "_apply_staged_extract returned False on valid staged directory"
         assert (install / "Shadow Hearts Nocturne.exe").read_bytes() == b"NEW_LAUNCHER_BIN"
-        assert (install / "engine" / "nocturne_ps2.exe").read_bytes() == b"NEW_PS2_BIN"
-        assert (install / "engine" / "nocturne_psx.exe").read_bytes() == b"NEW_PSX_BIN"
+        assert (install / "engine" / "nfg_ps2.exe").read_bytes() == b"NEW_PS2_BIN"
+        assert (install / "engine" / "nfg_psx.exe").read_bytes() == b"NEW_PSX_BIN"
+        assert (install / "engine" / "nfg_texconv.exe").read_bytes() == b"NEW_TEXCONV_BIN"
+        assert not (install / "engine" / "nocturne_ps2.exe").exists(), "stale legacy nocturne_ps2.exe was not pruned"
+        assert not (install / "engine" / "nocturne_psx.exe").exists(), "stale legacy nocturne_psx.exe was not pruned"
         assert (install / "assets" / "lang" / "en.json").read_text(encoding="utf-8") == '{"ok": true}\n'
+        assert (install / "assets" / "credits.json").read_text(encoding="utf-8") == '{"entries": []}\n'
+        assert (install / "scripts" / "nocturne_update.py").read_text(encoding="utf-8") == '# updated\n'
 
         # Missing required binary must cleanly return False
-        (extract / "engine" / "nocturne_psx.exe").unlink()
+        (extract / "engine" / "nfg_psx.exe").unlink()
         assert not upd._apply_staged_extract(str(extract), str(install))
         print("PASS: _apply_staged_extract swaps binaries & lang packs and rejects incomplete archives")
+
+
+def test_prebuilt_matches_target_docs_only() -> None:
+    import io
+    from unittest import mock
+
+    assert upd._is_engine_ignored_path("README.md")
+    assert upd._is_engine_ignored_path("docs/PLAYABILITY.md")
+    assert upd._is_engine_ignored_path("docs/notes.txt")
+    assert not upd._is_engine_ignored_path("scripts/nocturne_update.py")
+    assert not upd._is_engine_ignored_path("runtime/src/gs/gpu/gs.wgsl")
+    assert not upd._is_engine_ignored_path("assets/lang/en.json")
+
+    # Exact match must return True without network
+    with mock.patch.object(upd.urllib.request, "urlopen", side_effect=AssertionError("should not call network")):
+        assert upd._prebuilt_matches_target("abc1234", "ABC1234")
+
+    class _FakeResp:
+        def __init__(self, payload: dict) -> None:
+            self._raw = json.dumps(payload).encode("utf-8")
+
+        def read(self) -> bytes:
+            return self._raw
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    # Docs-only commits ahead of manifest -> accepted
+    with mock.patch.object(
+        upd.urllib.request,
+        "urlopen",
+        return_value=_FakeResp({"status": "ahead", "files": [{"filename": "README.md"}, {"filename": "docs/PLAYABILITY.md"}]}),
+    ):
+        assert upd._prebuilt_matches_target("38cdb24", "cda3b4f")
+
+    # Any code/asset/script file changed -> rejected
+    with mock.patch.object(
+        upd.urllib.request,
+        "urlopen",
+        return_value=_FakeResp({"status": "ahead", "files": [{"filename": "README.md"}, {"filename": "host/window.cpp"}]}),
+    ):
+        assert not upd._prebuilt_matches_target("38cdb24", "cda3b4f")
+
+    # Diverged / behind -> rejected
+    with mock.patch.object(
+        upd.urllib.request,
+        "urlopen",
+        return_value=_FakeResp({"status": "diverged", "files": [{"filename": "README.md"}]}),
+    ):
+        assert not upd._prebuilt_matches_target("38cdb24", "cda3b4f")
+
+    # Network failure -> safely rejected
+    with mock.patch.object(upd.urllib.request, "urlopen", side_effect=OSError("offline")):
+        assert not upd._prebuilt_matches_target("38cdb24", "cda3b4f")
+
+    print("PASS: _prebuilt_matches_target accepts docs-only ahead commits and rejects code/network mismatches")
+
+
+def test_run_stage_update_schema_and_abi_handoff() -> None:
+    import contextlib
+    import io
+    from unittest import mock
+
+    fake_remote = {
+        "channel": "nightly",
+        "sha": "02d1db6f3ca929135a765be460abdcdc5348820d",
+        "short_sha": "02d1db6",
+        "date": "2026-12-02",
+        "subject": "Test nightly commit",
+    }
+
+    with tempfile.TemporaryDirectory(prefix="nocturne_stage_run_") as td:
+        root = Path(td)
+        stage_dir = root / "stage"
+        install_dir = root / "install"
+        install_dir.mkdir(parents=True)
+
+        def _fake_stage_prebuilt(channel: str, target_sha: str, extract_dir: str, emit=None):
+            ex = Path(extract_dir)
+            (ex / "engine").mkdir(parents=True, exist_ok=True)
+            (ex / "Shadow Hearts Nocturne.exe").write_bytes(b"LAUNCHER")
+            (ex / "engine" / "nfg_ps2.exe").write_bytes(b"PS2")
+            (ex / "engine" / "nfg_psx.exe").write_bytes(b"PSX")
+            if emit:
+                emit(87, "extract", "Extracting verified binaries...")
+            return True, "ok"
+
+        buf = io.StringIO()
+        with (
+            mock.patch.object(upd.ui, "load_install_config", return_value={"update_channel": "nightly"}),
+            mock.patch.object(upd.ui, "resolve_install_dir", return_value=str(install_dir)),
+            mock.patch.object(upd, "detect_local_version", return_value={"channel": "nightly", "sha": "df28933", "short_sha": "df28933"}),
+            mock.patch.object(upd, "fetch_github_latest", return_value=fake_remote),
+            mock.patch.object(upd, "update_repo_source", return_value="zip"),
+            mock.patch.object(upd, "_stage_prebuilt_engine", side_effect=_fake_stage_prebuilt),
+            mock.patch.object(upd, "detect_installed_games", return_value=["koudelka"]),
+            mock.patch.object(upd, "plan_game_dll_updates", return_value=[("koudelka", "recompiler ABI updated")]),
+            contextlib.redirect_stdout(buf),
+        ):
+            rc = upd.run_stage_update("nightly", str(stage_dir))
+
+        out = buf.getvalue()
+        assert rc == 0, f"run_stage_update failed (rc={rc}): {out}"
+        assert "NOCTURNE_UPD|14|source|" in out and "02d1db6" in out, f"missing expected progress line: {out}"
+        assert "NOCTURNE_UPD|95|fallback|" in out, f"expected fallback line on ABI change: {out}"
+        meta = json.loads((stage_dir / "stage_meta.json").read_text(encoding="utf-8"))
+        assert meta["prebuilt_ok"] is True
+        assert meta["needs_console"] is True
+
+        # Verify run_self_update applies staged binaries AND passes --skip-engine to avoid double download
+        spawned: list[list[str]] = []
+        with (
+            mock.patch.object(upd, "_wait_for_pid_exit"),
+            mock.patch.object(upd.ui, "load_install_config", return_value={"update_channel": "nightly"}),
+            mock.patch.object(upd.ui, "resolve_install_dir", return_value=str(install_dir)),
+            mock.patch.object(upd, "detect_local_version", return_value={"channel": "nightly", "sha": "df28933", "short_sha": "df28933"}),
+            mock.patch.object(upd, "detect_installed_games", return_value=["koudelka"]),
+            mock.patch.object(upd.subprocess, "Popen", side_effect=lambda cmd, **kw: spawned.append(list(cmd))),
+        ):
+            rc2 = upd.run_self_update("nightly", wait_pid=0, relaunch=True, staged_dir=str(stage_dir))
+
+        assert rc2 == 0
+        assert (install_dir / "Shadow Hearts Nocturne.exe").read_bytes() == b"LAUNCHER"
+        assert (install_dir / "engine" / "nfg_psx.exe").read_bytes() == b"PSX"
+        assert len(spawned) == 1 and "--skip-engine" in spawned[0], f"expected --skip-engine in fallback cmd: {spawned}"
+        print("PASS: run_stage_update schema & ABI handoff (--skip-engine) verified")
+
+
+def test_dev_channels_soft_clean_and_clean_build() -> None:
+    # Exact-case canonicalization & dev-channel detection
+    assert upd.canonical_channel("nfgodin") == "NfgOdin"
+    assert upd.canonical_channel("NfgAnarchy") == "NfgAnarchy"
+    assert upd.canonical_channel("NIGHTLY") == "nightly"
+    assert upd.canonical_channel("unknown") == "main"
+    assert upd.is_dev_channel("NfgOdin") is True
+    assert upd.is_dev_channel("NfgAnarchy") is True
+    assert upd.is_dev_channel("nightly") is False
+    assert upd.is_dev_channel("main") is False
+
+    # Dev branches must never query GitHub Actions prebuilt releases
+    assert upd.fetch_prebuilt_engine_release("NfgOdin") is None
+    assert upd.fetch_prebuilt_engine_release("NfgAnarchy") is None
+
+    # Soft-clean manifest removes stale source files while protecting user data
+    with tempfile.TemporaryDirectory(prefix="nocturne_softclean_") as td:
+        root = Path(td)
+        (root / "host").mkdir(parents=True)
+        (root / "games" / "koudelka").mkdir(parents=True)
+        stale_src = root / "host" / "old_dev_only.cpp"
+        kept_src = root / "host" / "shared.cpp"
+        save_file = root / "games" / "koudelka" / "memcard.mcr"
+        ini_file = root / "launcher.ini"
+        stale_src.write_text("// old\n", encoding="utf-8")
+        kept_src.write_text("// keep\n", encoding="utf-8")
+        save_file.write_bytes(b"MC_DATA")
+        ini_file.write_text("update_channel=NfgOdin\n", encoding="utf-8")
+
+        # Initial manifest from previous branch
+        upd._soft_clean_stale_synced_files(str(root), {"host/old_dev_only.cpp", "host/shared.cpp", "games/koudelka/memcard.mcr", "launcher.ini"})
+        # Switch to new branch without old_dev_only.cpp
+        removed = upd._soft_clean_stale_synced_files(str(root), {"host/shared.cpp"})
+        assert removed == 1, f"expected 1 stale source file removed, got {removed}"
+        assert not stale_src.exists(), "stale dev source file should be removed by soft clean"
+        assert kept_src.exists(), "shared source file should remain"
+        assert save_file.exists(), "protected user save file must never be removed"
+        assert ini_file.exists(), "protected launcher.ini must never be removed"
+
+    # Dev channel run_stage_update forces local build console + propagates --clean-build
+    import io
+    from contextlib import redirect_stdout
+    from unittest import mock
+
+    with tempfile.TemporaryDirectory(prefix="nocturne_devstage_") as td:
+        root = Path(td)
+        stage_dir = root / "stage"
+        install_dir = root / "install"
+        install_dir.mkdir(parents=True)
+        buf = io.StringIO()
+        with (
+            mock.patch.object(upd.ui, "load_install_config", return_value={"update_channel": "NfgOdin"}),
+            mock.patch.object(upd.ui, "resolve_install_dir", return_value=str(install_dir)),
+            mock.patch.object(upd, "detect_local_version", return_value={"channel": "NfgOdin", "sha": "1111111", "short_sha": "1111111"}),
+            mock.patch.object(upd, "fetch_github_latest", return_value={"channel": "NfgOdin", "sha": "2222222deadbeef", "short_sha": "2222222", "date": "2026-12-03", "subject": "WIP dev"}),
+            mock.patch.object(upd, "update_repo_source", return_value="zip"),
+            mock.patch.object(upd, "detect_installed_games", return_value=[]),
+            redirect_stdout(buf),
+        ):
+            rc = upd.run_stage_update("NfgOdin", stage_dir=str(stage_dir), clean_build=True)
+        assert rc == 0, f"dev run_stage_update failed: {buf.getvalue()}"
+        meta = json.loads((stage_dir / "stage_meta.json").read_text(encoding="utf-8"))
+        assert meta["channel"] == "NfgOdin"
+        assert meta["prebuilt_ok"] is False
+        assert meta["needs_console"] is True
+        assert meta["clean_build"] is True
+
+        spawned: list[list[str]] = []
+        with (
+            mock.patch.object(upd, "_wait_for_pid_exit"),
+            mock.patch.object(upd.ui, "load_install_config", return_value={"update_channel": "NfgOdin"}),
+            mock.patch.object(upd.ui, "resolve_install_dir", return_value=str(install_dir)),
+            mock.patch.object(upd, "detect_local_version", return_value={"channel": "NfgOdin", "sha": "1111111", "short_sha": "1111111"}),
+            mock.patch.object(upd.subprocess, "Popen", side_effect=lambda cmd, **kw: spawned.append(list(cmd))),
+        ):
+            rc2 = upd.run_self_update("NfgOdin", wait_pid=0, relaunch=True, staged_dir=str(stage_dir))
+        assert rc2 == 0
+        assert len(spawned) == 1
+        assert "--channel" in spawned[0] and "NfgOdin" in spawned[0]
+        assert "--clean-build" in spawned[0], f"expected --clean-build in spawned cmd: {spawned[0]}"
+        print("PASS: dev channels, soft-clean protection, and --clean-build propagation verified")
+
+
+def test_game_dll_sync_rebuilds_stale_modules() -> None:
+    from contextlib import redirect_stdout
+    import io
+    from unittest import mock
+
+    ui = upd.ui
+    eng = {"psx": {"engine": "psx", "abi": 4, "layout": "0xNEW"}, "ps2": {"engine": "ps2", "abi": 9, "layout": "0xPS2"}}
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        for slug in ("koudelka", "sh1"):
+            (root / "games" / slug).mkdir(parents=True)
+            (root / "games" / slug / "game.dll").write_bytes(b"OLD-" + slug.encode())
+
+        # Fake DLL probes keyed by file contents: OLD koudelka is stale (old layout), sh1 already matches.
+        def fake_probe(path: str, kind: str):
+            data = Path(path).read_bytes()
+            if data.startswith(b"NEW"):
+                return {"abi": 4, "layout": "0xNEW"}
+            if data == b"BADBUILD":
+                return {"abi": 4, "layout": "0xSTILLOLD"}
+            if kind == "ps2":
+                return {"abi": 9, "layout": "0xPS2"}
+            return {"abi": 4, "layout": "0xOLD"}
+
+        # Planner: only koudelka is stale; sh2/sh3 (not installed) and missing engines are ignored.
+        plan = ui.plan_game_dll_sync(str(root), eng, probe_dll=fake_probe)
+        assert plan == [("koudelka", "psx", "psx_game_dll")], plan
+        assert ui.plan_game_dll_sync(str(root), {"psx": None, "ps2": None}, probe_dll=fake_probe) == []
+        assert not ui.abi_matches({"abi": 4, "layout": "0xA"}, {"abi": 4, "layout": "0xB"})
+        assert ui.abi_matches({"abi": 4, "layout": "0xA"}, {"abi": 4, "layout": "0xA", "engine": "psx"})
+
+        # Fake checkout with an existing build/native-koudelka; the fake ninja build writes its game.dll.
+        repo_root = root / "repo"
+        native = repo_root / "build" / "native-koudelka"
+        native.mkdir(parents=True)
+        (native / "build.ninja").write_text("# fake build file")
+        builds = {"count": 0}
+
+        def write_cache(home: str) -> None:
+            (native / "CMakeCache.txt").write_text(f"# fake cache\nCMAKE_HOME_DIRECTORY:INTERNAL={home}\n")
+
+        # CMake records the checkout with forward slashes; on Windows the case can differ too.
+        own_home = str(repo_root).replace("\\", "/")
+        write_cache(own_home.upper() if os.name == "nt" else own_home)
+
+        def run_sync(build_output: bytes) -> list[str]:
+            def fake_build(cmd, label, env=None):
+                assert "psx_game_dll" in cmd and str(native) in cmd, cmd
+                builds["count"] += 1
+                (native / "game.dll").write_bytes(build_output)
+
+            with (
+                mock.patch.object(ui, "probe_engine_abi", side_effect=lambda exe, install_dir=None: eng["psx" if "psx" in exe else "ps2"]),
+                mock.patch.object(ui, "probe_game_dll_abi", side_effect=fake_probe),
+                mock.patch.object(ui, "run_ninja_with_progress", side_effect=fake_build),
+                redirect_stdout(io.StringIO()),
+            ):
+                return ui.sync_game_dlls_with_engine(str(root), jobs=2, kinds=["psx", "ps2"], repo_root=str(repo_root))
+
+        # 0) No build directory for a stale module -> reported, nothing touched.
+        (native / "build.ninja").rename(native / "build.ninja.off")
+        assert run_sync(b"NEW-koudelka") == ["koudelka"]
+        assert (root / "games" / "koudelka" / "game.dll").read_bytes() == b"OLD-koudelka"
+        (native / "build.ninja.off").rename(native / "build.ninja")
+
+        # 0b) Build folder configured for a different (copied/moved) checkout -> skipped without building.
+        other = root / "other_checkout"
+        other.mkdir()
+        write_cache(str(other).replace("\\", "/"))
+        assert run_sync(b"NEW-koudelka") == ["koudelka"]
+        assert builds["count"] == 0, "must not build a folder that belongs to another checkout"
+        assert (root / "games" / "koudelka" / "game.dll").read_bytes() == b"OLD-koudelka"
+        # 0c) Build folder with no CMakeCache.txt -> origin unknown, also skipped.
+        (native / "CMakeCache.txt").unlink()
+        assert run_sync(b"NEW-koudelka") == ["koudelka"] and builds["count"] == 0
+        write_cache(own_home.upper() if os.name == "nt" else own_home)
+
+        # 1) Rebuild produces a module that still mismatches -> old module is kept, slug reported as stale.
+        left = run_sync(b"BADBUILD")
+        assert left == ["koudelka"], left
+        assert (root / "games" / "koudelka" / "game.dll").read_bytes() == b"OLD-koudelka"
+
+        # 2) Rebuild produces a matching module -> backed up and restaged; sh1 untouched.
+        left = run_sync(b"NEW-koudelka")
+        assert left == [], left
+        assert (root / "games" / "koudelka" / "game.dll").read_bytes() == b"NEW-koudelka"
+        backups = list((root / "games" / "koudelka" / "backups").glob("game_dll_*.dll"))
+        assert len(backups) == 1 and backups[0].read_bytes() == b"OLD-koudelka", backups
+        assert (root / "games" / "sh1" / "game.dll").read_bytes() == b"OLD-sh1"
+        assert not (root / "games" / "sh1" / "backups").exists()
+    print("PASS: game.dll sync rebuilds & restages only stale modules, keeps old module on bad rebuild, backs up first")
+
+
+def test_game_dll_sync_match_message_only_for_checked_modules() -> None:
+    from contextlib import redirect_stdout
+    import io
+    from unittest import mock
+
+    ui = upd.ui
+    abi = {"psx": {"abi": 4, "layout": "0xA"}, "ps2": {"abi": 2, "layout": "0xB"}}
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+
+        def sync_output() -> str:
+            out = io.StringIO()
+            with (
+                mock.patch.object(ui, "probe_engine_abi", side_effect=lambda exe, install_dir=None: abi["psx" if "psx" in exe else "ps2"]),
+                mock.patch.object(ui, "probe_game_dll_abi", side_effect=lambda p, kind: abi[kind]),
+                redirect_stdout(out),
+            ):
+                assert ui.sync_game_dlls_with_engine(str(root), 2) == []
+            return out.getvalue()
+
+        assert "match" not in sync_output(), "no modules installed, so nothing was checked"
+        (root / "games" / "sh1").mkdir(parents=True)
+        (root / "games" / "sh1" / "game.dll").write_bytes(b"x")
+        text = sync_output()
+        assert "match" in text and "(sh1)" in text, text
+    print("PASS: game.dll sync only reports a match for modules it actually checked")
+
+
+def test_builders_reset_build_dirs_from_other_checkouts() -> None:
+    from contextlib import redirect_stdout
+    import io
+    from unittest import mock
+
+    ui = upd.ui
+    import sh1_build as sh1
+
+    def make_build_dir(path: Path, home: str, with_exe: bool = False) -> None:
+        path.mkdir(parents=True)
+        (path / "CMakeCache.txt").write_text(f"CMAKE_HOME_DIRECTORY:INTERNAL={home}\n")
+        (path / "build.ninja").write_text("# fake\n")
+        (path / "CMakeFiles").mkdir()
+        (path / "CMakeFiles" / "keep.obj").write_bytes(b"obj")
+        if with_exe:
+            (path / ("chdunpack.exe" if os.name == "nt" else "chdunpack")).write_bytes(b"exe")
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        repo = root / "repo"
+        repo.mkdir()
+        other = str(root / "old_checkout").replace("\\", "/")
+        own = str(repo).replace("\\", "/")
+
+        # Helper: own folder untouched, missing cache untouched, foreign folder loses only cache + build.ninja.
+        make_build_dir(root / "own", own)
+        make_build_dir(root / "foreign", other)
+        (root / "nocache").mkdir()
+        with redirect_stdout(io.StringIO()):
+            assert not ui.reset_foreign_build_dir(str(root / "own"), str(repo))
+            assert not ui.reset_foreign_build_dir(str(root / "nocache"), str(repo))
+            assert ui.reset_foreign_build_dir(str(root / "foreign"), str(repo))
+        assert (root / "own" / "build.ninja").exists() and (root / "own" / "CMakeCache.txt").exists()
+        assert not (root / "foreign" / "build.ninja").exists() and not (root / "foreign" / "CMakeCache.txt").exists()
+        assert (root / "foreign" / "CMakeFiles" / "keep.obj").exists(), "object files must be kept"
+        assert ui.build_dir_was_reset(str(root / "foreign")) and not ui.build_dir_was_reset(str(root / "own"))
+
+        # Real SH1 builder functions, pointed at temp folders.
+        def run_builder(native: Path, tools: Path, runtime_glob_dir: Path):
+            spinner, ninja = mock.Mock(), mock.Mock()
+            with (
+                mock.patch.object(sh1, "ROOT", str(repo)),
+                mock.patch.object(sh1, "NATIVE_BUILD", str(native)),
+                mock.patch.object(sh1, "TOOLS_BUILD", str(tools)),
+                mock.patch.object(sh1, "BUILD_DIR", str(runtime_glob_dir)),
+                mock.patch.object(sh1.ui, "run_spinner_cmd", spinner),
+                mock.patch.object(sh1, "run_ninja_with_progress", ninja),
+                redirect_stdout(io.StringIO()),
+            ):
+                sh1.ensure_native_cmake(None)
+                sh1.ensure_chdunpack()
+                rt = sh1.find_runtime_build_dir()
+            return spinner, ninja, rt
+
+        # Normal checkout: nothing reconfigured, existing chdunpack reused, own runtime build found (no regression).
+        normal = root / "normal"
+        make_build_dir(normal / "native-sh1", own)
+        make_build_dir(normal / "tools", own, with_exe=True)
+        make_build_dir(normal / "runtime-native-a", own)
+        spinner, ninja, rt = run_builder(normal / "native-sh1", normal / "tools", normal)
+        assert spinner.call_count == 0, spinner.call_args_list
+        assert ninja.call_count == 0, ninja.call_args_list
+        assert rt and rt.endswith("runtime-native-a"), rt
+
+        # Copied/moved checkout: native and tools get reconfigured from this repo, chdunpack rebuilt, foreign runtime ignored.
+        moved = root / "moved"
+        make_build_dir(moved / "native-sh1", other)
+        make_build_dir(moved / "tools", other, with_exe=True)
+        make_build_dir(moved / "runtime-native-a", other)
+        spinner, ninja, rt = run_builder(moved / "native-sh1", moved / "tools", moved)
+        configured = [c.args[0] for c in spinner.call_args_list]
+        assert any("-B" in c and c[c.index("-B") + 1] == str(moved / "native-sh1") and c[c.index("-S") + 1] == str(repo) for c in configured), configured
+        assert any("-B" in c and c[c.index("-B") + 1] == str(moved / "tools") for c in configured), configured
+        assert any("chdunpack" in c.args[0] for c in ninja.call_args_list), "stale chdunpack.exe from the other checkout must be rebuilt"
+        assert rt is None, rt
+    print("PASS: builders reset build folders from other checkouts, leave normal ones alone")
+
+
+def test_zip_install_knows_its_commit() -> None:
+    """A release zip has no .git and no installed_commit; the launcher's build stamp must stop a false update."""
+    from unittest import mock
+
+    remote = {"channel": "nightly", "sha": "19ec45d28df2eca85f80bb2c90c92df59dac2ee6", "short_sha": "19ec45d",
+              "date": "2026-12-05", "subject": "x"}
+    with mock.patch.object(upd, "_git_cmd", return_value=""):
+        # Before the fix: nothing known, so every check said "update available" and "channel switch".
+        bare = upd.detect_local_version({})
+        assert bare["sha"] == "" and bare["channel"] == "main"
+        cmp = upd.compare_versions(bare, remote)
+        assert cmp["update_available"] and cmp["channel_switch"]
+
+        # The launcher passes its 7-character stamp and the channel it checks: same commit means up to date.
+        local = upd.detect_local_version({}, build_commit="19ec45d", channel_hint="nightly")
+        assert local["sha"] == "19ec45d" and local["channel"] == "nightly"
+        cmp = upd.compare_versions(local, remote)
+        assert cmp["up_to_date"] and not cmp["update_available"] and not cmp["channel_switch"]
+
+        # A newer remote commit is still an update.
+        newer = dict(remote, sha="aaaaaaa" + "0" * 33, short_sha="aaaaaaa")
+        assert upd.compare_versions(local, newer)["update_available"]
+
+        # A stamp that is not a commit id is ignored.
+        assert upd.detect_local_version({}, build_commit="unknown", channel_hint="nightly")["sha"] == ""
+        assert upd.detect_local_version({}, build_commit="19ec4", channel_hint="nightly")["sha"] == ""
+
+        # A commit recorded by an update wins over the stamp (a prebuilt engine can lag on docs-only commits).
+        cfg = {"update_channel": "nightly", "installed_commit": remote["sha"]}
+        rec = upd.detect_local_version(cfg, build_commit="1111111", channel_hint="main")
+        assert rec["sha"] == remote["sha"] and rec["channel"] == "nightly"
+
+    # A git checkout still reports its own HEAD, whatever the launcher says.
+    def fake_git(args: list[str]) -> str:
+        if args == ["rev-parse", "HEAD"]:
+            return "beef" * 10
+        if args == ["rev-parse", "--abbrev-ref", "HEAD"]:
+            return "nightly"
+        return ""
+    with mock.patch.object(upd, "_git_cmd", side_effect=fake_git):
+        g = upd.detect_local_version({}, build_commit="19ec45d", channel_hint="main")
+        assert g["sha"] == "beef" * 10 and g["channel"] == "nightly"
+
+    # Short ids shorter than 7 never count as a match.
+    assert not upd.compare_versions({"channel": "nightly", "sha": "19ec"}, remote)["up_to_date"]
+    print("PASS: zip installs use the launcher build stamp, no false update, recorded commit and git still win")
+
+
+def test_fetch_changes_lists_whats_new() -> None:
+    from unittest import mock
+
+    class _FakeResp:
+        def __init__(self, payload: dict) -> None:
+            self._raw = json.dumps(payload).encode("utf-8")
+
+        def read(self) -> bytes:
+            return self._raw
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def commit(sha: str, msg: str, parents: int = 1) -> dict:
+        return {"sha": sha * 40 if len(sha) == 1 else sha, "commit": {"message": msg}, "parents": [{}] * parents}
+
+    payload = {
+        "status": "ahead",
+        "total_commits": 4,
+        "commits": [
+            commit("a", "Oldest fix\n\nbody text"),
+            commit("b", "Merge branch 'x' into nightly", parents=2),
+            commit("c", "Middle change"),
+            commit("d", "Newest feature"+"\n\nDev details."+"\n\nPlayer-Notes: You can now do the thing."+"\nCo-Authored-By: X <x@y>"),
+        ],
+    }
+    with mock.patch.object(upd.urllib.request, "urlopen", return_value=_FakeResp(payload)) as op:
+        lines, notes, total = upd.fetch_changes("19ec45d", "b519dc2")
+        assert "/compare/19ec45d...b519dc2" in op.call_args[0][0].full_url
+    assert lines == ["Newest feature (ddddddd)", "Middle change (ccccccc)", "Oldest fix (aaaaaaa)"], lines
+    assert total == 3, total
+    assert notes == ["You can now do the thing.", "", ""], notes
+
+    # More than the cap: only the newest _MAX_CHANGES come back, the total still counts all (and the ones past 250).
+    many = {"status": "ahead", "total_commits": 300, "commits": [commit(f"{i:07x}", f"change {i}") for i in range(250)]}
+    with mock.patch.object(upd.urllib.request, "urlopen", return_value=_FakeResp(many)):
+        lines, notes, total = upd.fetch_changes("19ec45d", "b519dc2")
+    assert len(notes) == len(lines) == upd._MAX_CHANGES and lines[0].startswith("change 249 ") and total == 300, (len(lines), lines[0], total)
+
+    # Diverged (channel switch) still lists what the other branch brings.
+    with mock.patch.object(upd.urllib.request, "urlopen", return_value=_FakeResp({**payload, "status": "diverged"})):
+        assert upd.fetch_changes("19ec45d", "b519dc2")[2] == 3
+
+    # Behind / identical, offline, junk, unknown or equal local ids: no list, and no network for bad ids.
+    with mock.patch.object(upd.urllib.request, "urlopen", return_value=_FakeResp({**payload, "status": "behind"})):
+        assert upd.fetch_changes("19ec45d", "b519dc2") == ([], [], 0)
+    with mock.patch.object(upd.urllib.request, "urlopen", side_effect=OSError("offline")):
+        assert upd.fetch_changes("19ec45d", "b519dc2") == ([], [], 0)
+    with mock.patch.object(upd.urllib.request, "urlopen", return_value=_FakeResp({"status": "ahead", "commits": "junk"})):
+        assert upd.fetch_changes("19ec45d", "b519dc2") == ([], [], 0)
+    with mock.patch.object(upd.urllib.request, "urlopen", side_effect=AssertionError("should not call network")):
+        assert upd.fetch_changes("unknown", "b519dc2") == ([], [], 0)
+        assert upd.fetch_changes("", "b519dc2") == ([], [], 0)
+        assert upd.fetch_changes("b519dc2", "b519dc2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == ([], [], 0)
+
+    # player_note: the Player-Notes line, folded continuation lines, any case, cut at a word, none gives "".
+    assert upd.player_note("Title\n\nbody\n\nplayer-notes:  Short one.") == "Short one."
+    assert upd.player_note("T\n\nPlayer-Notes: First part\n  and the rest.\nCo-Authored-By: X") == "First part and the rest."
+    assert upd.player_note("Title only") == ""
+    assert upd.player_note("T\nPlayer-Notes:") == ""
+    long_note = upd.player_note("T\nPlayer-Notes: " + "word " * 100)
+    assert len(long_note) <= upd._MAX_NOTE_CHARS and long_note.endswith("...") and not long_note.endswith(" ..."), long_note
+    print("PASS: fetch_changes lists the commits an update brings, newest first, with player notes, and fails quietly")
 
 
 if __name__ == "__main__":
@@ -134,4 +679,12 @@ if __name__ == "__main__":
     test_sync_bundled_mods_uses_slugs()
     test_sync_bundled_mods_prunes_staged_only()
     test_staged_update_apply_and_cleanup()
+    test_prebuilt_matches_target_docs_only()
+    test_run_stage_update_schema_and_abi_handoff()
+    test_dev_channels_soft_clean_and_clean_build()
+    test_game_dll_sync_rebuilds_stale_modules()
+    test_game_dll_sync_match_message_only_for_checked_modules()
+    test_builders_reset_build_dirs_from_other_checkouts()
+    test_zip_install_knows_its_commit()
+    test_fetch_changes_lists_whats_new()
     print("ALL NOCTURNE UPDATER TESTS PASSED!")

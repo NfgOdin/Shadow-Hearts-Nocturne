@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "fmv_player.hpp"
 #include "gs/gpu/tex_pack.hpp"
 #include "ipu/ipu.hpp"
@@ -257,6 +258,51 @@ int main() {
         ps2::FmvStreamInfo inactive{};
         auto f = fmvplayer::poll_frame(inactive);
         check(!f, "fmvplayer::poll_frame returns empty shared_ptr when no FMV is active");
+
+        // 7b. Name/path-based lookup for PS1 .STR overrides + scan_default_dir gating
+        const auto fmv_base = tmp_root / "ps1_fmv" / "mods" / "fmv";
+        const auto mod_vid = tmp_root / "ps1_fmv" / "mod_hi" / "video";
+        std::filesystem::create_directories(fmv_base / "movie", ec);
+        std::filesystem::create_directories(fmv_base / "disc3" / "movie", ec);
+        std::filesystem::create_directories(mod_vid / "disc3" / "movie", ec);
+        auto write_dummy_mp4 = [](const std::filesystem::path &p) {
+            std::error_code wec;
+            std::filesystem::create_directories(p.parent_path(), wec);
+            std::ofstream ofs(p, std::ios::binary);
+            ofs << "mp4";
+        };
+        const auto p_stem = fmv_base / "op.mp4";
+        const auto p_rel = fmv_base / "movie" / "op.mp4";
+        const auto p_disc3_stem = fmv_base / "disc3" / "op.mp4";
+        const auto p_disc3_rel = fmv_base / "disc3" / "movie" / "op.mp4";
+        const auto p_mod_hi = mod_vid / "disc3" / "movie" / "op.mp4";
+        write_dummy_mp4(p_stem);
+        write_dummy_mp4(p_rel);
+        write_dummy_mp4(p_disc3_stem);
+        write_dummy_mp4(p_disc3_rel);
+        write_dummy_mp4(p_mod_hi);
+
+        fmvplayer::configure(fmv_base, true, true);
+        fmvplayer::set_extra_dirs({});
+        check(fmvplayer::resolve_video_by_name("MOVIE/OP.STR;1", 3) == p_disc3_rel,
+              "PS1 video lookup prioritizes disc3/<rel> over disc3/<stem> and <rel>");
+        check(fmvplayer::resolve_video_by_name("OTHER/OP.STR", 3) == p_disc3_stem,
+              "PS1 video lookup falls back to disc3/<stem>");
+        check(fmvplayer::resolve_video_by_name("MOVIE/OP.STR", 1) == p_rel,
+              "PS1 video lookup falls back to <rel> when disc-specific file absent");
+        check(fmvplayer::resolve_video_by_name("OTHER/OP.STR", 1) == p_stem,
+              "PS1 video lookup falls back to <stem>");
+
+        fmvplayer::set_extra_dirs({mod_vid});
+        check(fmvplayer::resolve_video_by_name("MOVIE/OP.STR", 3) == p_mod_hi,
+              "Layer 1c extra mod video/ directory takes priority over mods/fmv/");
+
+        fmvplayer::configure(fmv_base, true, /*scan_default_dir=*/false);
+        fmvplayer::set_extra_dirs({mod_vid});
+        check(fmvplayer::resolve_video_by_name("OTHER/OP.STR", 1).empty(),
+              "scan_default_dir=false skips mods/fmv/ while keeping extra mod video/ dirs active");
+        fmvplayer::set_extra_dirs({});
+        fmvplayer::shutdown();
     }
 
     // 8. Lock-free SoundPipe seqlock concurrent read/write stress test (audio render vs stats())
@@ -395,6 +441,33 @@ int main() {
         check(ps2::gs::gpu::parse_tex_filename("0123456789abcdef_fedcba9876543210_64x64.dds", dk, has_clut) &&
                   dk.tex_hash == 0x0123456789abcdefull && dk.clut_hash == 0xfedcba9876543210ull && has_clut,
               "parse_tex_filename recognizes Nocturne .dds filenames");
+
+        // 9f. Trailing _WxH original-dimension guard prevents a 64x32 texture from matching a 32x16 draw as a 2x upscale
+        {
+            const auto dim_dir = tmp_root / "dim_guard_pack";
+            const auto pack_a = dim_dir / "PackA";
+            std::filesystem::create_directories(pack_a, ec);
+            const TexPackKey k{0x1122334455667788ull, 0x8877665544332211ull};
+            const auto img64x32 = make_pattern(64, 32, 9);
+            check(ps2::png::encode_rgba(pack_a / format_tex_filename(k, 64, 32), 64, 32, img64x32.data(), false),
+                  "write 64x32 dimension-guarded PNG");
+            TexPackManager mgr;
+            mgr.configure_pool(20, 0);
+            mgr.set_directories(dim_dir, tmp_root / "dumps");
+            mgr.set_overrides_enabled(true);
+            mgr.reload_packs();
+            check(mgr.resolve_or_enqueue(k, 32, 16, 1) == 0xFFFFFFFFu,
+                  "dimension guard rejects mismatched 32x16 query against _64x32.png");
+            mgr.wait_idle();
+            std::size_t uploaded_bad = mgr.drain_ready_uploads(1, [](const ReadyTexUpload &) {});
+            check(uploaded_bad == 0, "mismatched 32x16 query enqueues zero uploads");
+
+            mgr.resolve_or_enqueue(k, 64, 32, 2);
+            mgr.wait_idle();
+            std::size_t uploaded_good = mgr.drain_ready_uploads(2, [](const ReadyTexUpload &) {});
+            check(uploaded_good == 1 && mgr.resolve_or_enqueue(k, 64, 32, 3) != 0xFFFFFFFFu,
+                  "dimension guard accepts exact 64x32 query against _64x32.png");
+        }
     }
 
     std::filesystem::remove_all(tmp_root, ec);

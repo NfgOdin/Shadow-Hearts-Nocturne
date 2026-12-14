@@ -30,9 +30,22 @@ const std::string &active_adapter();
 const std::string &active_backend();
 std::uint32_t active_scale();
 std::uint32_t allocated_scale_limit();
+// Largest scale set_live_scale takes: it grows the GS buffers when asked for more than they were made for.
+std::uint32_t live_scale_limit();
+// Arachnophobia Mode: blur listed spider enemies into a soft blob (arachno.hpp). Takes effect from the next frame.
+void set_arachnophobia(bool on);
+bool arachnophobia();
+// Foliage sway [BETA]: a slow breeze in listed leaf textures (foliage.hpp). Takes effect from the next frame.
+void set_foliage_sway(bool on);
+bool foliage_sway();
 bool set_live_scale(std::uint32_t new_scale);
 double recent_submit_ms();
+bool half_res_postfx_active();
+std::uint32_t active_frame_latency();
+void set_low_latency(bool on);
+bool low_latency_enabled();
 std::uint32_t max_safe_scale();
+std::uint32_t max_scale_for_binding();  // the same limit without the low-memory guard
 std::uint64_t estimate_vram_bytes(std::uint32_t scale);
 std::string active_present_mode();
 const std::vector<std::string> &supported_present_modes();
@@ -67,5 +80,49 @@ TexPackHudStats tex_pack_stats();
 // HD FMV video frame composited into the active viewport in present() (beneath Quick Menu & Trophy Toasts).
 // Pass rgba == nullptr to disable and show the standard PS2 display blit.
 void set_fmv_frame(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, float opacity = 1.0f);
+
+// Structured Markdown GPU/GS + NFG-HWGS diagnostic block for in-game F1 Bug Snapshots.
+std::string format_diagnostic_markdown();
+
+// Lightweight NFG-HWGS live telemetry snapshot for the F10 performance profiler.
+struct HwgsHudStats {
+    bool enabled = false;
+    bool takeover = false;
+    bool active = false;
+    std::uint32_t scale = 1;
+    std::uint32_t msaa = 1;
+    std::uint32_t compiled_pipelines = 0;
+    std::uint32_t total_pipelines = 36;
+    std::uint64_t batches_total = 0;
+    std::uint64_t batches_hw = 0;
+    std::uint64_t shapes_hw = 0;
+    double hw_eligible_pct = 0.0;
+    std::uint64_t passes = 0;
+    std::uint64_t draws = 0;
+    std::uint64_t verts = 0;
+    std::uint64_t loads = 0;
+    std::uint64_t stores = 0;
+    std::uint64_t displays = 0;
+    std::uint32_t target_count = 0;
+    double target_vram_mb = 0.0;
+    const char *top_fallback_reason = "none";
+    std::uint64_t top_fallback_count = 0;
+};
+HwgsHudStats hwgs_hud_stats();
+
+// Running totals the stutter log (host/stutter_log.*) reads once a picture; it keeps the differences.
+struct StutterCounters {
+    bool hwgs_active = false;
+    std::uint64_t hwgs_batches_hw = 0;
+    std::uint64_t hwgs_batches_fallback = 0;
+    std::uint64_t hwgs_shapes_fallback = 0;
+    std::uint64_t pipelines_waited = 0;
+    std::uint64_t pipeline_wait_us = 0;
+    std::uint64_t surfaces_made = 0;     // Hardware GS colour targets and depth buffers created
+    std::uint64_t surface_make_us = 0;
+    std::uint64_t downloads_waited = 0;  // reads of graphics memory the game had to wait for (the card finishes all work before)
+    std::uint64_t download_wait_us = 0;
+};
+StutterCounters stutter_counters();
 
 }  // namespace ps2::gs::gpu

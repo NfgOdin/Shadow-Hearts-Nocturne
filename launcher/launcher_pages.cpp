@@ -1,6 +1,8 @@
+// Written by NFG.
 #include "launcher_internal.hpp"
 
 #ifdef _WIN32
+#include <commdlg.h>
 
 namespace launcher {
 
@@ -10,18 +12,135 @@ void LauncherApp::render_saves_media(ID2D1RenderTarget *rt, D2D1_RECT_F area, co
     const float w = area.right - area.left - pad * 2.0f;
     const float y0 = area.top + 14.0f;
 
-    draw_text(rt, nocturne::i18n::tr("launcher.saves.dedicated_title", "Saves"),
-              fmt_h1_, D2D1::RectF(x, y0, x + 200, y0 + 30), pal.accent);
+    const bool beta_on = global_cfg_.experimental_beta;
+    if (!beta_on && saves_subtab_ != 0) saves_subtab_ = 0;
 
+    draw_text(rt, nocturne::i18n::tr("launcher.saves.dedicated_title", "Saves"),
+              fmt_h1_, D2D1::RectF(x, y0, x + 150, y0 + 30), pal.accent);
+
+    // Top-right folder shortcuts (Row 1 — never overlaps sub-tabs even at compact window widths)
+    const D2D1_RECT_F r_open{x + w - 122.0f, y0, x + w, y0 + 32.0f};
+    const D2D1_RECT_F r_baks{r_open.left - 140.0f, y0, r_open.left - 8.0f, y0 + 32.0f};
+
+    // Sub-tabs: Save States | [BETA] NFG Memory Card Suite (hidden when Experimental/Beta is OFF)
+    const float tabs_x0 = x + 150.0f;
+    const float tabs_max_r = r_baks.left - 10.0f;
+    const float avail_tabs = std::max(140.0f, tabs_max_r - tabs_x0);
+    const float st_w = std::min(186.0f, avail_tabs * 0.42f);
+    const float mc_w = std::min(246.0f, std::max(72.0f, avail_tabs - st_w - 8.0f));
+    const D2D1_RECT_F tab_st{tabs_x0, y0 + 1.0f, tabs_x0 + st_w, y0 + 31.0f};
     const std::string slot_badge = nocturne::i18n::tr_fmt("launcher.saves.tab_states", "Save States ({0}/10)",
                                                           {std::to_string(state_.occupied_slots)});
-    draw_text(rt, slot_badge, fmt_body_, D2D1::RectF(x + 208, y0 + 6, x + 420, y0 + 30), pal.text_dim);
+    if (beta_on) {
+        draw_button(rt, "sm_tab_states", tab_st, slot_badge,
+                    saves_subtab_ == 0 ? with_a(pal.accent_crimson, 0.72f) : pal.card_bg,
+                    saves_subtab_ == 0 ? pal.border_hi : pal.border,
+                    saves_subtab_ == 0 ? col_rgba(255, 250, 236) : pal.text_dim, false, [this]() {
+                        audio_.play(SoundCue::TabSwitch);
+                        saves_subtab_ = 0;
+                        media_scroll_ = 0.0f;
+                        armed_delete_slot_ = -1;
+                        mc_armed_delete_idx_ = -1;
+                    });
+        register_tooltip(tab_st, nocturne::i18n::tr("launcher.tooltip.saves_tab_states",
+            "Manage Nocturne Quick-Save States (Slots 0-9 and Rolling Autosave)."));
 
-    // Top-right dedicated Save Actions: Backup MemCard, Export .zip Bundle, Open Folder
-    const D2D1_RECT_F r_open{x + w - 134, y0, x + w, y0 + 32};
-    const D2D1_RECT_F r_exp{r_open.left - 156, y0, r_open.left - 8, y0 + 32};
-    const D2D1_RECT_F r_bak{r_exp.left - 166, y0, r_exp.left - 8, y0 + 32};
+        const D2D1_RECT_F tab_mc{tab_st.right + 8.0f, y0 + 1.0f, tab_st.right + 8.0f + mc_w, y0 + 31.0f};
+        draw_button(rt, "sm_tab_memcard", tab_mc,
+                    "[BETA] " + nocturne::i18n::tr("launcher.saves.tab_memcard", "NFG Memory Card Suite"),
+                    saves_subtab_ == 1 ? with_a(pal.accent_crimson, 0.72f) : pal.card_bg,
+                    saves_subtab_ == 1 ? pal.border_hi : col_rgba(245, 190, 82, 0.80f),
+                    saves_subtab_ == 1 ? col_rgba(255, 250, 236) : col_rgba(245, 198, 108), false, [this]() {
+                        audio_.play(SoundCue::TabSwitch);
+                        saves_subtab_ = 1;
+                        media_scroll_ = 0.0f;
+                        mc_cache_dirty_ = true;
+                        mc_armed_delete_idx_ = -1;
+                    });
+        register_tooltip(tab_mc, "[BETA] " + nocturne::i18n::tr("launcher.tooltip.saves_tab_memcard",
+            "Inspect, import, export & convert PS1 (.mcr/.mcd/.srm/.gme/.mcs) and PS2 (.ps2/.psu/PCSX2 Folder) memory cards."));
+    } else {
+        draw_text(rt, slot_badge, fmt_body_, D2D1::RectF(x + 158, y0 + 6, tabs_max_r, y0 + 30), pal.text_dim);
+    }
 
+    draw_button(rt, "sm_open_backups", r_baks,
+                nocturne::i18n::tr("launcher.saves.open_backups", "Open Backups"),
+                pal.card_bg, pal.border, pal.text_dim, false, [this]() {
+                    std::error_code ec;
+                    const auto sio2_bak = state_.paths.game_dir / "memcard.backups";
+                    bool sio2_has_files = false;
+                    if (active_game_ != GameId::Koudelka && std::filesystem::is_directory(sio2_bak, ec)) {
+                        for (const auto &ent : std::filesystem::directory_iterator(sio2_bak, ec)) {
+                            if (!ec && ent.is_regular_file(ec)) { sio2_has_files = true; break; }
+                        }
+                    }
+                    bool backups_has_files = false;
+                    if (std::filesystem::is_directory(state_.paths.backups_dir, ec)) {
+                        for (const auto &ent : std::filesystem::directory_iterator(state_.paths.backups_dir, ec)) {
+                            if (!ec && ent.is_regular_file(ec)) { backups_has_files = true; break; }
+                        }
+                    }
+                    if (sio2_has_files && !backups_has_files) {
+                        open_in_explorer(sio2_bak);
+                    } else if (sio2_has_files && saves_subtab_ == 1) {
+                        open_in_explorer(sio2_bak);
+                    } else {
+                        std::filesystem::create_directories(state_.paths.backups_dir, ec);
+                        open_in_explorer(state_.paths.backups_dir);
+                    }
+                });
+    register_tooltip(r_baks, nocturne::i18n::tr("launcher.tooltip.open_backups",
+        "Open this game's backups/ folder (auto-backups, .zip bundles, and recovered memory cards) in Windows Explorer."));
+
+    draw_button(rt, "sm_open", r_open,
+                nocturne::i18n::tr("launcher.saves.open_folder", "Open Folder"),
+                pal.card_bg, pal.border, pal.text_dim, false, [this]() {
+                    open_in_explorer(saves_subtab_ == 1 ? state_.paths.game_dir : state_.paths.states_dir);
+                });
+    register_tooltip(r_open, nocturne::i18n::tr("launcher.tooltip.open_saves",
+        "Open this game's saves/memory-card folder in Windows Explorer."));
+
+    // Row 2 quick actions: Import (when Beta Suite is off), Backup Memory Card, Export .zip Bundle
+    const float y1 = y0 + 38.0f;
+    float ax = x;
+    if (!beta_on) {
+        const D2D1_RECT_F r_imp{ax, y1, ax + 170.0f, y1 + 30.0f};
+        ax = r_imp.right + 8.0f;
+        const bool is_ps1_game = (active_game_ == GameId::Koudelka);
+        draw_button(rt, "sm_import_mc", r_imp,
+                    is_ps1_game
+                        ? nocturne::i18n::tr("launcher.saves.import_mcr", "Import .mcr Save")
+                        : nocturne::i18n::tr("launcher.saves.import_ps2", "Import .ps2 Save"),
+                    with_a(pal.accent, 0.22f), pal.border_hi, pal.text, false, [this, is_ps1_game]() {
+                        wchar_t file_buf[MAX_PATH] = L"";
+                        OPENFILENAMEW ofn{};
+                        ofn.lStructSize = sizeof(ofn);
+                        ofn.hwndOwner = hwnd_;
+                        ofn.lpstrFilter = is_ps1_game
+                            ? L"PS1 Memory Card (*.mcr;*.mcd;*.srm)\0*.mcr;*.mcd;*.srm\0All Files (*.*)\0*.*\0"
+                            : L"PCSX2 8MB Memory Card (*.ps2)\0*.ps2\0All Files (*.*)\0*.*\0";
+                        ofn.lpstrFile = file_buf;
+                        ofn.nMaxFile = MAX_PATH;
+                        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+                        if (GetOpenFileNameW(&ofn) && file_buf[0] != L'\0') {
+                            if (mc_card_busy(state_.paths.memcard_path)) return;
+                            std::string msg;
+                            if (import_emulator_memcard(state_.paths, active_game_, std::filesystem::path(file_buf), nullptr, &msg)) {
+                                load_save_slots(state_);
+                            }
+                            show_toast(msg);
+                        }
+                    });
+        register_tooltip(r_imp,
+            is_ps1_game
+                ? nocturne::i18n::tr("launcher.tooltip.import_mcr",
+                    "Import a raw 128 KB DuckStation/PS1 Memory Card (.mcr/.mcd/.srm). Automatically backs up your current memcard.mcr first.")
+                : nocturne::i18n::tr("launcher.tooltip.import_ps2",
+                    "Import a standard 8 MB PCSX2 Memory Card (.ps2). Automatically backs up your current memcard.ps2 first."));
+    }
+
+    const D2D1_RECT_F r_bak{ax, y1, ax + 168.0f, y1 + 30.0f};
+    ax = r_bak.right + 8.0f;
     draw_button(rt, "sm_backup_mc", r_bak,
                 nocturne::i18n::tr("launcher.saves.backup_mc", "Backup Memory Card"),
                 with_a(pal.accent_crimson, 0.35f), pal.border_hi, pal.text, false, [this]() {
@@ -32,6 +151,7 @@ void LauncherApp::render_saves_media(ID2D1RenderTarget *rt, D2D1_RECT_F area, co
     register_tooltip(r_bak, nocturne::i18n::tr("launcher.tooltip.backup_mc",
         "Creates a timestamped backup copy of your current Memory Card in this game's backups/ folder."));
 
+    const D2D1_RECT_F r_exp{ax, y1, ax + 158.0f, y1 + 30.0f};
     draw_button(rt, "sm_export_bundle", r_exp,
                 nocturne::i18n::tr("launcher.saves.export_zip", "Export .zip Bundle"),
                 with_a(pal.accent_crimson, 0.50f), pal.border_hi, pal.text, false, [this]() {
@@ -42,15 +162,11 @@ void LauncherApp::render_saves_media(ID2D1RenderTarget *rt, D2D1_RECT_F area, co
     register_tooltip(r_exp, nocturne::i18n::tr("launcher.tooltip.export_zip",
         "Packs your Memory Card, Save States, and Trophies for this game into a single portable .nocturne-save.zip backup."));
 
-    draw_button(rt, "sm_open", r_open,
-                nocturne::i18n::tr("launcher.saves.open_folder", "Open Folder"),
-                pal.card_bg, pal.border, pal.text_dim, false, [this]() {
-                    open_in_explorer(state_.paths.states_dir);
-                });
-    register_tooltip(r_open, nocturne::i18n::tr("launcher.tooltip.open_saves",
-        "Open this game's states/ folder in Windows Explorer."));
-
-    const D2D1_RECT_F view{x, y0 + 46.0f, x + w, area.bottom - 18.0f};
+    const D2D1_RECT_F view{x, y1 + 40.0f, x + w, area.bottom - 18.0f};
+    if (saves_subtab_ == 1) {
+        render_memcard_manager(rt, view, pal);
+        return;
+    }
     const float view_h = view.bottom - view.top;
     rt->PushAxisAlignedClip(view, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     has_clip_rect_ = true;
@@ -190,7 +306,7 @@ void LauncherApp::render_saves_media(ID2D1RenderTarget *rt, D2D1_RECT_F area, co
                             }
                         });
         } else {
-            draw_text(rt, nocturne::i18n::tr("launcher.saves.empty_hint", "Press F5 in-game to save into this slot."),
+            draw_text(rt, nocturne::i18n::tr("launcher.saves.empty_hint", "Press Ctrl + Numpad 0-9 (or F5 for slots) in-game to save into this slot."),
                       fmt_small_, D2D1::RectF(tx, cr.top + 42, cr.right - 14, cr.top + 66), pal.text_dim);
         }
     }
@@ -278,7 +394,7 @@ void LauncherApp::render_archives(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
     // Synchronize archives_subtab_ when navigated directly via Page enum (e.g. launcher_test.cpp)
     if (page_ == Page::RingDojo) archives_subtab_ = 2;
     else if (page_ == Page::Library) archives_subtab_ = 3;
-    else if (page_ == Page::CardAlbum && !card_album_from_trilogy_) archives_subtab_ = 4;
+    if (archives_subtab_ > 3) archives_subtab_ = 0;
 
     const float pad = 24.0f;
     const float bar_h = 46.0f;
@@ -291,23 +407,22 @@ void LauncherApp::render_archives(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
         std::string label;
         std::string tip;
     };
-    const ArchTab tabs[5] = {
-        {"arch_tab_0", 0, nocturne::i18n::tr("launcher.archives.trophies", "Trophies"),
-         nocturne::i18n::tr("launcher.tooltip.arch_trophies", "View unlocked and hidden achievements for this title.")},
+    const ArchTab tabs[4] = {
+        {"arch_tab_0", 0, nocturne::i18n::tr("launcher.archives.ra", "RetroAchievements"),
+         nocturne::i18n::tr("launcher.tooltip.arch_ra", "Your RetroAchievements for this game, and the RetroAchievements login.")},
         {"arch_tab_1", 1, nocturne::i18n::tr("launcher.archives.screenshots", "Screenshots"),
          nocturne::i18n::tr("launcher.tooltip.arch_shots", "Browse in-game F12 captures and achievement moments.")},
         {"arch_tab_2", 2, nocturne::i18n::tr("launcher.archives.dojo", "Ring Dojo"),
          nocturne::i18n::tr("launcher.tooltip.arch_dojo", "Practice Judgment Ring timing with zero-latency feedback.")},
         {"arch_tab_3", 3, nocturne::i18n::tr("launcher.archives.grimoire", "Grimoire"),
          nocturne::i18n::tr("launcher.tooltip.arch_grimoire", "Read bundled manuals, lore compendiums, and strategy guides.")},
-        {"arch_tab_4", 4, nocturne::i18n::tr("launcher.archives.cards", "Card Album"),
-         nocturne::i18n::tr("launcher.tooltip.arch_cards", "Collectible Card Binder, Deck Builder, and Judgment Ring Duel.")},
     };
 
     float tx = x;
-    for (int i = 0; i < 5; ++i) {
+    const float avail_w = area.right - area.left - pad * 2.0f;
+    const float tw = std::min(148.0f, std::max(84.0f, (avail_w - 30.0f) * 0.25f));
+    for (int i = 0; i < 4; ++i) {
         const bool active = (archives_subtab_ == tabs[i].idx);
-        const float tw = 148.0f;
         const D2D1_RECT_F tr{tx, y0, tx + tw, y0 + 32.0f};
         draw_button(rt, tabs[i].id, tr, tabs[i].label,
                     active ? with_a(pal.accent_crimson, 0.72f) : pal.card_bg,
@@ -323,12 +438,6 @@ void LauncherApp::render_archives(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                             dojo_last_tick_ms_ = GetTickCount64();
                         } else if (i == 3) {
                             page_ = Page::Library;
-                        } else if (i == 4) {
-                            card_collection_.reload_if_changed();
-                            card_album_from_trilogy_ = false;
-                            card_album_scroll_ = 0.0f;
-                            card_inspect_id_.clear();
-                            page_ = Page::CardAlbum;
                         }
                     });
         register_tooltip(tr, tabs[i].tip);
@@ -373,7 +482,83 @@ void LauncherApp::render_links(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                   D2D1::RectF(x0, y, x1, y + 36.0f), pal.text,
                   DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
-    y += 46.0f;
+    y += 42.0f;
+
+    // 2-Tab Bar: [Links & Info] | [Credits & Notable Mentions]
+    {
+        const D2D1_RECT_F t0{x0, y, x0 + 176.0f, y + 32.0f};
+        const D2D1_RECT_F t1{t0.right + 10.0f, y, t0.right + 244.0f, y + 32.0f};
+        draw_button(rt, "links_tab_info", t0,
+                    nocturne::i18n::tr("launcher.links.tab_info", "Links & Info"),
+                    links_subtab_ == 0 ? with_a(pal.accent_crimson, 0.72f) : pal.card_bg,
+                    links_subtab_ == 0 ? pal.border_hi : pal.border,
+                    links_subtab_ == 0 ? col_rgba(255, 250, 236) : pal.text_dim, false, [this]() {
+                        audio_.play(SoundCue::TabSwitch);
+                        links_subtab_ = 0;
+                    });
+        register_tooltip(t0, nocturne::i18n::tr("launcher.tooltip.links_tab_info",
+            "Project overview, Reddit community, GitHub repository, bug reporter, releases, and voluntary PayPal support."));
+
+        draw_button(rt, "links_tab_credits", t1,
+                    nocturne::i18n::tr("launcher.links.tab_credits", "Credits & Notable Mentions"),
+                    links_subtab_ == 1 ? with_a(pal.accent_crimson, 0.72f) : pal.card_bg,
+                    links_subtab_ == 1 ? pal.border_hi : pal.border,
+                    links_subtab_ == 1 ? col_rgba(255, 250, 236) : pal.text_dim, false, [this]() {
+                        audio_.play(SoundCue::TabSwitch);
+                        links_subtab_ = 1;
+                        credits_scroll_ = 0.0f;
+                    });
+        register_tooltip(t1, nocturne::i18n::tr("launcher.tooltip.links_tab_credits",
+            "Scrollable Credits & Notable Mentions: Creators, Supporters, Playtesters & Bug Hunters, Mod Makers, Translators & Artists."));
+        y += 42.0f;
+    }
+
+    if (links_subtab_ == 1) {
+        render_credits_view(rt, D2D1::RectF(x0, y, x1, area.bottom - 16.0f), pal);
+        return;
+    }
+
+    // Scrollable Links viewport
+    const D2D1_RECT_F lview{x0, y, x1 + 12.0f, area.bottom - 14.0f};
+    const float lview_h = std::max(1.0f, lview.bottom - lview.top);
+    ensure_credits_loaded(false);
+    const float poll_h = credits_roster_.active_poll.active() ? 64.0f : 0.0f;
+    const float links_content_h = poll_h + 114.0f + 24.0f + 5.0f * (54.0f + 8.0f) + 64.0f;
+    links_max_scroll_ = std::max(0.0f, links_content_h - lview_h);
+    links_scroll_ = std::clamp(links_scroll_, 0.0f, links_max_scroll_);
+
+    rt->PushAxisAlignedClip(lview, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    has_clip_rect_ = true;
+    active_clip_rect_ = lview;
+    y = lview.top - links_scroll_;
+
+    // Optional Active Community Poll Banner (populated live from assets/credits.json active_poll when set)
+    if (credits_roster_.active_poll.active()) {
+        const auto &poll = credits_roster_.active_poll;
+        const D2D1_RECT_F pr{x0, y, x1, y + 54.0f};
+        const D2D1_ROUNDED_RECT prr = D2D1::RoundedRect(pr, 10.0f, 10.0f);
+        fill_hgrad_rounded(rt, prr, with_a(col_rgba(244, 146, 72), 0.26f), pal.card_bg);
+        if (ID2D1SolidColorBrush *bd = solid_brush(rt, col_rgba(244, 146, 72, 0.85f))) {
+            rt->DrawRoundedRectangle(prr, bd, 1.3f);
+        }
+        draw_text(rt, nocturne::i18n::tr("launcher.links.active_poll_badge", "ACTIVE COMMUNITY POLL") + "  •  " + poll.title,
+                  fmt_card_title_, D2D1::RectF(pr.left + 16.0f, pr.top + 8.0f, pr.right - 134.0f, pr.top + 28.0f),
+                  col_rgba(255, 248, 232));
+        if (!poll.subtitle.empty()) {
+            draw_text(rt, poll.subtitle, fmt_small_,
+                      D2D1::RectF(pr.left + 16.0f, pr.top + 29.0f, pr.right - 134.0f, pr.bottom - 6.0f), pal.text_dim);
+        }
+        const D2D1_RECT_F vr{pr.right - 122.0f, pr.top + 12.0f, pr.right - 12.0f, pr.bottom - 12.0f};
+        const std::wstring wurl = utf8_to_wide(poll.url);
+        draw_button(rt, "links_vote_poll", vr,
+                    nocturne::i18n::tr("launcher.links.vote_now", "Vote Now ↗"),
+                    with_a(col_rgba(244, 146, 72), 0.34f), col_rgba(244, 146, 72), col_rgba(255, 250, 236), false, [this, wurl]() {
+                        audio_.play(SoundCue::TabSwitch);
+                        ShellExecuteW(hwnd_, L"open", wurl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                    });
+        register_tooltip(vr, poll.url);
+        y += 64.0f;
+    }
 
     // ABOUT / CREATORS card
     draw_text(rt, nocturne::i18n::tr("launcher.links.section_about", "ABOUT"), fmt_pill_,
@@ -393,7 +578,7 @@ void LauncherApp::render_links(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                   fmt_body_, D2D1::RectF(ab.left + 18.0f, ab.top + 33.0f, ab.right - 18.0f, ab.top + 53.0f),
                   pal.accent);
         draw_text(rt, nocturne::i18n::tr("launcher.links.about_desc",
-                                         "Native C++20 PC port collection of Koudelka & the Shadow Hearts Quadrilogy — built by fans to keep these classics alive, 100% free & open-source."),
+                                         "Native C++20 PC port collection of the Émigré Collection (Koudelka & Shadow Hearts 1–3) — built by fans to keep these classics alive, 100% free & open-source."),
                   fmt_small_, D2D1::RectF(ab.left + 18.0f, ab.top + 55.0f, ab.right - 18.0f, ab.bottom - 8.0f),
                   pal.text_dim);
     }
@@ -405,12 +590,14 @@ void LauncherApp::render_links(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
     y += 24.0f;
 
     const bool is_nightly = (global_cfg_.update_channel == "nightly");
-    const std::wstring gh_url = is_nightly
-        ? L"https://github.com/NfgOdin/Shadow-Hearts-Nocturne/tree/nightly"
-        : L"https://github.com/NfgOdin/Shadow-Hearts-Nocturne/tree/main";
+    const std::string gh_branch = (global_cfg_.update_channel.empty() || global_cfg_.update_channel == "main")
+        ? "main" : global_cfg_.update_channel;
+    const std::wstring gh_url = L"https://github.com/NfgOdin/Shadow-Hearts-Nocturne/tree/" + utf8_to_wide(gh_branch);
     const std::string gh_sub = is_nightly
         ? nocturne::i18n::tr("launcher.links.github_sub_nightly", "NfgOdin/Shadow-Hearts-Nocturne (nightly): source, issues and builds")
-        : nocturne::i18n::tr("launcher.links.github_sub_main", "NfgOdin/Shadow-Hearts-Nocturne (main): source, issues and builds");
+        : (gh_branch == "main"
+            ? nocturne::i18n::tr("launcher.links.github_sub_main", "NfgOdin/Shadow-Hearts-Nocturne (main): source, issues and builds")
+            : ("NfgOdin/Shadow-Hearts-Nocturne (" + gh_branch + "): source, issues and builds"));
 
     struct LinkRow {
         const char *id;
@@ -555,6 +742,20 @@ void LauncherApp::render_links(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                                      "They are not a purchase and unlock no extra builds or perks — Shadow Hearts: Nocturne is and will remain free and open-source."),
               fmt_small_, D2D1::RectF(note_r.left + 16.0f, note_r.top + 12.0f, note_r.right - 16.0f, note_r.bottom - 12.0f),
               pal.text_dim);
+
+    has_clip_rect_ = false;
+    rt->PopAxisAlignedClip();
+    if (links_max_scroll_ > 1.0f) {
+        const D2D1_RECT_F sb{x1 + 3.0f, lview.top + 2.0f, x1 + 9.0f, lview.bottom - 2.0f};
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, col_rgba(24, 22, 36, 0.85f))) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(sb, 3, 3), b);
+        }
+        const float sb_h = sb.bottom - sb.top;
+        const float th = std::max(28.0f, sb_h * (lview_h / std::max(1.0f, links_content_h)));
+        const float ty = sb.top + (sb_h - th) * (links_scroll_ / links_max_scroll_);
+        fill_hgrad_rounded(rt, D2D1::RoundedRect(D2D1::RectF(sb.left + 1, ty, sb.right - 1, ty + th), 3, 3),
+                           pal.accent_crimson, pal.accent);
+    }
 }
 
 }  // namespace launcher

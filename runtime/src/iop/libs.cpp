@@ -79,17 +79,47 @@ void def(const char *library, std::uint32_t index, const char *name, std::functi
     });
 }
 
+// Parse a guest printf format specifier strictly so malformed guest specifiers (e.g. %1.2.3d)
+// can never trigger Windows UCRT invalid-parameter aborts inside host std::snprintf.
+std::string parse_safe_printf_spec(const std::string &fmt, std::size_t &i) {
+    std::string spec = "%";
+    bool seen_minus = false, seen_plus = false, seen_space = false, seen_hash = false, seen_zero = false;
+    while (i < fmt.size()) {
+        const char ch = fmt[i];
+        if (ch == '-') { if (!seen_minus) { spec += ch; seen_minus = true; } ++i; }
+        else if (ch == '+') { if (!seen_plus) { spec += ch; seen_plus = true; } ++i; }
+        else if (ch == ' ') { if (!seen_space) { spec += ch; seen_space = true; } ++i; }
+        else if (ch == '#') { if (!seen_hash) { spec += ch; seen_hash = true; } ++i; }
+        else if (ch == '0') { if (!seen_zero) { spec += ch; seen_zero = true; } ++i; }
+        else break;
+    }
+    int width_digits = 0;
+    while (i < fmt.size() && std::isdigit(static_cast<unsigned char>(fmt[i]))) {
+        if (width_digits < 4) { spec += fmt[i]; ++width_digits; }
+        ++i;
+    }
+    if (i < fmt.size() && fmt[i] == '.') {
+        spec += '.';
+        ++i;
+        int prec_digits = 0;
+        while (i < fmt.size() && std::isdigit(static_cast<unsigned char>(fmt[i]))) {
+            if (prec_digits < 4) { spec += fmt[i]; ++prec_digits; }
+            ++i;
+        }
+    }
+    while (i < fmt.size() && (fmt[i] == 'l' || fmt[i] == 'h')) ++i;
+    return spec;
+}
+
 std::string format(Cpu &c, std::uint32_t fmt_address, int first) {
     const std::string fmt = ram_string(fmt_address, 1024);
     std::string out;
     int next = first;
     for (std::size_t i = 0; i < fmt.size(); ++i) {
         if (fmt[i] != '%') { out += fmt[i]; continue; }
-        std::string spec = "%";
         ++i;
-        while (i < fmt.size() && std::strchr("-+ #0", fmt[i])) { if (spec.size() < 16) spec += fmt[i]; ++i; }
-        while (i < fmt.size() && (std::isdigit(static_cast<unsigned char>(fmt[i])) || fmt[i] == '.')) { if (spec.size() < 24) spec += fmt[i]; ++i; }
-        while (i < fmt.size() && (fmt[i] == 'l' || fmt[i] == 'h')) ++i;
+        if (i >= fmt.size()) break;
+        const std::string spec = parse_safe_printf_spec(fmt, i);
         if (i >= fmt.size()) break;
         const char conv = fmt[i];
         char buf[512];
@@ -99,9 +129,9 @@ std::string format(Cpu &c, std::uint32_t fmt_address, int first) {
         case 'u': std::snprintf(buf, sizeof buf, (spec + "u").c_str(), arg(c, next++)); break;
         case 'x': case 'X': case 'o': std::snprintf(buf, sizeof buf, (spec + conv).c_str(), arg(c, next++)); break;
         case 'p': std::snprintf(buf, sizeof buf, "%08x", arg(c, next++)); break;
-        case 'c': std::snprintf(buf, sizeof buf, (spec + "c").c_str(), static_cast<int>(arg(c, next++))); break;
+        case 'c': std::snprintf(buf, sizeof buf, "%c", static_cast<int>(arg(c, next++))); break;
         case 's': std::snprintf(buf, sizeof buf, (spec + "s").c_str(), ram_string(arg(c, next++)).c_str()); break;
-        case '%': std::snprintf(buf, sizeof buf, "%%"); break;
+        case '%': buf[0] = '%'; buf[1] = '\0'; break;
         default: std::snprintf(buf, sizeof buf, "%s%c", spec.c_str(), conv); break;
         }
         out += buf;
@@ -1251,7 +1281,8 @@ void install_sysclib() {
     });
     def("sysclib", 40, "_wmemcopy", [copy](Cpu &c) { copy(arg(c, 0), arg(c, 1), arg(c, 2)); c.r[2] = arg(c, 0); });
     def("sysclib", 41, "_wmemset", [](Cpu &c) {
-        for (std::uint32_t i = 0; i < arg(c, 2); i += 4) write32(arg(c, 0) + i, arg(c, 1));
+        const std::uint32_t n = std::min<std::uint32_t>(arg(c, 2), iop::kRamSize) & ~3u;
+        for (std::uint32_t i = 0; i < n; i += 4) write32(arg(c, 0) + i, arg(c, 1));
         c.r[2] = arg(c, 0);
     });
     def("sysclib", 42, "vsprintf", [](Cpu &c) {
@@ -1261,10 +1292,9 @@ void install_sysclib() {
         std::uint32_t ap = list;
         for (std::size_t i = 0; i < fmt.size(); ++i) {
             if (fmt[i] != '%') { out += fmt[i]; continue; }
-            std::string spec = "%";
             ++i;
-            while (i < fmt.size() && std::strchr("-+ #0.0123456789", fmt[i])) { if (spec.size() < 24) spec += fmt[i]; ++i; }
-            while (i < fmt.size() && (fmt[i] == 'l' || fmt[i] == 'h')) ++i;
+            if (i >= fmt.size()) break;
+            const std::string spec = parse_safe_printf_spec(fmt, i);
             if (i >= fmt.size()) break;
             char buf[512];
             buf[0] = '\0';
@@ -1278,7 +1308,7 @@ void install_sysclib() {
             case 'u': std::snprintf(buf, sizeof buf, (spec + "u").c_str(), v); break;
             case 'x': case 'X': case 'o': std::snprintf(buf, sizeof buf, (spec + conv).c_str(), v); break;
             case 'p': std::snprintf(buf, sizeof buf, "%08x", v); break;
-            case 'c': std::snprintf(buf, sizeof buf, (spec + "c").c_str(), static_cast<int>(v)); break;
+            case 'c': std::snprintf(buf, sizeof buf, "%c", static_cast<int>(v)); break;
             default: std::snprintf(buf, sizeof buf, "%s%c", spec.c_str(), conv); break;
             }
             out += buf;

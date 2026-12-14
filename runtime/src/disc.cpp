@@ -1,5 +1,6 @@
 #include "ps2/disc.hpp"
 #include "ps2/disc_bundle.hpp"
+#include "ps2/disc_patches.hpp"
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
 #include "disc_folder.hpp"
@@ -23,6 +24,7 @@ Reader g_reader;
 Probe g_probe;
 std::uint64_t g_size = 0;
 std::uint32_t g_layer1 = 0;
+std::atomic<std::uint64_t> g_read_bytes_total{0};
 std::vector<std::string> g_discs;
 int g_active_disc = 0;
 std::map<std::string, Entry> g_index;
@@ -159,10 +161,9 @@ bool open(const std::string &name, std::uint64_t size, Reader reader, Probe prob
     g_index1.clear();
     g_indexed = false;
     index_layer(16, 0);
-    std::uint8_t pvd[kSector];
-    read(16, 1, pvd);
-    const std::uint32_t layer0 = u32(pvd + 80);
-    for (std::uint32_t s = layer0; s < layer0 + 64 && static_cast<std::uint64_t>(s) * kSector < g_size; ++s) {
+    std::uint8_t pvd[kSector]{};
+    const std::uint32_t layer0 = read(16, 1, pvd) ? u32(pvd + 80) : 0u;
+    for (std::uint32_t s = layer0; layer0 != 0u && s < layer0 + 64 && static_cast<std::uint64_t>(s) * kSector < g_size; ++s) {
         std::uint8_t probe[kSector];
         if (read(s, 1, probe) && std::memcmp(probe, "\x01" "CD001", 6) == 0) {
             g_layer1 = s - 16;
@@ -201,6 +202,7 @@ bool switch_disc(int index) {
         return false;
     }
     g_active_disc = index;
+    g_tray_open_vblanks.store(15, std::memory_order_relaxed);
     std::fprintf(stderr, "[disc] seamlessly switched to Disc %d (%s)\n", index + 1, target.c_str());
     return true;
 }
@@ -227,11 +229,13 @@ bool read(std::uint32_t sector, std::uint32_t count, void *out) {
     if (cost::g_on) cost::g_disc_bytes += want;
     const auto started = hitch::on() ? hitch::Clock::now() : hitch::Clock::time_point{};
     const std::size_t got = g_reader(static_cast<std::uint64_t>(sector) * kSector, out, want);
+    if (got > 0) g_read_bytes_total.fetch_add(got, std::memory_order_relaxed);
     if (hitch::on()) {  // PS2_HITCH_LOG=<ms>: a disc read that held the game up (one third of the limit, since a frame has other work too)
         const double ms = hitch::ms_since(started);
         if (ms > hitch::threshold_ms() / 3) std::fprintf(stderr, "[hitch] disc read of %u sectors at sector %u (%.1f MB) took %.1f ms\n", count, sector, want / 1048576.0, ms);
     }
     if (got < want) std::memset(static_cast<std::uint8_t *>(out) + got, 0, want - got);
+    if (got) apply_read_patches(static_cast<std::uint64_t>(sector) * kSector, static_cast<std::uint8_t *>(out), got);
     // A game on a two-layer disc reads the second layer with the same sector numbers, which simply continue: the layer
     // boundary is not a gap in the image. Say so once, and say it when a read comes back short (the rest is filled with
     // zeros, which would otherwise go unnoticed). PS2_TRACE_DISC=1 prints every read in layer 1 and past the 4 GiB line.
@@ -387,5 +391,6 @@ std::atomic<bool> &fast_loading_flag() {
 
 bool fast_loading() { return fast_loading_flag().load(std::memory_order_relaxed); }
 void set_fast_loading(bool on) { fast_loading_flag().store(on, std::memory_order_relaxed); }
+std::uint64_t read_bytes_total() { return g_read_bytes_total.load(std::memory_order_relaxed); }
 
 }

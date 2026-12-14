@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """One-shot ahead-of-time builder for Shadow Hearts: Nocturne (Shadow Hearts: Covenant PC Port).
 
 Unpacks Disc 1 (and optional Disc 2) from .iso/.chd/.cso/.bin/.cue into ISO-free
@@ -36,7 +37,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import nocturne_ui as ui  # noqa: E402
 import sh2_prepare_overlays  # noqa: E402
 import xdelta_patch  # noqa: E402
-from ps2_disc_toolkit.cli import extract_disc, verify_disc  # noqa: E402
+from nfg_disc_toolkit.cli import extract_disc, verify_disc  # noqa: E402
 
 
 def configure_install_dir(install_dir: str) -> None:
@@ -97,7 +98,7 @@ def verify_unpacked(image_path: str, out_dir: str) -> None:
 def ensure_chdunpack() -> str:
     exe_name = "chdunpack.exe" if os.name == "nt" else "chdunpack"
     cand = os.path.join(TOOLS_BUILD, exe_name)
-    if os.path.isfile(cand):
+    if os.path.isfile(cand) and not ui.reset_foreign_build_dir(TOOLS_BUILD, ROOT):
         return cand
     ensure_tools_cmake()
     print("  Building native C++ chdunpack (multi-threaded ZSTD/LZMA/zlib .chd extractor)...")
@@ -315,11 +316,11 @@ def ensure_unpacked_discs(
             print(f"  [warn] Kept legacy disc2.iso ({exc})")
 
     if disc2_dir and is_unpacked_disc(disc1_dir) and is_unpacked_disc(disc2_dir):
-        # Auto-swap if the user accidentally supplied Disc 2 first and Disc 1 second (NTSC-U or PAL)
+        # Auto-swap if the user accidentally supplied Disc 2 first and Disc 1 second (NTSC-U, PAL, or JP DC)
         try:
-            b1 = sh2_prepare_overlays.detect_boot_name(disc1_dir)
-            b2 = sh2_prepare_overlays.detect_boot_name(disc2_dir)
-            if b1 in sh2_prepare_overlays.SH2_DISC2_SERIALS and b2 in sh2_prepare_overlays.SH2_DISC1_SERIALS:
+            d1_num = sh2_prepare_overlays.detect_disc_number(disc1_dir)
+            d2_num = sh2_prepare_overlays.detect_disc_number(disc2_dir)
+            if d1_num == 2 and d2_num == 1:
                 print("  [note] Detected Disc 2 and Disc 1 in reversed order — swapping automatically!")
                 if (
                     os.path.abspath(disc1_dir).lower() == os.path.abspath(DISC1_DIR).lower()
@@ -379,27 +380,29 @@ def maybe_offer_delete_sources(sources: list[str], interactive: bool, force_dele
 
 
 def find_runtime_build_dir() -> str | None:
-    matches = sorted(glob.glob(os.path.join(BUILD_DIR, "runtime-native-*")))
+    # Skip runtime builds configured from another (copied/moved) checkout: they would compile its sources.
+    matches = sorted(m for m in glob.glob(os.path.join(BUILD_DIR, "runtime-native-*")) if not ui.foreign_build_source(m, ROOT))
     return matches[-1] if matches else None
 
 
 def ensure_third_party() -> None:
-    sdl2_hdr = os.path.join(ROOT, "third_party", "sdl2", "include", "SDL2", "SDL.h")
+    ui.ensure_sdl2(ROOT)
     wgpu_lib = os.path.join(ROOT, "third_party", "wgpu-native", "lib", "libwgpu_native.a")
     dxc_dll = os.path.join(ROOT, "third_party", "dxc", "dxcompiler.dll")
-    sh = shutil.which("sh") or os.path.join(ROOT, "tools", "portable", "mingit", "usr", "bin", "sh.exe")
-    if not os.path.isfile(sdl2_hdr):
-        ui.run_spinner_cmd([sh, os.path.join(SCRIPT_DIR, "fetch_sdl2.sh")], "SDL2 SDK", "Downloading SDL2 into third_party/sdl2...")
+    sh = ui.resolve_portable_sh(ROOT)
     if not os.path.isfile(wgpu_lib):
         ui.run_spinner_cmd([sh, os.path.join(SCRIPT_DIR, "fetch_wgpu.sh")], "wgpu-native", "Downloading wgpu-native into third_party/wgpu-native...")
     if os.name == "nt" and not os.path.isfile(dxc_dll):
+        print(r"  [DXC] Optional D3D12 shader compiler. Offline drop-in: downloads\dxc_2026_09_29.zip")
         try:
             ui.run_spinner_cmd([sh, os.path.join(SCRIPT_DIR, "fetch_dxc.sh")], "DXC", "Downloading Microsoft DXC (dxcompiler.dll + dxil.dll)...")
         except (OSError, RuntimeError) as exc:
-            print(f"  [warn] Could not download DXC ({exc}); Direct3D 12 will use FXC until scripts/fetch_dxc.sh succeeds.")
+            print(f"  [warn] Could not download DXC ({exc}); Direct3D 12 will fall back to FXC (Vulkan does not need DXC).")
+            print(r"  [hint] Manual download: https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip -> save into downloads\dxc_2026_09_29.zip")
 
 
 def ensure_tools_cmake() -> None:
+    ui.reset_foreign_build_dir(TOOLS_BUILD, ROOT)
     if os.path.isfile(os.path.join(TOOLS_BUILD, "build.ninja")):
         return
     os.makedirs(TOOLS_BUILD, exist_ok=True)
@@ -412,6 +415,7 @@ def ensure_tools_cmake() -> None:
 
 
 def ensure_native_cmake(runtime_lib: str | None) -> None:
+    ui.reset_foreign_build_dir(NATIVE_BUILD, ROOT)
     if os.path.isfile(os.path.join(NATIVE_BUILD, "build.ninja")):
         return
     flags_file = os.path.join(BUILD_DIR, "cxx_flags")
@@ -456,8 +460,8 @@ def check_exes_not_locked(game_dll_only: bool = False) -> None:
         else (
             os.path.join(NATIVE_BUILD, "game.dll"),
             os.path.join(GAME_DIR, "game.dll"),
-            os.path.join(ROOT, "build", "engine", "nocturne_ps2.exe"),
-            os.path.join(INSTALL_DIR, "engine", "nocturne_ps2.exe"),
+            os.path.join(ROOT, "build", "engine", "nfg_ps2.exe"),
+            os.path.join(INSTALL_DIR, "engine", "nfg_ps2.exe"),
             FINAL_EXE,
             LAUNCHER_EXE,
         )
@@ -519,7 +523,7 @@ def main() -> int:
 
     if not args.skip_app_check:
         if not ui.ensure_apps_closed(
-            ["Shadow Hearts Nocturne.exe", "sh2launcher.exe", "nocturne_ps2.exe", "SH2C.exe"],
+            ["Shadow Hearts Nocturne.exe", "nocturne_launcher.exe", "sh2launcher.exe", "nfg_ps2.exe", "nocturne_ps2.exe", "SH2C.exe"],
             interactive=interactive,
         ):
             return ui.EXIT_USER_CANCELLED
@@ -535,7 +539,8 @@ def main() -> int:
 
     # Step 2: Build tools & shared runtime
     ui.print_section("[2/5] Building recompiler tools and PS2 runtime...")
-    ensure_third_party()
+    if not args.game_dll_only:
+        ensure_third_party()
     ensure_tools_cmake()
     run_ninja_with_progress(["cmake", "--build", TOOLS_BUILD, "--target", "eerecomp", "vurecomp", "--", f"-j{args.jobs}"], "Tools")
     rt_dir = find_runtime_build_dir()
@@ -603,7 +608,7 @@ def main() -> int:
     except Exception:
         pass
     if not args.game_dll_only:
-        ui.build_and_stage_shared_engine(install_dir, args.jobs, targets=["sh2launcher", "nocturne_ps2"])
+        ui.build_and_stage_shared_engine(install_dir, args.jobs, targets=["nocturne_launcher", "nfg_ps2", "nfg_texconv"])
     # Clean up legacy per-game EXE after successful game.dll migration
     if os.path.isfile(FINAL_EXE) and os.path.isfile(dst_dll):
         try:

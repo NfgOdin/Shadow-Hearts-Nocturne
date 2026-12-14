@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Pure C++20 data, configuration, save-slot, achievement, screenshot, and maintenance layer
@@ -82,6 +83,9 @@ struct UpdateCheckResult {
     std::string remote_short;
     std::string remote_date;
     std::string remote_subject;
+    std::vector<std::string> changes;  // what the update brings: commit subjects, newest first (at most 30)
+    std::vector<std::string> change_notes;  // the Player-Notes sentence of each change, "" for none (same length)
+    int changes_total = 0;             // how many there are in all (can be more than changes.size())
     std::string error;
 };
 
@@ -94,11 +98,16 @@ struct Settings {
     int aspect = 0;                 // 0 = 4:3 (stock), 1 = 16:9, 2 = stretch, 3 = auto, 4 = 16:10, 5 = 21:9, 6 = 32:9
     bool true_widescreen = false;   // Hor+ 3D camera projection (opt-in when using 16:9+)
     bool fmv_keep_43 = false;       // [BETA] Keep FMVs 4:3 while gameplay is widescreen
+    bool arachnophobia = false;     // [BETA] Blur spider enemies into a soft blob (PS2)
+    bool foliage_sway = false;      // [BETA] Slow breeze in listed leaf textures (PS2)
+    bool gameplay_60fps = false;    // [BETA] 60 FPS gameplay mode (From the New World live; FMV-safe)
     int hud_anchor = 0;             // 0 = Off (stock), 1 = Ultrawide Only, 2 = All Widescreen (16:10+)
     int anisotropy = 16;            // 1 = Off, 4, 8, 16 (default 16x for crisp 3D textures)
-    bool force_bilinear_3d = false; // [BETA] Force bilinear filtering on point-sampled 3D character/world triangles
+    bool force_bilinear_3d = true;  // Force bilinear filtering on point-sampled 3D character/world triangles (default ON)
     bool ssaa_downsample = false;   // [BETA] 4x4 Lanczos-2 anti-ringing super-res downsample filter
-    bool dedither = false;          // Koudelka 24-bit Smooth De-Dithering (off = authentic PS1 dither)
+    bool nfg_hwgs = false;          // [BETA] Standalone NFG-HWGS hardware PS2 GS rasterizer takeover
+    int nfg_hwgs_msaa = 1;          // [BETA] NFG-HWGS MSAA sample count: 1, 2 or 4
+    bool dedither = true;           // Koudelka 24-bit Smooth De-Dithering (default ON; off = authentic PS1 dither)
     int visual_preset = 0;          // Koudelka preset: 0=Raw PS1, 1=Gothic Noir, 2=Crisp Classic, 3=Vibrant HD
     int cas_sharpen = 0;            // Wave G: AMD CAS Contrast-Adaptive Sharpening (0..100%)
     int fsr_upscale = 0;            // Wave G: 0=Off, 1=FSR 1.0 Quality, 2=FSR 1.0 Ultra
@@ -115,12 +124,18 @@ struct Settings {
     // Koudelka PS1 hardware renderer settings
     int renderer = 1;               // 1 = D3D11 Hardware GPU (auto CPU fallback), 0 = Software CPU
     bool pgxp = false;              // PGXP subpixel vertex precision (opt-in enhancement)
+    bool seam_fill = false;         // [BETA] Koudelka: close hairline mesh gaps when upscaled
+    bool bg_upscale = false;        // [BETA] Koudelka: smooth pre-rendered room backgrounds when upscaled
+    bool gpu_thread = false;        // [BETA] Koudelka: GPU commands on their own thread
+    int kdl_cpu_clock = 0;          // [BETA] Koudelka CPU headroom: 0=1x Stock, 1=2x Smooth, 2=4x Ultra
     bool kdl_pad_modern = false;    // [BETA] Koudelka modernized gamepad layout (Circle=Action, Cross=Cancel)
-    int filter_3d = 0;              // 0 = Nearest (stock), 1 = Bilinear, 2 = Sharp-3D
+    bool kdl_save_hint = false;     // [BETA] Koudelka: name the save button while a save point banner is up
+    bool kdl_item_desc = false;     // [BETA] Koudelka: highlighted item's description next to the item list
+    int filter_3d = 2;              // 0 = Nearest (stock), 1 = Bilinear, 2 = Sharp-3D (default)
     // Wave G: Expert Engine & GPU Controls (persisted in keys.ini & exported to PS2_* env vars)
     int vram_budget = 0;            // 0 = Auto, 512, 1024, 2048, 4096 MB
     bool vram_guard = true;         // PS2_VRAM_GUARD
-    bool hw_rasterizer = true;      // PS2_GPU_HW
+    bool hw_rasterizer = false;     // PS2_GPU_HW ([BETA] off by default)
     bool dual_source_blend = true;  // PS2_GPU_HW_DUAL
     bool tex_hot_reload = false;    // PS2_TEX_HOT_RELOAD
     std::string fps_cap = "60";     // Locked native 60 FPS (50 Hz PAL); legacy keys.ini values normalized
@@ -129,9 +144,11 @@ struct Settings {
     std::string present_mode = "Mailbox";  // "Mailbox", "Fifo", "Immediate"
     bool psx_vsync = false;         // Koudelka D3D11 VSync (vsync = on/off)
     int hdr_mode = 0;               // Koudelka scRGB HDR: 0=off, 1=auto, 2=on
-    int hdr_peak_nits = 800;        // 400..1600 nits
-    int hdr_paper_white = 200;      // 80..400 nits
-    int fmv_upscale = 0;            // Real-time GPU FMV Enhancer: 0=off, 1=standard, 2=strong
+    int hdr_peak_nits = 0;          // 0 = Auto, else 200..1600 nits (psx/hdr_levels.hpp)
+    int hdr_paper_white = 0;        // 0 = Auto, else 80..400 nits
+    int fmv_upscale = 0;            // Real-time GPU FMV Enhancer: 0=off, 1=standard, 2=strong, 3=cinema (2-pass deblock)
+    int fmv_deblock = 50;           // 0..100% FMV 8x8 macroblock deblocking strength (default 50%)
+    int fmv_sharpness = 50;         // 0..100% FMV edge detail sharpening strength (default 50%)
     std::string look = "crisp";            // "crisp" (1-tap stock), "sharp_edges", "sharp", "crisp_edges", "soft", "soft_edges"
     std::string sharp_2d = "soft";         // "soft" (stock), "sharp", "sharpest"
     bool sharp_3d = false;          // sharp-bilinear 3D texture filter (crisper polygons)
@@ -153,7 +170,8 @@ struct Settings {
     int vignette = 0;               // 0..100
 
     // Audio
-    int master_volume = 100;        // 0..100
+    int master_volume = 100;        // 0..100 (or 0..200 when volume_boost = true)
+    bool volume_boost = false;      // Allow Master Volume up to 200% (with soft-limiter)
     int bgm_volume = 100;           // 0..100
     int sfx_volume = 100;           // 0..100
     int chime_volume = 100;         // 0..100
@@ -164,13 +182,17 @@ struct Settings {
     bool fast_disc = true;
     bool autosave = true;           // rolling area-transition autosave (autosave.state)
     int turbo_speed = 3;            // 2, 3, 4, or 0 = Max (Hold Tab / F3 / Select+R2)
+    bool turbo_loads = false;       // [BETA] Auto-uncap frame pacing during pure disc loading bursts
+    bool stutter_log = false;       // [BETA] PS2: record a stutter log every run (host/stutter_log.hpp)
+    bool low_latency = false;       // [BETA] Low-Latency / Ring Pro mode
     bool turbo_ring_pause = false;  // Issue #13: auto-suspend F3/L3 fast-forward during Judgment Rings
+    int button_icons = 1;           // [BETA] (Auto by default) button icons in the in-game menus: nocturne::prompts::Mode
     int toast_theme = 0;            // 0..3 (achievements::ToastTheme)
 
-    // HD Texture Packs, Video Packs, Gameplay Mods & Runtime Dumpers
-    bool hd_textures = true;
-    bool hd_fmv = true;
-    bool mods_enabled = true;
+    // HD Texture Packs, Video Packs, Gameplay Mods & Runtime Dumpers ([BETA] default OFF)
+    bool hd_textures = false;
+    bool hd_fmv = false;
+    bool mods_enabled = false;
     bool tex_dump = false;
     bool fmv_dump = false;
     std::string texture_packs;      // comma-separated pack order ("PackA,PackB,!DisabledPack")
@@ -187,12 +209,14 @@ struct Settings {
     std::string cover_mode = "crest"; // "crest" (procedural Gothic crest, default) or "auto" (custom or bundled cover art)
 };
 
+// One RetroAchievements achievement as the engine last saw it (<root>/user/ra/<game>.json). Metadata only.
 struct TrophyEntry {
     std::string id;
     std::string title;
     std::string description;
-    achievements::Tier tier = achievements::Tier::Mark;
-    bool secret = false;
+    std::string badge_name;  // RA badge number, images cached in <root>/user/ra/badges
+    unsigned points = 0;
+    achievements::Tier tier = achievements::Tier::Standard;
     bool missable = false;
     bool unlocked = false;
     std::string unlocked_at;
@@ -260,6 +284,7 @@ struct ModInfo {
     bool enabled = true;
     bool is_shared = false;
     bool coop_safe = false;
+    bool from_other_disc = false;  // made by scripts/koudelka_versions.py (has nocturne_extra.json)
     std::size_t file_override_count = 0;
     std::size_t pnach_patch_count = 0;
     std::size_t lua_hook_count = 0;
@@ -328,7 +353,8 @@ struct LauncherPaths {
     std::filesystem::path keys_ini;
     std::filesystem::path achievements_json;
     std::filesystem::path playtime_json;
-    std::filesystem::path memcard_path;
+    std::filesystem::path memcard_path;   // the card in memory card slot 1 (nfg_memcard_slots.hpp)
+    std::filesystem::path memcard2_path;  // the card in memory card slot 2
     std::filesystem::path states_dir;
     std::filesystem::path logs_dir;
     std::filesystem::path backups_dir;
@@ -346,6 +372,7 @@ struct LauncherPaths {
     std::filesystem::path extract_pkb_script;
     std::filesystem::path precompile_vu1_script;
     std::filesystem::path dc_upgrade_script;
+    std::filesystem::path kdl_versions_script;
     std::filesystem::path update_script;
     std::filesystem::path mods_script;
     std::filesystem::path shared_mods_dir;   // Dedicated: games/shared/mods (cross-game mods)
@@ -410,11 +437,12 @@ struct LauncherState {
     Settings settings;
     std::vector<TrophyEntry> trophies;
     int trophies_unlocked = 0;
-    int tier_unlocked[7] = {};
-    int tier_total[7] = {};
-    int best_ring_streak = 0;
-    int best_perfect_streak = 0;
-    int regions_visited = 0;
+    int tier_unlocked[static_cast<int>(achievements::Tier::Count)] = {};
+    int tier_total[static_cast<int>(achievements::Tier::Count)] = {};
+    unsigned ra_points_unlocked = 0;
+    unsigned ra_points_total = 0;
+    std::string ra_game_title;  // empty until the game has been played once with RetroAchievements on
+    std::string ra_list_user;   // who the cached list belongs to
     std::array<SaveSlot, 10> slots{};
     SaveSlot autosave_slot{};
     int occupied_slots = 0;
@@ -436,10 +464,15 @@ struct LauncherState {
     bool ready_to_play = false;
     bool dc_upgraded = false;
     std::string dc_edition;
+    std::string covenant_base_serial;
+    bool dc_pack_v2 = false;
+    bool dc_has_regular = false;
+    bool dc_has_undub = false;
 };
 
 // Resolve per-game paths given the directory containing Shadow Hearts Nocturne.exe
 LauncherPaths resolve_paths(const std::filesystem::path &root_dir, GameId game = GameId::Covenant);
+void migrate_legacy_engine_binaries(const std::filesystem::path &root_dir);
 std::filesystem::path default_screenshots_folder(GameId game = GameId::Covenant);
 std::string sanitize_filename(const std::string &name);
 
@@ -463,7 +496,7 @@ void refresh_all(LauncherState &state);
 
 // Individual refresh helpers (also directly unit-testable)
 void load_trophies(LauncherState &state);
-void load_save_slots(LauncherState &state);
+void load_save_slots(LauncherState &state, bool load_thumbnails = true);
 void load_screenshots(LauncherState &state);
 void load_texture_packs(LauncherState &state);
 void load_video_packs(LauncherState &state);
@@ -472,7 +505,11 @@ void load_cheats(LauncherState &state);
 bool toggle_cheat(LauncherState &state, std::size_t index);
 bool import_cheat_file(const LauncherPaths &paths, const std::filesystem::path &src_path, std::string *out_msg = nullptr);
 void load_playtime(LauncherState &state);
-void load_dc_upgrade_status(const std::filesystem::path &game_dir, bool &upgraded, std::string &edition);
+std::string detect_covenant_base_serial(const std::filesystem::path &game_dir);
+void load_dc_upgrade_status(const std::filesystem::path &game_dir, bool &upgraded, std::string &edition,
+                            bool *out_pack_v2 = nullptr, bool *out_has_regular = nullptr,
+                            bool *out_has_undub = nullptr);
+bool switch_dc_pack_edition(const std::filesystem::path &game_dir, const std::string &new_edition);
 void evaluate_health(LauncherState &state);
 
 // Playtime session recording
@@ -501,6 +538,8 @@ std::string format_bytes(std::uint64_t bytes);
 // Maintenance & Save Bundle Export / Import actions
 bool delete_save_slot(const LauncherPaths &paths, int slot);
 bool backup_memcard(const LauncherPaths &paths, std::filesystem::path *out_backup_path = nullptr, std::string *out_msg = nullptr);
+bool import_emulator_memcard(const LauncherPaths &paths, GameId game, const std::filesystem::path &src_path,
+                             std::filesystem::path *out_backup_path = nullptr, std::string *out_msg = nullptr);
 bool export_save_bundle(const LauncherPaths &paths, std::filesystem::path *out_bundle_path = nullptr, std::string *out_msg = nullptr);
 bool import_save_bundle(const LauncherPaths &paths, const std::filesystem::path &bundle_path, std::string *out_msg = nullptr);
 int clear_live_caches(const LauncherPaths &paths);

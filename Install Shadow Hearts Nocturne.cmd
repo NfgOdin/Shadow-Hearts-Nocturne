@@ -50,7 +50,7 @@ function Pick-Folder([string]$Title, [string]$Initial = '') {
 }
 
 function Ensure-NocturneClosed {
-    $watch = @('Shadow Hearts Nocturne', 'sh2launcher', 'nocturne_ps2', 'nocturne_psx', 'Koudelka', 'SH1', 'SH2C', 'SH3')
+    $watch = @('Shadow Hearts Nocturne', 'nocturne_launcher', 'sh2launcher', 'nfg_ps2', 'nfg_psx', 'nocturne_ps2', 'nocturne_psx', 'Koudelka', 'SH1', 'SH2C', 'SH3')
     $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $watch -contains $_.ProcessName })
     if ($running.Count -eq 0) { return $true }
 
@@ -211,7 +211,8 @@ try {
 
         Write-Host '  [Extract] Unpacking repository files...' -NoNewline
         $tarExe = Join-Path $env:SystemRoot 'System32\tar.exe'
-        if (Test-Path -LiteralPath $tarExe) {
+        $asciiSafe = ($zipFile -match '^[\x20-\x7E]+$') -and ($extractDir -match '^[\x20-\x7E]+$')
+        if ($asciiSafe -and (Test-Path -LiteralPath $tarExe)) {
             & $tarExe -xf $zipFile -C $extractDir
             if ($LASTEXITCODE -ne 0) { throw "tar.exe extraction failed (exit $LASTEXITCODE)" }
         } else {

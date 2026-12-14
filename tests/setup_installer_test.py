@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Disc-free regression test suite for Shadow Hearts: Nocturne Setup & Installer."""
 from __future__ import annotations
 
@@ -290,7 +291,21 @@ def main() -> int:
         sdk_res = studio.generate_cpp_plugin_scaffold(td2, "sh1", "Alpha", "Alpha")
         assert sdk_res["ok"] is True and os.path.isfile(sdk_res["cpp_path"]) and os.path.isfile(sdk_res["cmd_path"]), sdk_res
 
-    print("PASS: setup_installer_test (all 11 installer/updater/relaunch/studio v2 checks passed)")
+    # 12. Release workflow & pure-Python SDL2 bootstrap invariants (prevents missing fetch_lib.sh regression)
+    rel_tag_yml = open(os.path.join(REPO_ROOT, ".github", "workflows", "release-tag.yml"), "r", encoding="utf-8").read()
+    for needed_sh in ("scripts/fetch_lib.sh", "scripts/fetch_sdl2.sh", "scripts/fetch_wgpu.sh", "scripts/fetch_dxc.sh"):
+        assert needed_sh in rel_tag_yml, f"release-tag.yml missing {needed_sh}"
+    with tempfile.TemporaryDirectory() as td3:
+        # Fast-path when SDL2 headers + DLL already exist should not touch the network
+        inc = os.path.join(td3, "third_party", "sdl2", "include", "SDL2")
+        bin_d = os.path.join(td3, "third_party", "sdl2", "bin")
+        os.makedirs(inc, exist_ok=True)
+        os.makedirs(bin_d, exist_ok=True)
+        open(os.path.join(inc, "SDL.h"), "w", encoding="utf-8").write("// stub\n")
+        open(os.path.join(bin_d, "SDL2.dll"), "wb").write(b"MZ")
+        ui.ensure_sdl2(td3)
+
+    print("PASS: setup_installer_test (all 12 installer/updater/relaunch/studio/SDL2 checks passed)")
     return 0
 
 

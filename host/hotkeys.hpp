@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Shadow Hearts: Nocturne — Modular Unlimited-Length Chord Hotkey Engine.
@@ -47,11 +48,13 @@ struct HotkeyConfig {
     std::uint16_t screenshot_pad = 0u;
 
     // Keyboard chords (human-readable chord strings, e.g. "F1", "F3", "Tab", "Ctrl+Shift+A", "" = unbound)
+    // Note: F5-F8 are reserved for Lua Mods & Co-op; built-in direct-slot quick-save/load uses Ctrl/Shift+Numpad 0-9.
+    // Custom Quick Save / Quick Load hotkeys default to unbound ("") until configured by the player.
     std::string menu_kb       = "F1";
     std::string ffw_toggle_kb = "F3";
     std::string ffw_hold_kb   = "Tab";
-    std::string quicksave_kb  = "F5";
-    std::string quickload_kb  = "F7";
+    std::string quicksave_kb;
+    std::string quickload_kb;
     std::string photo_kb      = "F4";
     std::string screenshot_kb = "F12";
 };
@@ -209,6 +212,68 @@ struct PadChordCapture {
         prev_mask = currently_held;
     }
 };
+
+// Match a human-readable keyboard chord string (e.g. "F5", "Ctrl+S", "Alt+F8")
+// against the pressed SDL key name and active modifier flags. Empty chord never matches.
+inline bool kb_chord_matches(std::string_view chord_str, std::string_view pressed_key_name,
+                             bool ctrl_held, bool shift_held, bool alt_held) {
+    const std::string trimmed = detail::trim_ascii(chord_str);
+    if (trimmed.empty() || pressed_key_name.empty()) return false;
+    bool need_ctrl = false, need_shift = false, need_alt = false;
+    std::string main_key;
+    std::size_t pos = 0;
+    while (pos < trimmed.size()) {
+        const std::size_t plus = trimmed.find('+', pos);
+        const std::string tok = detail::to_lower_ascii(detail::trim_ascii(
+            (plus == std::string::npos) ? std::string_view(trimmed).substr(pos)
+                                        : std::string_view(trimmed).substr(pos, plus - pos)));
+        if (tok == "ctrl" || tok == "control") need_ctrl = true;
+        else if (tok == "shift") need_shift = true;
+        else if (tok == "alt") need_alt = true;
+        else if (!tok.empty()) main_key = tok;
+        if (plus == std::string::npos) break;
+        pos = plus + 1;
+    }
+    if (main_key.empty()) return false;
+    if (need_ctrl != ctrl_held || need_shift != shift_held || need_alt != alt_held) return false;
+    return detail::to_lower_ascii(detail::trim_ascii(pressed_key_name)) == main_key;
+}
+
+// True when key_name is a standalone modifier key (Ctrl/Shift/Alt/GUI) so interactive
+// chord capture waits for the non-modifier key instead of binding a bare modifier.
+inline bool is_modifier_key_name(std::string_view key_name) {
+    const std::string low = detail::to_lower_ascii(detail::trim_ascii(key_name));
+    return low == "left ctrl" || low == "right ctrl" || low == "ctrl" || low == "control" ||
+           low == "left shift" || low == "right shift" || low == "shift" ||
+           low == "left alt" || low == "right alt" || low == "alt" ||
+           low == "left gui" || low == "right gui" || low == "left windows" || low == "right windows" ||
+           low == "left super" || low == "right super";
+}
+
+// Format a captured key + modifier state into a canonical chord string (e.g. "F5", "Ctrl+S", "Ctrl+Shift+Q").
+inline std::string format_kb_chord(std::string_view key_name, bool ctrl_held, bool shift_held, bool alt_held) {
+    const std::string trimmed = detail::trim_ascii(key_name);
+    if (trimmed.empty() || is_modifier_key_name(trimmed)) return {};
+    std::string out;
+    if (ctrl_held) out += "Ctrl+";
+    if (shift_held) out += "Shift+";
+    if (alt_held) out += "Alt+";
+    out += trimmed;
+    return out;
+}
+
+// Bare F1 or Escape are hard-reserved for the Quick Menu / Cancel so players cannot lock themselves out.
+inline bool kb_chord_is_hard_reserved(std::string_view chord_str) {
+    const std::string low = detail::to_lower_ascii(detail::trim_ascii(chord_str));
+    return low == "f1" || low == "escape" || low == "esc";
+}
+
+// Bare F5-F8 overlap Lua Mod input slots and Co-op (F6/F7); allowed if the player wants them,
+// but the UI displays a friendly non-blocking heads-up.
+inline bool kb_chord_overlaps_mod_key(std::string_view chord_str) {
+    const std::string low = detail::to_lower_ascii(detail::trim_ascii(chord_str));
+    return low == "f5" || low == "f6" || low == "f7" || low == "f8";
+}
 
 // Parse HotkeyConfig overrides from keys.ini key/value pairs.
 inline void apply_ini_setting(HotkeyConfig &cfg, std::string_view key_raw, std::string_view val_raw) {

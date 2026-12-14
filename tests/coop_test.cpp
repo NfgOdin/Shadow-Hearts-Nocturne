@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "coop_net.hpp"
 #include "coop_session.hpp"
 
@@ -86,13 +87,69 @@ void test_room_codes_and_cli() {
     cfg.local_port = 47222;
     cfg.settings.campaign_name = "covenant_duo";
     cfg.settings.slot_owner = {0, 1, 0, 1};
+    cfg.settings.is_public = true;
+    cfg.settings.room_note = "Chill SH1 run";
+    cfg.settings.auto_battle_turn = false;
+    cfg.settings.relay_combos = false;
+    cfg.settings.pass_the_stick = false;
+    cfg.settings.show_hud = false;
+    cfg.settings.allow_pings = false;
+    cfg.settings.show_chat = false;
+    cfg.settings.share_trophies = false;
+    cfg.settings.mirror_memcard = false;
 
     const std::string cli = coop::build_coop_cli_args(cfg);
     check(cli.find("--coop-host") != std::string::npos &&
+          cli.find("--coop-public") != std::string::npos &&
+          cli.find("--coop-note \"Chill SH1 run\"") != std::string::npos &&
           cli.find("--coop-code-file \"coop_launch_code.tmp\"") != std::string::npos &&
           cli.find("--coop-campaign \"covenant_duo\"") != std::string::npos &&
           cli.find("--coop-slots 0101") != std::string::npos,
-          "build_coop_cli_args encodes host, code-file, campaign, and party slots");
+          "build_coop_cli_args encodes host, public, note, code-file, campaign, and party slots");
+
+    // Tokenize emitted CLI args and verify cli_arg_arity() accepts 100% of flags (prevents PS2 main.cpp usage() crash)
+    {
+        std::vector<std::string> toks = {"nfg_ps2.exe"};
+        std::size_t p = 0;
+        while (p < cli.size()) {
+            while (p < cli.size() && cli[p] == ' ') ++p;
+            if (p >= cli.size()) break;
+            std::string tok;
+            if (cli[p] == '"') {
+                ++p;
+                while (p < cli.size() && cli[p] != '"') {
+                    if (cli[p] == '\\' && p + 1 < cli.size()) ++p;
+                    tok.push_back(cli[p++]);
+                }
+                if (p < cli.size() && cli[p] == '"') ++p;
+            } else {
+                while (p < cli.size() && cli[p] != ' ') tok.push_back(cli[p++]);
+            }
+            toks.push_back(std::move(tok));
+        }
+        bool all_recognized = true;
+        for (std::size_t i = 1; i < toks.size(); ++i) {
+            const int ar = coop::cli_arg_arity(toks[i]);
+            if (ar < 0 || i + static_cast<std::size_t>(ar) >= toks.size()) {
+                all_recognized = false;
+                break;
+            }
+            i += static_cast<std::size_t>(ar);
+        }
+        check(all_recognized, "cli_arg_arity recognizes 100% of flags emitted by build_coop_cli_args");
+
+        std::vector<char *> argv_ptrs;
+        for (auto &t : toks) argv_ptrs.push_back(t.data());
+        coop::LaunchConfig parsed{};
+        coop::parse_coop_cli_args(static_cast<int>(argv_ptrs.size()), argv_ptrs.data(), coop::GameKind::SH1, parsed);
+        check(parsed.enabled && parsed.is_host && parsed.settings.is_public &&
+              parsed.settings.room_note == "Chill SH1 run" &&
+              !parsed.settings.auto_battle_turn && !parsed.settings.relay_combos &&
+              !parsed.settings.pass_the_stick && !parsed.settings.show_hud &&
+              !parsed.settings.allow_pings && !parsed.settings.show_chat &&
+              !parsed.settings.share_trophies && !parsed.settings.mirror_memcard,
+              "parse_coop_cli_args round-trips --coop-public, --coop-note, and all boolean flags");
+    }
 
     // Verify PS2 vs PS1 idle spectator button polarity
     {

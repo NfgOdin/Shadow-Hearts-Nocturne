@@ -118,7 +118,7 @@ public:
     void flush() { flush_.store(true, std::memory_order_relaxed); }
     // Pause game audio while the quick menu is open: holds the queue without draining or reporting an underrun, while menu beeps still play.
     void set_paused(bool paused) { paused_.store(paused, std::memory_order_relaxed); }
-    void set_volume(float vol) { volume_.store(vol < 0.0f ? 0.0f : (vol > 1.0f ? 1.0f : vol), std::memory_order_relaxed); }
+    void set_volume(float vol) { volume_.store(vol < 0.0f ? 0.0f : (vol > 2.0f ? 2.0f : vol), std::memory_order_relaxed); }
     float volume() const { return volume_.load(std::memory_order_relaxed); }
     void set_muted(bool muted) { muted_.store(muted, std::memory_order_relaxed); }
     bool muted() const { return muted_.load(std::memory_order_relaxed); }

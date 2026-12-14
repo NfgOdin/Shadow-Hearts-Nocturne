@@ -51,6 +51,10 @@ struct VideoParams {
     // Wave G: Next-gen pure-WGSL shaders & GS Mipmap LOD Bias
     int fsr_upscale = 0;             // 0 = Off, 1 = FSR 1.0 Quality (EASU+RCAS), 2 = FSR 1.0 Ultra
     float cas_sharpen = 0.0f;        //  0.00 ..  1.00 AMD Contrast-Adaptive Sharpening
+    int fmv_upscale = 0;             // [BETA] 0 = Off, 1 = Standard, 2 = Strong, 3 = Cinema (2-Pass Deblock)
+    int fmv_deblock = 50;            // [BETA] 0 .. 100 MPEG-2 8x8 macroblock deblock strength (default 50)
+    int fmv_sharpness = 50;          // [BETA] 0 .. 100 clamped zero-halo RCAS edge sharpening (default 50)
+    int fmv_split_pos = 0;           // [BETA] Session-only split curtain % (0 = Off, 5..95 = Left: Native | Right: Enhanced)
     int aa_mode = 0;                 // 0 = Off, 1 = FXAA-Fast, 2 = FXAA-Quality
     float color_temp = 0.0f;         // -1.00 (Cool Moonlight) .. +1.00 (Warm Candlelight)
     float film_grain = 0.0f;         //  0.00 ..  1.00 subtle animated cinema grain
@@ -61,15 +65,23 @@ float effective_target_aspect(const VideoParams &params, float fallback_window_a
 float effective_present_aspect(const VideoParams &params, float fallback_window_aspect = 16.0f / 9.0f);
 float effective_hud_pillar_scale(const VideoParams &params, float fallback_window_aspect = 16.0f / 9.0f);
 void set_video_params(const VideoParams &params);
+void set_video_skip_present(bool skip);
 VideoParams video_params();
 bool true_widescreen_active();
 std::uint32_t true_widescreen_scale_bits();
 std::uint32_t true_widescreen_clip_bits();
+bool gameplay_60fps_active();
+void set_gameplay_60fps_active(bool on);
+void bind_game_dll_60fps_flag(volatile std::uint8_t *flag);
 bool photo_hide_hud_active();
 float hud_pillar_scale();
 bool sh1_2d_field_active();
+bool sh1_battle_active();
 bool deinterlace_active();
 std::int32_t lod_bias_fixed();
+bool force_bilinear_3d_active();
+std::uint32_t anisotropic_filtering_level();
+std::uint32_t video_filter_generation();
 
 // True while IPU/FMV video decoding is active (auto-holds 60 Hz so movies never desync).
 bool fmv_active();

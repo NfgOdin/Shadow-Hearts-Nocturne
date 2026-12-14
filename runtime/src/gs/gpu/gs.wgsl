@@ -73,6 +73,15 @@ fn cross2(a: f32, b: f32, c: f32, d: f32) -> f32 {
     return a * b - c * d;
 }
 
+// Endpoint-canonicalized 2D edge cross product: guarantees edge_cross(A, B, p) == -edge_cross(B, A, p)
+// bit-for-bit under FMA and non-power-of-two scales (3x, 5x, 6x, 7x), eliminating diagonal quad cracks.
+fn edge_cross(ax: f32, ay: f32, bx: f32, by: f32, px: f32, py: f32) -> f32 {
+    if (ay < by || (ay == by && ax < bx)) {
+        return cross2(ax - px, by - py, bx - px, ay - py);
+    }
+    return -cross2(bx - px, ay - py, ax - px, by - py);
+}
+
 fn sum2(a: f32, b: f32, w1: f32, w2: f32) -> f32 {
     if (EXPLICIT_FMA) {
         return fma(b, w2, a * w1);
@@ -384,6 +393,73 @@ fn copy_write(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     write_sample(prm(2u), prm(0u), prm(1u), (prm(3u) + x) & 0x7FFu, (prm(4u) + y) & 0x7FFu, k, scratch[src_at]);
+}
+
+// Arachnophobia Mode (arachno.hpp): after copy_read put a frame-buffer rectangle in scratch (same parameters), this writes it
+// back with a wide disc blur inside a rounded shape that fills the rectangle, fading out at its rim, so a spider becomes a soft blob.
+// 32/24-bit pixels blur per 8-bit channel, 16-bit ones per 5-bit channel; alpha (and the 16-bit top bit) stays as it was.
+fn blob_unpack(c: u32, psm: u32) -> vec3<f32> {
+    if (psm == PSMCT16 || psm == PSMCT16S) {
+        return vec3<f32>(f32(c & 31u), f32((c >> 5u) & 31u), f32((c >> 10u) & 31u)) * (255.0 / 31.0);
+    }
+    return vec3<f32>(f32(c & 255u), f32((c >> 8u) & 255u), f32((c >> 16u) & 255u));
+}
+
+fn blob_pack(v: vec3<f32>, orig: u32, psm: u32) -> u32 {
+    if (psm == PSMCT16 || psm == PSMCT16S) {
+        let q = vec3<u32>(clamp(v * (31.0 / 255.0) + 0.5, vec3<f32>(0.0), vec3<f32>(31.0)));
+        return (orig & 0x8000u) | q.x | (q.y << 5u) | (q.z << 10u);
+    }
+    let q = vec3<u32>(clamp(v + 0.5, vec3<f32>(0.0), vec3<f32>(255.0)));
+    return (orig & 0xFF000000u) | q.x | (q.y << 8u) | (q.z << 16u);
+}
+
+@compute @workgroup_size(64)
+fn blob_write(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x + gid.y * 64u * 1024u;
+    let w = prm(5u);
+    let h = prm(6u);
+    let n = SCALE * SCALE;
+    if (i >= w * h * n || w == 0u || h == 0u) {
+        return;
+    }
+    let total = min(w * h * n, arrayLength(&scratch));
+    if (i >= total) {
+        return;
+    }
+    let psm = prm(2u);
+    let k = i % n;
+    let px = (i / n) % w;
+    let py = (i / n) / w;
+    let fw = f32(w * SCALE);
+    let fh = f32(h * SCALE);
+    let ux = f32(px * SCALE + k % SCALE) + 0.5;
+    let uy = f32(py * SCALE + k / SCALE) + 0.5;
+    // A rounded rectangle (superellipse, power 4) that fills the box better than an ellipse, so its corners are covered too.
+    let q = abs(vec2<f32>((ux - fw * 0.5) / (fw * 0.5), (uy - fh * 0.5) / (fh * 0.5)));
+    let q2 = q * q;
+    let d = sqrt(sqrt(q2.x * q2.x + q2.y * q2.y));
+    let t = 1.0 - smoothstep(0.8, 1.0, d);
+    if (t <= 0.0) {
+        return;
+    }
+    let orig = scratch[i];
+    // 48 taps on a golden-angle spiral over a disc about a fifth of the rectangle wide: legs and eyes melt into their surroundings.
+    let r = max(fw, fh) * 0.2;
+    var acc = vec3<f32>(0.0);
+    for (var j = 0u; j < 48u; j = j + 1u) {
+        let a = f32(j) * 2.3999632;
+        let rr = r * sqrt((f32(j) + 0.5) / 48.0);
+        let sx = u32(clamp(ux + cos(a) * rr, 0.0, fw - 1.0));
+        let sy = u32(clamp(uy + sin(a) * rr, 0.0, fh - 1.0));
+        let at = ((sy / SCALE) * w + sx / SCALE) * n + (sy % SCALE) * SCALE + sx % SCALE;
+        acc = acc + blob_unpack(scratch[min(at, total - 1u)], psm);
+    }
+    // A darker core keeps the enemy easy to see and target: a soft shadowy body, no legs or eyes.
+    let core = 1.0 - smoothstep(0.0, 0.8, d);
+    let blurred = (acc / 48.0) * (1.0 - 0.45 * core);
+    let out = mix(blob_unpack(orig, psm), blurred, t);
+    write_sample(psm, prm(0u), prm(1u), (prm(3u) + px) & 0x7FFu, (prm(4u) + py) & 0x7FFu, k, blob_pack(out, orig, psm));
 }
 
 // The colour palette load `k` of record `r` reads from graphics memory.
@@ -836,12 +912,19 @@ override SHARP: u32 = 0u;
 override SHARP_3D: bool = false;
 var<private> sharp_sprite: bool = false;
 var<private> crisp_aa_sprite: bool = false;
-var<private> sprite_uv_clamp: bool = false;
+var<private> sprite_clamp_u: bool = false;
+var<private> sprite_clamp_v: bool = false;
 var<private> sprite_u_lo: i32 = 0;
 var<private> sprite_u_hi: i32 = 0;
 var<private> sprite_v_lo: i32 = 0;
 var<private> sprite_v_hi: i32 = 0;
 var<private> upscaled_source: bool = false;
+// Texels from the row a point-sampled sprite reads to the row the other field reads (0 = off). Set for field-squashed 2D art at
+// 1x only, where one line has to stand for both fields: see the rect case in shade_at.
+var<private> field_pair: f32 = 0.0;
+var<private> tri_aniso_on: bool = false;
+var<private> tri_duv_dx: vec2<f32> = vec2<f32>(0.0, 0.0);
+var<private> tri_duv_dy: vec2<f32> = vec2<f32>(0.0, 0.0);
 
 fn sharpen(f: f32) -> f32 {
     return clamp((f - 0.5) * f32(SCALE) * 0.5 * f32(SHARP) + 0.5, 0.0, 1.0);
@@ -850,11 +933,25 @@ fn sharpen(f: f32) -> f32 {
 // Diagonal-aware 2x2 anti-aliased upscaler for 2D UI & bitmap fonts (SHARP == 3: "HD Crisp-AA").
 // Keeps horizontal/vertical strokes razor-sharp while reconstructing smooth 45-degree diagonals
 // on curved serif letters and UI frames — zero atlas bleed (taps clamped to sprite texel bounds).
-fn blend4_crisp_aa(c00: u32, c10: u32, c01: u32, c11: u32, fx: f32, fy: f32) -> u32 {
-    let a = vec4<f32>(vec4<u32>(c00 & 0xFFu, (c00 >> 8u) & 0xFFu, (c00 >> 16u) & 0xFFu, c00 >> 24u));
-    let b = vec4<f32>(vec4<u32>(c10 & 0xFFu, (c10 >> 8u) & 0xFFu, (c10 >> 16u) & 0xFFu, c10 >> 24u));
-    let c = vec4<f32>(vec4<u32>(c01 & 0xFFu, (c01 >> 8u) & 0xFFu, (c01 >> 16u) & 0xFFu, c01 >> 24u));
-    let d = vec4<f32>(vec4<u32>(c11 & 0xFFu, (c11 >> 8u) & 0xFFu, (c11 >> 16u) & 0xFFu, c11 >> 24u));
+// coverage 1: the texture's alpha is coverage (a blend by As), so colour is filtered weighted by alpha. A cut-out's holes
+// are usually black at alpha 0, and mixed in plainly they darkened every edge pixel. coverage 2 (alpha test on) also keeps
+// the nearest texel's alpha, so a pixel passes or fails the test as point sampling would: SH1's background tiles write depth
+// with the test on and the water is drawn after, behind them, so a smoothed edge pixel that passed was blended with the
+// still empty frame and kept the water out. The bridge pillars and the shore over the water got a black outline (#20).
+fn blend4_crisp_aa(c00: u32, c10: u32, c01: u32, c11: u32, fx: f32, fy: f32, coverage: u32) -> u32 {
+    let premul = coverage != 0u;
+    var a = vec4<f32>(vec4<u32>(c00 & 0xFFu, (c00 >> 8u) & 0xFFu, (c00 >> 16u) & 0xFFu, c00 >> 24u));
+    var b = vec4<f32>(vec4<u32>(c10 & 0xFFu, (c10 >> 8u) & 0xFFu, (c10 >> 16u) & 0xFFu, c10 >> 24u));
+    var c = vec4<f32>(vec4<u32>(c01 & 0xFFu, (c01 >> 8u) & 0xFFu, (c01 >> 16u) & 0xFFu, c01 >> 24u));
+    var d = vec4<f32>(vec4<u32>(c11 & 0xFFu, (c11 >> 8u) & 0xFFu, (c11 >> 16u) & 0xFFu, c11 >> 24u));
+    let near = select(select(a, b, fx >= 0.5), select(c, d, fx >= 0.5), fy >= 0.5);
+    if (premul) {
+        // PS2 alpha 0x80 is 1.0, so an opaque texel stays as it is and the edge test below sees the same values
+        a = vec4<f32>(a.xyz * (a.w / 128.0), a.w);
+        b = vec4<f32>(b.xyz * (b.w / 128.0), b.w);
+        c = vec4<f32>(c.xyz * (c.w / 128.0), c.w);
+        d = vec4<f32>(d.xyz * (d.w / 128.0), d.w);
+    }
     let gain = max(f32(SCALE) * 1.20, 2.0);
     let sx = clamp((fx - 0.5) * gain + 0.5, 0.0, 1.0);
     let sy = clamp((fy - 0.5) * gain + 0.5, 0.0, 1.0);
@@ -887,6 +984,13 @@ fn blend4_crisp_aa(c00: u32, c10: u32, c01: u32, c11: u32, fx: f32, fy: f32) -> 
         }
         res = lerp4(axis_col, diag_col, conf);
     }
+    if (premul) {
+        // (the diagonal pass can leave no weight on any covered texel: the nearest texel stands in)
+        res = vec4<f32>(select(near.xyz, res.xyz * (128.0 / res.w), res.w > 0.5), res.w);
+    }
+    if (coverage == 2u) {
+        res.w = near.w;
+    }
     let o = vec4<u32>(clamp(res + vec4<f32>(0.5), vec4<f32>(0.0), vec4<f32>(255.0)));
     return o.x | (o.y << 8u) | (o.z << 16u) | (o.w << 24u);
 }
@@ -908,6 +1012,34 @@ fn sample_upscaled(s: Setup, uin: f32, vin: f32) -> u32 {
     let x0 = i32(floor(u));
     let y0 = i32(floor(v));
     return blend4(tap_upscaled(s, x0, y0), tap_upscaled(s, x0 + 1, y0), tap_upscaled(s, x0, y0 + 1), tap_upscaled(s, x0 + 1, y0 + 1), u - f32(x0), v - f32(y0));
+}
+
+// The two fields' texels of one line, as the TV's woven picture averages them. When the texture's alpha is the blend factor
+// (ABE with C = As, TCC on) each field's colour counts by its alpha, so (Cs - Cd) * As + Cd over the mix equals the mean of the
+// two fields blended on their own; a transparent texel adds no colour. Otherwise the plain mean.
+fn field_mix(s: Setup, c1: u32, c2: u32) -> u32 {
+    let a = vec4<f32>(vec4<u32>(c1 & 0xFFu, (c1 >> 8u) & 0xFFu, (c1 >> 16u) & 0xFFu, c1 >> 24u));
+    let b = vec4<f32>(vec4<u32>(c2 & 0xFFu, (c2 >> 8u) & 0xFFu, (c2 >> 16u) & 0xFFu, c2 >> 24u));
+    var m = (a + b) * 0.5;
+    let wsum = a.w + b.w;
+    if (has(s, F_ABE) && has(s, F_TCC) && mode(s, 16u, 2u) == 0u && wsum > 0.0) {
+        m = vec4<f32>((a.xyz * a.w + b.xyz * b.w) / wsum, m.w);
+    }
+    let o = vec4<u32>(clamp(floor(m + vec4<f32>(0.5)), vec4<f32>(0.0), vec4<f32>(255.0)));
+    return o.x | (o.y << 8u) | (o.z << 16u) | (o.w << 24u);
+}
+
+// HD Crisp-AA's coverage mode (blend4_crisp_aa): 2 with the alpha test on, 1 for a blend by the texture's own alpha (C = As), else 0.
+// Only for art the game draws point sampled, where the smoothing is ours: a texture the game filters itself keeps the console's
+// own bilinear, which mixes colour without weighting it by alpha (FTNW's text shadows keep their light edge that way).
+fn crisp_coverage(s: Setup) -> u32 {
+    if (!has(s, F_TCC) || has(s, F_BILINEAR)) {
+        return 0u;
+    }
+    if (has(s, F_ATE)) {
+        return 2u;
+    }
+    return select(0u, 1u, has(s, F_ABE) && mode(s, 16u, 2u) == 0u);
 }
 
 fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
@@ -935,7 +1067,20 @@ fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
         }
     }
     if (!has(s, F_BILINEAR) && !crisp_aa_sprite) {
-        return fetch(s, i32(floor(uin)), i32(floor(vin)), k);
+        var ix = i32(floor(uin));
+        var iy = i32(floor(vin));
+        var iy2 = i32(floor(vin + field_pair));
+        if (sprite_clamp_u) {
+            ix = clamp(ix, sprite_u_lo, sprite_u_hi);
+        }
+        if (sprite_clamp_v) {
+            iy = clamp(iy, sprite_v_lo, sprite_v_hi);
+            iy2 = clamp(iy2, sprite_v_lo, sprite_v_hi);
+        }
+        if (field_pair != 0.0 && iy2 != iy) {
+            return field_mix(s, fetch(s, ix, iy, k), fetch(s, ix, iy2, k));
+        }
+        return fetch(s, ix, iy, k);
     }
     if (SCALE > 1u && upscaled_source) {
         return sample_upscaled(s, uin, vin);
@@ -950,11 +1095,13 @@ fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
     var ix1 = x0 + 1;
     var iy0 = y0;
     var iy1 = y0 + 1;
-    if (sprite_uv_clamp) {
-        // Clamp 2x2 bilinear taps strictly inside the 2D sprite/quad's native texel rect so
-        // upscaled 2x-8K background tiles and font sheets never bleed into adjacent VRAM padding.
+    if (sprite_clamp_u) {
+        // Clamp 2x2 bilinear U taps strictly inside the 2D sprite/quad's native texel rect so
+        // upscaled 2x-8K background/water tiles and font sheets never bleed into adjacent VRAM padding.
         ix0 = clamp(ix0, sprite_u_lo, sprite_u_hi);
         ix1 = clamp(ix1, sprite_u_lo, sprite_u_hi);
+    }
+    if (sprite_clamp_v) {
         iy0 = clamp(iy0, sprite_v_lo, sprite_v_hi);
         iy1 = clamp(iy1, sprite_v_lo, sprite_v_hi);
     }
@@ -989,7 +1136,7 @@ fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
         let c01 = tap32(s, pxa + pyb, nxa | nyb, k);
         let c11 = tap32(s, pxb + pyb, nxb | nyb, k);
         if (crisp_aa_sprite) {
-            return blend4_crisp_aa(c00, c10, c01, c11, fx, fy);
+            return blend4_crisp_aa(c00, c10, c01, c11, fx, fy, crisp_coverage(s));
         }
         return blend4(c00, c10, c01, c11, fx, fy);
     }
@@ -998,7 +1145,7 @@ fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
     let c01 = fetch_at(s, xa, yb, k);
     let c11 = fetch_at(s, xb, yb, k);
     if (crisp_aa_sprite) {
-        return blend4_crisp_aa(c00, c10, c01, c11, fx, fy);
+        return blend4_crisp_aa(c00, c10, c01, c11, fx, fy, crisp_coverage(s));
     }
     return blend4(c00, c10, c01, c11, fx, fy);
 }
@@ -1269,7 +1416,45 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
                     lv = nv * f32(1u << l.th);
                 }
             }
-            let c = sample(l, lu, lv, k);
+            let aniso_max = (l.flags >> 16u) & 31u;
+            var taps = 1u;
+            var start_uv = vec2<f32>(lu, lv);
+            var step_uv = vec2<f32>(0.0, 0.0);
+            if (tri_aniso_on && aniso_max > 1u && has(l, F_BILINEAR) && n == 0u) {
+                let is_hd_l = l.dec != 0xFFFFFFFFu && ((l.dec >> 28u) & 7u) > 0u;
+                let hd_mul_l = select(1.0, f32(1u << ((l.dec >> 28u) & 7u)), is_hd_l);
+                let lx = length(tri_duv_dx);
+                let ly = length(tri_duv_dy);
+                let major_len = max(lx, ly);
+                let minor_len = min(lx, ly);
+                let major_len_hd = major_len * hd_mul_l;
+                let ratio = major_len / max(minor_len, 1e-4);
+                // Only run multi-tap anisotropic filtering when truly oblique (ratio > 1.25) and finite;
+                // avoids 64-fetch isotropic blur on head-on surfaces and prevents Inf*0=NaN poisoning.
+                // Keep step_uv in native PS2-texel units (matching vec2(lu, lv)) since sample() applies hd_mul_l.
+                if (major_len_hd > 1.05 && major_len_hd < 1e5 && minor_len < 1e5 && ratio > 1.25) {
+                    let major_vec = select(tri_duv_dy, tri_duv_dx, lx >= ly);
+                    taps = clamp(u32(ceil(ratio)), 2u, aniso_max);
+                    let span_native = min(major_len, f32(taps) / hd_mul_l);
+                    step_uv = major_vec * (span_native / (major_len * f32(taps)));
+                    start_uv = vec2<f32>(lu, lv) - step_uv * (0.5 * f32(taps - 1u));
+                }
+            }
+            var c = 0u;
+            var acc = vec4<f32>(0.0);
+            for (var tap = 0u; tap < taps; tap = tap + 1u) {
+                let p_uv = start_uv + step_uv * f32(tap);
+                let tc = sample(l, p_uv.x, p_uv.y, k);
+                if (taps == 1u) {
+                    c = tc;
+                } else {
+                    acc = acc + vec4<f32>(f32(tc & 0xFFu), f32((tc >> 8u) & 0xFFu), f32((tc >> 16u) & 0xFFu), f32(tc >> 24u));
+                }
+            }
+            if (taps > 1u) {
+                let o = vec4<u32>(clamp(acc / f32(taps) + vec4<f32>(0.5), vec4<f32>(0.0), vec4<f32>(255.0)));
+                c = o.x | (o.y << 8u) | (o.z << 16u) | (o.w << 24u);
+            }
             if (i == 0u) {
                 t = c;
             } else {
@@ -1462,11 +1647,22 @@ fn vertex_tex(p: u32, n: u32) -> vec4<f32> {
 
 fn z_at(p: u32, d: f32) -> u32 {
     let z0 = data[p + 24u];
+    if (!(d == d)) {
+        return z0;
+    }
     let step = floor(d);
     if (step >= 0.0) {
-        return z0 + u32(min(step, f32(0xFFFFFFFFu - z0)));
+        let max_add = f32(0xFFFFFF00u - min(z0, 0xFFFFFF00u));
+        if (step >= max_add) {
+            return 0xFFFFFFFFu;
+        }
+        return z0 + u32(step);
     }
-    return z0 - u32(min(-step, f32(z0)));
+    let neg = -step;
+    if (neg >= f32(z0)) {
+        return 0u;
+    }
+    return z0 - u32(neg);
 }
 
 fn edge_in(w: f32, inclusive: u32) -> bool {
@@ -1481,7 +1677,10 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
     var at: Attr;
     sharp_sprite = false;
     crisp_aa_sprite = false;
-    sprite_uv_clamp = false;
+    sprite_clamp_u = false;
+    sprite_clamp_v = false;
+    field_pair = 0.0;
+    tri_aniso_on = false;
     switch kind {
         case 0u {
             let x0 = fat(p + 4u);
@@ -1491,9 +1690,9 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let x2 = fat(p + 8u);
             let y2 = fat(p + 9u);
             let inv = fat(p + 10u);
-            let s0 = cross2(x1 - px, y2 - py, x2 - px, y1 - py) * inv;
-            let s1 = cross2(x2 - px, y0 - py, x0 - px, y2 - py) * inv;
-            let c2 = cross2(x0 - px, y1 - py, x1 - px, y0 - py) * inv;
+            let s0 = edge_cross(x1, y1, x2, y2, px, py) * inv;
+            let s1 = edge_cross(x2, y2, x0, y0, px, py) * inv;
+            let c2 = edge_cross(x0, y0, x1, y1, px, py) * inv;
             let inclusive = data[p + 27u];
             // An edge that is exactly horizontal or vertical decides coverage at the console pixel's centre, as a sprite does
             // below: 2D pieces laid side by side for the console's grid (Digital Devil Saga's solar-noise dial is two
@@ -1513,9 +1712,9 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let a0 = rect && (x1 == x2 || y1 == y2);
             let a1 = rect && (x2 == x0 || y2 == y0);
             let a2 = rect && (x0 == x1 || y0 == y1);
-            let ce0 = cross2(x1 - cx, y2 - cy, x2 - cx, y1 - cy) * inv;
-            let ce1 = cross2(x2 - cx, y0 - cy, x0 - cx, y2 - cy) * inv;
-            let ce2 = cross2(x0 - cx, y1 - cy, x1 - cx, y0 - cy) * inv;
+            let ce0 = edge_cross(x1, y1, x2, y2, cx, cy) * inv;
+            let ce1 = edge_cross(x2, y2, x0, y0, cx, cy) * inv;
+            let ce2 = edge_cross(x0, y0, x1, y1, cx, cy) * inv;
             // Such a half covers a sample only when the console pixel's centre lies in the whole rectangle, i.e. the triangle's
             // bounding box (left and top inclusive, as the edge rule): the half's own two straight edges are only two of the
             // rectangle's four. Tested on those two alone, the half below a diagonal took the samples next to its far corner whose
@@ -1560,7 +1759,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
             let tri_hd_override = s.dec != 0xFFFFFFFFu && ((s.dec >> 28u) & 7u) > 0u;
             let tri_2d_clamp = SCALE > 1u && has(s, F_TME) && (rect || has(s, F_FST)) && !tri_hd_override && !upscaled_source && !mip_levels(s);
-            if (tri_2d_clamp && (has(s, F_BILINEAR) || SHARP == 3u)) {
+            if (tri_2d_clamp) {
                 var u0 = t0.x;
                 var u1 = t1.x;
                 var u2 = t2.x;
@@ -1579,12 +1778,48 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
                     u0 = u0 / q0 * twf; u1 = u1 / q1 * twf; u2 = u2 / q2 * twf;
                     v0 = v0 / q0 * thf; v1 = v1 / q1 * thf; v2 = v2 / q2 * thf;
                 }
-                sprite_u_lo = i32(floor(min(u0, min(u1, u2))));
-                sprite_u_hi = max(sprite_u_lo, i32(ceil(max(u0, max(u1, u2)))) - 1);
-                sprite_v_lo = i32(floor(min(v0, min(v1, v2))));
-                sprite_v_hi = max(sprite_v_lo, i32(ceil(max(v0, max(v1, v2)))) - 1);
-                sprite_uv_clamp = true;
+                let u_min = min(u0, min(u1, u2));
+                let u_max = max(u0, max(u1, u2));
+                let v_min = min(v0, min(v1, v2));
+                let v_max = max(v0, max(v1, v2));
+                sprite_u_lo = i32(floor(u_min));
+                sprite_u_hi = max(sprite_u_lo, i32(ceil(u_max - 1e-3)) - 1);
+                sprite_v_lo = i32(floor(v_min));
+                sprite_v_hi = max(sprite_v_lo, i32(ceil(v_max - 1e-3)) - 1);
+                // Clamp non-repeating axes AND non-wrapping 2D tiles (both sub-rect atlases and full POT
+                // [0..twf_c] background tiles under default WMS/WMT=REPEAT, e.g. SH1 256x256 room tiles)
+                // while letting genuinely scrolling/tiling textures (u_min < 0 or u_max > twf_c) wrap seamlessly.
+                let twf_c = f32(1u << s.tw);
+                let thf_c = f32(1u << s.th);
+                let u_nonwrap = (u_min >= -0.01) && (u_max <= twf_c + 0.01);
+                let v_nonwrap = (v_min >= -0.01) && (v_max <= thf_c + 0.01);
+                sprite_clamp_u = (mode(s, 24u, 2u) != 0u) || u_nonwrap;
+                sprite_clamp_v = (mode(s, 26u, 2u) != 0u) || v_nonwrap;
                 crisp_aa_sprite = (SHARP == 3u);
+            } else if (((s.flags >> 16u) & 31u) > 1u && has(s, F_TME) && !has(s, F_FST) && !rect && !upscaled_source) {
+                // Analytical texel-space Jacobian per output pixel for 3D Anisotropic Filtering.
+                let q_cur = select(t.z, 1.0, abs(t.z) < 1e-6);
+                let inv_s = inv / f32(SCALE);
+                let dw0x = (y1 - y2) * inv_s;
+                let dw1x = (y2 - y0) * inv_s;
+                let dw2x = (y0 - y1) * inv_s;
+                let dw0y = (x2 - x1) * inv_s;
+                let dw1y = (x0 - x2) * inv_s;
+                let dw2y = (x1 - x0) * inv_s;
+                let ds_dx = t0.x * dw0x + t1.x * dw1x + t2.x * dw2x;
+                let dt_dx = t0.y * dw0x + t1.y * dw1x + t2.y * dw2x;
+                let dq_dx = t0.z * dw0x + t1.z * dw1x + t2.z * dw2x;
+                let ds_dy = t0.x * dw0y + t1.x * dw1y + t2.x * dw2y;
+                let dt_dy = t0.y * dw0y + t1.y * dw1y + t2.y * dw2y;
+                let dq_dy = t0.z * dw0y + t1.z * dw1y + t2.z * dw2y;
+                let s_over_q = t.x / q_cur;
+                let t_over_q = t.y / q_cur;
+                // Keep Jacobian in native PS2-texel units (matching lu, lv); HD scale is applied in sample().
+                let twf = f32(1u << s.tw);
+                let thf = f32(1u << s.th);
+                tri_duv_dx = vec2<f32>((ds_dx - s_over_q * dq_dx) / q_cur * twf, (dt_dx - t_over_q * dq_dx) / q_cur * thf);
+                tri_duv_dy = vec2<f32>((ds_dy - s_over_q * dq_dy) / q_cur * twf, (dt_dy - t_over_q * dq_dy) / q_cur * thf);
+                tri_aniso_on = true;
             }
             at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, z_at(p, sum2(fat(p + 25u), fat(p + 26u), w1, w2)));
         }
@@ -1627,10 +1862,12 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             rt_copy = SCALE > 1u && has(s, F_TME) && direct && s.dec == 0xFFFFFFFFu && near_x && near_y && !exact;
             // HD Crisp-AA (SHARP == 3): smooth diagonal anti-aliasing on both Nearest & Bilinear 2D UI/font sprites
             // (including 480i interlaced 2:1 glyphs and scaled headers/banners), clamped to the sprite's own texel rect.
+            // Skip heavy diagonal AA on full-screen bilinear post-FX/glow overlays (e.g. SH3 bloom/fade passes) to save GPU time.
             let sprite_2d_eligible = SCALE > 1u && has(s, F_TME) && !is_hd_override && !upscaled_source && !rt_copy && !mip_levels(s);
-            crisp_aa_sprite = SHARP == 3u && sprite_2d_eligible;
-            sprite_uv_clamp = sprite_2d_eligible && (has(s, F_BILINEAR) || crisp_aa_sprite);
-            if (sprite_uv_clamp) {
+            let fullscreen_bilinear_fx = has(s, F_BILINEAR) && abs(dx) >= 480.0 && abs(dy) >= 360.0;
+            crisp_aa_sprite = SHARP == 3u && sprite_2d_eligible && !fullscreen_bilinear_fx;
+            let want_sprite_clamp = sprite_2d_eligible;
+            if (want_sprite_clamp) {
                 var ua = a.x;
                 var ub = b.x;
                 var va = a.y;
@@ -1650,16 +1887,38 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
                     va = va / q * f32(1u << s.th);
                     vb = vb / q * f32(1u << s.th);
                 }
-                sprite_u_lo = i32(floor(min(ua, ub)));
-                sprite_u_hi = max(sprite_u_lo, i32(ceil(max(ua, ub))) - 1);
-                sprite_v_lo = i32(floor(min(va, vb)));
-                sprite_v_hi = max(sprite_v_lo, i32(ceil(max(va, vb))) - 1);
+                let u_min = min(ua, ub);
+                let u_max = max(ua, ub);
+                let v_min = min(va, vb);
+                let v_max = max(va, vb);
+                sprite_u_lo = i32(floor(u_min));
+                sprite_u_hi = max(sprite_u_lo, i32(ceil(u_max - 1e-3)) - 1);
+                sprite_v_lo = i32(floor(v_min));
+                sprite_v_hi = max(sprite_v_lo, i32(ceil(v_max - 1e-3)) - 1);
+                let twf_c = f32(1u << s.tw);
+                let thf_c = f32(1u << s.th);
+                let u_nonwrap = (u_min >= -0.01) && (u_max <= twf_c + 0.01);
+                let v_nonwrap = (v_min >= -0.01) && (v_max <= thf_c + 0.01);
+                sprite_clamp_u = (mode(s, 24u, 2u) != 0u) || u_nonwrap;
+                sprite_clamp_v = (mode(s, 26u, 2u) != 0u) || v_nonwrap;
             }
             if (point && !crisp_aa_sprite && abs(du) >= abs(dx) * 0.999) {
                 ux = f32(x);
             }
-            if (point && !crisp_aa_sprite && abs(dv) >= abs(dy) * 0.999) {
+            // Full-height 2D art squeezed about 2:1 into a field (480i menus and text: SH1 draws the 18 texel rows of a glyph
+            // over 9.5 lines of each 224-line field) shows every other row per field, and the TV weaves the two fields into the
+            // whole glyph. Snapped to the console's lines, every scale showed one field's rows only: "Please Select" read
+            // "Plcasc Sclcct" (#20). Left on the inner grid, the extra lines land on the rows in between, as the woven picture
+            // shows them. Only for art drawn 1:1 across and 1.7 to 2.3 times down; any other shrunk sprite keeps the snap.
+            let field_squash = SCALE > 1u && near_x && abs(abs(dv) - 2.0 * abs(dy)) <= abs(dy) * 0.3;
+            if (point && !crisp_aa_sprite && !field_squash && abs(dv) >= abs(dy) * 0.999) {
                 uy = f32(y);
+            }
+            // At 1x there are no lines in between, so each line shows its own row mixed with the row the other field shows (half a
+            // line further down the texture), as the woven picture looks at this size: "Alicc" and "Croveyord" read "Alice" and
+            // "Graveyard". Not with the alpha test on, where the mix could pass or fail it differently than either field.
+            if (SCALE == 1u && point && near_x && dy != 0.0 && abs(abs(dv) - 2.0 * abs(dy)) <= abs(dy) * 0.3 && !has(s, F_ATE)) {
+                field_pair = 0.5 * dv / dy;
             }
             let cx = f32(x);
             let cy = f32(y);

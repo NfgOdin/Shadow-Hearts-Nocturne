@@ -123,6 +123,7 @@ public:
             return;
         }
         s.clear();
+        require_elements<T>(n, sizeof(T));
         for (std::uint32_t i = 0; i < n; ++i) {
             T item{};
             pod(item);
@@ -143,6 +144,7 @@ public:
             return;
         }
         m.clear();
+        require_elements<K>(n, sizeof(K));
         for (std::uint32_t i = 0; i < n; ++i) {
             K key{};
             pod(key);
@@ -167,6 +169,7 @@ public:
             return;
         }
         m.clear();
+        require_elements<std::uint32_t>(n, sizeof(std::uint32_t));
         for (std::uint32_t i = 0; i < n; ++i) {
             std::string key;
             str(key);

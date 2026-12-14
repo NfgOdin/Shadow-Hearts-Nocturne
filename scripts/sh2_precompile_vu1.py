@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """One-click ahead-of-time VU1/VU0 microprogram pre-compiler for Shadow Hearts: Covenant.
 
 Folds all newly captured VU1/VU0 microprograms (games/sh2-covenant/vu1/*.bin and vu0/*.bin)
@@ -196,7 +197,7 @@ def check_game_not_running() -> None:
         os.path.join(NATIVE_BUILD, "ps2run.exe"),
         FINAL_EXE,
         os.path.join(GAME_DIR, "game.dll"),
-        os.path.join(ROOT, "engine", "nocturne_ps2.exe"),
+        os.path.join(ROOT, "engine", "nfg_ps2.exe"),
     )
     for exe in candidates:
         if not os.path.isfile(exe):
@@ -214,7 +215,8 @@ def check_game_not_running() -> None:
 def ensure_vurecomp() -> str:
     exe_name = "vurecomp.exe" if os.name == "nt" else "vurecomp"
     cand = os.path.join(TOOLS_BUILD, exe_name)
-    if os.path.isfile(cand):
+    import nocturne_ui  # scripts/ sibling; only needed for the copied/moved-checkout guard
+    if os.path.isfile(cand) and not nocturne_ui.reset_foreign_build_dir(TOOLS_BUILD, ROOT):
         return cand
     if not os.path.isfile(os.path.join(TOOLS_BUILD, "build.ninja")):
         os.makedirs(TOOLS_BUILD, exist_ok=True)

@@ -61,6 +61,7 @@ struct EeLiveHost {
     std::uint8_t *ram;               // g_ram and g_spr, which do not move
     std::uint8_t *spr;
     bool watch_on;                   // the write watch (memory.hpp), copied when the library is loaded
+    volatile std::uint8_t gameplay_60fps_flag;  // [BETA] 0=stock 30fps, 1=60fps gameplay (lives in existing padding; ABI-compatible!)
     std::uint32_t watch_base, watch_end;
     void (*dispatch)(Cpu &c, std::uint32_t entry, std::uint32_t depth);
 #define X(R, name, params, args) R(*name) params;
@@ -80,6 +81,7 @@ std::uint8_t *g_live_spr = nullptr;
 bool g_watch_on = false;
 std::uint32_t g_watch_base = 0, g_watch_end = 0;
 void dispatch(Cpu &c, std::uint32_t entry, std::uint32_t depth) { [[clang::musttail]] return g_ee_host->dispatch(c, entry, depth); }
+bool gameplay_60fps_active() { return g_ee_host && g_ee_host->gameplay_60fps_flag != 0u; }
 #define X(R, name, params, args) \
     R name params { return g_ee_host->name args; }
 PS2_EE_LIVE_FUNCTIONS(X)

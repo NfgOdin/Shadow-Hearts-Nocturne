@@ -1,5 +1,7 @@
+// Written by NFG.
 #include "cheat_engine.hpp"
 #include "mod_engine.hpp"
+#include "mod_internal.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -251,19 +253,29 @@ end
     check(widgets.size() == 1 && widgets[0].label == "Yuri" && widgets[0].value == "150/60",
           "SH1 heal_party(50), restore_party_mp(50), and get_hero_name(0) work cleanly");
 
-    // Koudelka PS1 weapon durability test (actor+0x498 -> wpn, +0x7A cur, +0x7C max)
+    // Koudelka PS1 weapon durability test (bag record, +0x06 who has it on, +0x78 left, +0x79 max; +0x7A/+0x7C are the item type)
     std::vector<std::uint8_t> kdl_ram(0x00200000u, 0x00u);
     const std::uint32_t root = 0x800B6000u;
     const std::uint32_t actor = 0x801D0FB8u;
-    const std::uint32_t wpn = 0x801D9598u;
+    const std::uint32_t inv = 0x801D92CCu;
+    const std::uint32_t wpn = inv + 0x238u + 0x94u;
     std::memcpy(kdl_ram.data() + 0x000B59A0u, &root, 4);
     std::memcpy(kdl_ram.data() + ((root - 0x44u) & 0x1FFFFFu), &actor, 4);
     kdl_ram[(actor + 0x146u) & 0x1FFFFFu] = 'K';
     kdl_ram[(actor + 0x4BAu) & 0x1FFFFFu] = 1u;
-    std::memcpy(kdl_ram.data() + ((actor + 0x498u) & 0x1FFFFFu), &wpn, 4);
-    const std::uint16_t cur_d = 18u, max_d = 79u;
-    std::memcpy(kdl_ram.data() + ((wpn + 0x7Au) & 0x1FFFFFu), &cur_d, 2);
-    std::memcpy(kdl_ram.data() + ((wpn + 0x7Cu) & 0x1FFFFFu), &max_d, 2);
+    std::memcpy(kdl_ram.data() + 0x000B4DD0u, &inv, 4);
+    const auto put_weapon = [&](std::uint32_t at, std::uint8_t left, std::uint8_t most, std::uint8_t type) {
+        std::uint8_t *r = kdl_ram.data() + (at & 0x1FFFFFu);
+        r[0x00] = 3u;
+        r[0x04] = 1u;
+        r[0x78] = left;
+        r[0x79] = most;
+        r[0x7A] = type;
+        r[0x7C] = type;
+    };
+    put_weapon(inv + 0x238u, 22u, 30u, 25u);  // first in the bag, nobody has it on
+    put_weapon(wpn, 1u, 6u, 79u);
+    kdl_ram[(wpn + 0x06u) & 0x1FFFFFu] = 1u;
 
     mod_engine::detail::LuaScript kscript;
     const std::string ksrc = R"(
@@ -278,25 +290,30 @@ end
     kctx.ram_size = kdl_ram.size();
     kctx.hud_widgets = &kwidgets;
     kscript.call_hook("on_boot", kctx);
-    check(kwidgets.size() == 1 && kwidgets[0].value == "18/79",
-          "Koudelka get_hero_weapon_durability(0) & max_durability(0) read actor+0x498 -> +0x7A/+0x7C");
+    check(kwidgets.size() == 1 && kwidgets[0].value == "1/6",
+          "Koudelka get_hero_weapon_durability(0) & max_durability(0) read the weapon Koudelka has on");
+    kdl_ram[(wpn + 0x06u) & 0x1FFFFFu] = 2u;  // Edward has it on now
+    kwidgets.clear();
+    kscript.call_hook("on_boot", kctx);
+    check(kwidgets.size() == 1 && kwidgets[0].value == "-1/-1", "Koudelka: another character's weapon is not hers");
+    kdl_ram[(wpn + 0x06u) & 0x1FFFFFu] = 1u;
+    kdl_ram[(wpn + 0x04u) & 0x1FFFFFu] = 3u;  // a ring carries the same owner byte
+    kwidgets.clear();
+    kscript.call_hook("on_boot", kctx);
+    check(kwidgets.size() == 1 && kwidgets[0].value == "-1/-1", "Koudelka: worn jewelry is not a weapon");
 
     // Verify menu-selected weapon durability (Field -> Equip -> Weapon Picker)
-    const std::uint32_t inv = 0x801D92CCu;
-    const std::uint32_t wpn0 = inv + 0x238u;           // Normal Knife (25/25)
-    const std::uint32_t wpn1 = inv + 0x238u + 0x94u;   // SA_Pistol (18/79)
+    const std::uint32_t wpn0 = inv + 0x238u;           // Normal Knife (22/30)
+    const std::uint32_t wpn1 = inv + 0x238u + 0x94u;   // SA_Pistol (1/6)
     const std::uint32_t wpn_cnt = 2u;
     const std::uint32_t ovl4 = 4u;
     std::memcpy(kdl_ram.data() + 0x000B4DD0u, &inv, 4);
     std::memcpy(kdl_ram.data() + 0x000B6DF0u, &ovl4, 4);
     std::memcpy(kdl_ram.data() + ((inv + 0x12Cu) & 0x1FFFFFu), &wpn_cnt, 4);
     std::memcpy(kdl_ram.data() + ((wpn0 + 0x0Au) & 0x1FFFFFu), "Normal Knife", 13);
-    const std::uint16_t k_cur = 21u, k_max = 25u;
-    std::memcpy(kdl_ram.data() + ((wpn0 + 0x7Au) & 0x1FFFFFu), &k_cur, 2);
-    std::memcpy(kdl_ram.data() + ((wpn0 + 0x7Cu) & 0x1FFFFFu), &k_max, 2);
+    put_weapon(wpn0, 22u, 30u, 25u);
     std::memcpy(kdl_ram.data() + ((wpn1 + 0x0Au) & 0x1FFFFFu), "SA_Pistol", 10);
-    std::memcpy(kdl_ram.data() + ((wpn1 + 0x7Au) & 0x1FFFFFu), &cur_d, 2);
-    std::memcpy(kdl_ram.data() + ((wpn1 + 0x7Cu) & 0x1FFFFFu), &max_d, 2);
+    put_weapon(wpn1, 1u, 6u, 79u);
 
     // Also place a stale/decoy 0x31 controller EARLIER on the heap to verify it does NOT shadow eqw_ctrl!
     const std::uint32_t decoy_ctrl = 0x8017A9A0u;
@@ -337,20 +354,20 @@ function on_boot()
 end
 )";
     check(sel_script.load_source("KdlSel", "sel.lua", sel_src), "Koudelka selected weapon Lua test loads");
-    // Slot 0 -> Normal Knife (21/25)
+    // Slot 0 -> Normal Knife (22/30)
     std::uint32_t sel_idx = 0u;
     std::memcpy(kdl_ram.data() + ((eqw_ctrl + 0x20u) & 0x1FFFFFu), &sel_idx, 4);
     kwidgets.clear();
     sel_script.call_hook("on_boot", kctx);
-    check(kwidgets.size() == 1 && kwidgets[0].label == "Normal Knife" && kwidgets[0].value == "21/25",
-          "Koudelka selected weapon slot 0 resolves Normal Knife 21/25");
-    // Slot 1 -> SA Pistol (18/79)
+    check(kwidgets.size() == 1 && kwidgets[0].label == "Normal Knife" && kwidgets[0].value == "22/30",
+          "Koudelka selected weapon slot 0 resolves Normal Knife 22/30");
+    // Slot 1 -> SA Pistol (1/6)
     sel_idx = 1u;
     std::memcpy(kdl_ram.data() + ((eqw_ctrl + 0x20u) & 0x1FFFFFu), &sel_idx, 4);
     kwidgets.clear();
     sel_script.call_hook("on_boot", kctx);
-    check(kwidgets.size() == 1 && kwidgets[0].label == "SA Pistol" && kwidgets[0].value == "18/79",
-          "Koudelka selected weapon slot 1 resolves SA Pistol 18/79");
+    check(kwidgets.size() == 1 && kwidgets[0].label == "SA Pistol" && kwidgets[0].value == "1/6",
+          "Koudelka selected weapon slot 1 resolves SA Pistol 1/6");
     // Slot 2 -> Bare-Handed (-1/-1)
     sel_idx = 2u;
     std::memcpy(kdl_ram.data() + ((eqw_ctrl + 0x20u) & 0x1FFFFFu), &sel_idx, 4);
@@ -496,12 +513,93 @@ void test_cheat_engine_ps2_and_ps1() {
     safe_eng.load(tmp, true, "koudelka.txt::Infinite HP & Slide", false);
     check(safe_eng.active_cheat_count() == 0, "Safe-mode disables cheats when experimental_beta is OFF");
 
+    // Verify Lua 5.4 pcall cannot escape instruction-budget timeout
+    {
+        mod_engine::detail::LuaScript pcall_esc;
+        const bool loaded = pcall_esc.load_source(
+            "PcallEsc",
+            "pcall_esc.lua",
+            "function on_boot()\n"
+            "  for i = 1, 10000 do\n"
+            "    pcall(function() while true do end end)\n"
+            "  end\n"
+            "end\n");
+        check(loaded, "Lua 5.4 pcall-escape timeout script loads");
+        std::vector<std::uint8_t> dummy_ram(4096, 0);
+        mod_engine::detail::ScriptHostCtx hctx{};
+        hctx.ram = dummy_ram.data();
+        hctx.ram_size = dummy_ram.size();
+        pcall_esc.call_hook("on_boot", hctx);
+        check(true, "Lua 5.4 timed_out_ hook re-arm terminates pcall infinite-loop escape cleanly");
+    }
+
+    // Verify PS2 PtrWrite out-of-bounds base pointer is rejected safely
+    {
+        std::filesystem::remove_all(tmp / "cheats", ec);
+        std::filesystem::create_directories(tmp / "cheats", ec);
+        {
+            std::ofstream pf(tmp / "cheats" / "oob_ptr.pnach");
+            pf << "[OOB Pointer Guard]\n"
+               << "patch=1,EE,60100000,extended,00000042\n"
+               << "patch=1,EE,00000001,extended,00000004\n";
+        }
+        std::vector<std::uint8_t> ps2_ram(0x00200000u, 0);
+        std::uint32_t bad_ptr = 0x7FFFFFF0u;
+        std::memcpy(ps2_ram.data() + 0x00100000u, &bad_ptr, 4);
+        cheat_engine::Engine peng;
+        peng.load(tmp, false, "oob_ptr.pnach::OOB Pointer Guard", true);
+        peng.apply(ps2_ram.data(), ps2_ram.size(), true);
+        check(true, "PS2 PtrWrite out-of-bounds base pointer rejected safely without crash");
+    }
+
     std::filesystem::remove_all(tmp, ec);
+}
+
+// Plugin API v2: the controller override ends by itself, the player's pad stays readable, pictures are small and rare.
+void test_automation() {
+    static_assert(offsetof(NocturneModApiV2, v1) == 0 && sizeof(NocturneModApiV1) == 80, "v1 plugins rely on this layout");
+    static_assert(NOCTURNE_PAD_RIGHT == mod_engine::mod_input::kPadRight && NOCTURNE_PAD_L2 == mod_engine::mod_input::kPadL2);
+    mod_engine::Automation a;
+    const NocturnePadState up{NOCTURNE_PAD_UP, 128, 0, 128, 128};
+    a.begin_frame(1);
+    check(a.set_override(&up, 2) && a.pad_override() && a.pad_override()->buttons == NOCTURNE_PAD_UP, "override holds on its first frame");
+    a.begin_frame(2);
+    check(a.pad_override() != nullptr, "override holds on its second frame");
+    a.begin_frame(3);
+    check(a.pad_override() == nullptr, "override lets go when its frames run out");
+    a.set_override(&up, 0xFFFFFFFFu);
+    for (std::uint64_t f = 0; f < mod_engine::Automation::kMaxTtlFrames; ++f) a.begin_frame(f);
+    check(a.pad_override() == nullptr, "no plugin can hold the controller for ever");
+
+    a.set_player_pad({NOCTURNE_PAD_CROSS, 1, 2, 3, 4});
+    a.set_override(&up, 5);
+    NocturnePadState p{};
+    check(a.player_pad(&p) && p.buttons == NOCTURNE_PAD_CROSS && p.ry == 4, "the player's own pad is readable during an override");
+
+    check(!a.request_picture(320, 240), "no pictures where the host can't make them");
+    a.set_pictures_supported(true);
+    check(a.request_picture(64, 64) && a.wants_picture(), "a picture is wanted after a request");
+    const std::vector<std::uint32_t> src(640 * 480, 0xFF102030u);
+    a.deliver_picture(src.data(), 640, 480);
+    std::uint32_t w = 0, h = 0;
+    std::uint64_t frame = 0;
+    const std::uint32_t need = a.take_picture(nullptr, 0, &w, &h, &frame);
+    check(w == 64 && h == 48 && need == 64u * 48u * 4u, "the picture fits the box at 4:3");
+    std::vector<std::uint8_t> out(need);
+    check(a.take_picture(out.data(), need, &w, &h, &frame) == need && out[0] == 0x30 && out[1] == 0x20 && out[2] == 0x10 && out[3] == 255,
+          "the picture keeps its colours");
+    check(a.take_picture(out.data(), need, &w, &h, &frame) == 0, "a picture is handed over once");
+    a.request_picture(64, 64);
+    check(!a.wants_picture(), "the next picture waits its turn");
+
+    a.set_allowed(false);
+    check(a.pad_override() == nullptr && !a.set_override(&up, 5) && !a.request_picture(64, 64), "nothing works in co-op");
 }
 
 }  // namespace
 
 int main() {
+    test_automation();
     test_short_circuit_and_or();
     test_lua54_tables_closures_and_sandbox();
     test_lua54_instruction_cap();

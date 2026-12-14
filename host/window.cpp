@@ -1,8 +1,12 @@
+#include "ui_draw.hpp"
+#include "win_perf.hpp"
 #include "window.hpp"
+#include "window_pad_script.hpp"
 #include "hotkeys.hpp"
 #include "big_stack_thread.hpp"
 #include "coop_overlay.hpp"
 #include "coop_session.hpp"
+#include "build_stamp.hpp"
 #include "debug_hud.hpp"
 #include "fmv_player.hpp"
 #include "hires_sleep.hpp"
@@ -12,10 +16,13 @@
 #include "mod_overlays.hpp"
 #include "ring_detect.hpp"
 #include "stick_map.hpp"
+#include "turbo_load.hpp"
 
 #include "ps2/disc.hpp"
 #include "ps2/memory.hpp"
 #include "ps2/system.hpp"
+
+#include <string_view>
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -63,17 +70,24 @@
 #include <vector>
 
 #include "achievements.hpp"
+#include "ingame_bug_snapshot.hpp"
 #include "npc_duel_prompt.hpp"
 #include "game_profile.hpp"
 #include "keymap.hpp"
 #include "quickmenu.hpp"
+#include "ra_engine.hpp"
+#include "ra_memory.hpp"
+#include "restart_helper.hpp"
 #include "screenshot.hpp"
 #include "ps2/crash.hpp"
 #include "ps2/disc.hpp"
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
 #include "ps2/video.hpp"
+#include "button_prompts_sdl.hpp"
 #include "stretch.hpp"
+#include "stutter_log.hpp"
+#include "ui_chimes.hpp"
 #ifdef PS2_GPU
 #include "../runtime/src/gs/gpu/overlay.hpp"  // the quick menu's panel in the WebGPU present pass
 #endif
@@ -116,6 +130,7 @@ SDL_GameController *g_pads[2] = {};
 bool g_pad_log = false;
 std::uint32_t g_tex_w = 0, g_tex_h = 0;
 std::atomic<std::uint64_t> g_last{0};
+std::atomic<int> g_menu_exit_code{0};
 std::vector<std::uint32_t> g_pixels;
 bool g_gpu_present = false;
 
@@ -155,9 +170,10 @@ std::string g_notice_text;
 const char *const kStartNotice = "F1 = Menu";  // brief hint in titlebar for the first 30 s
 Uint32 g_notice_until = 0;
 // A short tone mixed into the game's sound says that a key worked, which the title cannot do in full screen. 0 none, else the kind of
-// the message (1 saved, 2 loaded, 3 report written, 4 trouble). PS2_NO_BEEP=1 turns it off.
+// the message (1 saved, 2 loaded, 3 report written, 4 trouble, 5 achievement, 6-10 menu). PS2_NO_BEEP=1 turns it off.
 std::atomic<int> g_beep_request{0};
 bool g_beep_on = true;
+ui_chimes::ChimeMixer g_ui_chimes;
 
 // The quick menu (F1, the extra menu key of keys.ini (none by default), hold Select then press Start or the Guide button on a controller;
 // host/quickmenu.cpp). While it is open the
@@ -181,7 +197,7 @@ bool g_scale_locked = false;  // PS2_SCALE was set before the start: keys.ini do
 int g_sharp_now = 0, g_sharp_next = 0;
 bool g_sharp_locked = false;
 bool g_sharp_3d_now = false, g_sharp_3d_next = false;
-int g_preset_index = 0;  // 0 = Nocturne Turbo, 1 = Balanced 1080p, 2 = Authentic PS2, 3 = 4K Ultra
+int g_preset_index = 0;  // 0 = Nocturne Turbo, 1 = Balanced 1080p, 2 = Authentic PS2, 3 = 4K Ultra, 4 = NFG Hardware (Beta)
 // Graphics chip (PS2_GPU_ADAPTER), graphics API (PS2_GPU_BACKEND), and async GPU submit thread (PS2_GPU_SUBMIT_THREAD)
 std::string g_gpu_now = "auto", g_gpu_next = "auto";
 bool g_gpu_locked = false;
@@ -197,6 +213,8 @@ double g_dbg_gpu_pct = 0.0;
 double g_dbg_ram_mb = 0.0;
 double g_dbg_audio_ms = 0.0;
 std::uint64_t g_dbg_total_frames = 0;
+std::atomic<double> g_dbg_wait_win_ms{0.0};
+std::atomic<double> g_dbg_wait_snd_ms{0.0};
 bool g_ring_hud = false;
 bool g_strict_ring = false;
 std::string g_hud_text;
@@ -205,6 +223,9 @@ std::atomic<bool> g_turbo_toggled{false};
 std::atomic<bool> g_pad_turbo_held{false};
 nocturne::hotkeys::HotkeyConfig g_hotkeys{};
 std::atomic<int> g_turbo_speed{3};  // 2, 3, 4, or 0 = Max
+std::atomic<bool> g_turbo_loads{false};
+std::atomic<bool> g_low_latency{false};
+std::atomic<bool> g_load_turbo_active{false};
 std::atomic<bool> g_turbo_ring_pause{false};
 std::atomic<bool> g_experimental_beta{false};
 std::atomic<bool> g_ring_active{false};
@@ -216,14 +237,36 @@ bool g_note_wanted = false;  // a save or load was asked by the menu: the next m
 std::string g_note_text;  // not empty while the note is up
 Uint32 g_note_until = 0;
 bool g_overlay_on = false;  // g_menu_picture is laid over the game's picture (the menu, or the note)
-std::uint64_t g_script_extra = 0;  // the pad script's clock goes on while the menu is open (the game's frames stand still)
 
 // Live Graphics & FPS controls — Pure Stock 1x Baseline
 int g_aspect_mode = 0;       // 0 = 4:3 (stock), 1 = 16:9, 2 = Stretch, 3 = Auto, 4 = 16:10, 5 = 21:9, 6 = 32:9
 bool g_true_widescreen = false; // Hor+ dynamic 3D camera projection & frustum expansion (opt-in)
 bool g_fmv_keep_43 = false;     // [BETA] Keep FMVs 4:3 while gameplay is widescreen (forced OFF when Beta OFF)
-bool g_force_bilinear_3d = false; // [BETA] Force bilinear filtering on 3D triangles (forced OFF when Beta OFF)
+bool g_arachnophobia = false;   // [BETA] Blur spider enemies into a blob (forced OFF when Beta OFF)
+bool g_foliage_sway = false;    // [BETA] Slow breeze in listed leaf textures (forced OFF when Beta OFF)
+
+void apply_foliage_sway() {
+#ifdef PS2_GPU
+    ps2::gs::gpu::set_foliage_sway(g_foliage_sway);
+#endif
+}
+
+void apply_arachnophobia() {
+#ifdef PS2_GPU
+    ps2::gs::gpu::set_arachnophobia(g_arachnophobia);
+#endif
+}
+int g_fmv_upscale = 0;          // [BETA] 0 = Off, 1 = Standard, 2 = Strong, 3 = Cinema (2-Pass Deblock)
+int g_fmv_deblock = 50;         // [BETA] 0..100 MPEG-2 8x8 macroblock deblock strength
+int g_fmv_sharpness = 50;       // [BETA] 0..100 clamped zero-halo RCAS edge sharpening
+int g_fmv_split_pos = 0;        // [BETA] Session-only split curtain % (0 = Off, 5..95 = Left: Native | Right: Enhanced)
+int g_fmv_upscale_env = -1;     // Optional PS2_FMV_UPSCALE runtime override (0..3; never written to keys.ini)
+std::atomic<bool> g_gameplay_60fps{false};  // [BETA] 60 FPS gameplay mode (From the New World live; FMV-safe)
+bool g_gameplay_60fps_was_on = false;       // Tracks whether SH3 frame divisor was modified so toggling OFF restores 2 (30 FPS)
+bool g_force_bilinear_3d = true;  // Force bilinear filtering on 3D triangles (default ON)
 bool g_ssaa_downsample = false;   // [BETA] Lanczos-2 SSAA super-res downsample (forced OFF when Beta OFF)
+bool g_nfg_hwgs = false;          // [BETA] Standalone NFG-HWGS hardware PS2 GS rasterizer takeover (next start)
+int g_nfg_hwgs_msaa = 1;          // [BETA] NFG-HWGS MSAA sample count: 1, 2 or 4 (next start)
 std::string g_dc_badge;           // Non-empty when Covenant Director's Cut upgrade is detected
 int g_hud_anchor_mode = 0;   // 0 = Off (stock), 1 = Ultrawide Only (21:9/32:9), 2 = All Widescreen (16:10+)
 int g_anisotropy = 16;       // 1, 4, 8, 16 (default 16x for crisp 3D textures)
@@ -262,6 +305,7 @@ std::atomic<std::uint32_t> g_mod_keys_mask{0};
 std::atomic<std::uint32_t> g_mod_pad_mask{0};
 std::vector<mod_engine::InstalledMod> g_installed_mods;
 std::vector<std::string> g_mod_toast_pending;
+std::atomic<bool> g_mod_toast_has_pending{false};
 
 struct ScopedCoopEmuPause {
     bool active = false;
@@ -311,8 +355,8 @@ int g_vignette = 0;
 bool g_gpu_binning_on = true;
 bool g_adaptive_scale = false;
 int g_adaptive_high_count = 0, g_adaptive_low_count = 0;
-bool g_hd_textures_on = true;
-bool g_hd_fmv_on = true;
+bool g_hd_textures_on = false;
+bool g_hd_fmv_on = false;
 bool g_tex_dump_on = false;
 bool g_fmv_dump_on = false;
 bool g_fmv_layer_active = false;
@@ -328,6 +372,7 @@ int g_cached_thumb_w = 0, g_cached_thumb_h = 0;
 
 // Live Audio controls
 int g_master_vol = 100;
+bool g_volume_boost = false;    // Allow Master Volume up to 200% (with soft-limiter)
 bool g_muted = false;
 std::string g_audio_device;  // empty = System Default
 bool g_audio_stretch = true;
@@ -344,17 +389,42 @@ achievements::Manager g_achievements(achievements::CatalogGame::FromTheNewWorld)
 #else
 achievements::Manager g_achievements(achievements::CatalogGame::Covenant);
 #endif
+// RetroAchievements (casual only, [BETA]): fills g_achievements from RA's set. Created, used and destroyed only on the
+// emulation thread (poll_achievements_emulation); the UI thread reads g_achievements under g_ach_mutex.
+std::unique_ptr<nocturne::ra::EngineLink> g_ra;
+int g_ra_disc = -1;
 achievements::ToastPicture g_toast_picture;
 SDL_Texture *g_toast_texture = nullptr;
 int g_toast_texture_w = 0, g_toast_texture_h = 0;
 
+std::mutex g_emu_notice_mutex;
+std::vector<std::string> g_emu_notice_queue;
+std::atomic<bool> g_ring_reset_pending{false};
+std::atomic<bool> g_mod_reload_pending{false};
+
+void set_notice(const std::string &text);
+void enter_photo_mode(const char *why);
+void exit_photo_mode(const char *why);
+void take_manual_screenshot();
+
+// [BETA] Stutter Log (host/stutter_log.hpp); defined next to FrameLog.
+std::atomic<bool> g_stutter_recording{false};
+bool stutter_start();
+std::filesystem::path stutter_stop();
+
+void queue_emu_notice(std::string text) {
+    std::lock_guard<std::mutex> lk(g_emu_notice_mutex);
+    if (g_emu_notice_queue.size() < 8) g_emu_notice_queue.push_back(std::move(text));
+}
+
 void apply_video_params(bool skip_present = false) {
+    const bool beta_on = g_experimental_beta.load(std::memory_order_relaxed);
     ps2::VideoParams vp;
     vp.brightness = static_cast<float>(g_brightness) / 100.0f;
     vp.contrast = static_cast<float>(g_contrast) / 100.0f;
     vp.saturation = static_cast<float>(g_saturation) / 100.0f;
     vp.gamma = static_cast<float>(g_gamma) / 100.0f;
-    vp.scanlines = static_cast<float>(g_scanlines) / 100.0f;
+    vp.scanlines = beta_on ? (static_cast<float>(g_scanlines) / 100.0f) : 0.0f;
     vp.aspect_mode = g_aspect_mode;
     if (g_window) {
         int ww = 0, wh = 0;
@@ -362,23 +432,27 @@ void apply_video_params(bool skip_present = false) {
         if (ww > 0 && wh > 0) vp.window_aspect = static_cast<float>(ww) / static_cast<float>(wh);
     }
     vp.true_widescreen = g_true_widescreen;
-    vp.fmv_keep_43 = g_fmv_keep_43;
+    vp.fmv_keep_43 = beta_on && g_fmv_keep_43;
+    vp.fmv_upscale = (g_fmv_upscale_env >= 0) ? g_fmv_upscale_env : (beta_on ? std::clamp(g_fmv_upscale, 0, 3) : 0);
+    vp.fmv_deblock = std::clamp(g_fmv_deblock, 0, 100);
+    vp.fmv_sharpness = std::clamp(g_fmv_sharpness, 0, 100);
+    vp.fmv_split_pos = (vp.fmv_upscale > 0 && g_fmv_split_pos > 0) ? std::clamp(g_fmv_split_pos, 5, 95) : 0;
     vp.hud_anchor_mode = g_hud_anchor_mode;
     vp.deinterlace = g_deinterlace;
-    vp.ssao = static_cast<float>(g_ssao) / 100.0f;
+    vp.ssao = beta_on ? (static_cast<float>(g_ssao) / 100.0f) : 0.0f;
     vp.bloom = static_cast<float>(g_bloom) / 100.0f;
-    vp.ssgi = static_cast<float>(g_ssgi) / 100.0f;
-    vp.filmic = g_filmic;
+    vp.ssgi = beta_on ? (static_cast<float>(g_ssgi) / 100.0f) : 0.0f;
+    vp.filmic = beta_on && g_filmic;
     vp.vignette = static_cast<float>(g_vignette) / 100.0f;
     vp.anisotropic_filtering = g_anisotropy;
     vp.force_bilinear_3d = g_force_bilinear_3d;
-    vp.ssaa_downsample = g_ssaa_downsample;
+    vp.ssaa_downsample = beta_on && g_ssaa_downsample;
     vp.fsr_upscale = g_fsr_upscale;
     vp.cas_sharpen = static_cast<float>(g_cas_sharpen) / 100.0f;
     vp.aa_mode = g_aa_mode;
     vp.color_temp = static_cast<float>(g_color_temp) / 50.0f;
-    vp.film_grain = static_cast<float>(g_film_grain) / 100.0f;
-    vp.crt_mask = g_crt_mask;
+    vp.film_grain = beta_on ? (static_cast<float>(g_film_grain) / 100.0f) : 0.0f;
+    vp.crt_mask = beta_on ? g_crt_mask : 0;
     vp.lod_bias = static_cast<float>(g_lod_bias) * 0.1f;
     vp.skip_present = skip_present;
     vp.photo_mode = g_photo_mode;
@@ -594,163 +668,7 @@ void close_pad(SDL_JoystickID id) {
 //                                             the middle, negative is left or up), lefttrigger righttrigger from 0 to 32767
 // Lines starting with # are comments. Controller input then counts while the window is in the background too, so a test
 // does not depend on which window has the focus.
-struct Step {
-    enum Kind { kPlug, kUnplug, kButton, kAxis };
-    std::uint64_t frame = 0, frames = 0;
-    Kind kind = kPlug;
-    int pad = 0, control = 0, value = 0;
-};
-
-struct Hold {
-    std::uint64_t until = 0;
-    int pad = 0, control = 0;
-    bool axis = false;
-};
-
-struct VirtualPad {
-    SDL_Joystick *joystick = nullptr;
-    Uint16 low = 0, high = 0;
-};
-
-std::vector<Step> g_script;
-std::size_t g_next_step = 0;
-std::vector<Hold> g_holds;
-VirtualPad g_virtual[4];
-
-int SDLCALL virtual_rumble(void *user, Uint16 low, Uint16 high) {
-    const int n = static_cast<int>(reinterpret_cast<std::intptr_t>(user));
-    VirtualPad &v = g_virtual[n];
-    if (low != v.low || high != v.high)
-        std::fprintf(stderr, "[pad] frame %llu virtual controller %d rumbles: low %u high %u\n", static_cast<unsigned long long>(ps2::frames_run()), n, low, high);
-    v.low = low;
-    v.high = high;
-    return 0;
-}
-
-Sint16 raw_axis(int control, int value) {
-    // the game controller layer maps a trigger's whole joystick range onto 0..32767, so a trigger at rest is the joystick minimum
-    if (control == SDL_CONTROLLER_AXIS_TRIGGERLEFT || control == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)
-        return static_cast<Sint16>(std::clamp(value * 2 - 32768, -32768, 32767));
-    return static_cast<Sint16>(std::clamp(value, -32768, 32767));
-}
-
-void load_pad_script(const std::string &path) {
-    std::FILE *f = ps2::os::open(path, "r");
-    if (!f) {
-        std::fprintf(stderr, "[pad] cannot read %s\n", path.c_str());
-        return;
-    }
-    char line[256];
-    int number = 0;
-    while (std::fgets(line, sizeof line, f)) {
-        ++number;
-        char what[32] = {}, name[32] = {};
-        unsigned long long frame = 0, frames = 0;
-        int pad = 0, value = 0;
-        if (line[0] == '#') continue;
-        const int fields = std::sscanf(line, "%llu %31s %d %31s", &frame, what, &pad, name);
-        if (fields <= 0) continue;
-        Step step;
-        step.frame = frame;
-        step.pad = pad;
-        const std::string w = what;
-        bool ok = fields >= 3 && pad >= 0 && pad < 4;
-        if (ok && (w == "plug" || w == "unplug")) step.kind = w == "plug" ? Step::kPlug : Step::kUnplug;
-        else if (ok && w == "button" && std::sscanf(line, "%*u %*s %*d %*s %llu", &frames) == 1) {
-            step.kind = Step::kButton;
-            step.control = SDL_GameControllerGetButtonFromString(name);
-            ok = step.control != SDL_CONTROLLER_BUTTON_INVALID;
-        } else if (ok && w == "axis" && std::sscanf(line, "%*u %*s %*d %*s %d %llu", &value, &frames) == 2) {
-            step.kind = Step::kAxis;
-            step.control = SDL_GameControllerGetAxisFromString(name);
-            step.value = value;
-            ok = step.control != SDL_CONTROLLER_AXIS_INVALID;
-        } else ok = false;
-        if (!ok) {
-            std::fprintf(stderr, "[pad] %s line %d is not a step: %s", path.c_str(), number, line);
-            continue;
-        }
-        step.frames = frames;
-        g_script.push_back(step);
-    }
-    std::fclose(f);
-    std::stable_sort(g_script.begin(), g_script.end(), [](const Step &a, const Step &b) { return a.frame < b.frame; });
-    std::fprintf(stderr, "[pad] playing %zu steps from %s on virtual controllers\n", g_script.size(), path.c_str());
-}
-
-void plug_virtual(int n, bool on) {
-    VirtualPad &v = g_virtual[n];
-    if (on == (v.joystick != nullptr)) return;
-    if (!on) {
-        const SDL_JoystickID id = SDL_JoystickInstanceID(v.joystick);
-        SDL_JoystickClose(v.joystick);
-        v.joystick = nullptr;
-        for (int i = 0; i < SDL_NumJoysticks(); ++i)
-            if (SDL_JoystickGetDeviceInstanceID(i) == id) {
-                SDL_JoystickDetachVirtual(i);
-                break;
-            }
-        return;
-    }
-    static const char *const kNames[4] = {"ps2run virtual controller 0", "ps2run virtual controller 1", "ps2run virtual controller 2",
-                                          "ps2run virtual controller 3"};
-    SDL_VirtualJoystickDesc desc;
-    SDL_zero(desc);
-    desc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
-    desc.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
-    desc.naxes = SDL_CONTROLLER_AXIS_MAX;
-    desc.nbuttons = SDL_CONTROLLER_BUTTON_DPAD_RIGHT + 1;
-    desc.name = kNames[n];
-    desc.userdata = reinterpret_cast<void *>(static_cast<std::intptr_t>(n));
-    desc.Rumble = virtual_rumble;
-    const int device = SDL_JoystickAttachVirtualEx(&desc);
-    v.joystick = device >= 0 ? SDL_JoystickOpen(device) : nullptr;
-    if (!v.joystick) {
-        std::fprintf(stderr, "[pad] cannot attach virtual controller %d: %s\n", n, SDL_GetError());
-        return;
-    }
-    SDL_JoystickSetVirtualAxis(v.joystick, SDL_CONTROLLER_AXIS_TRIGGERLEFT, SDL_JOYSTICK_AXIS_MIN);
-    SDL_JoystickSetVirtualAxis(v.joystick, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, SDL_JOYSTICK_AXIS_MIN);
-}
-
-// runs before SDL reads its events, which apply the values set here (and bring the plug and unplug events)
-void play_pad_script() {
-    static Uint32 last_ticks = SDL_GetTicks(), menu_ms = 0;
-    const Uint32 ticks = SDL_GetTicks();
-    if (g_menu.is_open()) {
-        menu_ms += ticks - last_ticks;
-        g_script_extra += menu_ms / 17;  // about one frame of the script per 1/60 s while the game waits
-        menu_ms %= 17;
-    }
-    last_ticks = ticks;
-    const std::uint64_t now = ps2::frames_run() + g_script_extra;
-    for (auto h = g_holds.begin(); h != g_holds.end();) {
-        if (now < h->until) {
-            ++h;
-            continue;
-        }
-        if (SDL_Joystick *j = g_virtual[h->pad].joystick) {
-            if (h->axis) SDL_JoystickSetVirtualAxis(j, h->control, raw_axis(h->control, 0));
-            else SDL_JoystickSetVirtualButton(j, h->control, SDL_RELEASED);
-        }
-        h = g_holds.erase(h);
-    }
-    for (; g_next_step < g_script.size() && g_script[g_next_step].frame <= now; ++g_next_step) {
-        const Step &s = g_script[g_next_step];
-        if (s.kind == Step::kPlug || s.kind == Step::kUnplug) {
-            plug_virtual(s.pad, s.kind == Step::kPlug);
-            continue;
-        }
-        SDL_Joystick *j = g_virtual[s.pad].joystick;
-        if (!j) {
-            std::fprintf(stderr, "[pad] frame %llu: virtual controller %d is not plugged in\n", static_cast<unsigned long long>(now), s.pad);
-            continue;
-        }
-        if (s.kind == Step::kAxis) SDL_JoystickSetVirtualAxis(j, s.control, raw_axis(s.control, s.value));
-        else SDL_JoystickSetVirtualButton(j, s.control, SDL_PRESSED);
-        g_holds.push_back(Hold{now + s.frames, s.pad, s.control, s.kind == Step::kAxis});
-    }
-}
+// Virtual controller script playback lives in host/window_pad_script.{hpp,cpp}.
 
 // --- the key file and the key card ---
 
@@ -793,6 +711,7 @@ void load_keys() {
     if (have) nocturne::hotkeys::parse_ini_text(text, g_hotkeys);
     for (const std::string &p : problems) std::fprintf(stderr, "[keys] %s, %s\n", g_keys_path.c_str(), p.c_str());
     g_keys = config;
+    g_menu.set_saved_position(config.menu_pos_x, config.menu_pos_y);
     if (!g_look_forced && config.look >= 0) g_look = config.look;
     g_keys.look = g_look;
     ps2::set_video_options(static_cast<std::uint32_t>(g_look));
@@ -807,6 +726,8 @@ void load_keys() {
     g_color_temp = std::clamp(config.color_temp, -50, 50);
     const bool beta_on = (config.experimental_beta != 0);
     g_experimental_beta.store(beta_on, std::memory_order_relaxed);
+    nocturne::prompts::configure(config.button_icons, beta_on);
+    nocturne::prompts::set_bindings(g_hotkeys);
     if (!beta_on) g_turbo_toggled.store(false, std::memory_order_relaxed);
     g_film_grain = beta_on ? std::clamp(config.film_grain, 0, 100) : 0;
     g_crt_mask = beta_on ? std::clamp(config.crt_mask, 0, 2) : 0;
@@ -815,7 +736,17 @@ void load_keys() {
     g_ring_hud = config.ring_hud != 0;
     g_strict_ring = config.strict_ring_challenge != 0;
     g_turbo_speed.store((config.turbo_speed == 0 || config.turbo_speed == 15 || config.turbo_speed == 2 || config.turbo_speed == 3 || config.turbo_speed == 4) ? config.turbo_speed : 3, std::memory_order_relaxed);
+    const bool prev_low_lat = g_low_latency.load(std::memory_order_relaxed);
+    const bool new_low_lat = beta_on && (config.low_latency != 0);
+    g_turbo_loads.store(beta_on && (config.turbo_loads != 0), std::memory_order_relaxed);
+    g_low_latency.store(new_low_lat, std::memory_order_relaxed);
     g_turbo_ring_pause.store(beta_on && (config.turbo_ring_pause != 0), std::memory_order_relaxed);
+#ifdef PS2_GPU
+    if (g_gpu_present) ps2::gs::gpu::set_low_latency(new_low_lat);
+#endif
+    if (g_audio.load(std::memory_order_acquire) != 0 && new_low_lat != prev_low_lat) {
+        reopen_audio_device(config.audio_device);
+    }
     g_brightness = std::clamp(config.brightness, -50, 50);
     g_contrast = std::clamp(config.contrast, 50, 150);
     g_saturation = std::clamp(config.saturation, 0, 200);
@@ -829,7 +760,8 @@ void load_keys() {
         if (g_gpu_present) ps2::gs::gpu::set_present_mode(g_present_mode);
 #endif
     }
-    g_master_vol = std::clamp(config.master_volume, 0, 100);
+    g_volume_boost = (config.volume_boost != 0);
+    g_master_vol = std::clamp(config.master_volume, 0, g_volume_boost ? 200 : 100);
     g_muted = config.mute != 0;
     const std::string prev_audio_device = g_audio_device;
     g_audio_device = config.audio_device;
@@ -849,8 +781,32 @@ void load_keys() {
     g_slot_picker_on_quickkey = config.slot_picker_on_quickkey != 0;
     g_true_widescreen = config.true_widescreen != 0;
     g_fmv_keep_43 = beta_on && (config.fmv_keep_43 != 0);
-    g_force_bilinear_3d = beta_on && (config.force_bilinear_3d != 0);
+    g_arachnophobia = beta_on && (config.arachnophobia != 0);
+    apply_arachnophobia();
+    g_foliage_sway = beta_on && (config.foliage_sway != 0);
+    apply_foliage_sway();
+    g_fmv_upscale = beta_on ? std::clamp(config.fmv_upscale, 0, 3) : 0;
+    g_fmv_deblock = std::clamp(config.fmv_deblock, 0, 100);
+    g_fmv_sharpness = std::clamp(config.fmv_sharpness, 0, 100);
+    if (const std::string env_fmv = ps2::os::env("PS2_FMV_UPSCALE"); !env_fmv.empty()) {
+        if (env_fmv == "3" || env_fmv == "cinema" || env_fmv == "2pass") g_fmv_upscale_env = 3;
+        else if (env_fmv == "2" || env_fmv == "strong" || env_fmv == "high") g_fmv_upscale_env = 2;
+        else if (env_fmv == "1" || env_fmv == "standard" || env_fmv == "on") g_fmv_upscale_env = 1;
+        else g_fmv_upscale_env = 0;
+    }
+    if (const std::string env_split = ps2::os::env("PS2_FMV_SPLIT"); !env_split.empty()) {
+        if (env_split == "1" || env_split == "on" || env_split == "true") {
+            g_fmv_split_pos = 50;
+        } else {
+            const int pct = std::atoi(env_split.c_str());
+            if (pct >= 5 && pct <= 95) g_fmv_split_pos = pct;
+        }
+    }
+    g_gameplay_60fps.store(beta_on && (config.gameplay_60fps != 0), std::memory_order_relaxed);
+    g_force_bilinear_3d = (config.force_bilinear_3d != 0);
     g_ssaa_downsample = beta_on && (config.ssaa_downsample != 0);
+    g_nfg_hwgs = beta_on && (config.nfg_hwgs != 0);
+    g_nfg_hwgs_msaa = (config.nfg_hwgs_msaa == 4 || config.nfg_hwgs_msaa == 2) ? config.nfg_hwgs_msaa : 1;
     g_autosave_on.store(config.autosave != 0, std::memory_order_relaxed);
     g_ssao = beta_on ? std::clamp(config.ssao, 0, 100) : 0;
     g_bloom = std::clamp(config.bloom, 0, 100);
@@ -894,7 +850,7 @@ void load_keys() {
         fmvplayer::configure(base_root / "mods" / "fmv", g_hd_fmv_on);
         const std::string fmv_dump_dir = ps2::os::utf8(base_root / "dumps" / "fmv");
         ps2::set_fmv_dump_enabled(g_fmv_dump_on, fmv_dump_dir.c_str());
-        // Detect Covenant Director's Cut upgrade marker so F1 header & boot toast confirm DC is active
+        // Detect Covenant Director's Cut upgrade marker (or native JP DC SLPS_732.14) so F1 header & boot toast confirm DC is active
         void set_notice(const std::string &text);
         g_dc_badge.clear();
         std::error_code dc_ec;
@@ -902,9 +858,37 @@ void load_keys() {
         if (std::filesystem::is_regular_file(dc_json, dc_ec)) {
             std::ifstream dcf(dc_json);
             std::string body((std::istreambuf_iterator<char>(dcf)), std::istreambuf_iterator<char>());
-            const bool is_undub = (body.find("\"undub\"") != std::string::npos);
-            g_dc_badge = is_undub ? "Director's Cut (UnDub)" : "Director's Cut";
-            set_notice("Shadow Hearts: Covenant — " + g_dc_badge + " Active");
+            const bool is_off = (body.find("\"edition\": \"off\"") != std::string::npos ||
+                                 body.find("\"edition\":\"off\"") != std::string::npos ||
+                                 body.find("\"installed\": false") != std::string::npos ||
+                                 body.find("\"installed\":false") != std::string::npos);
+            if (!is_off) {
+                const bool is_undub =
+                    (body.find("\"edition\": \"undub\"") != std::string::npos ||
+                     body.find("\"edition\":\"undub\"") != std::string::npos ||
+                     (body.find("\"available_editions\"") == std::string::npos &&
+                      body.find("\"undub\"") != std::string::npos));
+                g_dc_badge = is_undub ? "Director's Cut (UnDub)" : "Director's Cut";
+                set_notice("Shadow Hearts: Covenant — " + g_dc_badge + " Active");
+            }
+        } else if (nocturne::active_ps2_game() == nocturne::Ps2GameProfile::Sh2) {
+            const std::filesystem::path cnf_cands[] = {
+                base_root / "disc1_files" / "layer0" / "SYSTEM.CNF",
+                base_root / "disc1_files" / "SYSTEM.CNF",
+                base_root / "disc" / "SYSTEM.CNF",
+            };
+            for (const auto &cnf : cnf_cands) {
+                if (!std::filesystem::is_regular_file(cnf, dc_ec)) continue;
+                std::ifstream cf(cnf);
+                std::string cbody((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
+                if (cbody.find("SLPS_732.14") != std::string::npos || cbody.find("SLPS_732.15") != std::string::npos ||
+                    cbody.find("SLPM_732.14") != std::string::npos || cbody.find("SLPM_732.15") != std::string::npos ||
+                    cbody.find("SLPM_658.88") != std::string::npos) {
+                    g_dc_badge = "Director's Cut (JP)";
+                    set_notice("Shadow Hearts II: Director's Cut (JP) Active");
+                    break;
+                }
+            }
         }
     }
 #ifdef PS2_GPU
@@ -1177,6 +1161,8 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
 
 void open_menu(const char *why);
 void close_menu(const char *why);
+void do_slot_save(int slot, bool from_menu);
+void do_slot_load(int slot, bool from_menu);
 
 void poll_port(int port) {
     static bool plugged[2] = {};
@@ -1240,6 +1226,45 @@ void poll_port(int port) {
         if (port == 0) g_pad_turbo_held.store(ffw_hold_now, std::memory_order_relaxed);
         if (ffw_hold_now) suppressed_mask |= g_hotkeys.ffw_hold_pad;
 
+        // Custom Quick Save / Quick Load controller chords (default unbound = 0)
+        static bool qs_pad_was[2] = {false, false};
+        static bool ql_pad_was[2] = {false, false};
+        if (port == 0 && !g_menu.is_open() && !g_photo_mode) {
+            if (g_hotkeys.quicksave_pad != 0u) {
+                const bool now_qs = nocturne::hotkeys::pad_chord_active(raw_pad, g_hotkeys.quicksave_pad);
+                if (now_qs && !qs_pad_was[port]) do_slot_save(g_save_slot, false);
+                qs_pad_was[port] = now_qs;
+                if (now_qs) suppressed_mask |= g_hotkeys.quicksave_pad;
+            }
+            if (g_hotkeys.quickload_pad != 0u) {
+                const bool now_ql = nocturne::hotkeys::pad_chord_active(raw_pad, g_hotkeys.quickload_pad);
+                if (now_ql && !ql_pad_was[port]) do_slot_load(g_save_slot, false);
+                ql_pad_was[port] = now_ql;
+                if (now_ql) suppressed_mask |= g_hotkeys.quickload_pad;
+            }
+        }
+
+        // Photo mode and screenshot controller chords (hotkey_photo_pad, hotkey_screenshot_pad; default unbound = 0)
+        static bool photo_pad_was[2] = {false, false};
+        static bool shot_pad_was[2] = {false, false};
+        if (port == 0 && !g_menu.is_open()) {
+            if (g_hotkeys.photo_pad != 0u) {
+                const bool now_photo = nocturne::hotkeys::pad_chord_active(raw_pad, g_hotkeys.photo_pad);
+                if (now_photo && !photo_pad_was[port]) {
+                    if (g_photo_mode) exit_photo_mode("controller shortcut");
+                    else enter_photo_mode("controller shortcut");
+                }
+                photo_pad_was[port] = now_photo;
+                if (now_photo) suppressed_mask |= g_hotkeys.photo_pad;
+            }
+            if (g_hotkeys.screenshot_pad != 0u) {
+                const bool now_shot = nocturne::hotkeys::pad_chord_active(raw_pad, g_hotkeys.screenshot_pad);
+                if (now_shot && !shot_pad_was[port]) take_manual_screenshot();
+                shot_pad_was[port] = now_shot;
+                if (now_shot) suppressed_mask |= g_hotkeys.screenshot_pad;
+            }
+        }
+
         // Custom Quick Menu chord (when changed from default Start+Select)
         if (g_hotkeys.menu_pad != 0u && !default_menu_chord) {
             const bool cm_now = nocturne::hotkeys::pad_chord_active(raw_pad, g_hotkeys.menu_pad);
@@ -1288,56 +1313,90 @@ void poll_port(int port) {
         rumble(port);  // while the game waits its rumble is not sent again, so it stops after 200 ms
     }
     if (port == 0 && !g_menu.is_open() && g_mods_active.load(std::memory_order_acquire)) {
-        static std::string last_mod_hud_sig;
+        static std::uint64_t last_mod_hud_hash = 0;
         static Uint32 last_dev_paint_ms = 0;
-        std::string cur_sig;
+        std::uint64_t cur_hash = 14695981039346656037ull;
+        auto mix_bytes = [&](const void *p, std::size_t n) {
+            const auto *b = static_cast<const std::uint8_t *>(p);
+            for (std::size_t i = 0; i < n; ++i) {
+                cur_hash ^= b[i];
+                cur_hash *= 1099511628211ull;
+            }
+        };
+        auto mix_str = [&](const std::string &s) {
+            const std::size_t sz = s.size();
+            mix_bytes(&sz, sizeof(sz));
+            if (sz > 0) mix_bytes(s.data(), sz);
+        };
         bool dev_open = false;
         {
             std::lock_guard<std::mutex> mlk(g_mod_mutex);
             for (const auto &w : g_mod_engine.hud_widgets()) {
-                cur_sig += w.id + "=" + w.label + ":" + w.value + ";";
+                mix_str(w.id);
+                mix_str(w.label);
+                mix_str(w.value);
+                mix_bytes(&w.color_rgb, sizeof(w.color_rgb));
             }
             for (const auto &c : g_mod_engine.canvas_cmds()) {
-                cur_sig += std::to_string(static_cast<int>(c.kind)) + ":" +
-                           std::to_string(c.x) + "," + std::to_string(c.y) + "," +
-                           std::to_string(c.w) + "," + std::to_string(c.h) + "," +
-                           std::to_string(c.color_rgb) + "," + std::to_string(static_cast<int>(c.alpha)) + ":" +
-                           std::to_string(static_cast<int>(c.ratio * 100.0f)) + ":" + c.text + ";";
+                mix_bytes(&c.kind, sizeof(c.kind));
+                mix_bytes(&c.x, sizeof(c.x));
+                mix_bytes(&c.y, sizeof(c.y));
+                mix_bytes(&c.w, sizeof(c.w));
+                mix_bytes(&c.h, sizeof(c.h));
+                mix_bytes(&c.ratio, sizeof(c.ratio));
+                mix_bytes(&c.font_size, sizeof(c.font_size));
+                mix_bytes(&c.color_rgb, sizeof(c.color_rgb));
+                mix_bytes(&c.bg_rgb, sizeof(c.bg_rgb));
+                mix_bytes(&c.alpha, sizeof(c.alpha));
+                mix_str(c.text);
             }
-            const std::uint32_t pinj = g_mod_engine.pad_inject_mask();
-            const std::uint32_t pblk = g_mod_engine.pad_block_mask();
-            if (pinj || pblk) {
-                auto to_ps2_mask = [](std::uint32_t m) -> std::uint16_t {
-                    std::uint16_t r = 0;
-                    if (m & mod_engine::mod_input::kPadCross)    r |= kCross;
-                    if (m & mod_engine::mod_input::kPadCircle)   r |= kCircle;
-                    if (m & mod_engine::mod_input::kPadSquare)   r |= kSquare;
-                    if (m & mod_engine::mod_input::kPadTriangle) r |= kTriangle;
-                    if (m & mod_engine::mod_input::kPadL1)       r |= kL1;
-                    if (m & mod_engine::mod_input::kPadR1)       r |= kR1;
-                    if (m & mod_engine::mod_input::kPadL2)       r |= kL2;
-                    if (m & mod_engine::mod_input::kPadR2)       r |= kR2;
-                    if (m & mod_engine::mod_input::kPadSelect)   r |= kSelect;
-                    if (m & mod_engine::mod_input::kPadStart)    r |= kStart;
-                    if (m & mod_engine::mod_input::kPadUp)       r |= kUp;
-                    if (m & mod_engine::mod_input::kPadDown)     r |= kDown;
-                    if (m & mod_engine::mod_input::kPadLeft)     r |= kLeft;
-                    if (m & mod_engine::mod_input::kPadRight)    r |= kRight;
-                    return r;
-                };
-                pressed &= static_cast<std::uint16_t>(~to_ps2_mask(pblk));
-                pressed |= to_ps2_mask(pinj);
+            // What mods do to the controller: a plugin's override first, then Lua pad_press / pad_block.
+            static constexpr struct { std::uint32_t mod; std::uint16_t ps2; } kModButtons[] = {
+                {NOCTURNE_PAD_CROSS, kCross}, {NOCTURNE_PAD_CIRCLE, kCircle}, {NOCTURNE_PAD_SQUARE, kSquare},
+                {NOCTURNE_PAD_TRIANGLE, kTriangle}, {NOCTURNE_PAD_L1, kL1}, {NOCTURNE_PAD_R1, kR1}, {NOCTURNE_PAD_L2, kL2},
+                {NOCTURNE_PAD_R2, kR2}, {NOCTURNE_PAD_SELECT, kSelect}, {NOCTURNE_PAD_START, kStart}, {NOCTURNE_PAD_UP, kUp},
+                {NOCTURNE_PAD_DOWN, kDown}, {NOCTURNE_PAD_LEFT, kLeft}, {NOCTURNE_PAD_RIGHT, kRight},
+            };
+            auto to_ps2_mask = [](std::uint32_t m) {
+                std::uint16_t r = 0;
+                for (const auto &b : kModButtons) if (m & b.mod) r |= b.ps2;
+                return r;
+            };
+            auto &automation = g_mod_engine.automation();
+            NocturnePadState player{0, lx, ly, rx, ry};
+            for (const auto &b : kModButtons) if (pressed & b.ps2) player.buttons |= b.mod;
+            automation.set_player_pad(player);
+            if (const NocturnePadState *bot = automation.pad_override()) {
+                pressed = to_ps2_mask(bot->buttons);
+                lx = bot->lx;
+                ly = bot->ly;
+                rx = bot->rx;
+                ry = bot->ry;
+                l2 = r2 = 0xFF;
             }
+            pressed &= static_cast<std::uint16_t>(~to_ps2_mask(g_mod_engine.pad_block_mask()));
+            pressed |= to_ps2_mask(g_mod_engine.pad_inject_mask());
             dev_open = g_mod_engine.dev_mode() && g_mod_dev_inspector_open;
         }
         const Uint32 now_ms = SDL_GetTicks();
-        if (cur_sig != last_mod_hud_sig) {
-            last_mod_hud_sig = std::move(cur_sig);
+        if (cur_hash != last_mod_hud_hash) {
+            last_mod_hud_hash = cur_hash;
             menu_paint(false);
         } else if (dev_open && (now_ms - last_dev_paint_ms) >= 250u) {
             last_dev_paint_ms = now_ms;
             menu_paint(false);
         }
+    }
+    if (port == 0) {
+        std::string emu_notice;
+        {
+            std::lock_guard<std::mutex> nlk(g_emu_notice_mutex);
+            if (!g_emu_notice_queue.empty()) {
+                emu_notice = std::move(g_emu_notice_queue.front());
+                g_emu_notice_queue.erase(g_emu_notice_queue.begin());
+            }
+        }
+        if (!emu_notice.empty()) set_notice(emu_notice);
     }
     if (port == 0 && g_coop.active()) {
         coop::PadSample local_pad;
@@ -1347,37 +1406,71 @@ void poll_port(int port) {
         local_pad.ly = ly;
         local_pad.rx = rx;
         local_pad.ry = ry;
-        coop::PadSample eff_pad;
-        if (g_coop.tick_frame(local_pad.frame, local_pad, eff_pad)) {
-            pressed = static_cast<std::uint16_t>(eff_pad.buttons);
-            lx = eff_pad.lx;
-            ly = eff_pad.ly;
-            rx = eff_pad.rx;
-            ry = eff_pad.ry;
+        // Run tick_frame() ONCE per 60 Hz emulated PS2 frame (window poll runs at 250-1000 Hz;
+        // running tick_frame() every poll spammed 4x-16x UDP InputFrames and over-drained the jitter buffer).
+        static std::uint32_t s_last_coop_frame = ~0u;
+        static coop::PadSample s_last_eff_pad{};
+        static bool s_have_eff_pad = false;
+        if (local_pad.frame != s_last_coop_frame) {
+            s_last_coop_frame = local_pad.frame;
+            coop::PadSample eff_pad;
+            if (g_coop.tick_frame(local_pad.frame, local_pad, eff_pad)) {
+                s_last_eff_pad = eff_pad;
+                s_have_eff_pad = true;
+            } else {
+                s_have_eff_pad = false;
+            }
+        } else {
+            g_coop.poll_network();
         }
-        // Keep Turn Spotlight HUD & partner callout banners live without per-frame redraw churn
-        static std::string last_coop_hud_sig;
+        if (s_have_eff_pad) {
+            pressed = static_cast<std::uint16_t>(s_last_eff_pad.buttons);
+            lx = s_last_eff_pad.lx;
+            ly = s_last_eff_pad.ly;
+            rx = s_last_eff_pad.rx;
+            ry = s_last_eff_pad.ry;
+        }
+        // Keep Turn Spotlight HUD & partner callout banners live: repaint immediately on turn/peer/banner
+        // changes, and throttle pure RTT / Sync% text updates to 2 Hz so overlays never churn the GPU.
+        struct CoopUrgentSig {
+            bool valid = false;
+            bool auth = false;
+            std::uint8_t owner = 0;
+            int peers = 0;
+            bool has_banner = false;
+            bool operator!=(const CoopUrgentSig &o) const noexcept {
+                return valid != o.valid || auth != o.auth || owner != o.owner ||
+                       peers != o.peers || has_banner != o.has_banner;
+            }
+        };
+        static CoopUrgentSig last_coop_urgent_sig{};
+        static std::string last_coop_banner_title;
+        static std::string last_coop_detail_sig;
+        static Uint32 last_coop_hud_ms = 0;
         const auto *cb = g_coop.active_banner();
-        const std::string hud_sig = g_coop.status_summary() + "|" + (cb ? cb->title : std::string());
-        if (hud_sig != last_coop_hud_sig && !g_menu.is_open() && !g_photo_mode) {
-            last_coop_hud_sig = hud_sig;
-            menu_paint(false);
+        const CoopUrgentSig cur_urgent{true, g_coop.has_authority(), g_coop.authority_owner(), g_coop.connected_peers(), cb != nullptr};
+        const std::string_view cur_banner_title = cb ? std::string_view(cb->title) : std::string_view();
+        const Uint32 hud_now_ms = SDL_GetTicks();
+        if (!g_menu.is_open() && !g_photo_mode) {
+            if (cur_urgent != last_coop_urgent_sig || cur_banner_title != last_coop_banner_title) {
+                last_coop_urgent_sig = cur_urgent;
+                last_coop_banner_title = cur_banner_title;
+                last_coop_detail_sig = g_coop.status_summary();
+                last_coop_hud_ms = hud_now_ms;
+                menu_paint(false);
+            } else if (hud_now_ms - last_coop_hud_ms >= 500u) {
+                const std::string detail_sig = g_coop.status_summary();
+                if (detail_sig != last_coop_detail_sig) {
+                    last_coop_detail_sig = detail_sig;
+                    last_coop_hud_ms = hud_now_ms;
+                    menu_paint(false);
+                }
+            }
         }
         // Broadcast synced checkpoint after F8 quick-load finishes on emulation thread
         if (g_coop_quickload_sync_frames.load(std::memory_order_acquire) > 0) {
             if (g_coop_quickload_sync_frames.fetch_sub(1, std::memory_order_acq_rel) == 1 && g_coop.has_authority()) {
                 g_coop.broadcast_checkpoint(true);
-            }
-        }
-        // Share newly unlocked local trophies with Co-op partners
-        {
-            std::vector<std::pair<std::string, std::string>> unlocked;
-            {
-                std::lock_guard<std::mutex> lk(g_ach_mutex);
-                unlocked = g_achievements.take_recent_unlocks();
-            }
-            for (const auto &u : unlocked) {
-                g_coop.share_trophy_unlock(u.first, u.second);
             }
         }
         // Mid-session auto-mirror isolated Co-op memory card whenever the game saves at a save point
@@ -1423,8 +1516,8 @@ void poll_port(int port) {
     ps2::set_pad_axis(2, lx, port);
     ps2::set_pad_axis(3, ly, port);
 
-    // In-Game Square-to-Challenge NPC Duelist on UI thread — ONLY in mapped NPC hub locations!
-    if (port == 0) {
+    // In-Game Square-to-Challenge NPC Duelist on UI thread — ONLY in mapped NPC hub locations (Soul Tarot [BETA])!
+    if (port == 0 && g_experimental_beta.load(std::memory_order_relaxed)) {
         static bool s_ps2_prev_sq = false;
         static std::string s_last_npc_hint_stage;
         cards::SeriesGame sg = cards::SeriesGame::ShadowHearts1;
@@ -1457,12 +1550,19 @@ void poll_port(int port) {
             }
         }
 
-        const card_game::NpcChallenger *npc = card_game::find_npc_for_map(sg, stage_code);
+        const card_game::NpcChallenger *npc = g_coop.active() ? nullptr : card_game::find_npc_for_map(sg, stage_code);
         if (npc && stage_code != s_last_npc_hint_stage) {
             s_last_npc_hint_stage = stage_code;
-            std::lock_guard<std::mutex> lk(g_mod_mutex);
-            if (g_mod_toast_pending.size() < 8) {
-                g_mod_toast_pending.push_back("[Square] Challenge " + npc->name + " to Judgment Ring Duel!");
+            // On screen like the other notes (a mod toast reaches only the window title), and in the title too.
+            const auto &sq_keys = g_keys.inputs[keymap::Square];
+            const std::string sq = nocturne::prompts::game_button(
+                nocturne::prompts::Button::X, sq_keys.empty() ? std::string() : keymap::input_name(sq_keys.front()));
+            const std::string hint = nocturne::i18n::tr_fmt("prompts.duel.challenge", "{0} Challenge {1} to a Judgment Ring Duel!", {sq, npc->name});
+            set_notice(hint);
+            if (!g_menu.is_open() && !g_photo_mode) {
+                g_note_text = hint;
+                g_note_until = SDL_GetTicks() + 4000;
+                menu_paint(false);
             }
         } else if (!npc && !stage_code.empty()) {
             s_last_npc_hint_stage.clear();
@@ -1500,9 +1600,11 @@ void poll_port(int port) {
                         player_cash = static_cast<int>(std::min<std::uint32_t>(ps2::ld32(cash_addr), 999999999u));
                     }
                 } else if (sg == cards::SeriesGame::ShadowHearts1) {
-                    // SH1 NTSC-U SLUS-20347: Cash u32 @ 0x00100008
-                    cash_addr = 0x00100008u;
-                    player_cash = static_cast<int>(std::min<std::uint32_t>(ps2::ld32(cash_addr), 999999999u));
+                    // SH1 NTSC-U SLUS-20347 signature: "Changchun" @ 0x004CAE40; Cash u32 @ 0x00100008
+                    if (ps2::ld32(0x004CAE40u) == 0x6E616843u && ps2::ld32(0x004CAE44u) == 0x6E756863u) {
+                        cash_addr = 0x00100008u;
+                        player_cash = static_cast<int>(std::min<std::uint32_t>(ps2::ld32(cash_addr), 999999999u));
+                    }
                 }
 
                 auto sdl_gp_poll = []() -> std::uint32_t {
@@ -1540,7 +1642,10 @@ void poll_port(int port) {
 
                 if (res.played && !res.summary.empty()) {
                     std::lock_guard<std::mutex> lk(g_mod_mutex);
-                    if (g_mod_toast_pending.size() < 8) g_mod_toast_pending.push_back(res.summary);
+                    if (g_mod_toast_pending.size() < 8) {
+                        g_mod_toast_pending.push_back(res.summary);
+                        g_mod_toast_has_pending.store(true, std::memory_order_release);
+                    }
                 }
             }
         } else if (!sq_now) {
@@ -1649,8 +1754,18 @@ std::uint64_t estimate_scale_vram(int scale) {
 #endif
 }
 
+const nocturne::build_stamp::HudBuildInfo &ps2_hud_build_info() {
+    static const nocturne::build_stamp::HudBuildInfo s_info = []() {
+        (void)nocturne::build_stamp::embedded_marker();
+        std::error_code ec;
+        return nocturne::build_stamp::compute_hud_build_info(std::filesystem::current_path(ec));
+    }();
+    return s_info;
+}
+
 debug_hud::Snapshot build_ps2_debug_hud_snapshot(int win_w, int win_h) {
     debug_hud::Snapshot snap;
+    const auto &binfo = ps2_hud_build_info();
     const auto prof = nocturne::active_ps2_game();
     snap.title = std::string(nocturne::active_ps2_game_title()) + " (PS2)";
     const int d_cur = std::max(1, ps2::disc::active_disc() + 1);
@@ -1658,18 +1773,21 @@ debug_hud::Snapshot build_ps2_debug_hud_snapshot(int win_w, int win_h) {
     const char *serial = (prof == nocturne::Ps2GameProfile::Sh1) ? "SLUS-20347"
                        : (prof == nocturne::Ps2GameProfile::Sh3) ? "SLUS-21326"
                                                                  : (d_cur == 2 ? "SLUS-21044" : "SLUS-21041");
-    char sub_buf[160];
-    std::snprintf(sub_buf, sizeof(sub_buf), "%s  •  Disc %d/%d  •  Nocturne PS2 Static Recomp", serial, d_cur, d_cnt);
+    char sub_buf[220];
+    std::snprintf(sub_buf, sizeof(sub_buf), "%s  •  Disc %d/%d  •  %s", serial, d_cur, d_cnt, binfo.compact_tag.c_str());
     snap.subtitle = sub_buf;
 
     const bool turbo_now = turbo_active_now();
+    const bool load_turbo_now = !turbo_now && g_load_turbo_active.load(std::memory_order_relaxed);
     const bool turbo_ring_paused = turbo_paused_for_ring_now();
-    snap.turbo_active = turbo_now || turbo_ring_paused;
+    snap.turbo_active = turbo_now || load_turbo_now || turbo_ring_paused;
     if (turbo_now) {
         const int m = g_turbo_speed.load(std::memory_order_relaxed);
         if (m <= 0) snap.turbo_badge = "TURBO MAX";
         else if (m == 15) snap.turbo_badge = "TURBO 1.5x";
         else snap.turbo_badge = "TURBO " + std::to_string(m) + "x";
+    } else if (load_turbo_now) {
+        snap.turbo_badge = "TURBO LOAD";
     } else if (turbo_ring_paused) {
         snap.turbo_badge = "TURBO PAUSED";
     }
@@ -1695,19 +1813,53 @@ debug_hud::Snapshot build_ps2_debug_hud_snapshot(int win_w, int win_h) {
                                       : (cur_ms <= 34.0 ? debug_hud::Tone::Warn : debug_hud::Tone::Bad);
         sec.rows.push_back({"Frame Time", buf, ms_tone});
 
+        double sub_ms = 0.0;
+        std::uint32_t frame_lat = 2u;
+#ifdef PS2_GPU
+        if (g_gpu_present) {
+            sub_ms = ps2::gs::gpu::recent_submit_ms();
+            frame_lat = ps2::gs::gpu::active_frame_latency();
+        }
+#endif
+        std::string bneck = "PACED (60 Hz)";
+        debug_hud::Tone bneck_tone = debug_hud::Tone::Good;
+        // Same test as pace(): Power-Save holds an unfocused window at 15 FPS (turbo still overrides it).
+        const bool psave_throttled = g_power_save.load(std::memory_order_relaxed) && !g_coop.active() &&
+                                     !g_win_focused.load(std::memory_order_relaxed);
+        if (turbo_now) {
+            bneck = "TURBO";
+            bneck_tone = debug_hud::Tone::Accent;
+        } else if (psave_throttled) {
+            bneck = nocturne::i18n::tr("hud.perf.power_save_unfocused", "POWER-SAVE: 15 FPS (window not focused)");
+            bneck_tone = debug_hud::Tone::Warn;
+        } else if (g_dbg_gpu_pct > 88.0 || sub_ms > 12.0) {
+            bneck = "GPU-BOUND";
+            bneck_tone = (cur_fps < 50.0) ? debug_hud::Tone::Bad : debug_hud::Tone::Warn;
+        } else if (g_dbg_main_cpu_pct > 85.0) {
+            bneck = "CPU-BOUND";
+            bneck_tone = (cur_fps < 50.0) ? debug_hud::Tone::Bad : debug_hud::Tone::Warn;
+        }
+        sec.rows.push_back({"Bottleneck", bneck, bneck_tone});
+
         std::snprintf(buf, sizeof(buf), "%.0f%% total  •  %.0f%% emu", g_dbg_total_cpu_pct, g_dbg_main_cpu_pct);
         sec.rows.push_back({"CPU Load", buf, g_dbg_main_cpu_pct > 88.0 ? debug_hud::Tone::Warn : debug_hud::Tone::Normal});
 
-        double sub_ms = 0.0;
-#ifdef PS2_GPU
-        if (g_gpu_present) sub_ms = ps2::gs::gpu::recent_submit_ms();
-#endif
         std::snprintf(buf, sizeof(buf), "%.0f%% busy  •  %.1f ms submit", g_dbg_gpu_pct, sub_ms);
         sec.rows.push_back({"GPU Load", buf, g_dbg_gpu_pct > 90.0 ? debug_hud::Tone::Warn : debug_hud::Tone::Normal});
+
+        std::snprintf(buf, sizeof(buf), "win %.1fms  •  snd %.1fms  •  VU1i %llu  •  lat %uF",
+                      g_dbg_wait_win_ms.load(std::memory_order_relaxed),
+                      g_dbg_wait_snd_ms.load(std::memory_order_relaxed),
+                      static_cast<unsigned long long>(ps2::vu1_interpreted_calls()),
+                      static_cast<unsigned>(frame_lat));
+        sec.rows.push_back({"Stage / Wait", buf, debug_hud::Tone::Muted});
 
         std::snprintf(buf, sizeof(buf), "%.0f MB resident  •  frame #%llu",
                       g_dbg_ram_mb, static_cast<unsigned long long>(g_dbg_total_frames));
         sec.rows.push_back({"Memory / Frame", buf, debug_hud::Tone::Normal});
+        const debug_hud::Tone b_tone = binfo.mismatch ? debug_hud::Tone::Bad
+                                     : (binfo.is_dev ? debug_hud::Tone::Warn : debug_hud::Tone::Good);
+        sec.rows.push_back({"Build / Files", binfo.full_value, b_tone});
 
         snap.left_sections.push_back(std::move(sec));
     }
@@ -1718,15 +1870,44 @@ debug_hud::Snapshot build_ps2_debug_hud_snapshot(int win_w, int win_h) {
         sec.title = "PS2 CORE & AUDIO";
         char buf[128];
 
+        const bool beta_now_core = g_experimental_beta.load(std::memory_order_relaxed);
+        const int eff_fmv_core = (g_fmv_upscale_env >= 0) ? g_fmv_upscale_env : (beta_now_core ? std::clamp(g_fmv_upscale, 0, 3) : 0);
         const auto fmv = ps2::fmv_stream_info();
-        if (fmv.active) {
-            std::snprintf(buf, sizeof(buf), "IPU FMV %ux%u @ %.2f fps (#%llu)",
-                          fmv.width, fmv.height, fmv.fps, static_cast<unsigned long long>(fmv.frame_index));
-            sec.rows.push_back({"Video Decoder", buf, debug_hud::Tone::Accent});
+        if (g_fmv_layer_active && fmv.active) {
+            std::snprintf(buf, sizeof(buf), "HD MP4 -> %dx%d @ %.2f fps (#%llu)",
+                          win_w, win_h, fmv.fps, static_cast<unsigned long long>(fmv.frame_index));
+            sec.rows.push_back({"Video Decoder", buf, debug_hud::Tone::Good});
+        } else if (fmv.active) {
+            std::string upscaler_tag = "Native";
+            if (eff_fmv_core == 3) upscaler_tag = "FMV-2Pass db" + std::to_string(g_fmv_deblock) + "/sh" + std::to_string(g_fmv_sharpness);
+            else if (eff_fmv_core == 2) upscaler_tag = "FMV-Strong db" + std::to_string(g_fmv_deblock) + "/sh" + std::to_string(g_fmv_sharpness);
+            else if (eff_fmv_core == 1) upscaler_tag = "FMV-Std db" + std::to_string(g_fmv_deblock) + "/sh" + std::to_string(g_fmv_sharpness);
+            // FSR is not an FMV setting: it upscales the whole screen, FMVs included, whenever the FMV Enhancer is off.
+            else if (g_fsr_upscale == 2) upscaler_tag = nocturne::i18n::tr("hud.video.fsr_ultra_screen", "FSR-Ultra, whole screen");
+            else if (g_fsr_upscale == 1) upscaler_tag = nocturne::i18n::tr("hud.video.fsr_quality_screen", "FSR-Qual, whole screen");
+            if (eff_fmv_core > 0 && g_fmv_split_pos > 0) {
+                upscaler_tag += "+SPLIT " + std::to_string(std::clamp(g_fmv_split_pos, 5, 95)) + "%";
+            }
+            std::snprintf(buf, sizeof(buf), "IPU %ux%u -> %dx%d @ %.2f fps [%s]",
+                          fmv.width, fmv.height, win_w, win_h, fmv.fps, upscaler_tag.c_str());
+            sec.rows.push_back({"Video Decoder", buf,
+                                (eff_fmv_core > 0 || g_fsr_upscale > 0) ? debug_hud::Tone::Good : debug_hud::Tone::Accent});
         } else {
-            std::snprintf(buf, sizeof(buf), "EE/GS Active  •  Fast Disc %s", g_fast_disc ? "ON" : "OFF");
-            sec.rows.push_back({"Core / CDVD", buf, debug_hud::Tone::Normal});
+            const char *enh_lbl = (eff_fmv_core == 3) ? "Cinema 2-Pass"
+                                : (eff_fmv_core == 2) ? "Strong"
+                                : (eff_fmv_core == 1) ? "Standard" : "Off";
+            std::snprintf(buf, sizeof(buf), "Enh: %s  •  HD MP4 %s",
+                          enh_lbl, (beta_now_core && g_hd_fmv_on) ? "ON" : "OFF");
+            sec.rows.push_back({"FMV Pipeline", buf,
+                                (eff_fmv_core > 0 || (beta_now_core && g_hd_fmv_on)) ? debug_hud::Tone::Accent : debug_hud::Tone::Muted});
         }
+
+        std::snprintf(buf, sizeof(buf), "Beta %s  •  60FPS %s  •  LowLat %s  •  FastDisc %s",
+                      beta_now_core ? "ON" : "OFF",
+                      (beta_now_core && g_gameplay_60fps.load(std::memory_order_relaxed)) ? "ON" : "OFF",
+                      (beta_now_core && g_low_latency.load(std::memory_order_relaxed)) ? "ON" : "OFF",
+                      g_fast_disc ? "ON" : "OFF");
+        sec.rows.push_back({"Runtime Modes", buf, beta_now_core ? debug_hud::Tone::Accent : debug_hud::Tone::Muted});
 
         const auto ps = g_pipe ? g_pipe->stats() : ps2sound::PipeStats{};
         const double tempo = g_pipe ? g_pipe->tempo() : 1.0;
@@ -1755,12 +1936,14 @@ debug_hud::Snapshot build_ps2_debug_hud_snapshot(int win_w, int win_h) {
         std::string backend = g_gpu_api_now;
         std::string pmode = g_present_mode;
         std::uint64_t vram_mb = 0;
+        bool half_res_fx = false;
 #ifdef PS2_GPU
         if (g_gpu_present) {
             if (!ps2::gs::gpu::active_adapter().empty()) adapter = ps2::gs::gpu::active_adapter();
             if (!ps2::gs::gpu::active_backend().empty()) backend = ps2::gs::gpu::active_backend();
             if (!ps2::gs::gpu::active_present_mode().empty()) pmode = ps2::gs::gpu::active_present_mode();
             vram_mb = ps2::gs::gpu::estimate_vram_bytes(static_cast<std::uint32_t>(std::max(1, g_scale_now))) / (1024ull * 1024ull);
+            half_res_fx = ps2::gs::gpu::half_res_postfx_active();
         }
 #endif
         sec.rows.push_back({"GPU Adapter", adapter, debug_hud::Tone::Normal});
@@ -1785,15 +1968,31 @@ debug_hud::Snapshot build_ps2_debug_hud_snapshot(int win_w, int win_h) {
                       static_cast<unsigned long long>(vram_mb));
         sec.rows.push_back({"Viewport", buf, debug_hud::Tone::Muted});
 
+        const auto vram = win_perf::query_process_vram_mb(audio_seconds());
+        if (vram.valid) {
+            std::snprintf(buf, sizeof(buf), "%llu / %llu MB",
+                          static_cast<unsigned long long>(vram.used_mb),
+                          static_cast<unsigned long long>(vram.budget_mb));
+            const bool high_vram = vram.budget_mb > 0 && (vram.used_mb * 100u >= vram.budget_mb * 85u);
+            sec.rows.push_back({"VRAM", buf, high_vram ? debug_hud::Tone::Warn : debug_hud::Tone::Normal});
+        }
+
+        const bool beta_fx = g_experimental_beta.load(std::memory_order_relaxed);
         std::string fx;
+        if (beta_fx && g_ssaa_downsample) fx += "SSAA ";
         if (g_fsr_upscale > 0) fx += (g_fsr_upscale == 2 ? "FSR-Ultra " : "FSR-Qual ");
+        if (g_cas_sharpen > 0) fx += "CAS ";
         if (g_aa_mode > 0) fx += (g_aa_mode == 2 ? "FXAA-HQ " : "FXAA ");
-        if (g_ssao > 0) fx += "SSAO ";
+        if (beta_fx && g_ssao > 0) fx += "SSAO ";
+        if (beta_fx && g_ssgi > 0) fx += "SSGI ";
         if (g_bloom > 0) fx += "Bloom ";
-        if (g_crt_mask > 0) fx += "CRT ";
-        if (g_deinterlace) fx += "Deint";
+        if (beta_fx && g_filmic) fx += "Filmic ";
+        if (beta_fx && g_crt_mask > 0) fx += "CRT ";
+        if (g_deinterlace) fx += "Deint ";
+        if (half_res_fx) fx += "[Half-Res]";
         if (fx.empty()) fx = "Stock Clean";
-        sec.rows.push_back({"Post-FX", fx, debug_hud::Tone::Muted});
+        else if (fx.back() == ' ') fx.pop_back();
+        sec.rows.push_back({"Post-FX", fx, half_res_fx ? debug_hud::Tone::Good : debug_hud::Tone::Muted});
 
 #ifdef PS2_GPU
         if (g_gpu_present) {
@@ -1803,10 +2002,65 @@ debug_hud::Snapshot build_ps2_debug_hud_snapshot(int win_w, int win_h) {
                           ts.active_packs, ts.resident_textures, ts.indexed_textures,
                           static_cast<double>(ts.resident_bytes) / (1024.0 * 1024.0));
             sec.rows.push_back({"HD Tex Packs", buf, ts.active_packs > 0 && ts.overrides_enabled ? debug_hud::Tone::Good : debug_hud::Tone::Muted});
+
+            const std::string vbud_env = ps2::os::env("PS2_VRAM_BUDGET_MB");
+            const std::string vbud_lbl = vbud_env.empty() ? "Auto" : (vbud_env + "M");
+            const bool vguard_off = (ps2::os::env("PS2_VRAM_GUARD") == "0");
+            const bool hwdraw_on = (ps2::os::env("PS2_GPU_HW_DRAW") == "1");
+            std::snprintf(buf, sizeof(buf), "Pool %s  •  Guard %s  •  HW-Draw %s",
+                          vbud_lbl.c_str(),
+                          vguard_off ? "OFF" : "Auto(<=10G)",
+                          hwdraw_on ? "ON" : "OFF");
+            sec.rows.push_back({"VRAM / Cache", buf, debug_hud::Tone::Muted});
+
+            if (!ps2::gs::gpu::hwgs_hud_stats().enabled) {
+                sec.rows.push_back({"GS Pipeline", "Compute GS (NFG-HWGS OFF)", debug_hud::Tone::Muted});
+            }
         }
 #endif
         snap.right_sections.push_back(std::move(sec));
     }
+
+#ifdef PS2_GPU
+    // ---- RIGHT 1B: NFG-HWGS LIVE TELEMETRY (when NFG_HWGS=1) ----
+    if (const auto hwgs = ps2::gs::gpu::hwgs_hud_stats(); hwgs.enabled) {
+        debug_hud::Section sec;
+        sec.title = "NFG-HWGS [BETA]";
+        char buf[160];
+
+        std::snprintf(buf, sizeof(buf), "%s  •  %ux  •  MSAA %ux  •  %u pipes",
+                      hwgs.takeover ? "Takeover" : "Shadow",
+                      hwgs.scale, hwgs.msaa, hwgs.compiled_pipelines);
+        sec.rows.push_back({"Mode / Pipes", buf, hwgs.active ? debug_hud::Tone::Good : debug_hud::Tone::Warn});
+
+        std::snprintf(buf, sizeof(buf), "%.1f%% HW  •  %llu/%llu batches  •  %llu shapes",
+                      hwgs.hw_eligible_pct,
+                      static_cast<unsigned long long>(hwgs.batches_hw),
+                      static_cast<unsigned long long>(hwgs.batches_total),
+                      static_cast<unsigned long long>(hwgs.shapes_hw));
+        sec.rows.push_back({"Routing", buf, hwgs.hw_eligible_pct >= 80.0 ? debug_hud::Tone::Good : debug_hud::Tone::Warn});
+
+        std::snprintf(buf, sizeof(buf), "%llu passes  •  %llu draws  •  %llu verts",
+                      static_cast<unsigned long long>(hwgs.passes),
+                      static_cast<unsigned long long>(hwgs.draws),
+                      static_cast<unsigned long long>(hwgs.verts));
+        sec.rows.push_back({"GPU Work", buf, debug_hud::Tone::Normal});
+
+        std::snprintf(buf, sizeof(buf), "loads %llu  •  stores %llu  •  disp %llu",
+                      static_cast<unsigned long long>(hwgs.loads),
+                      static_cast<unsigned long long>(hwgs.stores),
+                      static_cast<unsigned long long>(hwgs.displays));
+        const debug_hud::Tone sync_tone = (hwgs.stores > hwgs.passes && hwgs.passes > 0) ? debug_hud::Tone::Warn : debug_hud::Tone::Accent;
+        sec.rows.push_back({"VRAM Sync", buf, sync_tone});
+
+        std::snprintf(buf, sizeof(buf), "%u targets (~%.1f MB)  •  FB: %s (%llu)",
+                      hwgs.target_count, hwgs.target_vram_mb,
+                      hwgs.top_fallback_reason, static_cast<unsigned long long>(hwgs.top_fallback_count));
+        sec.rows.push_back({"Pool / Fallback", buf, debug_hud::Tone::Muted});
+
+        snap.right_sections.push_back(std::move(sec));
+    }
+#endif
 
     // ---- RIGHT 2: SESSION, MODS & CO-OP ----
     {
@@ -1882,13 +2136,20 @@ debug_hud::Snapshot build_ps2_debug_hud_snapshot(int win_w, int win_h) {
 
 // Makes the panel (the menu, Photo Mode bar, the note after it, or the compact corner FPS/Turbo HUD) for the window's size and hands it to the one who draws (or takes it away).
 void menu_paint(bool show_again) {
+    static debug_hud::Snapshot s_frozen_debug_snap;
+    static debug_hud::FrameTimeHistory s_frozen_debug_hist;
+    static bool s_frozen_debug_valid = false;
+    static debug_hud::FullHudCache s_debug_hud_cache;  // F10 Full HUD card backgrounds, reused between redraws
     if (show_again) g_menu_redraw = true;
     const bool photo_bar = g_photo_mode && !g_menu.is_open() && g_photo_show_bar;
     const bool coop_hud = !g_menu.is_open() && !g_photo_mode && g_note_text.empty() && g_coop.active() && g_coop.settings().show_hud;
     const bool coop_ov_want = !g_menu.is_open() && !g_photo_mode && g_coop_overlay.has_visible_content(g_coop);
-    const bool debug_full_want = !g_menu.is_open() && !g_photo_mode && g_note_text.empty() && (g_perf_hud == 2);
+    const bool debug_full_want = !g_photo_mode && g_note_text.empty() && (g_perf_hud == 2);
     const bool hud_want = !g_menu.is_open() && !g_photo_mode && g_note_text.empty() && !debug_full_want &&
                           ((g_perf_hud == 1) || g_ring_hud || g_strict_ring || turbo_active_now() || turbo_paused_for_ring_now()) && !g_hud_text.empty();
+    if (!g_menu.is_open()) {
+        s_frozen_debug_valid = false;
+    }
     bool mod_hud_want = false;
     bool mod_dev_want = false;
     {
@@ -1912,7 +2173,7 @@ void menu_paint(bool show_again) {
         v.scale_now = g_scale_now;
         v.scale_next = g_scale_next;
 #ifdef PS2_GPU
-        v.scale_live_limit = g_gpu_present ? std::max(1, static_cast<int>(ps2::gs::gpu::allocated_scale_limit())) : g_scale_now;
+        v.scale_live_limit = g_gpu_present ? std::max(1, static_cast<int>(ps2::gs::gpu::live_scale_limit())) : g_scale_now;
 #else
         v.scale_live_limit = g_scale_now;
 #endif
@@ -1938,10 +2199,22 @@ void menu_paint(bool show_again) {
         v.aspect_mode = g_aspect_mode;
         v.true_widescreen = g_true_widescreen;
         v.fmv_keep_43 = g_fmv_keep_43;
+        v.arachnophobia = g_arachnophobia;
+        v.foliage_sway = g_foliage_sway;
+    v.fmv_upscale = (g_fmv_upscale_env >= 0) ? g_fmv_upscale_env : g_fmv_upscale;
+    v.fmv_deblock = g_fmv_deblock;
+    v.fmv_sharpness = g_fmv_sharpness;
+    v.fmv_split_pos = g_fmv_split_pos;
+        v.gameplay_60fps = g_gameplay_60fps.load(std::memory_order_relaxed);
+        v.supports_60fps = (nocturne::active_ps2_game() == nocturne::Ps2GameProfile::Sh2 ||
+                            nocturne::active_ps2_game() == nocturne::Ps2GameProfile::Sh3);
+        v.supports_ring_hud = (nocturne::active_ps2_game() != nocturne::Ps2GameProfile::Sh1);
         v.hud_anchor_mode = g_hud_anchor_mode;
         v.anisotropy = g_anisotropy;
         v.force_bilinear_3d = g_force_bilinear_3d;
         v.ssaa_downsample = g_ssaa_downsample;
+        v.nfg_hwgs = g_nfg_hwgs;
+        v.nfg_hwgs_msaa = g_nfg_hwgs_msaa;
         v.fsr_upscale = g_fsr_upscale;
         v.cas_sharpen = g_cas_sharpen;
         v.aa_mode = g_aa_mode;
@@ -1961,6 +2234,7 @@ void menu_paint(bool show_again) {
         v.filmic = g_filmic;
         v.vignette = g_vignette;
         v.toast_theme = g_toast_theme;
+        v.button_icons = g_keys.button_icons;
         v.gpu_adapter = gpu_adapter_label(g_gpu_next);
         v.gpu_adapter_next = g_gpu_next != g_gpu_now;
         v.gpu_adapter_locked = g_gpu_locked;
@@ -1990,7 +2264,7 @@ void menu_paint(bool show_again) {
                               static_cast<double>(ts.resident_bytes) / (1024.0 * 1024.0));
                 v.hd_textures_detail = buf;
             } else {
-                v.hd_textures_detail = "(no packs in mods/textures)";
+                v.hd_textures_detail = nocturne::i18n::tr("qm.packs.hd_textures_empty", "(no packs in texture_packs)");
             }
         }
 #endif
@@ -1999,7 +2273,7 @@ void menu_paint(bool show_again) {
             if (fs.indexed_videos > 0) {
                 v.hd_fmv_detail = "(" + std::to_string(fs.indexed_videos) + " .mp4)";
             } else {
-                v.hd_fmv_detail = "(no .mp4 in mods/fmv)";
+                v.hd_fmv_detail = nocturne::i18n::tr("qm.packs.hd_fmv_empty", "(no .mp4 in video_packs)");
             }
         }
         v.fullscreen = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0;
@@ -2014,6 +2288,9 @@ void menu_paint(bool show_again) {
         v.slot_picker_on_quickkey = g_slot_picker_on_quickkey;
         v.autosave = g_autosave_on.load(std::memory_order_relaxed);
         v.turbo_speed = g_turbo_speed.load(std::memory_order_relaxed);
+        v.turbo_loads = g_turbo_loads.load(std::memory_order_relaxed);
+        v.stutter_log = g_stutter_recording.load(std::memory_order_relaxed);
+        v.low_latency = g_low_latency.load(std::memory_order_relaxed);
         v.turbo_ring_pause = g_turbo_ring_pause.load(std::memory_order_relaxed);
         if (g_menu.on_save_states_page()) {
             for (int i = 0; i < 10; ++i) v.slots[i] = ps2::quick_slot_info(i);
@@ -2034,6 +2311,7 @@ void menu_paint(bool show_again) {
         }
 
         v.master_volume = g_master_vol;
+    v.volume_boost = g_volume_boost;
         v.muted = g_muted;
         v.audio_device = g_audio_device.empty() ? "System Default" : g_audio_device;
         v.audio_stretch = g_audio_stretch;
@@ -2043,6 +2321,11 @@ void menu_paint(bool show_again) {
 
         if (g_menu.on_keys_page()) {
             for (int a = 0; a < keymap::kChangeableCount; ++a) v.key_rows.push_back({keymap::action_label(a), keymap::keys_text(g_keys, a)});
+            const std::string unbound_lbl = nocturne::i18n::tr("qm.keys.unbound", "Unbound");
+            v.key_rows.push_back({nocturne::i18n::tr("qm.keys.quicksave_kb", "Quick Save Hotkey (Optional)"),
+                                  g_hotkeys.quicksave_kb.empty() ? unbound_lbl : g_hotkeys.quicksave_kb});
+            v.key_rows.push_back({nocturne::i18n::tr("qm.keys.quickload_kb", "Quick Load Hotkey (Optional)"),
+                                  g_hotkeys.quickload_kb.empty() ? unbound_lbl : g_hotkeys.quickload_kb});
             v.key_note = g_key_note;
         }
         std::vector<achievements::Entry> ach_snapshot;
@@ -2050,8 +2333,13 @@ void menu_paint(bool show_again) {
             std::lock_guard<std::mutex> lk(g_ach_mutex);
             v.ach_unlocked = g_achievements.unlocked_count();
             v.ach_total = g_achievements.total_count();
+            v.ach_points = g_achievements.points_unlocked();
+            v.ach_points_total = g_achievements.points_total();
+            v.ach_game = g_achievements.game_title();
+            v.ach_user = g_achievements.user();
             if (g_menu.on_achievements_page()) ach_snapshot = g_achievements.entries();
         }
+        v.ach_ra_on = g_experimental_beta.load(std::memory_order_relaxed) && !g_coop.active();
         if (g_menu.on_achievements_page()) v.ach_entries = &ach_snapshot;
         {
             std::lock_guard<std::mutex> mlk(g_mod_mutex);
@@ -2119,50 +2407,81 @@ void menu_paint(bool show_again) {
     }
     if ((mod_hud_want || mod_dev_want || coop_ov_want || debug_full_want || (coop_hud && hud_want)) &&
         g_menu_picture.width > 0 && g_menu_picture.height > 0) {
-        if (g_menu_picture.x != 0 || g_menu_picture.y != 0 || g_menu_picture.width != w || g_menu_picture.height != h) {
-            std::vector<std::uint32_t> full(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0u);
+        if (g_menu.is_open() && debug_full_want) {
+            if (!s_frozen_debug_valid) {
+                s_frozen_debug_snap = build_ps2_debug_hud_snapshot(w, h);
+                s_frozen_debug_snap.subtitle += "  •  FROZEN";
+                s_frozen_debug_hist = g_debug_frame_hist;
+                s_frozen_debug_valid = true;
+            }
+            // Composite the frozen F10 Debug HUD onto the full window first, then blend the centered F1 menu on top
+            // so stats stay bright & readable on the sides while F1 controls are never obscured on narrow screens.
+            static std::vector<std::uint32_t> s_full_buf;
+            s_full_buf.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0u);
+            ui_draw::Surface msurf(s_full_buf.data(), w, h);
+            debug_hud::draw_full(msurf, s_frozen_debug_snap, s_frozen_debug_hist, 0, &s_debug_hud_cache);
             for (int ry = 0; ry < g_menu_picture.height; ++ry) {
                 const int dy = g_menu_picture.y + ry;
                 if (dy < 0 || dy >= h) continue;
                 for (int rx = 0; rx < g_menu_picture.width; ++rx) {
                     const int dx = g_menu_picture.x + rx;
                     if (dx < 0 || dx >= w) continue;
-                    full[static_cast<std::size_t>(dy) * static_cast<std::size_t>(w) + static_cast<std::size_t>(dx)] =
-                        g_menu_picture.rgba[static_cast<std::size_t>(ry) * static_cast<std::size_t>(g_menu_picture.width) + static_cast<std::size_t>(rx)];
+                    const std::uint32_t px = g_menu_picture.rgba[static_cast<std::size_t>(ry) * static_cast<std::size_t>(g_menu_picture.width) + static_cast<std::size_t>(rx)];
+                    if ((px >> 24) != 0u) msurf.blend_px(dx, dy, px);
                 }
             }
-            g_menu_picture.rgba.swap(full);
+            g_menu_picture.rgba.swap(s_full_buf);
             g_menu_picture.x = 0;
             g_menu_picture.y = 0;
             g_menu_picture.width = w;
             g_menu_picture.height = h;
-        }
-        ui_draw::Surface msurf(g_menu_picture.rgba.data(), g_menu_picture.width, g_menu_picture.height);
-        if (mod_hud_want || mod_dev_want) {
-            std::lock_guard<std::mutex> mlk(g_mod_mutex);
-            if (mod_hud_want) {
-                mod_overlays::draw_canvas_commands(msurf, g_mod_engine.canvas_cmds());
-                mod_overlays::draw_hud_widgets(msurf, g_mod_engine.hud_widgets());
+        } else {
+            if (g_menu_picture.x != 0 || g_menu_picture.y != 0 || g_menu_picture.width != w || g_menu_picture.height != h) {
+                static std::vector<std::uint32_t> s_full_buf2;
+                s_full_buf2.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0u);
+                for (int ry = 0; ry < g_menu_picture.height; ++ry) {
+                    const int dy = g_menu_picture.y + ry;
+                    if (dy < 0 || dy >= h) continue;
+                    for (int rx = 0; rx < g_menu_picture.width; ++rx) {
+                        const int dx = g_menu_picture.x + rx;
+                        if (dx < 0 || dx >= w) continue;
+                        s_full_buf2[static_cast<std::size_t>(dy) * static_cast<std::size_t>(w) + static_cast<std::size_t>(dx)] =
+                            g_menu_picture.rgba[static_cast<std::size_t>(ry) * static_cast<std::size_t>(g_menu_picture.width) + static_cast<std::size_t>(rx)];
+                    }
+                }
+                g_menu_picture.rgba.swap(s_full_buf2);
+                g_menu_picture.x = 0;
+                g_menu_picture.y = 0;
+                g_menu_picture.width = w;
+                g_menu_picture.height = h;
             }
-            if (mod_dev_want) mod_overlays::draw_dev_inspector(msurf, g_mod_engine, ps2::g_ram, ps2::kRamSize);
-        }
-        if (coop_ov_want) {
-            g_coop_overlay.draw(msurf, g_coop);
-        }
-        if (debug_full_want) {
-            const auto snap = build_ps2_debug_hud_snapshot(w, h);
-            debug_hud::draw_full(msurf, snap, g_debug_frame_hist, 0);
-        } else if (coop_hud && hud_want) {
-            quickmenu::Picture pill;
-            quickmenu::Menu::draw_perf_hud(w, h, g_hud_text, turbo_active_now(), pill);
-            for (int ry = 0; ry < pill.height; ++ry) {
-                const int dy = pill.y + ry;
-                if (dy < 0 || dy >= h) continue;
-                for (int rx = 0; rx < pill.width; ++rx) {
-                    const int dx = pill.x + rx;
-                    if (dx < 0 || dx >= w) continue;
-                    const std::uint32_t px = pill.rgba[static_cast<std::size_t>(ry) * static_cast<std::size_t>(pill.width) + static_cast<std::size_t>(rx)];
-                    if ((px >> 24) != 0u) msurf.blend_px(dx, dy, px);
+            ui_draw::Surface msurf(g_menu_picture.rgba.data(), g_menu_picture.width, g_menu_picture.height);
+            if (mod_hud_want || mod_dev_want) {
+                std::lock_guard<std::mutex> mlk(g_mod_mutex);
+                if (mod_hud_want) {
+                    mod_overlays::draw_canvas_commands(msurf, g_mod_engine.canvas_cmds());
+                    mod_overlays::draw_hud_widgets(msurf, g_mod_engine.hud_widgets());
+                }
+                if (mod_dev_want) mod_overlays::draw_dev_inspector(msurf, g_mod_engine, ps2::g_ram, ps2::kRamSize);
+            }
+            if (coop_ov_want) {
+                g_coop_overlay.draw(msurf, g_coop);
+            }
+            if (debug_full_want) {
+                const auto snap = build_ps2_debug_hud_snapshot(w, h);
+                debug_hud::draw_full(msurf, snap, g_debug_frame_hist, 0, &s_debug_hud_cache);
+            } else if (coop_hud && hud_want) {
+                quickmenu::Picture pill;
+                quickmenu::Menu::draw_perf_hud(w, h, g_hud_text, turbo_active_now(), pill);
+                for (int ry = 0; ry < pill.height; ++ry) {
+                    const int dy = pill.y + ry;
+                    if (dy < 0 || dy >= h) continue;
+                    for (int rx = 0; rx < pill.width; ++rx) {
+                        const int dx = pill.x + rx;
+                        if (dx < 0 || dx >= w) continue;
+                        const std::uint32_t px = pill.rgba[static_cast<std::size_t>(ry) * static_cast<std::size_t>(pill.width) + static_cast<std::size_t>(rx)];
+                        if ((px >> 24) != 0u) msurf.blend_px(dx, dy, px);
+                    }
                 }
             }
         }
@@ -2228,9 +2547,11 @@ void open_menu(const char *why) {
     g_note_text.clear();
     g_key_note.clear();
     g_menu.open();
-    g_menu.set_key_rows(keymap::kChangeableCount);
-    g_menu_hold.store(true, std::memory_order_release);
-    if (g_pipe) g_pipe->set_paused(true);
+    g_menu.set_key_rows(keymap::kChangeableCount + 2);
+    if (!g_coop.active()) {
+        g_menu_hold.store(true, std::memory_order_release);
+        if (g_pipe) g_pipe->set_paused(true);
+    }
     g_menu_opened_ticks = SDL_GetTicks();
     SDL_SetRelativeMouseMode(SDL_FALSE);  // the pointer can click the entries
     SDL_ShowCursor(SDL_ENABLE);
@@ -2239,6 +2560,7 @@ void open_menu(const char *why) {
         refresh_title();
     }
     std::fprintf(stderr, "[menu] the quick menu opens (%s) at frame %llu; the game waits\n", why, static_cast<unsigned long long>(ps2::frames_run()));
+    if (g_beep_on) g_ui_chimes.trigger(ui_chimes::Kind::MenuOpen);
     menu_paint();
 }
 
@@ -2252,6 +2574,7 @@ void close_menu(const char *why) {
     std::fprintf(stderr, "[menu] the quick menu closes (%s) after %.1f s; the game goes on\n", why, (SDL_GetTicks() - g_menu_opened_ticks) / 1000.0);
     if (g_pipe) g_pipe->set_paused(false);
     g_menu_hold.store(false, std::memory_order_release);
+    if (g_beep_on) g_ui_chimes.trigger(ui_chimes::Kind::MenuClose);
 }
 
 void close_menu_if_open(const char *why) { close_menu(why); }
@@ -2303,7 +2626,7 @@ void exit_photo_mode(const char *why) {
 }
 
 void set_notice(const std::string &text) {
-    g_notice_text = text;
+    g_notice_text = nocturne::prompts::plain(text);  // the window title can't draw button icons
     g_notice_until = SDL_GetTicks() + 5000;
     refresh_title();
 }
@@ -2373,8 +2696,9 @@ void poll_autosave_emulation() {
 
     const nocturne::Ps2GameProfile prof = nocturne::active_ps2_game();
     if (prof == nocturne::Ps2GameProfile::Sh1) {
-        // Shadow Hearts (SLUS-20347): live save block at 0x00100000
-        // Only autosave on field room transitions when Yuri has joined, playtime >= 2s, and not in battle/3D event
+        // Shadow Hearts (SLUS-20347): verify NTSC-U signature ("Changchun" @ 0x004CAE40) so JP/PAL never misfire
+        if (ps2::ld32(0x004CAE40u) != 0x6E616843u || ps2::ld32(0x004CAE44u) != 0x6E756863u) return;
+        // Live save block at 0x00100000: only autosave on field transitions when Yuri joined, playtime >= 2s, not in battle/event
         if ((ps2::ld8(0x00100280u) & 0x40u) == 0u) return;
         const std::uint32_t pt_ms = ps2::ld32(0x0010000Cu);
         if (pt_ms < 2000u || pt_ms > 3600000000u) return;
@@ -2469,6 +2793,65 @@ void poll_autosave_emulation() {
     g_autosave_trigger.store(true, std::memory_order_release);
 }
 
+// RetroAchievements, once per vblank on the emulation thread. On only with [BETA] on and outside co-op (each player's
+// unlocks must come from their own play). Rules: .agents/rules/retroachievements-compliance.md.
+extern "C" const char nocturne_build_version[];
+extern "C" const char nocturne_build_commit[];
+
+namespace {
+
+nocturne::ra::SectorReader ps2_disc_reader() {
+    return [](std::uint32_t lba, void *out, std::size_t bytes) -> std::size_t {
+        // rcheevos asks for whole 2048-byte sectors (or less of the last one); ps2::disc reads whole sectors.
+        std::uint8_t sector[2048];
+        if (bytes > sizeof sector || !ps2::disc::read(lba, 1, sector)) return 0;
+        std::memcpy(out, sector, bytes);
+        return bytes;
+    };
+}
+
+void ra_frame(bool paused) {
+    const bool want = g_experimental_beta.load(std::memory_order_relaxed) && !g_coop.active();
+    if (!want) {
+        if (g_ra) {
+            g_ra.reset();
+            std::lock_guard<std::mutex> lk(g_ach_mutex);
+            g_achievements.clear_list();
+        }
+        return;
+    }
+    if (!g_ra) {
+        nocturne::ra::EngineLink::Setup setup;
+        setup.console = nocturne::ra::Console::Ps2;
+        setup.game = nocturne::active_ps2_game() == nocturne::Ps2GameProfile::Sh1 ? achievements::CatalogGame::ShadowHearts1
+                     : nocturne::active_ps2_game() == nocturne::Ps2GameProfile::Sh3 ? achievements::CatalogGame::FromTheNewWorld
+                                                                                     : achievements::CatalogGame::Covenant;
+        setup.root = npc_duel::find_nocturne_root();
+        setup.read_memory = [](std::uint32_t address, std::uint8_t *out, std::uint32_t bytes) -> std::uint32_t {
+            return nocturne::ra::copy_ps2(ps2::g_ram, ps2::g_spr, address, out, bytes);
+        };
+        setup.list = &g_achievements;
+        setup.list_mutex = &g_ach_mutex;
+        setup.version = nocturne_build_version;
+        setup.commit = nocturne_build_commit;
+        g_ra = std::make_unique<nocturne::ra::EngineLink>(std::move(setup));
+        g_ra_disc = ps2::disc::active_disc();
+        if (!g_ra->start(ps2_disc_reader())) {
+            // Not logged in from the launcher: keep the (inactive) link so this is not retried every frame.
+            return;
+        }
+    }
+    if (!g_ra->active()) return;
+    const int disc = ps2::disc::active_disc();
+    if (disc != g_ra_disc) {
+        g_ra_disc = disc;
+        g_ra->change_disc(ps2_disc_reader());
+    }
+    g_ra->frame(paused, audio_seconds());
+}
+
+}  // namespace
+
 void poll_achievements_emulation() {
     bool ach_paused = false;
     {
@@ -2481,10 +2864,14 @@ void poll_achievements_emulation() {
                 g_mod_engine.on_boot(ps2::g_ram, ps2::kRamSize);
             }
             g_mod_engine.set_coop_gameplay_paused(g_coop.active() && g_coop.mod_mismatch());
+            g_mod_engine.automation().set_allowed(!g_coop.active());
             g_mod_engine.on_frame(ps2::g_ram, ps2::kRamSize);
             auto toasts = g_mod_engine.take_toasts();
             for (auto &t : toasts) {
-                if (g_mod_toast_pending.size() < 8) g_mod_toast_pending.push_back(std::move(t));
+                if (g_mod_toast_pending.size() < 8) {
+                    g_mod_toast_pending.push_back(std::move(t));
+                    g_mod_toast_has_pending.store(true, std::memory_order_release);
+                }
             }
         }
         if (g_cheat_engine.active_cheat_count() > 0) {
@@ -2495,15 +2882,11 @@ void poll_achievements_emulation() {
         }
         ach_paused = g_mod_engine.achievements_paused() || g_cheat_engine.achievements_paused();
     }
+    ra_frame(ach_paused);
     if (!ach_paused) {
         static std::uint32_t s_ach_poll_div = 0;
         if ((++s_ach_poll_div % 6u) == 0u) {
-            std::vector<std::pair<std::string, std::string>> newly_unlocked;
-            {
-                std::lock_guard<std::mutex> lk(g_ach_mutex);
-                g_achievements.poll_ram(ps2::disc::active_disc() + 1);
-                newly_unlocked = g_achievements.take_recent_unlocks();
-            }
+            const std::vector<std::string> newly_unlocked = g_ra ? g_ra->take_new_unlocks() : std::vector<std::string>{};
             static cards::Collection s_ps2_cards;
             static bool s_ps2_cards_loaded = false;
             static bool s_ps2_bw_seeded = false;
@@ -2521,23 +2904,22 @@ void poll_achievements_emulation() {
                 : ((g_game_title.find("Covenant") != std::string::npos) ? cards::SeriesGame::Covenant
                                                                         : cards::SeriesGame::ShadowHearts1);
 
+            const bool tarot_beta_on = g_experimental_beta.load(std::memory_order_relaxed);
             for (const auto &u : newly_unlocked) {
-                if (g_coop.active()) {
-                    g_coop.share_trophy_unlock(u.first, u.second);
-                }
-                if (ensure_ps2_cards()) {
+                if (tarot_beta_on && ensure_ps2_cards()) {
                     s_ps2_cards.reload_if_changed();
                     const int cat = ((ps2::frames_run() & 1u) == 0u)
                         ? static_cast<int>(cards::CardCategory::MainCharacter)
                         : static_cast<int>(cards::CardCategory::Npc);
-                    const auto drop = s_ps2_cards.roll_single_card(sg, 1, "Trophy: " + u.second, {}, cat, false);
+                    const auto drop = s_ps2_cards.roll_single_card(sg, 1, "Achievement: " + u, {}, cat, false);
                     if (const auto *def = cards::find_card_def(drop.card_id)) {
-                        set_notice("Card Earned! [" + cards::variant_label(drop.rarity, drop.foil) + "] " + def->name);
+                        queue_emu_notice("Soul Tarot Earned! [" + cards::variant_label(drop.rarity, drop.foil) + "] " + def->name);
                     }
                 }
             }
 
-            // Automatic Battle Victory Card Drops across SH1, Covenant, and From the New World
+            // Automatic Battle Victory Soul Tarot [BETA] Card Drops across SH1, Covenant, and From the New World
+            if (tarot_beta_on) {
             std::uint32_t cur_bw = 0u;
             bool bw_valid = false;
             if (sg == cards::SeriesGame::ShadowHearts1) {
@@ -2568,12 +2950,13 @@ void poll_achievements_emulation() {
                             : static_cast<int>(cards::CardCategory::Beast);
                         const auto drop = s_ps2_cards.roll_single_card(sg, 0, "Battle Drop", {}, bcat, false);
                         if (const auto *def = cards::find_card_def(drop.card_id)) {
-                            set_notice("Card Drop! [" + cards::variant_label(drop.rarity, drop.foil) + "] " + def->name);
+                            queue_emu_notice("Soul Tarot Drop! [" + cards::variant_label(drop.rarity, drop.foil) + "] " + def->name);
                         }
                     }
                 } else if (cur_bw < s_ps2_prev_bw) {
                     s_ps2_prev_bw = cur_bw;  // Save state or new game loaded
                 }
+            }
             }
         }
     }
@@ -2587,19 +2970,40 @@ struct PendingAchShot {
     bool active = false;
 } g_pending_ach_shot;
 
+// PS2_SCALE_SWITCH=<vblank>,<scale>: switch the scale live once at that vblank, to test the live path without the menu.
+// Runs from the window's poll and from the headless drawing loop (main.cpp), both on the drawing thread.
+void scale_switch_test() {
+#ifdef PS2_GPU
+    static const auto test_switch = [] {
+        unsigned long long at = 0, sc = 0;
+        std::sscanf(ps2::os::env("PS2_SCALE_SWITCH").c_str(), "%llu,%llu", &at, &sc);
+        return std::pair<unsigned long long, unsigned long long>{at, sc};
+    }();
+    static bool done = false;
+    if (done || !test_switch.first || test_switch.second < 1 || ps2::frame_count() < test_switch.first) return;
+    done = true;
+    const bool ok = ps2::gs::gpu::set_live_scale(static_cast<std::uint32_t>(test_switch.second));
+    g_scale_now = static_cast<int>(ps2::gs::gpu::active_scale());
+    g_scale_next = g_scale_now;  // so tick_adaptive_scale does not switch back
+    std::fprintf(stderr, "[scale-test] vblank %llu: live switch to %llux %s\n", static_cast<unsigned long long>(ps2::frame_count()),
+                 test_switch.second, ok ? "done" : "refused");
+#endif
+}
+
 void tick_adaptive_scale() {
 #ifdef PS2_GPU
+    scale_switch_test();
     if (!g_gpu_present || g_menu.is_open()) return;
     if (!g_adaptive_scale) {
         if (g_scale_now != g_scale_next && g_scale_next >= 1 &&
-            g_scale_next <= static_cast<int>(ps2::gs::gpu::allocated_scale_limit())) {
+            g_scale_next <= static_cast<int>(ps2::gs::gpu::live_scale_limit())) {
             if (ps2::gs::gpu::set_live_scale(static_cast<std::uint32_t>(g_scale_next)))
                 g_scale_now = static_cast<int>(ps2::gs::gpu::active_scale());
         }
         g_adaptive_high_count = g_adaptive_low_count = 0;
         return;
     }
-    const int base_scale = std::min(g_scale_next, static_cast<int>(ps2::gs::gpu::allocated_scale_limit()));
+    const int base_scale = std::min(g_scale_next, static_cast<int>(ps2::gs::gpu::live_scale_limit()));
     if (base_scale < 2) return;
     const int min_scale = std::max(1, base_scale - 1);
     const double submit_ms = ps2::gs::gpu::recent_submit_ms();
@@ -2738,7 +3142,71 @@ int mouse_input(Uint8 button) {
 
 // The keys page waits for a key: the next key or mouse button (wheel too) is the highlighted button's new key. Esc or a controller button
 // cancels. Always true for the events that belong to input (nothing reaches the game).
+void save_setting(const char *key, const std::string &value, const char *what);
+
 bool capture_event(const SDL_Event &e) {
+    const int action = g_menu.key_row();
+    const bool is_hotkey_row = (action == keymap::kChangeableCount || action == keymap::kChangeableCount + 1);
+    if (is_hotkey_row) {
+        const bool is_qs = (action == keymap::kChangeableCount);
+        const char *ini_key = is_qs ? "hotkey_quicksave_kb" : "hotkey_quickload_kb";
+        const char *label = is_qs ? "Quick Save Hotkey" : "Quick Load Hotkey";
+        std::string &target = is_qs ? g_hotkeys.quicksave_kb : g_hotkeys.quickload_kb;
+        switch (e.type) {
+        case SDL_KEYDOWN: {
+            if (e.key.repeat) return true;
+            const SDL_Scancode sc = e.key.keysym.scancode;
+            if (sc == SDL_SCANCODE_ESCAPE) {
+                g_menu.stop_capture();
+                g_key_note = "Nothing changed.";
+                menu_paint();
+                return true;
+            }
+            if (sc == SDL_SCANCODE_BACKSPACE || sc == SDL_SCANCODE_DELETE) {
+                target.clear();
+                save_setting(ini_key, "none", label);
+                g_menu.stop_capture();
+                g_key_note = std::string(label) + " cleared (Unbound).";
+                menu_paint();
+                return true;
+            }
+            const char *kname = SDL_GetScancodeName(sc);
+            if (!kname || !*kname || nocturne::hotkeys::is_modifier_key_name(kname)) {
+                return true;  // wait for non-modifier key to complete the chord
+            }
+            const bool kc = (e.key.keysym.mod & KMOD_CTRL) != 0;
+            const bool ks = (e.key.keysym.mod & KMOD_SHIFT) != 0;
+            const bool ka = (e.key.keysym.mod & KMOD_ALT) != 0;
+            const std::string chord = nocturne::hotkeys::format_kb_chord(kname, kc, ks, ka);
+            if (chord.empty()) return true;
+            if (nocturne::hotkeys::kb_chord_is_hard_reserved(chord)) {
+                g_key_note = "F1 and Escape are reserved for the Quick Menu. Press another key or Esc to cancel.";
+                menu_paint();
+                return true;
+            }
+            target = chord;
+            save_setting(ini_key, chord, label);
+            g_menu.stop_capture();
+            g_key_note = std::string(label) + " -> " + chord;
+            if (nocturne::hotkeys::kb_chord_overlaps_mod_key(chord)) {
+                g_key_note += " (Note: F5-F8 also trigger Lua Mod / Co-op keys)";
+            }
+            std::fprintf(stderr, "[menu] hotkey: %s\n", g_key_note.c_str());
+            menu_paint();
+            return true;
+        }
+        case SDL_CONTROLLERBUTTONDOWN:
+            g_menu.stop_capture();
+            g_key_note = "Nothing changed.";
+            menu_paint();
+            return true;
+        case SDL_KEYUP: case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: case SDL_MOUSEWHEEL:
+        case SDL_MOUSEMOTION: case SDL_CONTROLLERBUTTONUP: case SDL_CONTROLLERAXISMOTION:
+            return true;
+        default:
+            return false;
+        }
+    }
     int input = 0;
     switch (e.type) {
     case SDL_KEYDOWN:
@@ -2764,7 +3232,6 @@ bool capture_event(const SDL_Event &e) {
     if (input == 0) return true;
     std::vector<int> changed;
     std::string message;
-    const int action = g_menu.key_row();
     if (!keymap::assign_input(g_keys, action, input, changed, message)) {
         g_key_note = message;  // (it stays waiting)
     } else {
@@ -2787,7 +3254,7 @@ void apply_new_scale(int new_scale) {
     g_keys.scale = g_scale_next;
     rewrite_keys_file([](const std::string &t) { return keymap::with_scale(t, g_scale_next); }, "resolution");
 #ifdef PS2_GPU
-    if (g_gpu_present && g_scale_next <= static_cast<int>(ps2::gs::gpu::allocated_scale_limit())) {
+    if (g_gpu_present && g_scale_next <= static_cast<int>(ps2::gs::gpu::live_scale_limit())) {
         if (ps2::gs::gpu::set_live_scale(static_cast<std::uint32_t>(g_scale_next)))
             g_scale_now = static_cast<int>(ps2::gs::gpu::active_scale());
     }
@@ -2828,7 +3295,7 @@ void open_save_picker_menu(quickmenu::SavePickerMode mode, const char *why) {
         g_note_text.clear();
         g_key_note.clear();
         g_menu.open_save_picker(mode, g_save_slot);
-        g_menu.set_key_rows(keymap::kChangeableCount);
+        g_menu.set_key_rows(keymap::kChangeableCount + 2);
         g_menu_hold.store(true, std::memory_order_release);
         if (g_pipe) g_pipe->set_paused(true);
         g_menu_opened_ticks = SDL_GetTicks();
@@ -2865,7 +3332,7 @@ void do_slot_load(int slot, bool from_menu) {
 }
 
 void apply_graphics_preset(int idx) {
-    idx = std::clamp(idx, 0, 3);
+    idx = std::clamp(idx, 0, g_experimental_beta.load(std::memory_order_relaxed) ? 4 : 3);
     g_preset_index = idx;
     struct PresetDef {
         const char *name;
@@ -2886,19 +3353,23 @@ void apply_graphics_preset(int idx) {
         bool adaptive_scale;
         bool perf_hud;
     };
-    static constexpr PresetDef kPresets[4] = {
-        {"Nocturne Turbo", "vulkan", "Immediate", 4, 1, true,  5, 2, false, 20,  0, 0, false,  0, 110, true,  true},
-        {"Balanced 1080p", "vulkan", "Mailbox",   3, 1, true,  5, 2, false,  0,  0, 0, false,  0, 100, true,  false},
-        {"Authentic PS2",  "vulkan", "Mailbox",   1, 0, false, 2, 0, false,  0,  0, 0, false,  0, 100, false, false},
-        {"4K Ultra",       "vulkan", "Mailbox",   6, 1, true,  5, 2, true,  30, 20, 0, true,  15, 105, true,  false},
+    static constexpr PresetDef kPresets[5] = {
+        {"Nocturne Turbo", "auto", "Immediate", 4, 1, true,  5, 2, false, 20,  0, 0, false,  0, 110, true,  true},
+        {"Balanced 1080p", "auto", "Mailbox",   3, 1, true,  5, 2, false,  0,  0, 0, false,  0, 100, true,  false},
+        {"Authentic PS2",  "auto", "Mailbox",   1, 0, false, 2, 0, false,  0,  0, 0, false,  0, 100, false, false},
+        // sharp_3d stays off on every preset: it snaps the games' own bilinear textures to hard texel blocks (#21)
+        {"4K Ultra",       "auto", "Mailbox",   6, 1, true,  5, 2, false, 30, 20, 0, true,  15, 105, true,  false},
+        // Our Hardware GS at 4x with 4x MSAA; the HWGS, MSAA and post-AA choices are set below (same as the launcher).
+        {"NFG Hardware",   "auto", "Mailbox",   4, 1, true,  5, 2, false,  0,  0, 0, false,  0, 100, true,  false},
     };
     const PresetDef &p = kPresets[idx];
+    const bool beta_on = g_experimental_beta.load(std::memory_order_relaxed);
     const int target_scale = std::clamp(p.scale, 1, max_scale_limit());
     if (!g_scale_locked) {
         g_scale_next = target_scale;
         g_keys.scale = g_scale_next;
 #ifdef PS2_GPU
-        if (g_gpu_present && g_scale_next <= static_cast<int>(ps2::gs::gpu::allocated_scale_limit())) {
+        if (g_gpu_present && g_scale_next <= static_cast<int>(ps2::gs::gpu::live_scale_limit())) {
             if (ps2::gs::gpu::set_live_scale(static_cast<std::uint32_t>(g_scale_next)))
                 g_scale_now = static_cast<int>(ps2::gs::gpu::active_scale());
         }
@@ -2933,10 +3404,10 @@ void apply_graphics_preset(int idx) {
     }
     g_sharp_3d_next = p.sharp_3d;
     g_keys.sharp_3d = g_sharp_3d_next ? 1 : 0;
-    g_ssao = p.ssao;
+    g_ssao = beta_on ? p.ssao : 0;
     g_bloom = p.bloom;
-    g_ssgi = p.ssgi;
-    g_filmic = p.filmic;
+    g_ssgi = beta_on ? p.ssgi : 0;
+    g_filmic = beta_on && p.filmic;
     g_vignette = p.vignette;
     g_saturation = p.saturation;
     g_brightness = 0;
@@ -2961,6 +3432,21 @@ void apply_graphics_preset(int idx) {
     g_keys.perf_hud = g_perf_hud;
     g_audio_stretch = true;
     g_keys.audio_stretch = 1;
+    const bool hwgs_was = g_nfg_hwgs;
+    const int msaa_was = g_nfg_hwgs_msaa;
+    if (idx == 4) {
+        // MSAA smooths the edges, so no FXAA (it blurs text) and no FSR (the picture is already rendered at 4x).
+        g_nfg_hwgs = true;
+        g_nfg_hwgs_msaa = 4;
+        g_keys.nfg_hwgs = 1;
+        g_keys.nfg_hwgs_msaa = 4;
+        g_fsr_upscale = 0;
+        g_cas_sharpen = 25;
+        g_aa_mode = 0;
+        g_keys.fsr_upscale = 0;
+        g_keys.cas_sharpen = 25;
+        g_keys.aa_mode = 0;
+    }
     apply_video_params();
     apply_audio_settings();
     static const char *const kAspectWords[7] = {"4:3", "16:9", "stretch", "auto", "16:10", "21:9", "32:9"};
@@ -2990,10 +3476,21 @@ void apply_graphics_preset(int idx) {
         s = keymap::with_setting(s, "adaptive_scale", g_adaptive_scale ? "on" : "off");
         s = keymap::with_setting(s, "perf_hud", debug_hud::mode_config_value(g_perf_hud));
         s = keymap::with_setting(s, "audio_stretch", "on");
+        if (idx == 4) {
+            s = keymap::with_setting(s, "nfg_hwgs", "on");
+            s = keymap::with_setting(s, "nfg_hwgs_msaa", "4");
+            s = keymap::with_setting(s, "fsr_upscale", "off");
+            s = keymap::with_setting(s, "cas_sharpen", "25");
+            s = keymap::with_setting(s, "aa_mode", "off");
+        }
         return s;
     }, "performance preset");
+    bool hwgs_needs_restart = (g_nfg_hwgs != hwgs_was) || (g_nfg_hwgs_msaa != msaa_was);
+#ifdef PS2_GPU
+    if (idx == 4 && !ps2::gs::gpu::hwgs_hud_stats().enabled) hwgs_needs_restart = true;  // on in keys.ini, not running yet
+#endif
     const bool needs_restart = (g_scale_next != g_scale_now) || (g_gpu_api_next != g_gpu_api_now) ||
-                               (g_sharp_next != g_sharp_now) || (g_sharp_3d_next != g_sharp_3d_now);
+                               (g_sharp_next != g_sharp_now) || (g_sharp_3d_next != g_sharp_3d_now) || hwgs_needs_restart;
     set_notice(std::string("Applied preset: ") + p.name + (needs_restart ? " (some options apply on next start)" : " (all active now)"));
     std::fprintf(stderr, "[menu] applied preset %s (scale=%dx, api=%s, present=%s)\n",
                  p.name, g_scale_next, g_gpu_api_next.c_str(), g_present_mode.c_str());
@@ -3127,7 +3624,8 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         if (s >= 0) {
             const auto info = ps2::quick_slot_info(s);
             if (info.exists && !g_menu.arm_slot_save()) {
-                set_notice("Press again to overwrite Slot " + std::to_string(s));
+                set_notice(nocturne::i18n::tr_fmt("qm.saves.overwrite_again", "Press {0} again to OVERWRITE this slot!",
+                                                  {nocturne::prompts::act(nocturne::prompts::Act::Save)}));
                 menu_paint();
                 return;
             }
@@ -3161,7 +3659,8 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
                 break;
             }
             if (!g_menu.arm_slot_delete()) {
-                set_notice("Press Del/Y again to delete " + lbl);
+                set_notice(nocturne::i18n::tr_fmt("qm.saves.delete_again", "Press {0} again to DELETE this slot!",
+                                                  {nocturne::prompts::act(nocturne::prompts::Act::Delete)}));
                 break;
             }
             if (ps2::quick_delete_slot(s)) {
@@ -3178,6 +3677,146 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
     case Command::screenshot:
         take_manual_screenshot();
         break;
+    case Command::bug_snapshot: {
+        const std::filesystem::path gdir = ps2::os::path(ps2::g_options.game_dir);
+        const std::filesystem::path bug_dir = ingame_bug::resolve_bug_reports_dir(gdir);
+        const std::string slug = gdir.filename().empty() ? "ps2" : ps2::os::utf8(gdir.filename());
+        const std::string stem = "ingame_" + slug + "_" + ingame_bug::timestamp_stamp();
+
+        ingame_bug::SnapshotInfo snap;
+        snap.game_title = g_game_title;
+        snap.game_slug = slug;
+        const auto prof = nocturne::active_ps2_game();
+        const int d_cur = std::max(1, ps2::disc::active_disc() + 1);
+        snap.serial = (prof == nocturne::Ps2GameProfile::Sh1) ? "SLUS-20347"
+                    : (prof == nocturne::Ps2GameProfile::Sh3) ? "SLUS-21326"
+                                                              : (d_cur == 2 ? "SLUS-21044" : "SLUS-21041");
+        snap.disc_label = g_dc_badge.empty() ? ("Disc " + std::to_string(d_cur)) : g_dc_badge;
+        snap.frame_count = ps2::frames_run();
+        snap.experimental_beta = g_experimental_beta.load(std::memory_order_relaxed);
+        snap.coop_active = g_coop.active();
+        const auto fstats = g_debug_frame_hist.compute_stats();
+        snap.fps = g_dbg_fps > 0.1 ? g_dbg_fps : static_cast<double>(fstats.fps_avg);
+        snap.fps_1pct = fstats.count > 0 ? static_cast<double>(fstats.fps_1pct_low) : snap.fps;
+        snap.avg_frame_ms = static_cast<double>(fstats.avg_ms);
+        snap.max_frame_ms = static_cast<double>(fstats.max_ms);
+        snap.api_and_sync = g_gpu_api_now + " / " + g_present_mode + (g_gpu_binning_on ? " / Bin ON" : " / Bin OFF");
+        snap.resolution = std::to_string(g_scale_now) + "x";
+        static constexpr const char *kAspNames[7] = {"4:3", "16:9", "Stretch", "Auto", "16:10", "21:9", "32:9"};
+        snap.aspect_and_ws = std::string(kAspNames[std::clamp(g_aspect_mode, 0, 6)]) + (g_true_widescreen ? " (Hor+ ON)" : " (Hor+ OFF)");
+        {
+            char gflags[256]{};
+            std::snprintf(gflags, sizeof(gflags),
+                          "AF %dx | 3D Bilinear %s | Sharp 3D %s | LOD %+.1f | SSAA %s | 60FPS %s | FMV Enh %d | Adaptive Scale %s",
+                          g_anisotropy,
+                          g_force_bilinear_3d ? "ON" : "OFF",
+                          g_sharp_3d_now ? "ON" : "OFF",
+                          static_cast<double>(g_lod_bias) * 0.1,
+                          (snap.experimental_beta && g_ssaa_downsample) ? "ON" : "OFF",
+                          g_gameplay_60fps.load(std::memory_order_relaxed) ? "ON" : "OFF",
+                          (g_fmv_upscale_env >= 0) ? g_fmv_upscale_env : (snap.experimental_beta ? g_fmv_upscale : 0),
+                          g_adaptive_scale ? "ON" : "OFF");
+            snap.extra_graphics = gflags;
+            static constexpr const char *kEnvKeys[] = {
+                "NFG_HWGS", "NFG_HWGS_TAKEOVER", "NFG_HWGS_MSAA",
+                "PS2_GPU_HW", "PS2_GPU_HW_DUAL", "PS2_GPU_BACKEND",
+                "PS2_GPU_SUBMIT_THREAD", "PS2_GPU_TRUSTED",
+                "PS2_VRAM_GUARD", "PS2_VRAM_BUDGET_MB", "PS2_TEX_HOT_RELOAD"
+            };
+            std::string env_summary;
+            for (const char *ek : kEnvKeys) {
+                const std::string ev = ps2::os::env(ek);
+                if (!ev.empty()) {
+                    if (!env_summary.empty()) env_summary += ' ';
+                    env_summary += ek;
+                    env_summary += '=';
+                    env_summary += ev;
+                }
+            }
+            snap.renderer_env = env_summary.empty() ? "default" : env_summary;
+            snap.log_dir = gdir / "logs";
+        }
+#ifdef PS2_GPU
+        snap.gpu_adapter = ps2::gs::gpu::active_adapter();
+        snap.gpu_diagnostics_md = ps2::gs::gpu::format_diagnostic_markdown();
+        const auto tps = ps2::gs::gpu::tex_pack_stats();
+        snap.hd_tex_packs = g_hd_textures_on
+            ? ("ON (" + std::to_string(tps.active_packs) + " packs, " + std::to_string(tps.resident_textures) + "/" + std::to_string(tps.indexed_textures) + " res)")
+            : "OFF";
+#endif
+        snap.hd_fmv_packs = g_hd_fmv_on ? ("ON (" + std::to_string(fmvplayer::stats().indexed_videos) + " videos)") : "OFF";
+        {
+            std::lock_guard<std::mutex> mlk(g_mod_mutex);
+            snap.active_mods = g_mod_engine.active_mod_count() > 0
+                ? (std::to_string(g_mod_engine.active_mod_count()) + " loaded")
+                : "None";
+            snap.active_cheats = g_cheat_engine.active_cheat_count() > 0
+                ? (std::to_string(g_cheat_engine.active_cheat_count()) + " active (" + g_cheat_engine.active_summary() + ")")
+                : "None";
+        }
+        if (g_pipe) {
+            const auto ps = g_pipe->stats();
+            snap.audio_status = std::string(g_audio_stretch ? "Stretch ON" : "Stretch OFF") +
+                " | dry " + std::to_string(ps.dry) + " | drop " + std::to_string(ps.dropped);
+        }
+
+        // Capture clean PNG right alongside the .md report in bug_reports/
+        std::vector<std::uint32_t> rgba;
+        std::uint32_t sw = 0, sh = 0;
+        if (capture_clean_game_frame(rgba, sw, sh) && sw > 0 && sh > 0) {
+            std::error_code ec;
+            std::filesystem::create_directories(bug_dir, ec);
+            const std::filesystem::path png_path = bug_dir / (stem + ".png");
+            if (screenshot::write_png(png_path, rgba.data(), sw, sh)) {
+                snap.screenshot_filename = stem + ".png";
+            }
+        }
+        std::filesystem::path md_path;
+        std::string md_body;
+        if (ingame_bug::write_snapshot_markdown(bug_dir, stem, snap, &md_path, &md_body)) {
+            const bool copied = (!md_body.empty() && SDL_SetClipboardText(md_body.c_str()) == 0);
+            std::error_code aec;
+            const std::filesystem::path abs_md = std::filesystem::absolute(md_path, aec);
+            const std::string display_md = ps2::os::utf8(aec ? md_path : abs_md);
+            g_menu.open_bug_snapshot_result(true, display_md, snap.screenshot_filename, copied);
+            set_notice("Bug Snapshot saved -> bug_reports/" + stem + ".md");
+            if (g_beep_on) g_beep_request = 1;
+            menu_paint();
+        } else {
+            g_menu.open_bug_snapshot_result(false, "", "", false,
+                "Could not write to bug_reports/ folder — check folder permissions.");
+            set_notice("Bug Snapshot failed: could not write to bug_reports/");
+            if (g_beep_on) g_beep_request = 4;
+            menu_paint();
+        }
+        break;
+    }
+    case Command::bug_open_folder: {
+        const std::filesystem::path gdir = ps2::os::path(ps2::g_options.game_dir);
+        const std::filesystem::path bug_dir = ingame_bug::resolve_bug_reports_dir(gdir);
+        std::error_code ec;
+        std::filesystem::path newest_md;
+        std::filesystem::file_time_type newest_t{};
+        if (std::filesystem::is_directory(bug_dir, ec)) {
+            for (const auto &ent : std::filesystem::directory_iterator(bug_dir, ec)) {
+                if (!ec && ent.is_regular_file(ec) && ent.path().extension() == ".md") {
+                    const auto mt = ent.last_write_time(ec);
+                    if (!ec && (newest_md.empty() || mt > newest_t)) {
+                        newest_t = mt;
+                        newest_md = ent.path();
+                    }
+                }
+            }
+        }
+        ingame_bug::open_bug_reports_folder(newest_md.empty() ? bug_dir : newest_md);
+        set_notice("Opened bug_reports/ in Explorer");
+        break;
+    }
+    case Command::bug_open_github: {
+        ingame_bug::open_github_bug_form();
+        set_notice("Opened GitHub Bug Report form in browser");
+        break;
+    }
     case Command::experimental_beta: {
         const bool next = !g_experimental_beta.load(std::memory_order_relaxed);
         g_experimental_beta.store(next, std::memory_order_relaxed);
@@ -3186,8 +3825,16 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         if (!next) g_turbo_toggled.store(false, std::memory_order_relaxed);
         g_film_grain = next ? std::clamp(g_keys.film_grain, 0, 100) : 0;
         g_fmv_keep_43 = next && (g_keys.fmv_keep_43 != 0);
-        g_force_bilinear_3d = next && (g_keys.force_bilinear_3d != 0);
+        g_arachnophobia = next && (g_keys.arachnophobia != 0);
+        apply_arachnophobia();
+        g_foliage_sway = next && (g_keys.foliage_sway != 0);
+        apply_foliage_sway();
+        g_fmv_upscale = next ? std::clamp(g_keys.fmv_upscale, 0, 3) : 0;
+        if (!next || g_fmv_upscale == 0) g_fmv_split_pos = 0;
+        g_gameplay_60fps.store(next && (g_keys.gameplay_60fps != 0), std::memory_order_relaxed);
         g_ssaa_downsample = next && (g_keys.ssaa_downsample != 0);
+        nocturne::prompts::configure(g_keys.button_icons, next);
+        g_nfg_hwgs = next && (g_keys.nfg_hwgs != 0);
         g_crt_mask = next ? std::clamp(g_keys.crt_mask, 0, 2) : 0;
         g_scanlines = next ? std::clamp(g_keys.scanlines, 0, 100) : 0;
         g_ssao = next ? std::clamp(g_keys.ssao, 0, 100) : 0;
@@ -3197,7 +3844,32 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_hd_fmv_on = next && (g_keys.hd_fmv != 0);
         g_tex_dump_on = next && (g_keys.tex_dump != 0);
         g_fmv_dump_on = next && (g_keys.fmv_dump != 0);
+        const bool prev_low_lat = g_low_latency.load(std::memory_order_relaxed);
+        const bool new_low_lat = next && (g_keys.low_latency != 0);
+        g_turbo_loads.store(next && (g_keys.turbo_loads != 0), std::memory_order_relaxed);
+        if (!next) g_load_turbo_active.store(false, std::memory_order_relaxed);
+        if (!next && g_stutter_recording.load(std::memory_order_relaxed)) stutter_stop();  // Beta off: the recording ends with its summary
+        g_low_latency.store(new_low_lat, std::memory_order_relaxed);
         g_turbo_ring_pause.store(next && (g_keys.turbo_ring_pause != 0), std::memory_order_relaxed);
+#ifdef PS2_GPU
+        ps2::gs::gpu::set_tex_overrides_enabled(g_hd_textures_on);
+        ps2::gs::gpu::set_tex_dump_enabled(g_tex_dump_on);
+        if (g_gpu_present) ps2::gs::gpu::set_low_latency(new_low_lat);
+#endif
+        if (new_low_lat != prev_low_lat) {
+            reopen_audio_device(g_audio_device);
+        }
+        fmvplayer::set_enabled(g_hd_fmv_on);
+        apply_video_params();
+        {
+            std::lock_guard<std::mutex> mlk(g_mod_mutex);
+            g_cheat_engine_boot_done = false;
+            const std::filesystem::path gdir = ps2::os::path(ps2::g_options.game_dir);
+            g_cheat_engine.load(gdir, /*is_ps1=*/false, g_keys.active_cheats, next && !g_coop.active());
+            if (!next) {
+                g_mod_engine.clear();
+            }
+        }
         set_notice(next
             ? nocturne::i18n::tr("qm.beta.toast_on", "Experimental / Beta Features: ON (Use at your own risk)")
             : nocturne::i18n::tr("qm.beta.toast_off", "Experimental / Beta Features: OFF (Safe Greenlit Mode)"));
@@ -3205,9 +3877,11 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
     }
     case Command::gfx_preset:
         if (!from_choose) {
-            g_preset_index = (g_preset_index + step % 4 + 4) % 4;
-            static const char *const kNames[4] = {"Nocturne Turbo", "Balanced 1080p", "Authentic PS2", "4K Ultra"};
-            set_notice(std::string("Preset selected: ") + kNames[g_preset_index] + " (press Enter to apply)");
+            const int n = g_experimental_beta.load(std::memory_order_relaxed) ? 5 : 4;  // NFG Hardware is Beta
+            g_preset_index = ((g_preset_index % n) + step % n + n) % n;
+            static const char *const kNames[5] = {"Nocturne Turbo", "Balanced 1080p", "Authentic PS2", "4K Ultra", "NFG Hardware"};
+            set_notice(nocturne::i18n::tr_fmt("qm.graphics.preset_selected", "Preset selected: {0} (press {1} to apply)",
+                                              {kNames[g_preset_index], nocturne::prompts::act(nocturne::prompts::Act::Enter)}));
         } else {
             apply_graphics_preset(g_preset_index);
         }
@@ -3387,12 +4061,86 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         save_setting("fmv_keep_43", g_fmv_keep_43 ? "on" : "off", "keep FMVs 4:3");
         set_notice(std::string("[BETA] Keep FMVs in 4:3: ") + (g_fmv_keep_43 ? "ON" : "OFF"));
         break;
+    case Command::arachnophobia:
+        g_arachnophobia = !g_arachnophobia;
+        g_keys.arachnophobia = g_arachnophobia ? 1 : 0;
+        apply_arachnophobia();
+        save_setting("arachnophobia", g_arachnophobia ? "on" : "off", "arachnophobia mode");
+        set_notice("[BETA] " + nocturne::i18n::tr("launcher.settings.arachnophobia", "Arachnophobia Mode") + ": " +
+                   (g_arachnophobia ? nocturne::i18n::tr("qm.common.on", "ON") : nocturne::i18n::tr("qm.common.off", "OFF")));
+        break;
+    case Command::foliage_sway:
+        g_foliage_sway = !g_foliage_sway;
+        g_keys.foliage_sway = g_foliage_sway ? 1 : 0;
+        apply_foliage_sway();
+        save_setting("foliage_sway", g_foliage_sway ? "on" : "off", "foliage sway");
+        set_notice("[BETA] " + nocturne::i18n::tr("launcher.settings.foliage_sway", "Foliage Sway") + ": " +
+                   (g_foliage_sway ? nocturne::i18n::tr("qm.common.on", "ON") : nocturne::i18n::tr("qm.common.off", "OFF")));
+        break;
+    case Command::fmv_upscale: {
+        static const char *const kFmvKeys[4] = {"off", "standard", "strong", "cinema"};
+        static const char *const kFmvLabels[4] = {"Off", "Standard", "Strong", "Cinema (2-Pass)"};
+        g_fmv_upscale = (g_fmv_upscale + (step < 0 ? 3 : 1)) % 4;
+        g_keys.fmv_upscale = g_fmv_upscale;
+        if (g_fmv_upscale == 0) g_fmv_split_pos = 0;
+        apply_video_params();
+        save_setting("fmv_upscale", kFmvKeys[g_fmv_upscale], "real-time FMV enhancer");
+        set_notice(std::string("[BETA] Real-Time FMV Enhancer: ") + kFmvLabels[g_fmv_upscale]);
+        break;
+    }
+    case Command::fmv_deblock:
+        g_fmv_deblock = std::clamp(g_fmv_deblock + (step < 0 ? -5 : 5), 0, 100);
+        g_keys.fmv_deblock = g_fmv_deblock;
+        apply_video_params();
+        save_setting("fmv_deblock", std::to_string(g_fmv_deblock), "FMV deblock strength");
+        set_notice("[BETA] FMV Deblock Strength: " + std::to_string(g_fmv_deblock) + "%");
+        break;
+    case Command::fmv_sharpness:
+        g_fmv_sharpness = std::clamp(g_fmv_sharpness + (step < 0 ? -5 : 5), 0, 100);
+        g_keys.fmv_sharpness = g_fmv_sharpness;
+        apply_video_params();
+        save_setting("fmv_sharpness", std::to_string(g_fmv_sharpness), "FMV detail sharpness");
+        set_notice("[BETA] FMV Detail Sharpness: " + std::to_string(g_fmv_sharpness) + "%");
+        break;
+    case Command::fmv_split_preview:
+        if (g_fmv_upscale <= 0 && g_fmv_upscale_env <= 0) {
+            g_fmv_split_pos = 0;
+            set_notice("[BETA] Enable Real-Time FMV Enhancer first to use Split-Screen Compare");
+        } else {
+            if (from_choose) {
+                g_fmv_split_pos = (g_fmv_split_pos > 0) ? 0 : 50;
+            } else if (step < 0) {
+                g_fmv_split_pos = (g_fmv_split_pos <= 5) ? 0 : (g_fmv_split_pos - 5);
+            } else {
+                g_fmv_split_pos = (g_fmv_split_pos == 0) ? 50 : std::min(g_fmv_split_pos + 5, 95);
+            }
+            apply_video_params();
+            set_notice(g_fmv_split_pos > 0
+                ? ("[BETA] FMV Split-Screen Compare: " + std::to_string(g_fmv_split_pos) + "% (Left: Native | Right: Enhanced)")
+                : "[BETA] FMV Split-Screen Compare: OFF");
+        }
+        break;
+    case Command::gameplay_60fps: {
+        const bool next60 = !g_gameplay_60fps.load(std::memory_order_relaxed);
+        g_gameplay_60fps.store(next60, std::memory_order_relaxed);
+        g_keys.gameplay_60fps = next60 ? 1 : 0;
+        save_setting("gameplay_60fps", next60 ? "on" : "off", "60 FPS gameplay [BETA]");
+        const auto prof = nocturne::active_ps2_game();
+        if (prof == nocturne::Ps2GameProfile::Sh3) {
+            set_notice(std::string("[BETA] 60 FPS Gameplay: ") + (next60 ? "ON (From the New World — FMV-safe)" : "OFF (Stock 30 FPS)"));
+        } else if (prof == nocturne::Ps2GameProfile::Sh2) {
+            set_notice(std::string("[BETA] 60 FPS Gameplay: ") + (next60 ? "ON (Covenant — FMV-safe)" : "OFF (Stock 30 FPS)"));
+        } else {
+            set_notice(std::string("[BETA] 60 FPS Gameplay: ") + (next60 ? "ON (Active in Covenant & From the New World)" : "OFF"));
+        }
+        break;
+    }
     case Command::force_bilinear_3d:
         g_force_bilinear_3d = !g_force_bilinear_3d;
         g_keys.force_bilinear_3d = g_force_bilinear_3d ? 1 : 0;
         apply_video_params();
         save_setting("force_bilinear_3d", g_force_bilinear_3d ? "on" : "off", "forced bilinear 3D");
-        set_notice(std::string("[BETA] Forced Bilinear 3D Filtering: ") + (g_force_bilinear_3d ? "ON" : "OFF"));
+        set_notice(std::string("Forced Bilinear 3D Filtering: ") + (g_force_bilinear_3d ? "ON" : "OFF"));
         break;
     case Command::ssaa_downsample:
         g_ssaa_downsample = !g_ssaa_downsample;
@@ -3400,6 +4148,18 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         apply_video_params();
         save_setting("ssaa_downsample", g_ssaa_downsample ? "on" : "off", "Lanczos-2 SSAA downsample");
         set_notice(std::string("[BETA] Lanczos-2 SSAA Downsampling: ") + (g_ssaa_downsample ? "ON" : "OFF"));
+        break;
+    case Command::nfg_hwgs:
+        g_nfg_hwgs = !g_nfg_hwgs;
+        g_keys.nfg_hwgs = g_nfg_hwgs ? 1 : 0;
+        save_setting("nfg_hwgs", g_nfg_hwgs ? "on" : "off", "Hardware GS (NFG-HWGS)");
+        set_notice(std::string("[BETA] Hardware GS (NFG-HWGS): ") + (g_nfg_hwgs ? "ON (next start)" : "OFF (next start)"));
+        break;
+    case Command::nfg_hwgs_msaa:
+        g_nfg_hwgs_msaa = (g_nfg_hwgs_msaa == 1) ? 2 : (g_nfg_hwgs_msaa == 2) ? 4 : 1;  // 1x, 2x, 4x
+        g_keys.nfg_hwgs_msaa = g_nfg_hwgs_msaa;
+        save_setting("nfg_hwgs_msaa", std::to_string(g_nfg_hwgs_msaa), "Hardware GS MSAA");
+        set_notice(std::string("[BETA] Hardware GS MSAA: ") + (g_nfg_hwgs_msaa == 4 ? "4x MSAA (next start)" : g_nfg_hwgs_msaa == 2 ? "2x MSAA (next start)" : "1x (next start)"));
         break;
     case Command::hud_anchor: {
         static const char *const kWords[3] = {"off", "ultrawide", "on"};
@@ -3610,12 +4370,6 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         }
         break;
     }
-    case Command::slot_picker_toggle:
-        g_slot_picker_on_quickkey = !g_slot_picker_on_quickkey;
-        g_keys.slot_picker_on_quickkey = g_slot_picker_on_quickkey ? 1 : 0;
-        save_setting("slot_picker_on_quickkey", g_slot_picker_on_quickkey ? "on" : "off", "slot picker on F5/F8");
-        set_notice(std::string("F5/F8 opens slot picker: ") + (g_slot_picker_on_quickkey ? "on" : "off"));
-        break;
     case Command::autosave: {
         const bool next = !g_autosave_on.load(std::memory_order_relaxed);
         g_autosave_on.store(next, std::memory_order_relaxed);
@@ -3636,7 +4390,51 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_keys.turbo_speed = next;
         const std::string word = next <= 0 ? "max" : (next == 15 ? "1.5x" : (std::to_string(next) + "x"));
         save_setting("turbo_speed", word, "turbo speed");
-        set_notice("Fast-Forward Speed (L3 Toggle / R3 Hold / F3 / Tab): " + word);
+        set_notice(nocturne::i18n::tr_fmt("qm.controls.turbo_speed_notice", "Fast-Forward Speed ({0} toggles, {1} holds): {2}",
+                                          {nocturne::prompts::turbo_toggle(), nocturne::prompts::turbo_hold(), word}));
+        break;
+    }
+    case Command::turbo_loads: {
+        const bool next = !g_turbo_loads.load(std::memory_order_relaxed);
+        g_turbo_loads.store(next, std::memory_order_relaxed);
+        g_keys.turbo_loads = next ? 1 : 0;
+        if (!next) g_load_turbo_active.store(false, std::memory_order_relaxed);
+        save_setting("turbo_loads", next ? "on" : "off", "turbo load screens");
+        set_notice(std::string("[BETA] Turbo Load Screens: ") + (next ? "ON" : "OFF"));
+        break;
+    }
+    case Command::stutter_log: {
+        const bool next = !g_stutter_recording.load(std::memory_order_relaxed);
+        g_keys.stutter_log = next ? 1 : 0;
+        save_setting("stutter_log", next ? "on" : "off", "stutter log");
+        if (next) {
+            set_notice(stutter_start() ? nocturne::i18n::tr("qm.stutter.started", "Stutter Log is recording. Turn it off here or close the game to write the summary.")
+                                       : nocturne::i18n::tr("qm.stutter.failed", "Stutter Log could not create its file in the stutter folder."));
+        } else {
+            const std::filesystem::path txt = stutter_stop();
+            set_notice(txt.empty() ? nocturne::i18n::tr("qm.stutter.failed", "Stutter Log could not create its file in the stutter folder.")
+                                   : nocturne::i18n::tr_fmt("qm.stutter.saved", "Stutter Log saved: {0} (in the stutter folder next to your logs)",
+                                                            {ps2::os::utf8(txt.filename())}));
+        }
+        break;
+    }
+    case Command::low_latency: {
+        const bool next = !g_low_latency.load(std::memory_order_relaxed);
+        g_low_latency.store(next, std::memory_order_relaxed);
+        g_keys.low_latency = next ? 1 : 0;
+#ifdef PS2_GPU
+        if (g_gpu_present) ps2::gs::gpu::set_low_latency(next);
+#endif
+        reopen_audio_device(g_audio_device);
+        save_setting("low_latency", next ? "on" : "off", "low-latency ring pro");
+        set_notice(std::string("[BETA] Low-Latency / Ring Pro: ") + (next ? "ON" : "OFF"));
+        break;
+    }
+    case Command::button_icons: {
+        constexpr int n = nocturne::prompts::kModeCount;
+        g_keys.button_icons = (std::clamp(g_keys.button_icons, 0, n - 1) + (step < 0 ? n - 1 : 1)) % n;
+        nocturne::prompts::configure(g_keys.button_icons, g_experimental_beta.load(std::memory_order_relaxed));
+        save_setting("button_icons", nocturne::prompts::mode_word(g_keys.button_icons), "button icons");
         break;
     }
     case Command::turbo_ring_pause: {
@@ -3644,7 +4442,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_turbo_ring_pause.store(next, std::memory_order_relaxed);
         g_keys.turbo_ring_pause = next ? 1 : 0;
         if (!next) {
-            g_ring_detector.reset();
+            g_ring_reset_pending.store(true, std::memory_order_release);
             g_ring_active.store(false, std::memory_order_relaxed);
         }
         save_setting("turbo_ring_pause", next ? "on" : "off", "auto-pause turbo on Judgment Ring");
@@ -3678,12 +4476,60 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         refresh_title();
         set_notice(std::string("Titlebar FPS/perf: ") + (g_title_perf ? "on" : "off"));
         break;
-    case Command::reset_graphics:
+    case Command::reset_graphics: {
+        g_experimental_beta.store(false, std::memory_order_relaxed);
+        g_keys.experimental_beta = 0;
+        g_keys.button_icons = static_cast<int>(nocturne::prompts::Mode::Auto);
+        nocturne::prompts::configure(0, false);
+        g_turbo_toggled.store(false, std::memory_order_relaxed);
+        g_turbo_loads.store(false, std::memory_order_relaxed);
+        g_load_turbo_active.store(false, std::memory_order_relaxed);
+        g_keys.turbo_loads = 0;
+        if (g_stutter_recording.load(std::memory_order_relaxed)) stutter_stop();
+        g_keys.stutter_log = 0;
+        const bool was_low_lat = g_low_latency.exchange(false, std::memory_order_relaxed);
+        g_keys.low_latency = 0;
+        g_turbo_ring_pause.store(false, std::memory_order_relaxed);
+        g_keys.turbo_ring_pause = 0;
         g_aspect_mode = 0;
         g_true_widescreen = false;
         g_fmv_keep_43 = false;
-        g_force_bilinear_3d = false;
+        g_keys.fmv_keep_43 = 0;
+        g_foliage_sway = false;
+        g_keys.foliage_sway = 0;
+        apply_foliage_sway();
+        g_fmv_upscale = 0;
+        g_keys.fmv_upscale = 0;
+        g_fmv_deblock = 50;
+        g_keys.fmv_deblock = 50;
+        g_fmv_sharpness = 50;
+        g_keys.fmv_sharpness = 50;
+        g_fmv_split_pos = 0;
+        g_hd_textures_on = false;
+        g_keys.hd_textures = 0;
+        g_tex_dump_on = false;
+        g_keys.tex_dump = 0;
+        g_fmv_dump_on = false;
+        g_keys.fmv_dump = 0;
+#ifdef PS2_GPU
+        ps2::gs::gpu::set_tex_overrides_enabled(false);
+        ps2::gs::gpu::set_tex_dump_enabled(false);
+        if (g_gpu_present) ps2::gs::gpu::set_low_latency(false);
+#endif
+        if (was_low_lat) reopen_audio_device(g_audio_device);
+        g_hd_fmv_on = false;
+        g_keys.hd_fmv = 0;
+        fmvplayer::set_enabled(false);
+        g_gameplay_60fps.store(false, std::memory_order_relaxed);
+        g_keys.gameplay_60fps = 0;
+        g_force_bilinear_3d = true;
+        g_keys.force_bilinear_3d = 1;
         g_ssaa_downsample = false;
+        g_keys.ssaa_downsample = 0;
+        g_nfg_hwgs = false;
+        g_keys.nfg_hwgs = 0;
+        g_nfg_hwgs_msaa = 1;
+        g_keys.nfg_hwgs_msaa = 1;
         g_hud_anchor_mode = 0;
         g_anisotropy = 16;
         g_fsr_upscale = 0;
@@ -3692,25 +4538,60 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_lod_bias = 0;
         g_color_temp = 0;
         g_film_grain = 0;
+        g_keys.film_grain = 0;
         g_crt_mask = 0;
+        g_keys.crt_mask = 0;
         g_brightness = 0;
         g_contrast = 100;
         g_saturation = 100;
         g_gamma = 100;
         g_scanlines = 0;
+        g_keys.scanlines = 0;
         g_deinterlace = true;
         g_ssao = 0;
+        g_keys.ssao = 0;
         g_bloom = 0;
         g_ssgi = 0;
+        g_keys.ssgi = 0;
         g_filmic = false;
+        g_keys.filmic = 0;
         g_vignette = 0;
+        {
+            std::lock_guard<std::mutex> mlk(g_mod_mutex);
+            g_mod_engine.clear();
+            g_cheat_engine_boot_done = false;
+            const std::filesystem::path gdir = ps2::os::path(ps2::g_options.game_dir);
+            g_cheat_engine.load(gdir, /*is_ps1=*/false, g_keys.active_cheats, false);
+        }
+        g_menu.reset_position();
+        g_keys.menu_pos_x = -1;
+        g_keys.menu_pos_y = -1;
         apply_video_params();
         rewrite_keys_file([](const std::string &t) {
-            std::string s = keymap::with_setting(t, "aspect", "4:3");
+            std::string s = keymap::with_setting(t, "experimental_beta", "off");
+            s = keymap::with_setting(s, "menu_pos_x", "-1");
+            s = keymap::with_setting(s, "menu_pos_y", "-1");
+            s = keymap::with_setting(s, "aspect", "4:3");
             s = keymap::with_setting(s, "true_widescreen", "off");
             s = keymap::with_setting(s, "fmv_keep_43", "off");
-            s = keymap::with_setting(s, "force_bilinear_3d", "off");
+            s = keymap::with_setting(s, "foliage_sway", "off");
+            s = keymap::with_setting(s, "fmv_upscale", "off");
+            s = keymap::with_setting(s, "fmv_deblock", "50");
+            s = keymap::with_setting(s, "fmv_sharpness", "50");
+            s = keymap::with_setting(s, "hd_textures", "off");
+            s = keymap::with_setting(s, "tex_dump", "off");
+            s = keymap::with_setting(s, "fmv_dump", "off");
+            s = keymap::with_setting(s, "hd_fmv", "off");
+            s = keymap::with_setting(s, "gameplay_60fps", "off");
+            s = keymap::with_setting(s, "turbo_loads", "off");
+            s = keymap::with_setting(s, "stutter_log", "off");
+            s = keymap::with_setting(s, "low_latency", "off");
+            s = keymap::with_setting(s, "button_icons", "auto");
+            s = keymap::with_setting(s, "turbo_ring_pause", "off");
+            s = keymap::with_setting(s, "force_bilinear_3d", "on");
             s = keymap::with_setting(s, "ssaa_downsample", "off");
+            s = keymap::with_setting(s, "nfg_hwgs", "off");
+            s = keymap::with_setting(s, "nfg_hwgs_msaa", "1");
             s = keymap::with_setting(s, "hud_anchor", "off");
             s = keymap::with_setting(s, "anisotropy", "16");
             s = keymap::with_setting(s, "fsr_upscale", "off");
@@ -3735,11 +4616,24 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         }, "reset graphics");
         set_notice("Image adjustments & lighting reset to defaults");
         break;
+    }
     case Command::master_volume:
-        g_master_vol = std::clamp(g_master_vol + step * 5, 0, 100);
+        g_master_vol = std::clamp(g_master_vol + step * 5, 0, g_volume_boost ? 200 : 100);
         g_keys.master_volume = g_master_vol;
         apply_audio_settings();
         save_setting("master_volume", std::to_string(g_master_vol), "master volume");
+        break;
+    case Command::volume_boost:
+        g_volume_boost = !g_volume_boost;
+        g_keys.volume_boost = g_volume_boost ? 1 : 0;
+        if (!g_volume_boost && g_master_vol > 100) {
+            g_master_vol = 100;
+            g_keys.master_volume = 100;
+            save_setting("master_volume", "100", "master volume");
+        }
+        apply_audio_settings();
+        save_setting("volume_boost", g_volume_boost ? "on" : "off", "volume boost");
+        set_notice(std::string("Volume Boost (up to 200%): ") + (g_volume_boost ? "ON" : "OFF"));
         break;
     case Command::mute:
         g_muted = !g_muted;
@@ -3798,7 +4692,18 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         std::vector<int> changed;
         keymap::restore_default_inputs(g_keys, changed);
         write_key_lines(changed);
-        g_key_note = changed.empty() ? "These are the default keys already." : "The default keys are back.";
+        bool hk_changed = false;
+        if (!g_hotkeys.quicksave_kb.empty()) {
+            g_hotkeys.quicksave_kb.clear();
+            save_setting("hotkey_quicksave_kb", "none", "Quick Save Hotkey");
+            hk_changed = true;
+        }
+        if (!g_hotkeys.quickload_kb.empty()) {
+            g_hotkeys.quickload_kb.clear();
+            save_setting("hotkey_quickload_kb", "none", "Quick Load Hotkey");
+            hk_changed = true;
+        }
+        g_key_note = (changed.empty() && !hk_changed) ? "These are the default keys already." : "The default keys are back.";
         std::fprintf(stderr, "[menu] the default keys are back (%zu button%s changed)\n", changed.size(), changed.size() == 1 ? "" : "s");
         break;
     }
@@ -3840,11 +4745,28 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_coop.set_show_chat(!g_coop.settings().show_chat);
         break;
     case Command::quit:
-        std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");
+        std::fprintf(stderr, "[menu] Return to Launcher: the memory card is written, the game ends\n");
+        g_menu_exit_code.store(0, std::memory_order_relaxed);
         ps2::flush_memory_card();  // right away, as when the window is closed
         ps2::halt("quit from the quick menu");
-        close_menu("Quit the game");  // a game that waits for the menu must go on to see the halt
+        close_menu("Return to Launcher");  // a game that waits for the menu must go on to see the halt
         return;
+    case Command::restart_game:
+        std::fprintf(stderr, "[menu] Restart Game: the memory card is written, restarting cleanly\n");
+        g_menu_exit_code.store(quickmenu::kExitCodeRestart, std::memory_order_relaxed);
+        ps2::flush_memory_card();
+        ps2::halt("restart from the quick menu");
+        close_menu("Restart Game");
+        return;
+    case Command::exit_all:
+        std::fprintf(stderr, "[menu] Exit Everything: the memory card is written, closing game and launcher\n");
+        g_menu_exit_code.store(quickmenu::kExitCodeExitAll, std::memory_order_relaxed);
+        ps2::flush_memory_card();
+        ps2::halt("exit all from the quick menu");
+        close_menu("Exit Everything");
+        return;
+    default:
+        break;
     }
     menu_paint();
 }
@@ -3904,19 +4826,29 @@ bool menu_event(const SDL_Event &e) {
     const auto side = [](int step) {
         if (g_menu.on_achievements_page()) {
             g_menu.cycle_ach_status(step);
+            if (g_beep_on) g_ui_chimes.trigger(ui_chimes::Kind::MenuMove);
             menu_paint();
             return;
         }
-        menu_command(g_menu.side(), step);
+        const Command c = g_menu.side();
+        menu_command(c, step);
+        if (g_beep_on && c != Command::none && g_beep_request.load(std::memory_order_relaxed) == 0) {
+            g_ui_chimes.trigger(ui_chimes::Kind::MenuSelect);
+        }
     };
     const auto move = [](int step) {
         g_menu.move(step);
+        if (g_beep_on) g_ui_chimes.trigger(ui_chimes::Kind::MenuMove);
         menu_paint();
     };
     // Esc, Circle, the right mouse button: one page back on sub-pages, else the menu closes
     const auto back = [](const char *why) {
-        if (g_menu.back()) menu_paint();
-        else close_menu(why);
+        if (g_menu.back()) {
+            if (g_beep_on) g_ui_chimes.trigger(ui_chimes::Kind::MenuBack);
+            menu_paint();
+        } else {
+            close_menu(why);
+        }
     };
     if (g_menu.capturing()) return capture_event(e);
     if (g_menu.typing_scale()) {
@@ -3970,10 +4902,12 @@ bool menu_event(const SDL_Event &e) {
         case SDL_SCANCODE_DOWN: case SDL_SCANCODE_S: move(1); break;
         case SDL_SCANCODE_PAGEUP:
             g_menu.page_move(-1);
+            if (g_beep_on) g_ui_chimes.trigger(ui_chimes::Kind::MenuMove);
             menu_paint();
             break;
         case SDL_SCANCODE_PAGEDOWN:
             g_menu.page_move(1);
+            if (g_beep_on) g_ui_chimes.trigger(ui_chimes::Kind::MenuMove);
             menu_paint();
             break;
         case SDL_SCANCODE_X:
@@ -3990,29 +4924,33 @@ bool menu_event(const SDL_Event &e) {
         case SDL_SCANCODE_Q:
             if (g_menu.on_settings_page()) {
                 g_menu.switch_tab(-1);
+                if (g_beep_on) g_ui_chimes.trigger(ui_chimes::Kind::MenuMove);
                 menu_paint();
             } else if (g_menu.on_achievements_page()) {
                 g_menu.cycle_ach_tier(-1);
+                if (g_beep_on) g_ui_chimes.trigger(ui_chimes::Kind::MenuMove);
                 menu_paint();
             }
             break;
         case SDL_SCANCODE_E:
             if (g_menu.on_settings_page()) {
                 g_menu.switch_tab(1);
+                if (g_beep_on) g_ui_chimes.trigger(ui_chimes::Kind::MenuMove);
                 menu_paint();
             } else if (g_menu.on_achievements_page()) {
                 g_menu.cycle_ach_tier(1);
-                menu_paint();
-            }
-            break;
-        case SDL_SCANCODE_TAB:
-            if (!e.key.repeat && g_menu.on_achievements_page()) {
-                g_menu.toggle_reveal_secrets();
+                if (g_beep_on) g_ui_chimes.trigger(ui_chimes::Kind::MenuMove);
                 menu_paint();
             }
             break;
         case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE:
-            if (!e.key.repeat) menu_command(g_menu.choose(), 1, true);
+            if (!e.key.repeat) {
+                const Command c = g_menu.choose();
+                menu_command(c, 1, true);
+                if (g_beep_on && c != Command::none && c != Command::resume && g_beep_request.load(std::memory_order_relaxed) == 0) {
+                    g_ui_chimes.trigger(ui_chimes::Kind::MenuSelect);
+                }
+            }
             break;
         case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE:
             if (!e.key.repeat) back(k == SDL_SCANCODE_ESCAPE ? "Esc" : "Backspace");
@@ -4020,7 +4958,11 @@ bool menu_event(const SDL_Event &e) {
         // the program's keys keep working; those that need the game running close the menu first
         case SDL_SCANCODE_F2: if (!e.key.repeat) menu_command(Command::look, 1); break;
         case SDL_SCANCODE_F5:
-            if (!e.key.repeat) menu_command(g_menu.on_save_states_page() ? Command::slot_save : Command::save, 1);
+            if (!e.key.repeat &&
+                (g_menu.on_save_states_page() ||
+                 nocturne::hotkeys::kb_chord_matches(g_hotkeys.quicksave_kb, "F5", false, false, false))) {
+                menu_command(g_menu.on_save_states_page() ? Command::slot_save : Command::save, 1);
+            }
             break;
         case SDL_SCANCODE_F6:
             if (!e.key.repeat) {
@@ -4037,7 +4979,11 @@ bool menu_event(const SDL_Event &e) {
             }
             break;
         case SDL_SCANCODE_F8:
-            if (!e.key.repeat) menu_command(g_menu.on_save_states_page() ? Command::slot_load : Command::load, 1);
+            if (!e.key.repeat &&
+                (g_menu.on_save_states_page() ||
+                 nocturne::hotkeys::kb_chord_matches(g_hotkeys.quickload_kb, "F8", false, false, false))) {
+                menu_command(g_menu.on_save_states_page() ? Command::slot_load : Command::load, 1);
+            }
             break;
         case SDL_SCANCODE_F9:
             if (!e.key.repeat) {
@@ -4076,18 +5022,22 @@ bool menu_event(const SDL_Event &e) {
         case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
             if (g_menu.on_settings_page()) {
                 g_menu.switch_tab(-1);
+                if (g_beep_on) g_ui_chimes.trigger(ui_chimes::Kind::MenuMove);
                 menu_paint();
             } else if (g_menu.on_achievements_page()) {
                 g_menu.cycle_ach_tier(-1);
+                if (g_beep_on) g_ui_chimes.trigger(ui_chimes::Kind::MenuMove);
                 menu_paint();
             }
             break;
         case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
             if (g_menu.on_settings_page()) {
                 g_menu.switch_tab(1);
+                if (g_beep_on) g_ui_chimes.trigger(ui_chimes::Kind::MenuMove);
                 menu_paint();
             } else if (g_menu.on_achievements_page()) {
                 g_menu.cycle_ach_tier(1);
+                if (g_beep_on) g_ui_chimes.trigger(ui_chimes::Kind::MenuMove);
                 menu_paint();
             }
             break;
@@ -4095,14 +5045,18 @@ bool menu_event(const SDL_Event &e) {
             if (g_menu.on_save_states_page()) menu_command(Command::slot_save, 1);
             break;
         case SDL_CONTROLLER_BUTTON_Y:
-            if (g_menu.on_achievements_page()) {
-                g_menu.toggle_reveal_secrets();
-                menu_paint();
-            } else if (g_menu.on_save_states_page()) {
+            if (g_menu.on_save_states_page()) {
                 menu_command(Command::slot_delete, 1);
             }
             break;
-        case SDL_CONTROLLER_BUTTON_A: menu_command(g_menu.choose(), 1, true); break;  // Cross (the bottom button)
+        case SDL_CONTROLLER_BUTTON_A: {
+            const Command c = g_menu.choose();
+            menu_command(c, 1, true);
+            if (g_beep_on && c != Command::none && c != Command::resume && g_beep_request.load(std::memory_order_relaxed) == 0) {
+                g_ui_chimes.trigger(ui_chimes::Kind::MenuSelect);
+            }
+            break;
+        }  // Cross (the bottom button)
         case SDL_CONTROLLER_BUTTON_B: back("Circle"); break;              // Circle (the right one)
         case SDL_CONTROLLER_BUTTON_GUIDE: close_menu("the Guide button"); break;
         case SDL_CONTROLLER_BUTTON_START: close_menu("Start"); break;
@@ -4120,21 +5074,64 @@ bool menu_event(const SDL_Event &e) {
         }
         return true;
     case SDL_MOUSEMOTION:
+        if (g_menu.dragging_window()) {
+            int px = 0, py = 0;
+            menu_pointer_pixels(px, py);
+            if (g_menu.update_drag(px, py)) menu_paint();
+            return true;
+        }
         if ((e.motion.xrel || e.motion.yrel) && menu_pointer_select()) menu_paint();  // only a pointer that moved (not one that the window moved under)
         return true;
     case SDL_MOUSEBUTTONDOWN:
         if (e.button.button == SDL_BUTTON_LEFT) {
             int px = 0, py = 0;
             menu_pointer_pixels(px, py);
+            if (g_menu.begin_drag_at(px, py)) {
+                menu_paint();
+                return true;
+            }
             Command cmd = Command::none;
-            if (g_menu.click_at(px, py, cmd)) menu_command(cmd, 1, true);
+            if (g_menu.click_at(px, py, cmd)) {
+                menu_command(cmd, 1, true);
+                if (g_beep_on && cmd != Command::none && cmd != Command::resume && g_beep_request.load(std::memory_order_relaxed) == 0) {
+                    g_ui_chimes.trigger(ui_chimes::Kind::MenuSelect);
+                }
+            }
         } else if (e.button.button == SDL_BUTTON_RIGHT) {
             back("the right mouse button");
         }
         return true;
-    case SDL_MOUSEBUTTONUP: return true;
+    case SDL_MOUSEBUTTONUP:
+        if (e.button.button == SDL_BUTTON_LEFT && g_menu.end_drag()) {
+            if (g_menu.has_custom_position()) {
+                const int mx = g_menu.custom_x();
+                const int my = g_menu.custom_y();
+                g_keys.menu_pos_x = mx;
+                g_keys.menu_pos_y = my;
+                rewrite_keys_file([mx, my](const std::string &t) {
+                    std::string s = keymap::with_setting(t, "menu_pos_x", std::to_string(mx));
+                    return keymap::with_setting(s, "menu_pos_y", std::to_string(my));
+                }, "menu position");
+            }
+            menu_paint();
+        }
+        return true;
     case SDL_MOUSEWHEEL:
-        if (e.wheel.y) move(e.wheel.y > 0 ? -1 : 1);
+        if (e.wheel.y) {
+            int mx = 0, my = 0;
+            SDL_GetMouseState(&mx, &my);
+            int px = mx, py = my;
+            menu_pointer_pixels(px, py);
+            Command cmd = Command::none;
+            if (g_menu.wheel_at(px, py, cmd) && cmd != Command::none) {
+                menu_command(cmd, e.wheel.y > 0 ? 1 : -1, false);
+                if (g_beep_on && g_beep_request.load(std::memory_order_relaxed) == 0) {
+                    g_ui_chimes.trigger(ui_chimes::Kind::MenuMove);
+                }
+            } else {
+                move(e.wheel.y > 0 ? -1 : 1);
+            }
+        }
         return true;
     default: return false;
     }
@@ -4171,6 +5168,74 @@ void show_notice() {
     if (!g_note_text.empty() && static_cast<Sint32>(SDL_GetTicks() - g_note_until) >= 0) {
         g_note_text.clear();
         if (!g_menu.is_open()) menu_paint(false);
+    }
+    ps2::MemcardAlertKind mc_alert = ps2::MemcardAlertKind::none;
+    std::string mc_detail;
+    int mc_slot = 0;
+    std::string mc_all;  // both slots can have an alert at start; they are shown together
+    while (ps2::take_memory_card_alert(mc_alert, mc_detail, &mc_slot)) {
+        std::string msg;
+        if (mc_slot == 1) {
+            // The card in slot 2 (--memcard2); the slot 1 texts below name slot 1 and memcard.fresh.ps2.
+            switch (mc_alert) {
+            case ps2::MemcardAlertKind::locked_busy:
+                msg = nocturne::i18n::tr("mc.alert.slot2.locked_busy",
+                    "Memory Card 2 is in use by another window, so Slot 2 is empty this run");
+                break;
+            case ps2::MemcardAlertKind::restored_backup:
+                msg = nocturne::i18n::tr("mc.alert.slot2.restored_backup",
+                    "Memory Card 2 was damaged and has been restored from its backups (the damaged copy is kept)");
+                break;
+            case ps2::MemcardAlertKind::damaged_kept:
+                msg = nocturne::i18n::tr("mc.alert.slot2.damaged_kept",
+                    "Memory Card 2 has damaged pages; a copy was saved as *.damaged-*.ps2");
+                break;
+            case ps2::MemcardAlertKind::fallback_fresh:
+                msg = nocturne::i18n::tr("mc.alert.slot2.fallback_fresh",
+                    "Memory Card 2 can't be read. It is left as it is, and this run saves to a fresh card beside it");
+                break;
+            case ps2::MemcardAlertKind::unusable_none:
+                msg = nocturne::i18n::tr("mc.alert.slot2.unusable_none",
+                    "Memory Card 2 can't be read, so Slot 2 is empty this run to protect your files");
+                break;
+            default:
+                break;
+            }
+            mc_alert = ps2::MemcardAlertKind::none;
+        }
+        switch (mc_alert) {
+        case ps2::MemcardAlertKind::locked_busy:
+            msg = nocturne::i18n::tr("mc.alert.locked_busy",
+                "Memory Card in use by another window — Slot 1 disabled this run");
+            break;
+        case ps2::MemcardAlertKind::restored_backup:
+            msg = nocturne::i18n::tr("mc.alert.restored_backup",
+                "Damaged Memory Card detected — auto-restored from .backups/ (old copy saved)");
+            break;
+        case ps2::MemcardAlertKind::damaged_kept:
+            msg = nocturne::i18n::tr("mc.alert.damaged_kept",
+                "Memory Card ECC warning — backup copy saved as *.damaged-*.ps2");
+            break;
+        case ps2::MemcardAlertKind::fallback_fresh:
+            msg = nocturne::i18n::tr("mc.alert.fallback_fresh",
+                "Memory Card unreadable — original kept safe; using memcard.fresh.ps2");
+            break;
+        case ps2::MemcardAlertKind::unusable_none:
+            msg = nocturne::i18n::tr("mc.alert.unusable_none",
+                "Memory Card unreadable — Slot 1 disabled to protect your files");
+            break;
+        default:
+            break;
+        }
+        if (!msg.empty()) mc_all += (mc_all.empty() ? "" : "  |  ") + msg;
+    }
+    if (!mc_all.empty()) {
+        g_notice_text = mc_all;
+        g_notice_until = SDL_GetTicks() + 7000u;
+        g_note_text = mc_all;
+        g_note_until = SDL_GetTicks() + 7000u;
+        if (!g_menu.is_open()) menu_paint(false);
+        refresh_title();
     }
 }
 
@@ -4378,7 +5443,7 @@ void tick_photo_mode_camera() {
 
 void poll() {
     window_stage("window thread: starting a pass of poll()");
-    if (!g_script.empty()) play_pad_script();
+    if (ps2_pad_script::active()) ps2_pad_script::tick(g_menu.is_open());
     ps2::quick_watchdog();
     take_key_card_answer();
     if (g_coop.active() && g_coop.host_disconnected()) {
@@ -4412,6 +5477,7 @@ void poll() {
             exit_photo_mode("window closed");
             close_menu("the window was closed");  // a game that waits for the menu must go on to see the halt
         }
+        if (nocturne::prompts::note_event(e) && (g_menu.is_open() || g_photo_mode)) menu_paint();
         if (photo_mode_event(e)) continue;
         if (menu_event(e)) continue;
         {
@@ -4438,6 +5504,25 @@ void poll() {
         if (e.type == SDL_KEYDOWN && !e.key.repeat) {
             if (is_help_key(e.key.keysym.scancode))
                 show_key_card((std::string("key ") + SDL_GetScancodeName(e.key.keysym.scancode) + " went down").c_str());
+            // Custom Quick Save / Quick Load keyboard chords (default unbound; configured via keys.ini / Hotkeys).
+            // Return/skip built-in function keys when a user-bound chord matches so overlapping keys never double-trigger.
+            bool custom_hotkey_handled = false;
+            if (!g_hotkeys.quicksave_kb.empty() || !g_hotkeys.quickload_kb.empty()) {
+                const char *kname = SDL_GetScancodeName(e.key.keysym.scancode);
+                const bool kc = (e.key.keysym.mod & KMOD_CTRL) != 0;
+                const bool ks = (e.key.keysym.mod & KMOD_SHIFT) != 0;
+                const bool ka = (e.key.keysym.mod & KMOD_ALT) != 0;
+                if (kname && *kname) {
+                    if (nocturne::hotkeys::kb_chord_matches(g_hotkeys.quicksave_kb, kname, kc, ks, ka)) {
+                        do_slot_save(g_save_slot, false);
+                        custom_hotkey_handled = true;
+                    } else if (nocturne::hotkeys::kb_chord_matches(g_hotkeys.quickload_kb, kname, kc, ks, ka)) {
+                        do_slot_load(g_save_slot, false);
+                        custom_hotkey_handled = true;
+                    }
+                }
+            }
+            if (custom_hotkey_handled) continue;
             if (e.key.keysym.scancode == SDL_SCANCODE_F2) cycle_look();
             if (e.key.keysym.scancode == SDL_SCANCODE_F3) {
                 if ((e.key.keysym.mod & KMOD_CTRL) && nocturne::ring::probe_enabled()) {
@@ -4518,12 +5603,12 @@ void poll() {
                 {
                     std::lock_guard<std::mutex> mlk(g_mod_mutex);
                     if (g_mod_engine.dev_mode()) {
-                        g_mod_engine.manual_reload(ps2::g_ram, ps2::kRamSize, false);
+                        g_mod_reload_pending.store(true, std::memory_order_release);
                         handled_dev = true;
                     }
                 }
                 if (handled_dev) {
-                    set_notice("Mod Dev: Reloaded all active mods (F9)");
+                    set_notice("Mod Dev: Reloading active mods (F9)...");
                     menu_paint(false);
                 } else {
                     ps2::quick_request(ps2::QuickKey::report);
@@ -4591,6 +5676,9 @@ void poll() {
                          or_unknown(SDL_JoystickNameForIndex(e.jdevice.which)));
     }
     window_stage("reading the controllers");
+    if (g_low_latency.load(std::memory_order_relaxed)) {
+        SDL_GameControllerUpdate();
+    }
     const auto after_events = ps2::hitch::on() ? ps2::hitch::Clock::now() : ps2::hitch::Clock::time_point{};
     if (g_photo_mode) {
         tick_photo_mode_camera();
@@ -4713,7 +5801,12 @@ bool audio_paced() {
     return on;
 }
 
-constexpr double kSteerMs = 40.0;  // low-latency audio buffer target (~45-55 ms total latency for crisp Judgment Ring timing)
+constexpr double kDefaultSteerMs = 40.0;  // standard audio buffer target
+constexpr double kLowLatSteerMs = 20.0;   // Low-Latency / Ring Pro audio buffer target
+
+double active_steer_ms() {
+    return g_low_latency.load(std::memory_order_relaxed) ? kLowLatSteerMs : kDefaultSteerMs;
+}
 
 // Waits until the performance counter reaches `target`. On Windows 10 1803+, uses a high-resolution waitable timer
 // down to 0.35 ms before the deadline so the EE thread sleeps cleanly instead of burning CPU in a 2 ms yield loop.
@@ -4746,23 +5839,53 @@ void pace() {
         return;
     }
     const bool idle_unfocused = psave_on && !g_win_focused.load(std::memory_order_relaxed);
-    if (g_turbo_ring_pause.load(std::memory_order_relaxed)) {
+    if (g_ring_reset_pending.exchange(false, std::memory_order_acquire)) {
+        g_ring_detector.reset();
+        g_ring_active.store(false, std::memory_order_relaxed);
+    }
+    if (g_experimental_beta.load(std::memory_order_relaxed) &&
+        g_turbo_toggled.load(std::memory_order_relaxed) &&
+        g_turbo_ring_pause.load(std::memory_order_relaxed)) {
         static nocturne::ring::Sh1Tracker s_sh1_tracker;
         const bool raw_ring = nocturne::ring::probe_ram(nocturne::active_ps2_game(), ps2::g_ram, ps2::kRamSize, &s_sh1_tracker);
         g_ring_active.store(g_ring_detector.update(raw_ring), std::memory_order_relaxed);
+    } else if (g_ring_active.load(std::memory_order_relaxed)) {
+        g_ring_detector.reset();
+        g_ring_active.store(false, std::memory_order_relaxed);
     }
     const double base_hz = ps2::g_options.pal ? 50.0 : 60.0;
     double target_hz = idle_unfocused ? 15.0 : base_hz;
-    const bool turbo = turbo_active_now();
+
+    static std::uint64_t s_prev_disc_bytes = 0;
+    static nocturne::turbo_load::Detector s_load_detector;  // waits for sustained loading, not gameplay streaming
+    const std::uint64_t cur_disc = ps2::disc::read_bytes_total();
+    const std::uint64_t delta_disc = (cur_disc >= s_prev_disc_bytes) ? (cur_disc - s_prev_disc_bytes) : 0;
+    s_prev_disc_bytes = cur_disc;
+    bool load_turbo = false;
+    if (g_experimental_beta.load(std::memory_order_relaxed) &&
+        g_turbo_loads.load(std::memory_order_relaxed) &&
+        !g_coop.active() && !ps2::fmv_active() &&
+        !g_ring_active.load(std::memory_order_relaxed) &&
+        !g_menu.is_open() && !g_photo_mode && !idle_unfocused) {
+        load_turbo = s_load_detector.update(delta_disc);
+    } else {
+        s_load_detector.reset();
+    }
+    g_load_turbo_active.store(load_turbo, std::memory_order_relaxed);
+
+    const bool manual_turbo = turbo_active_now();
+    const bool turbo = manual_turbo || load_turbo;
     static bool s_prev_turbo = false;
     if (turbo != s_prev_turbo) {
         s_prev_turbo = turbo;
         g_last.store(0, std::memory_order_relaxed);
     }
-    if (turbo) {
+    if (manual_turbo) {
         const int mult = g_turbo_speed.load(std::memory_order_relaxed);
         const double scale = (mult == 15) ? 1.5 : static_cast<double>(mult);
         target_hz = (mult <= 0) ? 0.0 : base_hz * scale;
+    } else if (load_turbo) {
+        target_hz = 0.0;
     }
     const bool audio_on = g_audio.load(std::memory_order_acquire) != 0;
     // Always hold native 60/50 Hz during FMV cutscenes even if Turbo fast-forward is active.
@@ -4785,23 +5908,30 @@ void pace() {
         g_pipe->frame(audio_seconds());
         const double started = audio_seconds();
         const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
-        const double steer = keep_audio_sync ? std::clamp((g_pipe->queued_ms() - kSteerMs) / kSteerMs * 0.02, -0.01, 0.01) : 0.0;
+        const double steer_ms = active_steer_ms();
+        const double steer = (keep_audio_sync && g_pipe->tempo() >= 0.99)
+            ? std::clamp((g_pipe->queued_ms() - steer_ms) / steer_ms * 0.02, -0.01, 0.01)
+            : 0.0;
         const auto period = static_cast<std::uint64_t>(frequency / target_hz * (1.0 + steer));
         const std::uint64_t now = SDL_GetPerformanceCounter();
         std::uint64_t last = g_last.load(std::memory_order_relaxed);
-        // more than two frames behind (a load, a hold): start counting again from now rather than rushing to catch up
-        if (last && now < last + 2 * period) {
-            last += period;
-            g_last.store(last, std::memory_order_relaxed);
-            wait_until(last);
+        // Never accumulate deadline debt across slow frames: reset to now so a slow frame
+        // does not trigger multi-frame catch-up bursts (70-80+ FPS) on the following frames.
+        const std::uint64_t next = last + period;
+        if (last && now < next) {
+            g_last.store(next, std::memory_order_relaxed);
+            wait_until(next);
         } else {
             g_last.store(now, std::memory_order_relaxed);
         }
         // a device that takes far less than the game makes (or none at all) must still hold the game: the old wait, as a ceiling
         const double hold = audio_seconds();
         if (keep_audio_sync) {
-            while (g_pipe->queued_ms() > 3.0 * kSteerMs && audio_seconds() - hold < 1.0) host_pace::sleep_seconds_hires(0.0005);
+            while (g_pipe->full() && audio_seconds() - hold < 1.0) host_pace::sleep_seconds_hires(0.0005);
         }
+        const double snd_hold_ms = (audio_seconds() - hold) * 1000.0;
+        const double prev_snd = g_dbg_wait_snd_ms.load(std::memory_order_relaxed);
+        g_dbg_wait_snd_ms.store(prev_snd * 0.85 + snd_hold_ms * 0.15, std::memory_order_relaxed);
         const double waited = audio_seconds() - started;
         g_pipe->note_wait(waited);
         note_audio();
@@ -4818,6 +5948,8 @@ void pace() {
         const double started = audio_seconds();
         while (g_pipe->full() && audio_seconds() - started < 1.0) host_pace::sleep_seconds_hires(0.0005);  // at most a second: a stopped device must not hold the game
         const double waited = audio_seconds() - started;
+        const double prev_snd = g_dbg_wait_snd_ms.load(std::memory_order_relaxed);
+        g_dbg_wait_snd_ms.store(prev_snd * 0.85 + (waited * 1000.0) * 0.15, std::memory_order_relaxed);
         g_pipe->note_wait(waited);
         note_audio();
         if (!stuck && waited >= 1.0) std::fprintf(stderr, "[audio] the sound device took no sound for a second (unplugged?); the clock paces the game until it does\n");
@@ -4828,10 +5960,10 @@ void pace() {
     const auto period = static_cast<std::uint64_t>(static_cast<double>(frequency) / target_hz);
     const std::uint64_t now = SDL_GetPerformanceCounter();
     std::uint64_t last = g_last.load(std::memory_order_relaxed);
-    if (last && now < last + 2 * period) {
-        last += period;
-        g_last.store(last, std::memory_order_relaxed);
-        wait_until(last);
+    const std::uint64_t next = last + period;
+    if (last && now < next) {
+        g_last.store(next, std::memory_order_relaxed);
+        wait_until(next);
     } else {
         g_last.store(now, std::memory_order_relaxed);
     }
@@ -4884,7 +6016,12 @@ void show_speed() {
         cpu_start = process_cpu_seconds();
         emu_start = g_emu_cpu_ms.load(std::memory_order_relaxed);
         gpu_start = ps2::gpu_busy_ms();
-    } else if (!g_menu.is_open() && !g_photo_mode) {
+    } else if (debug_hud::frame_counts_for_stats(
+                   g_menu.is_open() || g_photo_mode,
+                   // the test pace() uses for the 15 FPS hold and the minimized pause
+                   g_power_save.load(std::memory_order_relaxed) && !g_coop.active() &&
+                       (!g_win_focused.load(std::memory_order_relaxed) || g_win_minimized.load(std::memory_order_relaxed)),
+                   turbo_active_now() || g_load_turbo_active.load(std::memory_order_relaxed))) {
         const double dt_ms = static_cast<double>(now - prev_frame_counter) * 1000.0 / freq;
         if (dt_ms > 0.05 && dt_ms < 250.0) g_debug_frame_hist.push(static_cast<float>(dt_ms));
     }
@@ -4892,7 +6029,7 @@ void show_speed() {
     ++frames;
     ++hud_frames;
     ++g_dbg_total_frames;
-    {
+    if (g_mod_toast_has_pending.load(std::memory_order_acquire)) {
         std::string mod_toast;
         {
             std::lock_guard<std::mutex> mlk(g_mod_mutex);
@@ -4900,6 +6037,7 @@ void show_speed() {
                 mod_toast = std::move(g_mod_toast_pending.front());
                 g_mod_toast_pending.erase(g_mod_toast_pending.begin());
             }
+            g_mod_toast_has_pending.store(!g_mod_toast_pending.empty(), std::memory_order_release);
         }
         if (!mod_toast.empty()) {
             set_notice(mod_toast);
@@ -4907,10 +6045,11 @@ void show_speed() {
     }
     const double hud_sec = static_cast<double>(now - hud_start) / freq;
     const bool turbo_now = turbo_active_now();
+    const bool load_turbo_now = !turbo_now && g_load_turbo_active.load(std::memory_order_relaxed);
     const bool turbo_ring_paused = turbo_paused_for_ring_now();
     const bool want_hud = !g_menu.is_open() && g_note_text.empty() &&
-                          ((g_perf_hud != 0) || g_ring_hud || g_strict_ring || turbo_now || turbo_ring_paused || g_coop_overlay.has_visible_content(g_coop));
-    const double hud_interval = (g_perf_hud == 2) ? 0.10 : 0.25;
+                          ((g_perf_hud != 0) || g_ring_hud || g_strict_ring || turbo_now || load_turbo_now || turbo_ring_paused || g_coop_overlay.has_visible_content(g_coop));
+    const double hud_interval = (g_perf_hud == 2) ? 0.20 : 0.25;
     if (hud_sec >= hud_interval || (want_hud && !hud_was_visible)) {
         const double fps = hud_sec > 0.01 ? (static_cast<double>(hud_frames) / hud_sec) : 60.0;
         if (hud_sec >= 0.05) g_dbg_fps = fps;
@@ -4925,6 +6064,8 @@ void show_speed() {
                 std::snprintf(hbuf, sizeof hbuf, "TURBO 1.5x  |  %.0f FPS  |  %.1f ms  |  %dx %s", fps, ms, g_scale_now, api_short);
             else
                 std::snprintf(hbuf, sizeof hbuf, "TURBO %dx  |  %.0f FPS  |  %.1f ms  |  %dx %s", m, fps, ms, g_scale_now, api_short);
+        } else if (load_turbo_now) {
+            std::snprintf(hbuf, sizeof hbuf, "TURBO LOAD  |  %.0f FPS  |  %.1f ms  |  %dx %s", fps, ms, g_scale_now, api_short);
         } else if (turbo_ring_paused) {
             std::snprintf(hbuf, sizeof hbuf, "TURBO PAUSED (RING)  |  %.1f FPS  |  %dx %s", fps, g_scale_now, api_short);
         } else if (g_perf_hud) {
@@ -4934,18 +6075,9 @@ void show_speed() {
         }
         // Wave F: Optional live SH2 / SH3 Judgment Ring Streak & Strict Ring Challenge telemetry pill
         if (g_ring_hud || g_strict_ring) {
-            auto rd32 = [](std::uint32_t addr) -> std::uint32_t {
-                std::uint32_t v = 0;
-                if (addr + 4u <= ps2::kRamSize) std::memcpy(&v, ps2::g_ram + addr, 4);
-                return v;
-            };
-            std::uint32_t att = 0, hit = 0, perf = 0, miss = 0;
-            if (nocturne::active_ps2_game() == nocturne::Ps2GameProfile::Sh3) {
-                att = rd32(0x00338274u); hit = rd32(0x00338278u); perf = rd32(0x0033827Cu); miss = rd32(0x00338284u);
-            } else if (nocturne::active_ps2_game() == nocturne::Ps2GameProfile::Sh2) {
-                att = rd32(0x002634F8u); hit = rd32(0x002634FCu); perf = rd32(0x00263504u); miss = rd32(0x00263508u);
-            }
-            if (att <= 1000000u && hit <= att && perf <= att && miss <= att) {
+            const auto rs = nocturne::ring::read_ps2_ring_stats(ps2::g_ram, ps2::kRamSize, nocturne::active_ps2_game());
+            if (rs.valid) {
+                const std::uint32_t att = rs.attempts, hit = rs.hits, perf = rs.perfects, miss = rs.misses;
                 const double pct = att > 0 ? (100.0 * static_cast<double>(hit) / static_cast<double>(att)) : 100.0;
                 char rbuf[96];
                 if (g_strict_ring) {
@@ -4960,6 +6092,13 @@ void show_speed() {
                     std::strncat(hbuf, "  |  ", sizeof(hbuf) - std::strlen(hbuf) - 1);
                 }
                 std::strncat(hbuf, rbuf, sizeof(hbuf) - std::strlen(hbuf) - 1);
+            }
+        }
+        if (hbuf[0] != '\0') {
+            const auto &binfo = ps2_hud_build_info();
+            if (!binfo.compact_tag.empty()) {
+                std::strncat(hbuf, "  |  ", sizeof(hbuf) - std::strlen(hbuf) - 1);
+                std::strncat(hbuf, binfo.compact_tag.c_str(), sizeof(hbuf) - std::strlen(hbuf) - 1);
             }
         }
         g_hud_text = hbuf;
@@ -5072,26 +6211,210 @@ struct FrameLog {
 };
 FrameLog g_frame_log;
 
+// [BETA] Stutter Log (host/stutter_log.hpp). The window thread reports each picture through ps2::hitch::picture_hook; the emulation
+// thread reports how long each emulated frame's own work took (from the end of one vblank's host work to the start of the next).
+nocturne::stutter::Recorder g_stutter;
+std::chrono::steady_clock::time_point g_stutter_emu_end{}, g_stutter_emu_begin{};  // emulation thread only
+
+void stutter_picture(const ps2::hitch::PictureReport &r) {
+    nocturne::stutter::PictureIn in;
+    in.frame = r.frame;
+    in.gap_ms = r.gap_ms;
+    in.gif_ms = r.gif_ms;
+    in.gif_msgs = r.gif_msgs;
+    in.other_ms = r.other_ms;
+    in.flush_ms = r.hand_over.flush;
+    in.acquire_ms = r.hand_over.acquire;
+    in.submit_ms = r.hand_over.submit;
+    in.present_ms = r.hand_over.present;
+    in.totals.disc_bytes = ps2::disc::read_bytes_total();
+#ifdef PS2_GPU
+    if (g_gpu_present) {
+        const ps2::gs::gpu::StutterCounters c = ps2::gs::gpu::stutter_counters();
+        in.totals.hwgs_batches_hw = c.hwgs_batches_hw;
+        in.totals.hwgs_batches_fallback = c.hwgs_batches_fallback;
+        in.totals.pipelines_waited = c.pipelines_waited;
+        in.totals.pipeline_wait_us = c.pipeline_wait_us;
+        in.totals.surfaces_made = c.surfaces_made;
+        in.totals.surface_make_us = c.surface_make_us;
+        in.totals.downloads_waited = c.downloads_waited;
+        in.totals.download_wait_us = c.download_wait_us;
+        if (c.hwgs_active) in.flags |= nocturne::stutter::kHwgs;
+    }
+#endif
+    if (g_menu.is_open() || (g_photo_mode && g_photo_frozen)) in.flags |= nocturne::stutter::kMenu;
+    if (turbo_active_now()) in.flags |= nocturne::stutter::kFastForward;
+    if (g_load_turbo_active.load(std::memory_order_relaxed)) in.flags |= nocturne::stutter::kTurboLoad;
+    // the same test pace() makes: Power-Save holds an unfocused window at 15 FPS and a minimized one still
+    if (g_power_save.load(std::memory_order_relaxed) && !g_coop.active() &&
+        (!g_win_focused.load(std::memory_order_relaxed) || g_win_minimized.load(std::memory_order_relaxed)))
+        in.flags |= nocturne::stutter::kThrottled;
+    if (ps2::gameplay_60fps_active()) in.flags |= nocturne::stutter::kFps60;
+    if (ps2::fmv_active() || fmvplayer::stats().playing) in.flags |= nocturne::stutter::kFmv;
+    g_stutter.picture(in);
+}
+
+std::string stutter_header() {
+    std::string h;
+    char line[320];
+    const std::string title = ps2::os::env("PS2_WINDOW_TITLE");
+    h += "Game: " + (title.empty() ? std::string("unknown") : title) + "\n";
+    h += "Build: " + nocturne::build_stamp::current_branch() + " @ " + nocturne::build_stamp::short_sha(nocturne::build_stamp::current_commit()) + "\n";
+    std::string adapter = "Software", backend = g_gpu_api_now, pmode = g_present_mode;
+    unsigned msaa = 1;
+    bool hwgs = false;
+#ifdef PS2_GPU
+    if (g_gpu_present) {
+        if (!ps2::gs::gpu::active_adapter().empty()) adapter = ps2::gs::gpu::active_adapter();
+        if (!ps2::gs::gpu::active_backend().empty()) backend = ps2::gs::gpu::active_backend();
+        if (!ps2::gs::gpu::active_present_mode().empty()) pmode = ps2::gs::gpu::active_present_mode();
+        const auto hw = ps2::gs::gpu::hwgs_hud_stats();
+        hwgs = hw.enabled && hw.takeover;
+        msaa = hw.msaa;
+    }
+#endif
+    h += "GPU: " + adapter + ", " + backend + ", present mode " + pmode + "\n";
+    int win_w = 0, win_h = 0;
+    if (g_window) SDL_GetWindowSize(g_window, &win_w, &win_h);
+    std::snprintf(line, sizeof line, "Internal resolution: %dx%s, window %dx%d\n", g_scale_now, g_adaptive_scale ? " (adaptive)" : "", win_w, win_h);
+    h += line;
+    std::snprintf(line, sizeof line, "Hardware GS: %s (MSAA %ux); 60 FPS Gameplay: %s; Low-Latency: %s; Turbo Load Screens: %s\n", hwgs ? "on" : "off", msaa,
+                  g_gameplay_60fps.load(std::memory_order_relaxed) ? "on" : "off", g_low_latency.load(std::memory_order_relaxed) ? "on" : "off",
+                  g_turbo_loads.load(std::memory_order_relaxed) ? "on" : "off");
+    h += line;
+    std::snprintf(line, sizeof line, "Started at emulated frame %llu (%s)\n", static_cast<unsigned long long>(ps2::frames_run()), nocturne::stutter::stamp_name().c_str() + 8);
+    h += line;
+    return h;
+}
+
+bool stutter_start() {
+    if (g_stutter_recording.load(std::memory_order_relaxed)) return true;
+    if (!g_stutter.start(ps2::os::path(ps2::quick_folder("stutter")), stutter_header())) return false;
+    g_stutter_recording.store(true, std::memory_order_release);
+    ps2::hitch::picture_hook().store(&stutter_picture, std::memory_order_release);
+    std::fprintf(stderr, "[stutter] recording into %s\n", ps2::os::utf8(g_stutter.folder()).c_str());
+    return true;
+}
+
+std::filesystem::path stutter_stop() {
+    ps2::hitch::picture_hook().store(nullptr, std::memory_order_release);
+    g_stutter_recording.store(false, std::memory_order_release);
+    const std::filesystem::path txt = g_stutter.stop();
+    if (!txt.empty()) std::fprintf(stderr, "[stutter] summary written to %s\n", ps2::os::utf8(txt).c_str());
+    return txt;
+}
+
+// Emulation thread, at the start and at the end of the host's work for one vblank. The emulated frame's own work is the time
+// from the end of one vblank's host work to the start of the next; "held" is the host work itself after the hand-over of the
+// picture (frame pacing, the menu hold), so a frame that comes late because the pacer held it is told from a slow one.
+void stutter_emu_begin() {
+    if (!g_stutter_recording.load(std::memory_order_relaxed)) {
+        g_stutter_emu_end = {};
+        return;
+    }
+    g_stutter_emu_begin = std::chrono::steady_clock::now();
+}
+void stutter_emu_end(double hand_over_ms) {
+    if (!g_stutter_recording.load(std::memory_order_relaxed)) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (g_stutter_emu_end != std::chrono::steady_clock::time_point{} && g_stutter_emu_begin != std::chrono::steady_clock::time_point{}) {
+        const double work = std::chrono::duration<double, std::milli>(g_stutter_emu_begin - g_stutter_emu_end).count();
+        const double held = std::chrono::duration<double, std::milli>(now - g_stutter_emu_begin).count() - hand_over_ms;
+        g_stutter.emu_frame(work > 0 ? work : 0, held > 0 ? held : 0);
+    }
+    g_stutter_emu_end = now;
+}
+
+// Unlimited fast-forward (Max, turbo load screens) shows at most one frame per 60th of a second, picked by the clock,
+// so the speed is never tied to a fixed 1-in-4 ratio or to how fast the screen refreshes (systems/fast-forward-speed.md).
+bool skip_present_by_clock() {
+    static std::uint64_t last_shown = 0;
+    const std::uint64_t now = SDL_GetPerformanceCounter();
+    const std::uint64_t period = SDL_GetPerformanceFrequency() / 60u;
+    if (last_shown != 0 && now - last_shown < period) return true;
+    last_shown = now;
+    return false;
+}
+
 bool should_skip_turbo_present(std::uint64_t frame) {
-    if (!turbo_active_now() || g_menu.is_open() || g_photo_mode) return false;
+    if (g_menu.is_open() || g_photo_mode) return false;
+    if (!turbo_active_now()) {
+        if (g_load_turbo_active.load(std::memory_order_relaxed)) return skip_present_by_clock();
+        return false;
+    }
     const int mult = g_turbo_speed.load(std::memory_order_relaxed);
+    if (mult <= 0) return skip_present_by_clock();  // Max: unlimited speed
     if (mult == 15) return (frame % 3u) == 1u;      // 1.5x: display 2 of every 3 frames
     if (mult == 2)  return (frame % 2u) != 0u;      // 2x:   display 1 of every 2 frames
     if (mult == 3)  return (frame % 3u) != 0u;      // 3x:   display 1 of every 3 frames
-    return (frame % 4u) != 0u;                      // 4x / Max: display 1 of every 4 frames
+    return (frame % 4u) != 0u;                      // 4x: display 1 of every 4 frames
 }
 
 void set_turbo_skip_flag(bool skip) {
     static bool last_skip = false;
     if (skip == last_skip) return;
     last_skip = skip;
-    ps2::VideoParams vp = ps2::video_params();
-    vp.skip_present = skip;
-    ps2::set_video_params(vp);
+    ps2::set_video_skip_present(skip);
+}
+
+void apply_gameplay_60fps_vblank() {
+    const bool want60 = g_experimental_beta.load(std::memory_order_relaxed) &&
+                        g_gameplay_60fps.load(std::memory_order_relaxed) &&
+                        !g_coop.active();
+    const bool fmv_now_global = ps2::fmv_active() || fmvplayer::stats().playing;
+    ps2::set_gameplay_60fps_active(want60 && !fmv_now_global);
+
+    if (nocturne::active_ps2_game() != nocturne::Ps2GameProfile::Sh3) return;
+    // Guard NTSC-U SLUS-21326 RAM signature ("BTL " @ 0x00100D40 & "FLDa" @ 0x00100100) so PAL SLES-54711
+    // and early pre-ELF boot RAM are never corrupted by NTSC-U 60 FPS addresses.
+    auto rd32_ram = [](std::uint32_t a) -> std::uint32_t {
+        std::uint32_t v = 0;
+        if (a + 4u <= ps2::kRamSize) std::memcpy(&v, ps2::g_ram + a, 4);
+        return v;
+    };
+    if (rd32_ram(0x00100D40u) != 0x204C5442u || rd32_ram(0x00100100u) != 0x61444C46u) return;
+    constexpr std::uint32_t kSh3DivisorAddr = 0x003C842Cu;
+    constexpr std::uint32_t kSh3FmvFlagAddr = 0x003C85B4u;
+    constexpr std::uint32_t kSh3JohnnyFixAddr = 0x00B4A2D0u;
+    static std::uint32_t s_sh3_johnny_orig = 0u;
+    static bool s_sh3_johnny_patched = false;
+    if (kSh3JohnnyFixAddr + 4u > ps2::kRamSize) return;
+    if (want60) {
+        const bool fmv_now = (ps2::g_ram[kSh3FmvFlagAddr] == 1u) || fmv_now_global;
+        ps2::g_ram[kSh3DivisorAddr] = fmv_now ? 2u : 1u;
+        std::uint32_t cur_word = 0u;
+        std::memcpy(&cur_word, ps2::g_ram + kSh3JohnnyFixAddr, 4);
+        if ((cur_word & 0xFFFFu) == 0xC5E6u) {
+            s_sh3_johnny_orig = cur_word;
+            s_sh3_johnny_patched = true;
+            const std::uint32_t fix_val = 0xC1DF23A4u;
+            std::memcpy(ps2::g_ram + kSh3JohnnyFixAddr, &fix_val, 4);
+        }
+        g_gameplay_60fps_was_on = true;
+    } else if (g_gameplay_60fps_was_on) {
+        ps2::g_ram[kSh3DivisorAddr] = 2u;
+        if (s_sh3_johnny_patched) {
+            std::uint32_t cur_word = 0u;
+            std::memcpy(&cur_word, ps2::g_ram + kSh3JohnnyFixAddr, 4);
+            if (cur_word == 0xC1DF23A4u) {
+                std::memcpy(ps2::g_ram + kSh3JohnnyFixAddr, &s_sh3_johnny_orig, 4);
+            }
+            s_sh3_johnny_patched = false;
+        }
+        g_gameplay_60fps_was_on = false;
+    }
 }
 
 void on_vblank() {
     g_emu_cpu_ms.store(ps2::hitch::thread_cpu_ms(), std::memory_order_relaxed);
+    if (g_mod_reload_pending.exchange(false, std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> mlk(g_mod_mutex);
+        if (g_mod_engine.dev_mode()) {
+            g_mod_engine.manual_reload(ps2::g_ram, ps2::kRamSize, false);
+            queue_emu_notice("Mod Dev: Reloaded all active mods (F9)");
+        }
+    }
+    apply_gameplay_60fps_vblank();
     poll_achievements_emulation();
     show_speed();
     poll();
@@ -5203,51 +6526,14 @@ struct PushLog {
 };
 PushLog g_pushlog;
 
-struct Tone {
-    int hz, ms;
-};
-constexpr Tone kBeepSaved[] = {{1047, 90}};
-constexpr Tone kBeepLoaded[] = {{784, 80}, {0, 40}, {1047, 80}};
-constexpr Tone kBeepReport[] = {{1047, 70}, {0, 40}, {784, 70}, {0, 40}, {523, 110}};
-constexpr Tone kBeepTrouble[] = {{196, 300}};
-constexpr Tone kBeepAchievement[] = {{659, 95}, {831, 95}, {988, 110}, {1319, 260}};
-bool g_beep_running = false;
-
-// Adds the tone that was asked for to the game's sound (48000 Hz stereo), in place. Runs on the sound device's thread.
+// Adds the harmonic UI chime that was asked for to the game's sound (48000 Hz stereo), in place. Runs on the sound device's thread.
 void mix_beep(std::int16_t *samples, std::size_t frames) {
-    static const Tone *seq = nullptr;
-    static std::size_t count = 0, index = 0;
-    static int left = 0, total = 0;
-    static double phase = 0.0;
-    static bool harmonic = false;
-    if (const int kind = g_beep_request.exchange(0)) {
-        harmonic = (kind == 5);
-        seq = kind == 1 ? kBeepSaved : kind == 2 ? kBeepLoaded : kind == 3 ? kBeepReport : kind == 5 ? kBeepAchievement : kBeepTrouble;
-        count = kind == 1 ? std::size(kBeepSaved) : kind == 2 ? std::size(kBeepLoaded) : kind == 3 ? std::size(kBeepReport) : kind == 5 ? std::size(kBeepAchievement) : std::size(kBeepTrouble);
-        index = 0;
-        total = left = seq[0].ms * 48;
-        phase = 0.0;
+    g_ui_chimes.set_enabled(g_beep_on);
+    g_ui_chimes.set_volume(g_chime_vol.load(std::memory_order_relaxed));
+    if (const int kind = g_beep_request.exchange(0, std::memory_order_relaxed)) {
+        g_ui_chimes.trigger_raw(kind);
     }
-    const double vol = static_cast<double>(std::clamp(g_chime_vol.load(std::memory_order_relaxed), 0, 100)) / 100.0;
-    g_beep_running = seq != nullptr;
-    for (std::size_t i = 0; seq && i < frames; ++i) {
-        while (left == 0) {
-            if (++index >= count) {
-                seq = nullptr;
-                g_beep_running = false;
-                return;
-            }
-            total = left = seq[index].ms * 48;
-            phase = 0.0;
-        }
-        const int position = total - left--;
-        if (!seq[index].hz) continue;
-        const double ramp = std::min({1.0, position / 240.0, left / 480.0});
-        const double wave = harmonic ? (0.72 * std::sin(phase) + 0.22 * std::sin(phase * 2.0) + 0.06 * std::sin(phase * 3.0)) : std::sin(phase);
-        const int v = static_cast<int>(wave * ramp * (harmonic ? 4200.0 : 3500.0) * vol);
-        phase += 2.0 * 3.14159265358979 * seq[index].hz / 48000.0;
-        for (int ch = 0; ch < 2; ++ch) samples[i * 2 + ch] = static_cast<std::int16_t>(std::clamp(samples[i * 2 + ch] + v, -32768, 32767));
-    }
+    g_ui_chimes.mix(samples, frames);
 }
 
 bool reopen_audio_device(const std::string &device_name) {
@@ -5258,7 +6544,7 @@ bool reopen_audio_device(const std::string &device_name) {
     want.freq = 48000;
     want.format = AUDIO_S16SYS;
     want.channels = 2;
-    want.samples = 512;
+    want.samples = g_low_latency.load(std::memory_order_relaxed) ? 256 : 512;
     want.callback = audio_callback;
     const char *dev = device_name.empty() ? nullptr : device_name.c_str();
     SDL_AudioDeviceID opened = SDL_OpenAudioDevice(dev, 0, &want, &have, 0);
@@ -5286,6 +6572,8 @@ bool reopen_audio_device(const std::string &device_name) {
 
 // The sound chip's batches of 32 frames arrive here on the emulation thread.
 void queue_audio(const std::int16_t *samples, std::size_t frames) {
+    if ((turbo_active_now() || g_load_turbo_active.load(std::memory_order_relaxed)) &&
+        g_pipe && g_pipe->queued_ms() > 95.0) return;
     const double now = audio_seconds();
     g_pushlog.add(0, static_cast<int>(frames), now);
     g_pipe->push(samples, frames, now);
@@ -5358,6 +6646,7 @@ void finish_audio() {
 }
 
 void poll_input() { poll(); }
+void scale_switch_test_tick() { scale_switch_test(); }
 
 bool open_window(bool fullscreen) {
     const std::string script = ps2::os::env("PS2_PAD_SCRIPT"), pad_log = ps2::os::env("PS2_PAD_LOG"), no_beep = ps2::os::env("PS2_NO_BEEP");
@@ -5375,7 +6664,7 @@ bool open_window(bool fullscreen) {
         SDL_free(base);
         if (SDL_RWops *file = SDL_RWFromFile(db.c_str(), "rb")) std::fprintf(stderr, "[pad] %d button layouts from %s\n", SDL_GameControllerAddMappingsFromRW(file, 1), db.c_str());
     }
-    if (!script.empty()) load_pad_script(script);
+    if (!script.empty()) ps2_pad_script::load(script);
     g_keys_path = ps2::os::env("PS2_KEYS");
     if (g_keys_path.empty()) g_keys_path = ps2::quick_folder("keys.ini");  // next to the memory card, like the quick saves
     if (const std::string word = ps2::os::env("PS2_LOOK"); !word.empty()) {
@@ -5384,15 +6673,6 @@ bool open_window(bool fullscreen) {
         if (!g_look_forced) std::fprintf(stderr, "[video] PS2_LOOK=%s is not crisp, crisp_edges, soft, soft_edges, sharp, sharp_edges or 0 to 5, ignored\n", word.c_str());
     }
     load_keys();
-    {
-        std::lock_guard<std::mutex> lk(g_ach_mutex);
-        const achievements::CatalogGame ach_game =
-            nocturne::active_ps2_game() == nocturne::Ps2GameProfile::Sh1 ? achievements::CatalogGame::ShadowHearts1
-            : nocturne::active_ps2_game() == nocturne::Ps2GameProfile::Sh3 ? achievements::CatalogGame::FromTheNewWorld
-                                                                            : achievements::CatalogGame::Covenant;
-        g_achievements.select_game(ach_game);
-        g_achievements.load(ps2::quick_folder("achievements.json"));
-    }
     // The inner resolution: PS2_SCALE when it is set, else the 'scale' line of keys.ini (the quick menu writes it), else 1. It is read
     // when the graphics start (run_window, after this), so setting it here is in time.
     g_scale_locked = !ps2::os::env("PS2_SCALE").empty();
@@ -5625,6 +6905,43 @@ void configure_coop(const coop::LaunchConfig &cfg, const std::string &game_root_
     g_coop_game_dir = game_root_dir;
 }
 
+namespace {
+std::string g_run_log_path;
+
+// The game stopped without the player asking (ps2::halt_fault: code that is not there, an instruction the build cannot run, every
+// thread waiting forever). Without this the window just closed and the launcher came back, which looks like the program crashed
+// with nothing to report. Shown after the memory card is written, with the window hidden so a fullscreen window can't cover it.
+void show_game_stopped_box() {
+    const std::string frame = std::to_string(ps2::frame_count());
+    const std::string log = g_run_log_path.empty() ? nocturne::i18n::tr("qm.stopped.no_log", "(no log file was kept for this run)") : g_run_log_path;
+    const std::string text = nocturne::i18n::tr_fmt("qm.stopped.body",
+        "The game reached something the engine can't run past, so it stopped here. Your memory card was saved first.\n\n"
+        "What happened: {0}\nFrame: {1}\n\nThe log of this run:\n{2}\n\n"
+        "If it happens again at the same spot, the launcher's Collect Stats & Report Bug (GitHub) button gathers that log for a report.",
+        {ps2::halt_reason(), frame, log});
+    const std::string title = nocturne::i18n::tr("qm.stopped.title", "The game stopped");
+#ifdef _WIN32
+    // SDL draws the text with a Windows static control, which reads one & as an underline marker ("Collect Stats & Report Bug").
+    std::string shown;
+    for (const char ch : text) { shown += ch; if (ch == '&') shown += '&'; }
+#else
+    const std::string &shown = text;
+#endif
+    if (g_window) SDL_HideWindow(g_window);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), shown.c_str(), nullptr);
+}
+
+// After the emulation ended: true (and the player told) when the game stopped on its own rather than by a close or a menu choice.
+bool tell_if_game_stopped() {
+    if (!ps2::halt_was_fault() || g_menu_exit_code.load(std::memory_order_relaxed) != 0) return false;
+    std::fprintf(stderr, "[window] the game stopped on its own (%s): telling the player\n", ps2::halt_reason().c_str());
+    show_game_stopped_box();
+    return true;
+}
+}  // namespace
+
+void set_run_log_path(const std::string &path) { g_run_log_path = path; }
+
 int run_window(const std::function<int()> &emulate) {
     if (g_coop_launch.enabled) {
         coop::SessionHooks hooks;
@@ -5647,10 +6964,6 @@ int run_window(const std::function<int()> &emulate) {
             std::uint32_t v = 0;
             std::memcpy(&v, ps2::g_ram + addr, 4);
             return v;
-        };
-        hooks.on_shared_trophy = [](const std::string &tid, const std::string &) {
-            std::lock_guard<std::mutex> lk(g_ach_mutex);
-            g_achievements.unlock_by_id(tid);
         };
         g_coop.start(g_coop_launch, g_coop_game_dir, std::move(hooks));
         if (!ps2::g_options.memcard_path.empty()) g_coop.set_memcard_path(ps2::g_options.memcard_path);
@@ -5694,6 +7007,28 @@ int run_window(const std::function<int()> &emulate) {
                          g_mod_engine.active_mod_count(), g_mod_engine.patch_count(), g_mod_engine.script_op_count(),
                          g_mod_engine.loaded_plugin_count(), g_mod_engine.conflicts().size());
         }
+        // Brief ~3s Boot Status Banner so players immediately see active HD packs, mods, and cheats before the intro FMV starts
+        {
+            std::string boot_banner = g_game_title.empty() ? "Shadow Hearts: Nocturne" : g_game_title;
+            if (!g_dc_badge.empty()) boot_banner += " (" + g_dc_badge + ")";
+#ifdef PS2_GPU
+            const auto tps = ps2::gs::gpu::tex_pack_stats();
+            if (g_hd_textures_on && tps.active_packs > 0) {
+                boot_banner += "  •  HD Tex (" + std::to_string(tps.active_packs) + ")";
+            }
+#endif
+            if (g_hd_fmv_on && fmvplayer::stats().indexed_videos > 0) {
+                boot_banner += "  •  HD FMV";
+            }
+            if (g_mod_engine.active_mod_count() > 0) {
+                boot_banner += "  •  Mods (" + std::to_string(g_mod_engine.active_mod_count()) + ")";
+            }
+            if (g_cheat_engine.active_cheat_count() > 0) {
+                boot_banner += "  •  Cheats (" + std::to_string(g_cheat_engine.active_cheat_count()) + ") [Trophies Paused]";
+            }
+            boot_banner += "  •  F1 Menu";
+            set_notice(boot_banner);
+        }
     }
     ps2::init_graphics();
 #ifdef PS2_GPU
@@ -5710,10 +7045,13 @@ int run_window(const std::function<int()> &emulate) {
     if (g_gpu_present) {
         if (!g_keys.present_mode.empty()) ps2::gs::gpu::set_present_mode(g_keys.present_mode);
         g_present_mode = ps2::gs::gpu::active_present_mode();
+        ps2::gs::gpu::set_low_latency(g_low_latency.load(std::memory_order_relaxed));
     }
 #endif
     std::fprintf(stderr, "[window] %s\n", g_gpu_present ? "presenting through WebGPU" : "presenting through SDL");
     if (!g_gpu_present && !create_renderer()) return 1;
+    if (g_experimental_beta.load(std::memory_order_relaxed) && g_keys.stutter_log != 0 && !stutter_start())
+        std::fprintf(stderr, "[stutter] could not open a file in the stutter folder\n");
     const bool threads = !std::getenv("PS2_ONE_THREAD") && !std::getenv("PS2_TIME") && ps2::g_options.frames_dir.empty();
     g_emu_threaded.store(threads, std::memory_order_release);
     if (!threads) {
@@ -5722,22 +7060,30 @@ int run_window(const std::function<int()> &emulate) {
         // Windows marks the window "not responding" and ends the program when it is clicked (ee_live.cpp, while_pumping).
         ps2::g_options.keep_alive = [] { poll(); };
         const int result = emulate();
+        if (g_stutter_recording.load(std::memory_order_relaxed)) stutter_stop();
         fmvplayer::shutdown();
         g_achievements.flush();
         screenshot::wait_pending();
         finish_audio();
+        ps2::flush_memory_card();
+        const bool stopped = tell_if_game_stopped();
 #ifdef __APPLE__
         destroy_metal_view();
 #endif
-        return result;
+        return stopped ? quickmenu::kExitCodeGameStopped : result;
     }
     ps2::g_options.on_vblank = [] {
+        stutter_emu_begin();
         g_emu_cpu_ms.store(ps2::hitch::thread_cpu_ms(), std::memory_order_relaxed);
+        apply_gameplay_60fps_vblank();
         poll_achievements_emulation();
         set_turbo_skip_flag(should_skip_turbo_present(ps2::frames_run()));
         const auto t0 = WaitLog::Clock::now();
         ps2::post_present();
         const auto t1 = WaitLog::Clock::now();
+        const double win_wait_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        const double prev_win = g_dbg_wait_win_ms.load(std::memory_order_relaxed);
+        g_dbg_wait_win_ms.store(prev_win * 0.85 + win_wait_ms * 0.15, std::memory_order_relaxed);
         pace();
         hold_for_menu();
         if (ps2::hitch::on()) {  // PS2_HITCH_LOG=<ms>: a frame of the emulation thread that took long, and what it waited for (docs/hitches.md)
@@ -5758,6 +7104,7 @@ int run_window(const std::function<int()> &emulate) {
             g_waits.sound += WaitLog::ms(t1);
             g_waits.emulation_frame();
         }
+        stutter_emu_end(std::chrono::duration<double, std::milli>(t1 - t0).count());
     };
     ps2::start_render_thread();
     if (!std::getenv("PS2_NO_VU_THREAD")) {
@@ -5788,7 +7135,7 @@ int run_window(const std::function<int()> &emulate) {
         if (!g_waits.on) {
             if (ps2::render_pending(g_gpu_present, g_gpu_present ? none : copy, show_speed, 8.0) == ps2::Rendered::idle) {
                 window_stage("waiting for the emulation to post work (wait_render_work)");
-                ps2::wait_render_work(4);
+                ps2::wait_render_work(g_low_latency.load(std::memory_order_relaxed) ? 1 : 4);
             }
             continue;
         }
@@ -5797,12 +7144,13 @@ int run_window(const std::function<int()> &emulate) {
         const auto t1 = WaitLog::Clock::now();
         if (idle) {
             window_stage("waiting for the emulation to post work (wait_render_work)");
-            ps2::wait_render_work(4);
+            ps2::wait_render_work(g_low_latency.load(std::memory_order_relaxed) ? 1 : 4);
         }
         g_waits.working.store(g_waits.working.load() + std::chrono::duration<double, std::milli>(t1 - t0).count());
         if (idle) g_waits.idle.store(g_waits.idle.load() + WaitLog::ms(t1));
     }
     emulation.join();
+    if (g_stutter_recording.load(std::memory_order_relaxed)) stutter_stop();
     fmvplayer::shutdown();
     g_achievements.flush();
     screenshot::wait_pending();
@@ -5813,6 +7161,7 @@ int run_window(const std::function<int()> &emulate) {
         g_coop.stop();
     }
     finish_audio();
+    const bool game_stopped = tell_if_game_stopped();
 #ifdef __APPLE__
     destroy_metal_view();
 #endif
@@ -5822,5 +7171,18 @@ int run_window(const std::function<int()> &emulate) {
 #ifdef _WIN32
     timeEndPeriod(1);
 #endif
-    std::_Exit(result);
+    const int menu_exit = g_menu_exit_code.load(std::memory_order_relaxed);
+    if (menu_exit == quickmenu::kExitCodeRestart) {
+        if (!nocturne::is_launcher_managed()) {
+#ifdef _WIN32
+            nocturne::relaunch_current_process_fresh();
+#endif
+            std::_Exit(0);
+        }
+        std::_Exit(quickmenu::kExitCodeRestart);
+    }
+    if (menu_exit == quickmenu::kExitCodeExitAll) {
+        std::_Exit(quickmenu::kExitCodeExitAll);
+    }
+    std::_Exit(game_stopped ? quickmenu::kExitCodeGameStopped : result);
 }

@@ -1,3 +1,4 @@
+# Written by NFG.
 """Cheats parser, validator & exporter for Nocturne Mod Studio (PS2 .pnach + PS1 GameShark .txt/.cht)."""
 
 from __future__ import annotations
@@ -24,7 +25,8 @@ def _is_static_code_addr(addr: int, is_ps1: bool) -> bool:
         off = addr & 0x001FFFFF
         return 0x00010000 <= off < 0x000E0000
     off = addr & 0x01FFFFFF
-    return 0x00100000 <= off < 0x00400000
+    # SH1/SH2/SH3 verified save/cash/party RAM lives in 0x00100000..0x00103FFF
+    return 0x00104000 <= off < 0x00400000
 
 
 def validate_cheat_text(text: str, fmt: str = "pnach") -> dict:

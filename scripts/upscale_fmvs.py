@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """
 Shadow Hearts: Covenant — Local Vulkan AI FMV Cutscene Upscaler & Portable FFmpeg Helper
 
 Upscales dumped PS2 FMV cutscenes from `dumps/fmv/` into Media-Foundation-ready HD `.mp4`
-replacements in `mods/fmv/` using free, local Vulkan `realesrgan-ncnn-vulkan`
+replacements in `video_packs/<PackName>/` using free, local Vulkan `realesrgan-ncnn-vulkan`
 (`realesr-animevideov3` at 2x, 3x, or 4x) and portable `ffmpeg.exe`.
 
 Key features:
@@ -19,8 +20,8 @@ Key features:
   - 100% resumable per cutscene: skips any `<hash>_<name>.mp4` already present in output.
 
 Usage:
-  python scripts/upscale_fmvs.py --input dumps/fmv --output mods/fmv --scale 2 --auto-setup
-  python scripts/upscale_fmvs.py --input dumps/fmv --output mods/fmv --scale 3 --filter DEMO
+  python scripts/upscale_fmvs.py --input dumps/fmv --output video_packs/SH2_HD_FMVs --scale 2 --auto-setup
+  python scripts/upscale_fmvs.py --input dumps/fmv --output video_packs/SH2_HD_FMVs --scale 3 --filter DEMO
   python scripts/upscale_fmvs.py --setup-ffmpeg
   python scripts/upscale_fmvs.py --self-test
 """
@@ -238,6 +239,28 @@ def discover_input_fmvs(input_dir: Path, name_filter: str = "") -> List[Path]:
     return sorted(by_hash.values(), key=lambda x: x.name.lower())
 
 
+FMV_PRESETS: Dict[str, Dict[str, object]] = {
+    "crisp-film": {
+        "model": "realesrgan-x4plus",
+        "vf": "cas=0.40,unsharp=3:3:0.35:3:3:0.0",
+        "crf": 16,
+        "desc": "Realistic 3D CGI (Shadow Hearts / Koudelka) — crisp detail without soapy anime smoothing",
+    },
+    "balanced": {
+        "model": "realesr-animevideov3",
+        "vf": "cas=0.35",
+        "crf": 17,
+        "desc": "Fast general-purpose 2x-4x video upscaling with subtle CAS sharpening",
+    },
+    "smooth-anime": {
+        "model": "realesr-animevideov3",
+        "vf": "cas=0.15",
+        "crf": 18,
+        "desc": "Clean, low-noise anime/cel-shaded look",
+    },
+}
+
+
 def upscale_single_fmv(
     src_path: Path,
     dst_path: Path,
@@ -248,6 +271,7 @@ def upscale_single_fmv(
     chunk_sec: int = 30,
     crf: int = 17,
     gpu_id: str = "auto",
+    vf_filter: str = "cas=0.35",
 ) -> None:
     """Upscale one FMV cutscene in lossless keyframe segments with bounded temp disk usage."""
     info = probe_video_info(ffmpeg_exe, src_path)
@@ -314,12 +338,14 @@ def upscale_single_fmv(
                 continue
 
             # 2b) Batch AI-upscale the segment folder on GPU via Vulkan
+            # Note: realesrgan-x4plus natively outputs 4x; if target scale < 4, FFmpeg scales cleanly via Lanczos.
+            ai_scale = 4 if model == "realesrgan-x4plus" else scale
             esr_cmd = [
                 str(esrgan_exe),
                 "-i", str(in_dir),
                 "-o", str(out_dir),
                 "-n", model,
-                "-s", str(scale),
+                "-s", str(ai_scale),
                 "-m", str(models_dir),
                 "-f", "png",
                 "-j", "2:2:2",
@@ -332,14 +358,19 @@ def upscale_single_fmv(
                 raise RuntimeError(f"realesrgan-ncnn-vulkan failed (rc={res.returncode}): {res.stderr.strip()}")
 
             # 2c) Encode upscaled segment to H.264 MP4 (exact CFR, yuv420p for Media Foundation)
-            # Apply subtle Contrast-Adaptive Sharpening (cas=0.35) to counter Real-ESRGAN soapiness on 3D CGI
+            vf_parts: List[str] = []
+            if ai_scale != scale:
+                vf_parts.append(f"scale={dst_w}:{dst_h}:flags=lanczos")
+            if vf_filter:
+                vf_parts.append(vf_filter)
+            vf_arg = ",".join(vf_parts) if vf_parts else "null"
             hd_seg = work / f"hd_{si:04d}.mp4"
             subprocess.run(
                 [
                     str(ffmpeg_exe), "-hide_banner", "-loglevel", "error", "-y",
                     "-framerate", fps_str,
                     "-i", str(out_dir / "f_%06d.png"),
-                    "-vf", "cas=0.35",
+                    "-vf", vf_arg,
                     "-c:v", "libx264", "-crf", str(crf), "-preset", "fast",
                     "-pix_fmt", "yuv420p",
                     "-r", fps_str,
@@ -428,11 +459,17 @@ def run_self_test() -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Shadow Hearts: Covenant — Local Vulkan AI FMV Cutscene Upscaler")
     ap.add_argument("--input", default="games/sh2-covenant/dumps/fmv", help="Directory containing dumped FMV .mp4 files")
-    ap.add_argument("--output", default="games/sh2-covenant/mods/fmv", help="Output HD FMV directory for in-game WMF playback")
+    ap.add_argument("--output", default="games/sh2-covenant/video_packs/SH2_HD_FMVs", help="Output HD FMV directory for in-game WMF playback")
     ap.add_argument("--scale", type=int, default=2, choices=(2, 3, 4), help="AI upscale factor (default: 2)")
-    ap.add_argument("--model", default="realesr-animevideov3", help="Real-ESRGAN video model (default: realesr-animevideov3)")
+    ap.add_argument(
+        "--preset",
+        default="crisp-film",
+        choices=tuple(FMV_PRESETS.keys()),
+        help="Quality preset: crisp-film (default — realistic 3D CGI, zero soapy smoothing), balanced, smooth-anime",
+    )
+    ap.add_argument("--model", default="", help="Override Real-ESRGAN model (defaults to preset's model)")
     ap.add_argument("--chunk-sec", type=int, default=30, help="Seconds per temp frame batch (controls peak temp disk)")
-    ap.add_argument("--crf", type=int, default=17, help="H.264 CRF quality (lower = higher quality, default: 17)")
+    ap.add_argument("--crf", type=int, default=0, help="Override H.264 CRF quality (0 = use preset default)")
     ap.add_argument("--gpu-id", default="auto", help="Vulkan GPU index or 'auto'")
     ap.add_argument("--filter", default="", help="Optional case-insensitive filename substring filter (e.g. DEMO or Movie)")
     ap.add_argument("--limit", type=int, default=0, help="Optional max number of FMVs to upscale this run (0 = all)")
@@ -473,9 +510,14 @@ def main() -> int:
     if args.limit > 0:
         todo = todo[: args.limit]
 
+    preset_cfg = FMV_PRESETS[args.preset]
+    eff_model = args.model or str(preset_cfg["model"])
+    eff_crf = args.crf if args.crf > 0 else int(preset_cfg["crf"])
+    eff_vf = str(preset_cfg["vf"])
+
     print(
         f"[fmv-ai] Found {len(fmvs)} dumped FMV(s); {len(fmvs) - len(todo)} already in {out_dir}, "
-        f"{len(todo)} to upscale at {args.scale}x ({args.model}).",
+        f"{len(todo)} to upscale at {args.scale}x (preset={args.preset}, model={eff_model}, crf={eff_crf}).",
         flush=True,
     )
     if not todo:
@@ -492,10 +534,11 @@ def main() -> int:
             ffmpeg_exe=ffmpeg_exe,
             esrgan_exe=esrgan_exe,
             scale=args.scale,
-            model=args.model,
+            model=eff_model,
             chunk_sec=args.chunk_sec,
-            crf=args.crf,
+            crf=eff_crf,
             gpu_id=args.gpu_id,
+            vf_filter=eff_vf,
         )
 
     total_dt = time.perf_counter() - t_all

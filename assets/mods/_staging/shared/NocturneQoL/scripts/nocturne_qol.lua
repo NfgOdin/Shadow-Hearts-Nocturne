@@ -1,5 +1,5 @@
 -- ============================================================================
--- Nocturne QoL Suite v1.0.0 — All 4 Quadrilogy Titles
+-- Nocturne QoL Suite v1.0.0 — All 4 Émigré Collection Titles
 -- Post-Battle HP/MP Recovery + Cross-Game Bench EXP Share + Sanctuary Hotkey
 -- ============================================================================
 

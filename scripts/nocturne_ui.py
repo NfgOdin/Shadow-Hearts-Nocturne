@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Shared console UX, live progress bars, hardware-aware compile presets,
 graceful running-app detection/auto-close, native Windows browse dialogs,
 portable install-folder config, and shortcut helpers for Shadow Hearts: Nocturne.
@@ -6,6 +7,7 @@ portable install-folder config, and shortcut helpers for Shadow Hearts: Nocturne
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -15,6 +17,13 @@ import sys
 import threading
 import time
 from typing import Callable, Iterable
+
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        if _stream and hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
@@ -462,7 +471,10 @@ def run_ninja_with_progress(
 
 ALL_NOCTURNE_EXES = [
     "Shadow Hearts Nocturne.exe",
+    "nocturne_launcher.exe",
     "sh2launcher.exe",
+    "nfg_ps2.exe",
+    "nfg_psx.exe",
     "nocturne_ps2.exe",
     "nocturne_psx.exe",
     "Koudelka.exe",
@@ -473,7 +485,10 @@ ALL_NOCTURNE_EXES = [
 
 EXE_LABELS = {
     "Shadow Hearts Nocturne.exe": "Shadow Hearts Nocturne Launcher",
+    "nocturne_launcher.exe": "Shadow Hearts Nocturne Launcher",
     "sh2launcher.exe": "Shadow Hearts Nocturne Launcher",
+    "nfg_ps2.exe": "NFG PS2 Engine",
+    "nfg_psx.exe": "NFG PS1 Engine (Koudelka)",
     "nocturne_ps2.exe": "Shadow Hearts PS2 Engine",
     "nocturne_psx.exe": "Koudelka PS1 Engine",
     "Koudelka.exe": "Koudelka (PS1)",
@@ -718,12 +733,24 @@ def resolve_install_dir(cli_install_dir: str | None = None) -> str:
     return os.path.abspath(cfg.get("install_dir") or REPO_ROOT)
 
 
+def _sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def copy_dll_if_needed(src: str, dst: str) -> None:
     if not os.path.isfile(src):
         return
     os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
     if os.path.isfile(dst) and os.path.getsize(src) == os.path.getsize(dst):
-        return
+        try:
+            if _sha256_file(src) == _sha256_file(dst):
+                return
+        except OSError:
+            pass
     try:
         shutil.copy2(src, dst)
     except OSError as exc:
@@ -895,7 +922,7 @@ def any_game_installed(install_dir: str) -> bool:
 
 
 def probe_engine_abi(exe_path: str, install_dir: str | None = None) -> dict | None:
-    """Query `nocturne_ps2.exe --print-abi` or `nocturne_psx.exe --print-abi` -> {engine, abi, layout}."""
+    """Query `nfg_ps2.exe --print-abi` or `nfg_psx.exe --print-abi` -> {engine, abi, layout}."""
     if not os.path.isfile(exe_path):
         return None
     env = os.environ.copy()
@@ -946,16 +973,339 @@ def probe_game_dll_abi(dll_path: str, engine_kind: str) -> dict | None:
     return None
 
 
+# Installed game modules: (slug, engine kind, CMake target in build/native-<slug>)
+GAME_DLL_MODULES: tuple[tuple[str, str, str], ...] = (
+    ("koudelka", "psx", "psx_game_dll"),
+    ("sh1", "ps2", "ps2_game_dll"),
+    ("sh2-covenant", "ps2", "ps2_game_dll"),
+    ("sh3-ftnw", "ps2", "ps2_game_dll"),
+)
+
+
+def abi_matches(dll_abi: dict | None, eng_abi: dict | None) -> bool:
+    """True when a game.dll's exported ABI version AND struct layout hash both equal the engine's."""
+    if not dll_abi or not eng_abi:
+        return False
+    return dll_abi.get("abi") == eng_abi.get("abi") and dll_abi.get("layout") == eng_abi.get("layout")
+
+
+def cmake_build_source_dir(build_dir: str) -> str | None:
+    """Return the source checkout a CMake build directory was configured from (CMAKE_HOME_DIRECTORY), or None."""
+    try:
+        with open(os.path.join(build_dir, "CMakeCache.txt"), "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                if line.startswith("CMAKE_HOME_DIRECTORY:"):
+                    return line.split("=", 1)[1].strip() or None
+    except OSError:
+        pass
+    return None
+
+
+def same_dir(a: str, b: str) -> bool:
+    """Compare two folder paths the way Windows does (case, slashes, junctions)."""
+    norm = lambda p: os.path.normcase(os.path.normpath(os.path.realpath(p)))
+    return norm(a) == norm(b)
+
+
+def foreign_build_source(build_dir: str, repo_root: str) -> str | None:
+    """If build_dir was configured from a different checkout (a copied or moved folder), return that checkout's path."""
+    src = cmake_build_source_dir(build_dir)
+    return src if src and not same_dir(src, repo_root) else None
+
+
+_RESET_BUILD_DIRS: set[str] = set()
+
+
+def build_dir_was_reset(build_dir: str) -> bool:
+    """True if reset_foreign_build_dir reset this folder during this run (so tools already in it were built elsewhere)."""
+    return os.path.normcase(os.path.abspath(build_dir)) in _RESET_BUILD_DIRS
+
+
+def reset_foreign_build_dir(build_dir: str, repo_root: str) -> bool:
+    """Drop a build folder's CMake configuration when it belongs to a different checkout.
+
+    Removes only CMakeCache.txt and build.ninja (object files stay), so the caller's normal "not configured yet"
+    path reconfigures it from repo_root. Without this, CMake refuses the old cache or, where a builder skips
+    configuring because build.ninja exists, the other checkout's sources get compiled. Returns True if it reset.
+    """
+    foreign = foreign_build_source(build_dir, repo_root)
+    if not foreign:
+        return False
+    name = os.path.basename(os.path.normpath(build_dir))
+    print(paint(f"  [build] build/{name} was set up for {foreign}; reconfiguring it for this folder (full rebuild).", Style.YELLOW))
+    for fn in ("CMakeCache.txt", "build.ninja"):
+        try:
+            os.remove(os.path.join(build_dir, fn))
+        except FileNotFoundError:
+            pass
+    _RESET_BUILD_DIRS.add(os.path.normcase(os.path.abspath(build_dir)))
+    return True
+
+
+def plan_game_dll_sync(
+    install_dir: str,
+    engine_abis: dict[str, dict | None],
+    probe_dll: Callable[[str, str], dict | None] | None = None,
+) -> list[tuple[str, str, str]]:
+    """Return [(slug, kind, target), ...] for installed game.dll modules that no longer match their engine.
+
+    Only games that already have games/<slug>/game.dll are considered, and only for engines whose ABI
+    could be probed (a missing engine is never treated as a mismatch).
+    """
+    probe = probe_dll or probe_game_dll_abi
+    stale: list[tuple[str, str, str]] = []
+    for slug, kind, target in GAME_DLL_MODULES:
+        eng_abi = engine_abis.get(kind)
+        if not eng_abi:
+            continue
+        dll_path = os.path.join(install_dir, "games", slug, "game.dll")
+        if not os.path.isfile(dll_path):
+            continue
+        if not abi_matches(probe(dll_path, kind), eng_abi):
+            stale.append((slug, kind, target))
+    return stale
+
+
+def sync_game_dlls_with_engine(
+    install_dir: str,
+    jobs: int,
+    kinds: Iterable[str] = ("psx", "ps2"),
+    env: dict[str, str] | None = None,
+    repo_root: str | None = None,
+) -> list[str]:
+    """After staging engine/nfg_psx.exe or engine/nfg_ps2.exe, rebuild & restage any installed game.dll whose
+    ABI/layout no longer matches (otherwise Koudelka silently falls back to the slow interpreter and PS2 games
+    refuse to start). Rebuilds incrementally from build/native-<slug>; the old module is backed up to
+    games/<slug>/backups/ first and is only replaced after the new one probes as an exact match.
+    Returns the list of slugs that are still mismatched afterwards (empty on success).
+    repo_root overrides the checkout whose build/native-<slug> and tools/portable are used (tests).
+    """
+    repo_root = repo_root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    eng_dir = os.path.join(install_dir, "engine")
+    exe_for = {"psx": "nfg_psx.exe", "ps2": "nfg_ps2.exe"}
+    engine_abis = {k: probe_engine_abi(os.path.join(eng_dir, exe_for[k]), install_dir=install_dir) for k in set(kinds) if k in exe_for}
+    stale = plan_game_dll_sync(install_dir, engine_abis)
+    if not stale:
+        checked = [
+            slug for slug, kind, _ in GAME_DLL_MODULES
+            if engine_abis.get(kind) and os.path.isfile(os.path.join(install_dir, "games", slug, "game.dll"))
+        ]
+        if checked:
+            print(paint(f"  [game.dll] Installed game modules match the staged engine ABI/layout ({', '.join(checked)}).", Style.GREEN))
+        return []
+
+    run_env = dict(env or os.environ)
+    portable = os.path.join(repo_root, "tools", "portable")
+    bins = [os.path.join(portable, "llvm-mingw", "bin"), os.path.join(portable, "cmake", "bin"), os.path.join(portable, "ninja")]
+    existing = [p for p in bins if os.path.isdir(p)]
+    if existing:
+        run_env["PATH"] = os.pathsep.join(existing) + os.pathsep + run_env.get("PATH", "")
+    cmake_exe = shutil.which("cmake", path=run_env["PATH"]) or "cmake"
+    safe_jobs = max(1, min(int(jobs), 2)) if os.name == "nt" else max(1, int(jobs))
+
+    still_stale: list[str] = []
+    for slug, kind, target in stale:
+        print(paint(f"  [game.dll] games/{slug}/game.dll does not match the staged engine; rebuilding...", Style.YELLOW))
+        native = os.path.join(repo_root, "build", f"native-{slug}")
+        if not os.path.isfile(os.path.join(native, "build.ninja")):
+            print(paint(f"  [game.dll] No build/native-{slug} build directory. Run the Updater/Setup to rebuild {slug}'s game module.", Style.CRIMSON))
+            still_stale.append(slug)
+            continue
+        # A copied or moved checkout keeps build folders configured for the old location; building there would compile
+        # the OLD checkout's sources (and write into its build tree). Skip instead of silently mixing two checkouts.
+        native_src = cmake_build_source_dir(native)
+        if not native_src or not same_dir(native_src, repo_root):
+            print(paint(
+                f"  [game.dll] build/native-{slug} was set up for {native_src or 'an unknown checkout'}, not this one ({repo_root}). "
+                f"Skipped. Run Setup or the Updater from this folder; it reconfigures build/native-{slug} for this checkout and rebuilds {slug}'s game module.",
+                Style.CRIMSON,
+            ))
+            still_stale.append(slug)
+            continue
+        try:
+            run_ninja_with_progress([cmake_exe, "--build", native, "--target", target, "--", f"-j{safe_jobs}"], f"{slug} game.dll", env=run_env)
+        except Exception as exc:  # noqa: BLE001 - report and keep the old module in place
+            print(paint(f"  [game.dll] Rebuild of {slug} failed ({exc}); old module left in place.", Style.CRIMSON))
+            still_stale.append(slug)
+            continue
+        built = os.path.join(native, "game.dll")
+        if not abi_matches(probe_game_dll_abi(built, kind), engine_abis.get(kind)):
+            print(paint(f"  [game.dll] Rebuilt {slug} game.dll still does not match the engine; old module left in place.", Style.CRIMSON))
+            still_stale.append(slug)
+            continue
+        dst = os.path.join(install_dir, "games", slug, "game.dll")
+        backup_dir = os.path.join(install_dir, "games", slug, "backups")
+        try:
+            os.makedirs(backup_dir, exist_ok=True)
+            backup = os.path.join(backup_dir, f"game_dll_{time.strftime('%Y%m%d_%H%M%S')}.dll")
+            shutil.copy2(dst, backup)
+            tmp_dst = dst + ".upd_tmp"
+            shutil.copy2(built, tmp_dst)
+            os.replace(tmp_dst, dst)
+        except OSError as exc:
+            print(paint(f"  [game.dll] Could not stage {slug} game.dll ({exc}); is the game running?", Style.CRIMSON))
+            still_stale.append(slug)
+            continue
+        print(paint(f"  [game.dll] Staged rebuilt games/{slug}/game.dll (backup: {os.path.relpath(backup, install_dir)})", Style.GREEN))
+    return still_stale
+
+
+def resolve_portable_sh(repo_root: str, env: dict[str, str] | None = None) -> str:
+    """Prefer bundled portable MinGit sh.exe over arbitrary system/WSL sh on Windows."""
+    if os.name == "nt":
+        cand = os.path.join(repo_root, "tools", "portable", "mingit", "usr", "bin", "sh.exe")
+        if os.path.isfile(cand):
+            return cand
+    search_path = (env or os.environ).get("PATH")
+    found = shutil.which("sh", path=search_path)
+    if found:
+        return found
+    return os.path.join(repo_root, "tools", "portable", "mingit", "usr", "bin", "sh.exe")
+
+
+def ensure_sdl2(repo_root: str) -> None:
+    """Ensure third_party/sdl2 (mingw x86_64) is present using pure Python (zero sh/curl/tar hazards)."""
+    import hashlib
+    import urllib.request
+    import zipfile
+
+    version = "2.32.10"
+    expected_sha = "f15cff5fca62ec9381a016ef1d42a95c638cd72d2f226ba5781c76fe43dbd1ac"
+    target = os.path.join(repo_root, "third_party", "sdl2")
+    sdl2_hdr = os.path.join(target, "include", "SDL2", "SDL.h")
+    sdl2_dll = os.path.join(target, "bin", "SDL2.dll")
+    if os.path.isfile(sdl2_hdr) and (os.name != "nt" or os.path.isfile(sdl2_dll)):
+        return
+
+    os.makedirs(target, exist_ok=True)
+    zip_name = f"SDL2-devel-{version}-mingw.zip"
+    url = f"https://github.com/libsdl-org/SDL/releases/download/release-{version}/{zip_name}"
+    hand_zip = os.path.join(repo_root, "downloads", zip_name)
+    tmp_zip = os.path.join(target, "sdl2.zip.tmp")
+
+    def _sha256_file(path: str) -> str:
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            while True:
+                chunk = f.read(1 << 20)
+                if not chunk:
+                    break
+                h.update(chunk)
+        return h.hexdigest().lower()
+
+    zip_src: str | None = None
+    if os.path.isfile(hand_zip) and _sha256_file(hand_zip) == expected_sha:
+        print(f"  [SDL2] Using cached archive: {hand_zip}")
+        zip_src = hand_zip
+    else:
+        print(f"  [SDL2] Downloading SDL2 {version} into third_party/sdl2...")
+        last_err: Exception | None = None
+        for attempt in range(1, 4):
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "ShadowHeartsNocturne/1.0"})
+                with urllib.request.urlopen(req, timeout=60) as resp, open(tmp_zip, "wb") as out:
+                    shutil.copyfileobj(resp, out, length=1 << 18)
+                got = _sha256_file(tmp_zip)
+                if got != expected_sha:
+                    try:
+                        os.remove(tmp_zip)
+                    except OSError:
+                        pass
+                    raise RuntimeError(f"SDL2 SHA-256 mismatch: got {got}, expected {expected_sha}")
+                zip_src = tmp_zip
+                break
+            except Exception as exc:
+                last_err = exc
+                try:
+                    if os.path.isfile(tmp_zip):
+                        os.remove(tmp_zip)
+                except OSError:
+                    pass
+                if attempt < 3:
+                    print(f"  [SDL2] Download attempt {attempt}/3 failed ({exc}); retrying...")
+                    time.sleep(2.0 * attempt)
+        if not zip_src:
+            raise RuntimeError(f"Failed to download SDL2 {version} from {url}: {last_err}")
+
+    prefix = f"SDL2-{version}/x86_64-w64-mingw32/"
+    try:
+        with zipfile.ZipFile(zip_src, "r") as zf:
+            for member in zf.infolist():
+                name = member.filename.replace("\\", "/")
+                if not name.startswith(prefix) or name.endswith("/"):
+                    continue
+                rel = name[len(prefix):]
+                if not rel or rel.startswith("/") or ".." in rel.split("/"):
+                    continue
+                dst = os.path.join(target, *rel.split("/"))
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with zf.open(member, "r") as src_f, open(dst, "wb") as dst_f:
+                    shutil.copyfileobj(src_f, dst_f)
+    finally:
+        if zip_src == tmp_zip and os.path.isfile(tmp_zip):
+            try:
+                os.remove(tmp_zip)
+            except OSError:
+                pass
+
+    if not os.path.isfile(sdl2_hdr):
+        raise RuntimeError(f"SDL2 extraction completed but {sdl2_hdr} is missing.")
+    print(f"  [SDL2] Ready: SDL2 {version} in {target}")
+
+
+def ensure_local_build_toolchain(repo_root: str) -> None:
+    """Ensure portable Clang/CMake/Ninja and third_party/wgpu-native exist before local engine compiles."""
+    if os.name != "nt":
+        return
+    portable = os.path.join(repo_root, "tools", "portable")
+    clang_exe = os.path.join(portable, "llvm-mingw", "bin", "clang++.exe")
+    cmake_exe = os.path.join(portable, "cmake", "bin", "cmake.exe")
+    ninja_exe = os.path.join(portable, "ninja", "ninja.exe")
+    wgpu_lib = os.path.join(repo_root, "third_party", "wgpu-native", "lib", "libwgpu_native.a")
+    have_clang = os.path.isfile(clang_exe) or bool(shutil.which("clang++"))
+    have_cmake = os.path.isfile(cmake_exe) or bool(shutil.which("cmake"))
+    have_ninja = os.path.isfile(ninja_exe) or bool(shutil.which("ninja"))
+    have_wgpu = os.path.isfile(wgpu_lib)
+    if have_clang and have_cmake and have_ninja and have_wgpu:
+        return
+    portable_ps1 = os.path.join(repo_root, "scripts", "portable.ps1")
+    if not os.path.isfile(portable_ps1):
+        return
+    print(paint(
+        "  [toolchain] First-time local build: bootstrapping portable Clang/CMake/Ninja & wgpu-native...",
+        Style.CYAN,
+    ))
+    subprocess.run(
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", portable_ps1],
+        cwd=repo_root,
+        check=True,
+    )
+
+
 def build_and_stage_shared_engine(
     install_dir: str,
     jobs: int,
     targets: list[str] | None = None,
     env: dict[str, str] | None = None,
+    build_branch: str | None = None,
+    build_commit: str | None = None,
+    clean_build: bool = False,
+    sync_game_dlls: bool = True,
 ) -> None:
-    """Configure & incrementally build the shared engine (build/engine) and stage EXEs into install_dir."""
+    """Configure & incrementally build the shared engine (build/engine) and stage EXEs into install_dir.
+
+    With sync_game_dlls (default), any installed game.dll whose ABI/layout no longer matches a freshly staged
+    engine is rebuilt from build/native-<slug> and restaged (see sync_game_dlls_with_engine).
+    """
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     engine_build = os.path.join(repo_root, "build", "engine")
-    want = list(targets or ["sh2launcher", "nocturne_ps2", "nocturne_psx", "nocturne_texconv"])
+    if clean_build and os.path.isdir(engine_build):
+        print(paint("  [clean] Removing previous build/engine cache for a fresh compile...", Style.YELLOW))
+        shutil.rmtree(engine_build, ignore_errors=True)
+    ensure_local_build_toolchain(repo_root)
+    want = list(targets or ["nocturne_launcher", "nfg_ps2", "nfg_psx", "nfg_texconv"])
+    if "nfg_ps2" in want or "nfg_psx" in want:
+        ensure_sdl2(repo_root)
 
     run_env = dict(env or os.environ)
     portable = os.path.join(repo_root, "tools", "portable")
@@ -972,18 +1322,35 @@ def build_and_stage_shared_engine(
 
     cmake_exe = shutil.which("cmake", path=run_env["PATH"]) or "cmake"
     ninja_file = os.path.join(engine_build, "build.ninja")
+    reset_foreign_build_dir(engine_build, repo_root)
     need_configure = not os.path.isfile(ninja_file)
-    if not need_configure and "nocturne_ps2" in want:
-        # If build/engine was first configured during a PS1-only install (before wgpu-native was fetched),
-        # re-configure now that wgpu-native is present so nocturne_ps2 links full Vulkan/DX12 GPU support.
-        wgpu_lib = os.path.join(repo_root, "third_party", "wgpu-native", "lib", "libwgpu_native.a")
-        if os.path.isfile(wgpu_lib):
-            try:
-                with open(ninja_file, "r", encoding="utf-8", errors="ignore") as nf:
-                    if "wgpu_native" not in nf.read():
-                        need_configure = True
-            except OSError:
+    if not need_configure and ("nfg_ps2" in want or "nfg_psx" in want or "nocturne_launcher" in want or "nfg_texconv" in want):
+        try:
+            with open(ninja_file, "r", encoding="utf-8", errors="ignore") as nf:
+                ntxt = nf.read()
+            if "nfg_ps2" in want:
+                wgpu_lib = os.path.join(repo_root, "third_party", "wgpu-native", "lib", "libwgpu_native.a")
+                if (os.path.isfile(wgpu_lib) and "wgpu_native" not in ntxt) or ("nfg_ps2.exe" not in ntxt):
+                    need_configure = True
+            if "nfg_psx" in want and "nfg_psx.exe" not in ntxt:
                 need_configure = True
+            if "nocturne_launcher" in want and "nocturne_launcher.exe" not in ntxt:
+                need_configure = True
+            if "nfg_texconv" in want and "nfg_texconv.exe" not in ntxt:
+                need_configure = True
+        except OSError:
+            need_configure = True
+    if not need_configure and (build_branch or build_commit):
+        cache_path = os.path.join(engine_build, "CMakeCache.txt")
+        try:
+            with open(cache_path, "r", encoding="utf-8", errors="ignore") as cf:
+                ctxt = cf.read()
+            if build_branch and f"NOCTURNE_BUILD_BRANCH:STRING={build_branch}" not in ctxt:
+                need_configure = True
+            if build_commit and f"NOCTURNE_BUILD_COMMIT:STRING={build_commit[:7]}" not in ctxt:
+                need_configure = True
+        except OSError:
+            need_configure = True
     if need_configure:
         cmake_cmd = [
             cmake_exe, "-S", repo_root, "-B", engine_build, "-G", "Ninja",
@@ -992,9 +1359,15 @@ def build_and_stage_shared_engine(
             f"-DPS2_WGPU_DIR={os.path.join(repo_root, 'third_party', 'wgpu-native')}",
             f"-DCMAKE_PREFIX_PATH={os.path.join(repo_root, 'third_party', 'sdl2')}",
         ]
+        if build_branch:
+            cmake_cmd.append(f"-DNOCTURNE_BUILD_BRANCH={build_branch}")
+        if build_commit:
+            cmake_cmd.append(f"-DNOCTURNE_BUILD_COMMIT={build_commit[:7]}")
         run_spinner_cmd(cmake_cmd, "CMake (Engine)", "Configuring shared Nocturne engine...", env=run_env)
 
-    build_cmd = [cmake_exe, "--build", engine_build, "--target"] + want + ["--", f"-j{jobs}"]
+    # Cap parallel jobs for large host/launcher TUs on Windows to prevent Clang pagefile OOM (0x5AF)
+    safe_jobs = max(1, min(int(jobs), 2)) if os.name == "nt" else max(1, int(jobs))
+    build_cmd = [cmake_exe, "--build", engine_build, "--target"] + want + ["--", f"-j{safe_jobs}"]
     run_ninja_with_progress(build_cmd, "Shared Engine", env=run_env)
 
     os.makedirs(install_dir, exist_ok=True)
@@ -1002,10 +1375,10 @@ def build_and_stage_shared_engine(
     os.makedirs(eng_dir, exist_ok=True)
 
     staging_map = {
-        "sh2launcher": (os.path.join(engine_build, "sh2launcher.exe"), os.path.join(install_dir, "Shadow Hearts Nocturne.exe")),
-        "nocturne_ps2": (os.path.join(engine_build, "nocturne_ps2.exe"), os.path.join(eng_dir, "nocturne_ps2.exe")),
-        "nocturne_psx": (os.path.join(engine_build, "nocturne_psx.exe"), os.path.join(eng_dir, "nocturne_psx.exe")),
-        "nocturne_texconv": (os.path.join(engine_build, "nocturne_texconv.exe"), os.path.join(eng_dir, "nocturne_texconv.exe")),
+        "nocturne_launcher": (os.path.join(engine_build, "nocturne_launcher.exe"), os.path.join(install_dir, "Shadow Hearts Nocturne.exe")),
+        "nfg_ps2": (os.path.join(engine_build, "nfg_ps2.exe"), os.path.join(eng_dir, "nfg_ps2.exe")),
+        "nfg_psx": (os.path.join(engine_build, "nfg_psx.exe"), os.path.join(eng_dir, "nfg_psx.exe")),
+        "nfg_texconv": (os.path.join(engine_build, "nfg_texconv.exe"), os.path.join(eng_dir, "nfg_texconv.exe")),
     }
     for tgt in want:
         pair = staging_map.get(tgt)
@@ -1027,13 +1400,22 @@ def build_and_stage_shared_engine(
                             os.remove(tmp_dst)
                         except OSError:
                             pass
-                        if tgt == "sh2launcher" and os.path.isfile(dst):
+                        if tgt == "nocturne_launcher" and os.path.isfile(dst):
                             print(f"  [Note] {os.path.basename(dst)} is currently running; skipped live overwrite (close Launcher to stage latest exe).")
                             break
                         raise
                     time.sleep(0.25)
             if staged:
                 print(f"  Staged {os.path.basename(dst)} -> {dst}")
+
+    # Clean up legacy pre-rebrand engine binary names so stale EXEs do not linger beside nfg_*.exe
+    for legacy_exe in ("nocturne_ps2.exe", "nocturne_psx.exe", "nocturne_texconv.exe"):
+        legacy_path = os.path.join(eng_dir, legacy_exe)
+        if os.path.isfile(legacy_path):
+            try:
+                os.remove(legacy_path)
+            except OSError:
+                pass
 
     stage_shared_runtime_dlls(install_dir, build_dir=engine_build)
 
@@ -1045,3 +1427,15 @@ def build_and_stage_shared_engine(
         for fn in os.listdir(src_lang_dir):
             if fn.lower().endswith(".json"):
                 shutil.copy2(os.path.join(src_lang_dir, fn), os.path.join(dst_lang_dir, fn))
+
+    # Sync community credits roster (assets/credits.json) into standalone install directories
+    src_credits = os.path.join(repo_root, "assets", "credits.json")
+    dst_credits = os.path.join(install_dir, "assets", "credits.json")
+    if os.path.isfile(src_credits) and os.path.normcase(os.path.abspath(src_credits)) != os.path.normcase(os.path.abspath(dst_credits)):
+        os.makedirs(os.path.dirname(dst_credits), exist_ok=True)
+        shutil.copy2(src_credits, dst_credits)
+
+    if sync_game_dlls:
+        kinds = [k for k, t in (("psx", "nfg_psx"), ("ps2", "nfg_ps2")) if t in want]
+        if kinds:
+            sync_game_dlls_with_engine(install_dir, jobs, kinds=kinds, env=run_env)

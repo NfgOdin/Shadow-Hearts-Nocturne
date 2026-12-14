@@ -1,0 +1,490 @@
+{
+  "version": 1,
+  "updated": "2026-12-02",
+  "active_poll": {
+    "title": "",
+    "subtitle": "",
+    "url": ""
+  },
+  "note": "Creators (The NfgBro's — NfgOdin & NfgAnarchy) are pinned in C++ at the top of the Credits page. Supporters (voluntary opt-in thank-you) and Reddit & Community Helpers are curated manually. Testers, Bug Hunters (5+ verified), Mod Makers, Translators & Artists are auto-updated via scripts/sync_credits.py while preserving all manual entries. Contributors may appear in multiple sections.",
+  "supporters": [],
+  "testers": [
+    {
+      "name": "Zarukyun",
+      "role": "Bug Hunter",
+      "note": "Contributed 2 playtest/bug reports + 8 detailed follow-ups (with video & screenshot proof) on GitHub Issues.",
+      "url": "https://github.com/Zarukyun",
+      "added": "2026-12-02",
+      "count": 10,
+      "tier": 3,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #20",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/20",
+          "quote": "Game Koudelka System Windows 11 PC Intel Core i7-13700K 3.40 GHz NVIDIA GeForce RTX 4090 32 GB RAM How did you build it? The app (Start.cmd) How did you play?"
+        },
+        {
+          "ref": "Issue #9",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/9",
+          "quote": "First of all I want to say that this is an ambitious project and I want to thank you for the work done so far. The idea of having the whole franchise but together in one single collection is honestly exciting."
+        },
+        {
+          "ref": "Comment on #9",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/9#issuecomment-7250429918",
+          "quote": "As much as I completely understand the AI necessity, I'd highly suggest to drop the AI generated art. A logo would suffice."
+        },
+        {
+          "ref": "Comment on #9",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/9#issuecomment-7297293973",
+          "quote": "Shadow Hearts 2 Undubbed + DC content is still not compatible on the latest nightly release. and `[ERROR] Full bit-for-bit verification failed for G:\\Shadow Hearts Recomp\\iso\\Shadow Hearts - Covenant (USA) (..."
+        }
+      ]
+    },
+    {
+      "name": "Wontell",
+      "role": "Bug Hunter",
+      "note": "Contributed 4 playtest/bug reports + 2 detailed follow-ups (with screenshot proof) on GitHub Issues.",
+      "url": "https://github.com/Wontell",
+      "added": "2026-12-02",
+      "count": 6,
+      "tier": 3,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #21",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/21",
+          "quote": "Hello, I have comments. so i tried to play the second game, im on 5090."
+        },
+        {
+          "ref": "Issue #18",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/18",
+          "quote": "Hello, Many people use Quiver/Others launcher for recompiles. It needs consistent file naming to know what to download and when it updated."
+        },
+        {
+          "ref": "Issue #17",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/17",
+          "quote": "Hello, First I would like to say that your doings gods work, these games NEED a remaster and need some love."
+        },
+        {
+          "ref": "Issue #15",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/15",
+          "quote": "Hello, There is a port of directors CUT content to base game here Basically they have 4 versions Dual Disk English Dual Disk UNDUB Merged Single Disk English Merged Single Disk Undub Please add support for a..."
+        }
+      ]
+    },
+    {
+      "name": "egnyrs",
+      "role": "Playtester",
+      "note": "Contributed 3 playtest/bug reports + 1 detailed follow-up on GitHub Issues.",
+      "url": "https://github.com/egnyrs",
+      "added": "2026-12-02",
+      "count": 4,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #27",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/27",
+          "quote": "Game Shadow Hearts Covenant + From the new world System Windows 11 PC _No response_ How did you build it? The app (Start.cmd) How did you play?"
+        },
+        {
+          "ref": "Issue #6",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/6",
+          "quote": "Game Shadow Hearts Covenant and From the new world ( Koudelka , Shadow Hearts 1 not yet tested) System Windows 11 PC 7950x3d. nvidia 4090 How did you build it?"
+        },
+        {
+          "ref": "Issue #4",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/4",
+          "quote": "Game Shadow Hearts Covenant + From the New World (SH 1 and koudelka not tested) System Windows 11 PC Ryzen 7950X3D , Nvidia RTX 4090 How did you build it? The app (Start.cmd) How did you play?"
+        },
+        {
+          "ref": "Comment on #27",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/27#issuecomment-7344443623",
+          "quote": "When I tested out the early build with unlocked fps the game breaking bug was the cutscene freezes."
+        }
+      ]
+    },
+    {
+      "name": "vdlex0",
+      "role": "Playtester",
+      "note": "Contributed 2 playtest/bug reports + 2 detailed follow-ups on GitHub Issues.",
+      "url": "https://github.com/vdlex0",
+      "added": "2026-12-01",
+      "count": 4,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #19",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/19",
+          "quote": "hi this is not working as expected. when activated, the FF is paused during out of battle gameplay."
+        },
+        {
+          "ref": "Issue #16",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/16",
+          "quote": "there is an issue when i have a switch controller plugged in (EasySMX10). I open the launcher and its like its selecting the first option that appears."
+        },
+        {
+          "ref": "Comment on #13",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/13#issuecomment-7312664003",
+          "quote": "hi this is not working as expected. when activated, the FF is paused during out of battle gameplay."
+        },
+        {
+          "ref": "Comment on #19",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/19#issuecomment-7314377472",
+          "quote": "i want to add that this is affecting Shadow Hearts 1 primarily. shadow hearts covenant works fine, but also slows down during menus in options and tutorials."
+        }
+      ]
+    },
+    {
+      "name": "kolomeets80",
+      "role": "Visual Scout",
+      "note": "Contributed 2 playtest/bug reports + 1 detailed follow-up (with screenshot proof) on GitHub Issues.",
+      "url": "https://github.com/kolomeets80",
+      "added": "2026-12-02",
+      "count": 3,
+      "tier": 2,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #30",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/30",
+          "quote": "On each frame, it's jumping a little bit (16:9 and 4:3 are fine). Can be \"fixed\" by enabling stretched HUD (but it's not good)."
+        },
+        {
+          "ref": "Issue #22",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/22",
+          "quote": "1) Field characters are stretched (but seems to be correct in battles) and duplicated (see one more on the screenshot). 2) Battle menu is misaligned (arrow is too far away) SO GOOD!!!!"
+        },
+        {
+          "ref": "Comment on #22",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/22#issuecomment-7349593976",
+          "quote": "I tried the latest nightly builds. Works like a charm for Shadow Hearts (both issues have been fixed), but Koudelka is still stretched (both HUD and 3D models)."
+        }
+      ]
+    },
+    {
+      "name": "camil2003-lab",
+      "role": "Playtester",
+      "note": "Contributed 1 playtest/bug report + 1 detailed follow-up on GitHub Issues.",
+      "url": "https://github.com/camil2003-lab",
+      "added": "2026-12-02",
+      "count": 2,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #23",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/23",
+          "quote": "Game Shadow hearts covenant System Windows 11 PC _No response_ How did you build it? None How did you play?"
+        },
+        {
+          "ref": "Comment on #23",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/23#issuecomment-7349252763",
+          "quote": "I updated and tried it this morning and it worked perfectly. Thank you for the quick fix and attention."
+        }
+      ]
+    },
+    {
+      "name": "athinconnu-creator",
+      "role": "Playtester",
+      "note": "Contributed 1 verified playtest / bug report on GitHub Issues.",
+      "url": "https://github.com/athinconnu-creator",
+      "added": "2026-12-02",
+      "count": 1,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #26",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/26",
+          "quote": "Hello and thank you for your AMAZING work. This project is like a dream comes true since I LOVE this serie so much."
+        }
+      ]
+    },
+    {
+      "name": "BahamutxD",
+      "role": "Playtester",
+      "note": "Contributed 1 verified playtest / bug report on GitHub Issues.",
+      "url": "https://github.com/BahamutxD",
+      "added": "2026-12-02",
+      "count": 1,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #28",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/28",
+          "quote": "Game Koudelka (Spain) SLES-02901, SLES-12901, SLES-22901, SLES-32901 System Windows 11 PC Ryzen 5800X3D - 4070ti How did you build it? None How did you play?"
+        }
+      ]
+    },
+    {
+      "name": "DrR0Ck",
+      "role": "Playtester",
+      "note": "Contributed 1 verified playtest / bug report on GitHub Issues.",
+      "url": "https://github.com/DrR0Ck",
+      "added": "2026-12-02",
+      "count": 1,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #25",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/25",
+          "quote": "I've got a couple of HD texture packs that are in .DDS format and not PNG. Any chance these could be supported?"
+        }
+      ]
+    },
+    {
+      "name": "israelssilva1989",
+      "role": "Playtester",
+      "note": "Contributed 1 verified playtest / bug report on GitHub Issues.",
+      "url": "https://github.com/israelssilva1989",
+      "added": "2026-11-29",
+      "count": 1,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #12",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/12",
+          "quote": "Any plans to support Shadow hearts 2 DIRECTOR'S CUT ? Maybe with a recomp, we could get someone to translate it later easily Thanks so much for bringing this glorious titles That is a masterpiece collection..."
+        }
+      ]
+    },
+    {
+      "name": "MaxwellKonc",
+      "role": "Playtester",
+      "note": "Contributed 1 verified playtest / bug report on GitHub Issues.",
+      "url": "https://github.com/MaxwellKonc",
+      "added": "2026-11-29",
+      "count": 1,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #11",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/11",
+          "quote": "Hiya, never would have thought that somebody recomplied the whole series of Shadow Hearts, great job mate, however do you have any plans to do recomp for Blade (2000) PSX in future?"
+        }
+      ]
+    },
+    {
+      "name": "shadow1mccloud-lab",
+      "role": "Playtester",
+      "note": "Contributed 1 verified playtest / bug report on GitHub Issues.",
+      "url": "https://github.com/shadow1mccloud-lab",
+      "added": "2026-11-29",
+      "count": 1,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #10",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/10",
+          "quote": "Shadow Hearts: Nocturne — Shadow Hearts: Covenant (1915, 2 Discs) Builder Install folder: D:\\Other Games\\QuiverLauncher-win-Portable\\Apps\\ShadowHearts-ShadowHeartsNocturne\\Shadow Hearts Nocturne | Compile jo..."
+        }
+      ]
+    },
+    {
+      "name": "WXDFever",
+      "role": "Playtester",
+      "note": "Contributed 1 verified playtest / bug report on GitHub Issues.",
+      "url": "https://github.com/WXDFever",
+      "added": "2026-12-02",
+      "count": 1,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #29",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/29",
+          "quote": "Game Shadow Hearts, Shadow Hearts: Covenant, Shadow Hearts from the new world System Windows 11 PC I5-13400F, 4070S How did you build it? None How did you play?"
+        }
+      ]
+    }
+  ],
+  "modders": [],
+  "translators": [],
+  "community_helpers": [
+    {
+      "name": "israelssilva1989",
+      "role": "Field Helper",
+      "note": "Contributed 3 helpful troubleshooting / reproduction comments on community issues.",
+      "url": "https://github.com/israelssilva1989",
+      "added": "2026-12-01",
+      "count": 3,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Comment on #9",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/9#issuecomment-7264764132",
+          "quote": "There is a git page to merge the SH2 and DC version into one You could just support the iso modded CRC for easier install 😃😃😃😃"
+        },
+        {
+          "ref": "Comment on #9",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/9#issuecomment-7284138196",
+          "quote": "Ok, thx a lot buddy I have a huge backlog to play right know, but my vacations are coming very soon I will wait till next week to engage once more on SH2, and DC version this time thx to your great job"
+        },
+        {
+          "ref": "Comment on #9",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/9#issuecomment-7320339873",
+          "quote": "@Zarukyun — We really appreciate all the time, screenshots, and honest feedback you’ve put into testing the early builds! It’s already helped us catch a bunch of real issues."
+        }
+      ]
+    },
+    {
+      "name": "ArisKaeli843",
+      "role": "Field Helper",
+      "note": "Contributed 1 helpful troubleshooting / reproduction comment on community issues.",
+      "url": "https://github.com/ArisKaeli843",
+      "added": "2026-11-28",
+      "count": 1,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Comment on #9",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/9#issuecomment-7245350737",
+          "quote": "Agree with everything you said, and bumps up to drop the AI covers, always super lame to see when the original games already have some amazing art behind them."
+        }
+      ]
+    },
+    {
+      "name": "kolomeets80",
+      "role": "Field Helper",
+      "note": "Contributed 1 helpful troubleshooting / reproduction comment on community issues.",
+      "url": "https://github.com/kolomeets80",
+      "added": "2026-12-02",
+      "count": 1,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Comment on #9",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/9#issuecomment-7336506944",
+          "quote": "Do not listen to AI haters. Amazing work!"
+        }
+      ]
+    },
+    {
+      "name": "Longjumping_Mood5560",
+      "role": "Idea (Reddit)",
+      "note": "Their r/ShadowHeartsNocturne post about Koudelka's prototype disc 3 is why the launcher can now import extras from your own other Koudelka discs, like the October 1999 prototype's longer Ogden movie.",
+      "url": "https://www.reddit.com/user/Longjumping_Mood5560/",
+      "added": "2026-12-10",
+      "count": 1,
+      "tier": 1,
+      "stargazer": false,
+      "manual": true,
+      "evidence": [
+        {
+          "ref": "Reddit post",
+          "url": "https://www.reddit.com/r/ShadowHeartsNocturne/comments/1ycbh0i/a_mod_idea_careful_might_include_spoilers_for_some/",
+          "quote": "A mod idea (careful might include spoilers for some)"
+        }
+      ]
+    }
+  ],
+  "special_thanks": [
+    {
+      "name": "GitHub Stargazers",
+      "role": "Community Stars",
+      "note": "Thank you to everyone who starred Shadow Hearts: Nocturne on GitHub and helped more fans discover the Émigré Collection!",
+      "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/stargazers",
+      "added": "2026-12-02",
+      "tier": 3,
+      "stargazer": true,
+      "manual": true,
+      "count": 42
+    },
+    {
+      "name": "Shadow Hearts & Koudelka Community",
+      "role": "Community",
+      "note": "Dedicated fans keeping Sacnoth & Nautilus's gothic JRPG legacy alive across r/ShadowHeartsNocturne and beyond.",
+      "url": "https://www.reddit.com/r/ShadowHeartsNocturne/",
+      "added": "2026-12-01",
+      "manual": true
+    }
+  ],
+  "feature_architects": [
+    {
+      "name": "vdlex0",
+      "role": "Idea Architect",
+      "note": "Proposed 2 accepted & shipped feature / add-on requests on GitHub Issues.",
+      "url": "https://github.com/vdlex0",
+      "added": "2026-11-30",
+      "count": 2,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #14",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/14",
+          "quote": "Could you develop mods or in-built ones that allow us to change options for the judgment ring across all shadow heart games?"
+        },
+        {
+          "ref": "Issue #13",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/13",
+          "quote": "Feature request: auto-suspend Fast-Forward (F3) during Judgment Ring With F3 toggled on, Judgment Ring timing becomes unplayable until I notice and turn it off."
+        }
+      ]
+    },
+    {
+      "name": "gadesx",
+      "role": "Idea Architect",
+      "note": "Proposed 1 accepted & shipped feature / add-on request on GitHub Issues.",
+      "url": "https://github.com/gadesx",
+      "added": "2026-11-28",
+      "count": 1,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #8",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/8",
+          "quote": "I don't know if it's possible to support translations like: Shadow Hearts 1 (spanish) by holy_3051 Shadow Hearts: Covenant (spanish) by holy_3051"
+        }
+      ]
+    },
+    {
+      "name": "granfalloon",
+      "role": "Idea Architect",
+      "note": "Proposed 1 accepted & shipped feature / add-on request on GitHub Issues.",
+      "url": "https://github.com/granfalloon",
+      "added": "2026-11-26",
+      "count": 1,
+      "tier": 1,
+      "stargazer": false,
+      "manual": false,
+      "evidence": [
+        {
+          "ref": "Issue #3",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/3",
+          "quote": "What a miracle it is to find this but I have to ask since I did not see it listed, are there plans for SH2 DC integration?"
+        }
+      ]
+    }
+  ]
+}

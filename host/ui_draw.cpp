@@ -1,4 +1,6 @@
+// Written by NFG.
 #include "ui_draw.hpp"
+#include "button_glyphs.hpp"
 
 #include <algorithm>
 #include <array>
@@ -6,6 +8,7 @@
 #include <cstring>
 #include <list>
 #include <mutex>
+#include <string_view>
 #include <unordered_map>
 
 #ifdef _WIN32
@@ -147,21 +150,37 @@ struct TextMask {
     std::vector<std::uint8_t> alpha;
 };
 
+struct TextKeyView {
+    int style = 0;
+    int px_size = 0;
+    bool bold = false;
+    std::string_view text;
+};
+
 struct TextKey {
     int style = 0;
     int px_size = 0;
     bool bold = false;
     std::string text;
-    bool operator==(const TextKey &o) const {
-        return style == o.style && px_size == o.px_size && bold == o.bold && text == o.text;
-    }
+    operator TextKeyView() const noexcept { return {style, px_size, bold, text}; }
 };
 
 struct TextKeyHash {
-    std::size_t operator()(const TextKey &k) const noexcept {
-        std::size_t h = std::hash<std::string>{}(k.text);
+    using is_transparent = void;
+    std::size_t operator()(const TextKeyView &k) const noexcept {
+        std::size_t h = std::hash<std::string_view>{}(k.text);
         h ^= static_cast<std::size_t>(k.style * 131 + k.px_size * 17 + (k.bold ? 1 : 0)) + 0x9e3779b9u + (h << 6) + (h >> 2);
         return h;
+    }
+    std::size_t operator()(const TextKey &k) const noexcept {
+        return (*this)(static_cast<TextKeyView>(k));
+    }
+};
+
+struct TextKeyEq {
+    using is_transparent = void;
+    bool operator()(const TextKeyView &a, const TextKeyView &b) const noexcept {
+        return a.style == b.style && a.px_size == b.px_size && a.bold == b.bold && a.text == b.text;
     }
 };
 
@@ -205,8 +224,8 @@ public:
         if (text.empty() || px_size <= 0) return kEmpty;
         px_size = std::clamp(px_size, 8, 96);
 
-        TextKey key{static_cast<int>(style), px_size, bold, text};
-        auto it = cache_map_.find(key);
+        TextKeyView view{static_cast<int>(style), px_size, bold, text};
+        auto it = cache_map_.find(view);
         if (it != cache_map_.end()) {
             lru_.splice(lru_.begin(), lru_, it->second);
             return it->second->second;
@@ -254,6 +273,7 @@ public:
             }
         }
 
+        TextKey key{static_cast<int>(style), px_size, bold, text};
         if (lru_.size() >= 1024) {
             cache_map_.erase(lru_.back().first);
             lru_.pop_back();
@@ -266,6 +286,12 @@ public:
     TextMetrics measure(FontStyle style, int px_size, bool bold, const std::string &text) {
         if (text.empty() || px_size <= 0) return {0, std::max(8, px_size)};
         px_size = std::clamp(px_size, 8, 96);
+        if (measure_cache_.size() >= 2048) measure_cache_.clear();
+        TextKeyView view{static_cast<int>(style), px_size, bold, text};
+        if (auto mit = measure_cache_.find(view); mit != measure_cache_.end()) {
+            return mit->second;
+        }
+        TextKey key{static_cast<int>(style), px_size, bold, text};
         ensure_dc();
         HFONT font = get_font(style, px_size, bold);
         HGDIOBJ old_font = SelectObject(dc_, font);
@@ -273,7 +299,9 @@ public:
         SIZE sz{};
         GetTextExtentPoint32W(dc_, wtext.c_str(), static_cast<int>(wtext.size()), &sz);
         SelectObject(dc_, old_font);
-        return {static_cast<int>(sz.cx) + 2, static_cast<int>(sz.cy)};
+        const TextMetrics out{static_cast<int>(sz.cx) + 2, static_cast<int>(sz.cy)};
+        measure_cache_.emplace(std::move(key), out);
+        return out;
     }
 
 private:
@@ -340,7 +368,8 @@ private:
     std::unordered_map<FontKey, HFONT, FontKeyHash> fonts_;
     using LruList = std::list<std::pair<TextKey, TextMask>>;
     LruList lru_;
-    std::unordered_map<TextKey, LruList::iterator, TextKeyHash> cache_map_;
+    std::unordered_map<TextKey, LruList::iterator, TextKeyHash, TextKeyEq> cache_map_;
+    std::unordered_map<TextKey, TextMetrics, TextKeyHash, TextKeyEq> measure_cache_;
 };
 
 std::mutex g_text_mutex;
@@ -390,11 +419,7 @@ void Surface::reset_clip() {
     clip_y1 = height;
 }
 
-void Surface::blend_px(int x, int y, std::uint32_t col, float extra_alpha) {
-    if (!pixels || x < clip_x0 || x >= clip_x1 || y < clip_y0 || y >= clip_y1) return;
-    const int src_a = std::clamp(static_cast<int>(((col >> 24) & 255u) * extra_alpha + 0.5f), 0, 255);
-    if (src_a <= 0) return;
-    std::uint32_t &dst = pixels[static_cast<std::size_t>(y) * width + x];
+static inline void blend_px_alpha(std::uint32_t &dst, std::uint32_t col, int src_a) {
     if (src_a >= 255) {
         dst = with_alpha(col, 255);
         return;
@@ -410,16 +435,38 @@ void Surface::blend_px(int x, int y, std::uint32_t col, float extra_alpha) {
     const int dr = static_cast<int>(dst & 255u);
     const int dg = static_cast<int>((dst >> 8) & 255u);
     const int db = static_cast<int>((dst >> 16) & 255u);
-    const int out_a = src_a + (dst_a * (255 - src_a) + 127) / 255;
+    const int inv = 255 - src_a;
+    if (dst_a == 255) {
+        const int r = ((sr * src_a + dr * inv + 128) * 257) >> 16;
+        const int g = ((sg * src_a + dg * inv + 128) * 257) >> 16;
+        const int b = ((sb * src_a + db * inv + 128) * 257) >> 16;
+        dst = rgba(r, g, b, 255);
+        return;
+    }
+    const int out_a = src_a + ((dst_a * inv + 128) * 257 >> 16);
     if (out_a <= 0) {
         dst = 0;
         return;
     }
-    const int inv = 255 - src_a;
     const int r = (sr * src_a * 255 + dr * dst_a * inv) / (out_a * 255);
     const int g = (sg * src_a * 255 + dg * dst_a * inv) / (out_a * 255);
     const int b = (sb * src_a * 255 + db * dst_a * inv) / (out_a * 255);
     dst = rgba(r, g, b, out_a);
+}
+
+void Surface::blend_px(int x, int y, std::uint32_t col, float extra_alpha) {
+    if (!pixels || x < clip_x0 || x >= clip_x1 || y < clip_y0 || y >= clip_y1) return;
+    const int src_a = std::clamp(static_cast<int>(((col >> 24) & 255u) * extra_alpha + 0.5f), 0, 255);
+    if (src_a <= 0) return;
+    blend_px_alpha(pixels[static_cast<std::size_t>(y) * width + x], col, src_a);
+}
+
+void Surface::blend_px_u8(int x, int y, std::uint32_t col, std::uint8_t extra_alpha) {
+    if (!pixels || x < clip_x0 || x >= clip_x1 || y < clip_y0 || y >= clip_y1) return;
+    const int base_a = static_cast<int>((col >> 24) & 255u);
+    const int src_a = ((base_a * static_cast<int>(extra_alpha) + 128) * 257) >> 16;
+    if (src_a <= 0) return;
+    blend_px_alpha(pixels[static_cast<std::size_t>(y) * width + x], col, src_a);
 }
 
 void Surface::fill_rect(int x, int y, int w, int h, std::uint32_t col) {
@@ -470,7 +517,36 @@ void Surface::fill_rounded_rect(int x, int y, int w, int h, float radius, std::u
     const float cy = static_cast<float>(y) + 0.5f * static_cast<float>(h);
     const float bx = 0.5f * static_cast<float>(w);
     const float by = 0.5f * static_cast<float>(h);
+    const int r_ceil = static_cast<int>(std::ceil(radius + 1.0f));
+    const int y_mid0 = y + r_ceil;
+    const int y_mid1 = y + h - r_ceil;
+    const int x_mid_l = std::max(x0, x + 1);
+    const int x_mid_r = std::min(x1, x + w - 1);
+    const int col_a = static_cast<int>((col >> 24) & 255u);
     for (int j = y0; j < y1; ++j) {
+        if (j >= y_mid0 && j < y_mid1 && x_mid_l < x_mid_r) {
+            for (int i = x0; i < x_mid_l; ++i) {
+                const float px = static_cast<float>(i) + 0.5f - cx;
+                const float py = static_cast<float>(j) + 0.5f - cy;
+                const float d = sd_rounded_box(px, py, bx, by, radius);
+                if (d <= -0.5f) blend_px(i, j, col);
+                else if (d < 0.5f) blend_px(i, j, col, 0.5f - d);
+            }
+            if (col_a == 255) {
+                std::fill(pixels + static_cast<std::size_t>(j) * width + x_mid_l,
+                          pixels + static_cast<std::size_t>(j) * width + x_mid_r, col);
+            } else {
+                for (int i = x_mid_l; i < x_mid_r; ++i) blend_px(i, j, col);
+            }
+            for (int i = x_mid_r; i < x1; ++i) {
+                const float px = static_cast<float>(i) + 0.5f - cx;
+                const float py = static_cast<float>(j) + 0.5f - cy;
+                const float d = sd_rounded_box(px, py, bx, by, radius);
+                if (d <= -0.5f) blend_px(i, j, col);
+                else if (d < 0.5f) blend_px(i, j, col, 0.5f - d);
+            }
+            continue;
+        }
         const float py = static_cast<float>(j) + 0.5f - cy;
         for (int i = x0; i < x1; ++i) {
             const float px = static_cast<float>(i) + 0.5f - cx;
@@ -500,22 +576,58 @@ void Surface::fill_gradient_rounded_rect(int x, int y, int w, int h, float radiu
     const float by = 0.5f * static_cast<float>(h);
     const std::uint32_t dark = rgba(6, 5, 11, static_cast<int>((left_col >> 24) & 255u));
     const std::uint32_t sheen = rgba(255, 250, 238, 255);
+    const int r_ceil = static_cast<int>(std::ceil(radius + 1.0f));
+    const int y_mid0 = y + r_ceil;
+    const int y_mid1 = y + h - r_ceil;
+    const int x_mid_l = std::max(x0, x + 1);
+    const int x_mid_r = std::min(x1, x + w - 1);
+    const float inv_w = w > 1 ? (1.0f / static_cast<float>(w - 1)) : 0.0f;
     for (int j = y0; j < y1; ++j) {
         const float py = static_cast<float>(j) + 0.5f - cy;
         const float ty = h > 1 ? static_cast<float>(j - y) / static_cast<float>(h - 1) : 0.0f;
         const float top_gloss = (top_specular && j < y + std::max(2, h / 5))
             ? 0.08f * (1.0f - static_cast<float>(j - y) / static_cast<float>(std::max(2, h / 5)))
             : 0.0f;
+        std::uint32_t row_left = left_col;
+        std::uint32_t row_right = right_col;
+        if (vertical_darken > 0.0f) {
+            row_left = lerp_color(row_left, dark, ty * vertical_darken);
+            row_right = lerp_color(row_right, dark, ty * vertical_darken);
+        }
+        if (top_gloss > 0.0f) {
+            row_left = lerp_color(row_left, with_alpha(sheen, static_cast<int>((row_left >> 24) & 255u)), top_gloss);
+            row_right = lerp_color(row_right, with_alpha(sheen, static_cast<int>((row_right >> 24) & 255u)), top_gloss);
+        }
+        if (j >= y_mid0 && j < y_mid1 && x_mid_l < x_mid_r) {
+            for (int i = x0; i < x_mid_l; ++i) {
+                const float px = static_cast<float>(i) + 0.5f - cx;
+                const float d = sd_rounded_box(px, py, bx, by, radius);
+                if (d >= 0.5f) continue;
+                const float cov = d <= -0.5f ? 1.0f : (0.5f - d);
+                const float tx = static_cast<float>(i - x) * inv_w;
+                blend_px(i, j, lerp_color(row_left, row_right, tx), cov);
+            }
+            for (int i = x_mid_l; i < x_mid_r; ++i) {
+                const float tx = static_cast<float>(i - x) * inv_w;
+                blend_px(i, j, lerp_color(row_left, row_right, tx));
+            }
+            for (int i = x_mid_r; i < x1; ++i) {
+                const float px = static_cast<float>(i) + 0.5f - cx;
+                const float d = sd_rounded_box(px, py, bx, by, radius);
+                if (d >= 0.5f) continue;
+                const float cov = d <= -0.5f ? 1.0f : (0.5f - d);
+                const float tx = static_cast<float>(i - x) * inv_w;
+                blend_px(i, j, lerp_color(row_left, row_right, tx), cov);
+            }
+            continue;
+        }
         for (int i = x0; i < x1; ++i) {
             const float px = static_cast<float>(i) + 0.5f - cx;
             const float d = sd_rounded_box(px, py, bx, by, radius);
             if (d >= 0.5f) continue;
             const float cov = d <= -0.5f ? 1.0f : (0.5f - d);
-            const float tx = w > 1 ? static_cast<float>(i - x) / static_cast<float>(w - 1) : 0.0f;
-            std::uint32_t col = lerp_color(left_col, right_col, tx);
-            if (vertical_darken > 0.0f) col = lerp_color(col, dark, ty * vertical_darken);
-            if (top_gloss > 0.0f) col = lerp_color(col, with_alpha(sheen, static_cast<int>((col >> 24) & 255u)), top_gloss);
-            blend_px(i, j, col, cov);
+            const float tx = static_cast<float>(i - x) * inv_w;
+            blend_px(i, j, lerp_color(row_left, row_right, tx), cov);
         }
     }
 }
@@ -532,9 +644,14 @@ void Surface::stroke_rounded_rect(int x, int y, int w, int h, float radius, floa
     const float cy = static_cast<float>(y) + 0.5f * static_cast<float>(h);
     const float bx = 0.5f * static_cast<float>(w);
     const float by = 0.5f * static_cast<float>(h);
-    for (int j = y0; j < y1; ++j) {
-        const float py = static_cast<float>(j) + 0.5f - cy;
-        for (int i = x0; i < x1; ++i) {
+    const int pad = static_cast<int>(std::ceil(radius + thickness + 1.0f));
+    const int inner_x0 = x + pad;
+    const int inner_x1 = x + w - pad;
+    const int inner_y0 = y + pad;
+    const int inner_y1 = y + h - pad;
+    const bool has_hollow = (inner_x0 < inner_x1) && (inner_y0 < inner_y1);
+    auto stroke_span = [&](int j, float py, int sx0, int sx1) {
+        for (int i = sx0; i < sx1; ++i) {
             const float px = static_cast<float>(i) + 0.5f - cx;
             const float d = sd_rounded_box(px, py, bx, by, radius);
             // Band inside [-thickness, 0] with 1px smooth AA on both edges
@@ -542,6 +659,15 @@ void Surface::stroke_rounded_rect(int x, int y, int w, int h, float radius, floa
             const float inner_cov = std::clamp(0.5f + (d + thickness), 0.0f, 1.0f);
             const float cov = std::min(outer_cov, inner_cov);
             if (cov > 0.001f) blend_px(i, j, col, cov);
+        }
+    };
+    for (int j = y0; j < y1; ++j) {
+        const float py = static_cast<float>(j) + 0.5f - cy;
+        if (has_hollow && j >= inner_y0 && j < inner_y1) {
+            stroke_span(j, py, x0, std::min(x1, inner_x0));
+            stroke_span(j, py, std::max(x0, inner_x1), x1);
+        } else {
+            stroke_span(j, py, x0, x1);
         }
     }
 }
@@ -680,7 +806,7 @@ void Surface::blit_rgba_fit(int dst_x, int dst_y, int dst_w, int dst_h,
     }
 }
 
-TextMetrics measure_text(FontStyle style, int px_size, bool bold, const std::string &text) {
+static TextMetrics measure_plain(FontStyle style, int px_size, bool bold, const std::string &text) {
 #ifdef _WIN32
     std::lock_guard<std::mutex> lk(g_text_mutex);
     return text_engine().measure(style, px_size, bold, text);
@@ -690,6 +816,16 @@ TextMetrics measure_text(FontStyle style, int px_size, bool bold, const std::str
     const int s = std::max(1, (px_size + 4) / 8);
     return {static_cast<int>(text.size()) * 6 * s, 8 * s};
 #endif
+}
+
+// Text with button icons in it (host/button_glyphs.hpp): the words between the icons keep their own cached pictures.
+TextMetrics measure_text(FontStyle style, int px_size, bool bold, const std::string &text) {
+    if (!glyph::any(text)) return measure_plain(style, px_size, bold, text);
+    TextMetrics out{2, measure_plain(style, px_size, bold, "Ag").height};
+    glyph::split(
+        text, [&](const std::string &t) { out.width += measure_plain(style, px_size, bold, t).width - 2; },
+        [&](glyph::Family f, glyph::Button b) { out.width += glyph::advance(f, b, px_size); });
+    return out;
 }
 
 std::string fit_text_px(FontStyle style, int px_size, bool bold, const std::string &text, int max_width) {
@@ -723,8 +859,8 @@ std::string fit_text_px(FontStyle style, int px_size, bool bold, const std::stri
     return text.substr(0, lo) + ell;
 }
 
-void draw_text(Surface &s, int x, int y, FontStyle style, int px_size, bool bold,
-               const std::string &text, std::uint32_t color, bool shadow) {
+static void draw_plain(Surface &s, int x, int y, FontStyle style, int px_size, bool bold,
+                       const std::string &text, std::uint32_t color, bool shadow) {
     if (text.empty() || !s.pixels) return;
 #ifdef _WIN32
     std::lock_guard<std::mutex> lk(g_text_mutex);
@@ -739,7 +875,7 @@ void draw_text(Surface &s, int x, int y, FontStyle style, int px_size, bool bold
             const std::uint8_t *row = mask.alpha.data() + static_cast<std::size_t>(j) * mask.width;
             for (int i = 0; i < mask.width; ++i) {
                 const std::uint8_t a = row[i];
-                if (a > 4) s.blend_px(x + i + 1, dy, sh_col, static_cast<float>(a) / 255.0f);
+                if (a > 4) s.blend_px_u8(x + i + 1, dy, sh_col, a);
             }
         }
     }
@@ -749,7 +885,7 @@ void draw_text(Surface &s, int x, int y, FontStyle style, int px_size, bool bold
         const std::uint8_t *row = mask.alpha.data() + static_cast<std::size_t>(j) * mask.width;
         for (int i = 0; i < mask.width; ++i) {
             const std::uint8_t a = row[i];
-            if (a > 2) s.blend_px(x + i, dy, color, static_cast<float>(a) / 255.0f);
+            if (a > 2) s.blend_px_u8(x + i, dy, color, a);
         }
     }
 #else
@@ -770,6 +906,26 @@ void draw_text(Surface &s, int x, int y, FontStyle style, int px_size, bool bold
         cx += 6 * sc;
     }
 #endif
+}
+
+void draw_text(Surface &s, int x, int y, FontStyle style, int px_size, bool bold,
+               const std::string &text, std::uint32_t color, bool shadow) {
+    if (!glyph::any(text)) {
+        draw_plain(s, x, y, style, px_size, bold, text, color, shadow);
+        return;
+    }
+    const int cy = y + measure_plain(style, px_size, bold, "Ag").height / 2;
+    const int alpha = static_cast<int>((color >> 24) & 255u);
+    glyph::split(
+        text,
+        [&](const std::string &t) {
+            draw_plain(s, x, y, style, px_size, bold, t, color, shadow);
+            x += measure_plain(style, px_size, bold, t).width - 2;
+        },
+        [&](glyph::Family f, glyph::Button b) {
+            glyph::draw(s, x + 1, cy, px_size, f, b, alpha);
+            x += glyph::advance(f, b, px_size);
+        });
 }
 
 int draw_wrapped_text(Surface &s, int x, int y, int max_width, int max_lines, int line_gap,
@@ -981,18 +1137,40 @@ bool load_png_thumbnail(const std::filesystem::path &path, int max_w, int max_h,
     out_h = 0;
 #ifdef _WIN32
     if (path.empty() || max_w <= 0 || max_h <= 0) return false;
-    const HRESULT co_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    const bool did_co = (co_hr == S_OK || co_hr == S_FALSE);
-
-    IWICImagingFactory *factory = nullptr;
+    struct ThreadWic {
+        IWICImagingFactory *factory = nullptr;
+        bool did_co = false;
+        ~ThreadWic() {
+            if (factory) {
+                factory->Release();
+                factory = nullptr;
+            }
+            if (did_co) {
+                CoUninitialize();
+                did_co = false;
+            }
+        }
+        IWICImagingFactory *get() {
+            if (!factory) {
+                const HRESULT co_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                did_co = (co_hr == S_OK || co_hr == S_FALSE);
+                if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                            IID_PPV_ARGS(&factory)))) {
+                    factory = nullptr;
+                }
+            }
+            return factory;
+        }
+    };
+    thread_local ThreadWic tls_wic;
+    IWICImagingFactory *factory = tls_wic.get();
     IWICBitmapDecoder *decoder = nullptr;
     IWICBitmapFrameDecode *frame = nullptr;
     IWICBitmapScaler *scaler = nullptr;
     IWICFormatConverter *conv = nullptr;
     bool ok = false;
 
-    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                   IID_PPV_ARGS(&factory))) && factory) {
+    if (factory) {
         const std::wstring wpath = path.wstring();
         if (SUCCEEDED(factory->CreateDecoderFromFilename(wpath.c_str(), nullptr, GENERIC_READ,
                                                          WICDecodeMetadataCacheOnDemand, &decoder)) && decoder) {
@@ -1030,8 +1208,6 @@ bool load_png_thumbnail(const std::filesystem::path &path, int max_w, int max_h,
     if (scaler) scaler->Release();
     if (frame) frame->Release();
     if (decoder) decoder->Release();
-    if (factory) factory->Release();
-    if (did_co) CoUninitialize();
     return ok;
 #else
     (void)path;

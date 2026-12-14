@@ -1,3 +1,4 @@
+// Written by NFG.
 // Entry point and runtime forwarders compiled into each PS2 game's game.dll.
 // Compiled with -DPS2_LIVE_EE=1 alongside the generated EE/VU units.
 

@@ -1,58 +1,66 @@
-# Shadow Hearts: Nocturne — Modder's Handbook
+# Modding Guide
 
-Welcome to the official **4-Layer Mod Engine & SDK Guide** for **Shadow Hearts: Nocturne**, covering:
-- **Koudelka** (`koudelka` — PS1, 4 discs)
-- **Shadow Hearts** (`sh1` — PS2)
-- **Shadow Hearts: Covenant** (`sh2-covenant` — PS2)
-- **Shadow Hearts: From the New World** (`sh3-ftnw` — PS2)
+How to make mods for Nocturne. Everything here works for all four games unless it says otherwise:
 
----
+| Game | Folder name |
+|---|---|
+| Koudelka (PS1, 4 discs) | `koudelka` |
+| Shadow Hearts (PS2) | `sh1` |
+| Shadow Hearts: Covenant (PS2) | `sh2-covenant` |
+| Shadow Hearts: From the New World (PS2) | `sh3-ftnw` |
 
-## 1. Quickstart for Modders
+The mod engine and Mod Studio are beta. See the [Mod Studio README](../tools/mod_studio/README.md) for what's realistic to mod.
 
-Regular players install `.nocturne-mod` packages from the Launcher and toggle them in-game via `F1 → MODS`.
-Developers and modders who clone/download this repository get the **Nocturne Mod Studio & SDK (Beta)** standalone desktop workbench:
+## Getting started
 
-1. Double-click **`Nocturne Mod Studio.cmd`** in the repository root.
-2. Pick your target game (`sh1`, `sh2-covenant`, `sh3-ftnw`, or `koudelka`) and load a **Starter Preset** or start blank.
-3. Press **`Ctrl+S`** (or click **Save & Install**) to write your mod directly into `games/<slug>/mods/<YourMod>/`.
-4. Click **Launch Game (`--mod-dev`)** to test with live developer tools enabled:
-   - **Auto Hot-Reload:** Saving any `.lua`, `.pnach`, `mod.json`, or `mod_config.ini` reloads automatically within ~0.5 seconds.
-   - **`F9`:** Instant manual reload of all active mods.
-   - **`F10`:** Toggle the **Live Modder Inspector & Lua Log Console** (live Cash, Battle Wins, Ring stats/streaks, Party HP/MP/Lv RAM snapshot, Conflicts, and `log()` output + `games/<slug>/mods.log`).
+Players install `.nocturne-mod` files from the launcher (**Mods & Packs**) and turn them on in game under **F1 -> [BETA] Gameplay Mods**. If you want to make one:
 
-> **Note:** Live dev tools (`--mod-dev` / `mod_dev_mode = 1`) and Layer 4 native `.dll` plugins (`allow_native_plugins = 1`) are **off by default** so regular players never encounter developer overlays or untrusted native code.
+1. Run `Launch Mod Studio.cmd` in your Nocturne folder.
+2. Pick a game and start from a preset or from scratch.
+3. Press `Ctrl+S` (or **Save & Install**). Your mod is written to `games/<slug>/mods/<YourMod>/`.
+4. Click **Launch Game (--mod-dev)** to test with the developer tools on:
+   - Saving a `.lua`, `.pnach`, `mod.json` or `mod_config.ini` reloads it within about half a second.
+   - `F9` reloads every active mod.
+   - `F10` opens the mod inspector: money, battle wins, ring stats and streaks, party HP/MP/level, conflicts, and everything your scripts `log()` (also written to `games/<slug>/mods.log`).
 
----
+The developer tools (`--mod-dev`, or `mod_dev_mode = 1`) and native plugins (`allow_native_plugins = 1`) are off by default, so players never see dev overlays or run native code they didn't ask for.
 
-## 2. Unified `.nocturne-mod` Folder Anatomy & Shared Mods
+## What a mod looks like
 
-Mods can be installed either per-game (`games/<slug>/mods/<ModFolder>/`) or **once globally across games** in `games/shared/mods/<ModFolder>/`:
-- **Shared Mods (`games/shared/mods/`):** Filtered automatically by `mod.json`'s `"game"` field (`"all"` / `"shared"` for all 4 games, `"all_ps2"` for SH1/SH2/SH3, or a comma-separated list). Each game keeps its own enable/disable toggle in `games/<slug>/keys.ini` and **independent per-game settings** in `games/<slug>/mods_config/<ModFolder>.ini` (plus per-game persistent state in `<ModFolder>.state.ini`).
-- **Co-op Safety (`"coop_safe"`):** Pure client-side visual/HUD mods (with zero `files/`, `patches/`, or `plugins/`) can declare `"coop_safe": true` in `mod.json` so they stay active during Online/LAN Co-op even if your partner doesn't have them installed. Gameplay-mutating mods (`"coop_safe": false`, default) are automatically hash-verified between Host & Guest (`PacketType::ModManifest`) and safely paused on mismatch to prevent lockstep desyncs.
-- **In-Launcher GitHub Mod Catalog:** Official and community mods listed in `assets/mods/catalog.json` can be browsed and 1-click installed/updated directly inside **Launcher → Tools → HD Packs & Mods → Catalog** (with automatic offline fallback).
+A mod lives in `games/<slug>/mods/<ModFolder>/` for one game, or in `games/shared/mods/<ModFolder>/` to share it between games.
 
 ```text
 MyCustomMod/
-├── mod.json                  # Metadata, author, version, game, coop_safe, category, optional "settings"
-├── mod_config.ini            # User-tuned setting overrides (or games/<slug>/mods_config/<Mod>.ini for shared mods)
-├── mod_state.ini             # Per-mod persistent save data (via save_get / save_set)
-├── files/                    # Layer 1a: Virtual disc file overrides (PS2 & Koudelka; highest priority wins)
-├── textures/                 # Layer 1b: Bundled HD texture PNG overrides (PS2; highest priority wins)
-├── video/                    # Layer 1c: Bundled HD MP4 cutscene overrides (PS2; highest priority wins)
-├── models/                   # Layer 1d: High-poly glTF 2.0 (.glb) skinned 3D model swaps (Koudelka D3D11)
-├── audio/                    # Optional custom .wav sound effects for Lua play_sfx()
+├── mod.json          name, author, version, game, coop_safe, category, optional settings
+├── mod_config.ini    the player's setting overrides
+├── mod_state.ini     saved data (save_get / save_set)
+├── files/            replaces disc files (PS2 and Koudelka; the mod highest in the list wins;
+│                     replaced PS1 .STR files get their MSF headers fixed for you)
+├── textures/         HD texture PNGs (PS2)
+├── video/            HD MP4 cutscenes (PS2: <16hex>.mp4; Koudelka: <stem>/<iso_path>/disc<N>/<stem>.mp4)
+├── models/           glTF 2.0 .glb character models (Koudelka, D3D11: koudelka.glb, edward.glb, james.glb)
+├── audio/            .wav files for play_sfx()
 ├── patches/
-│   └── custom.pnach          # Layer 2: Declarative .pnach RAM & code patches (top-priority mod wins)
+│   └── custom.pnach  memory and code patches
 ├── scripts/
-│   └── main.lua              # Layer 3: Full Sandboxed Lua 5.4.7 scripts (tables, string/math/table/utf8, mod-jailed require)
-└── plugins/                  # Layer 4: Native C++ .dll plugins (opt-in; all V1 callbacks dispatched)
+│   └── main.lua      Lua 5.4.7 scripts
+└── plugins/          native C++ plugins (opt-in)
     └── my_plugin.dll
 ```
 
-### `mod.json` Example (with Configurable Settings)
+Shared mods pick their games with the `"game"` field in `mod.json`: `"all"` or `"shared"` for all four, `"all_ps2"` for SH1, SH2 and SH3, or a comma-separated list. Each game still has its own on/off switch in `games/<slug>/keys.ini`, its own settings in `games/<slug>/mods_config/<ModFolder>.ini`, and its own saved data in `<ModFolder>.state.ini`.
 
-Players can edit any mod's `"settings"` both in the **Launcher (`Tools -> HD Packs & Mods -> Config`)** and **live in-game (`F1 -> MODS -> Right / Settings`)** across all 4 games. Supported types are `"bool"`, `"int"`, `"float"`, `"choice"` (with `"options": [...]`), and `"hotkey"` (top-row number keys `"1"`–`"9"`, `"0"`, or `"*"`).
+### Co-op
+
+A mod that only draws things (no `files/`, `patches/` or `plugins/`) can set `"coop_safe": true`. It then stays on in co-op even if your partner doesn't have it. Everything else is `"coop_safe": false` by default: host and guest compare their mod lists, and if they don't match, those mods are paused so the game doesn't desync.
+
+### The catalog
+
+Mods listed in `assets/mods/catalog.json` show up in the launcher's catalog (**Mods & Packs**, needs Beta on) and install or update in one click. It works offline too.
+
+### `mod.json` and settings
+
+Players can change a mod's `"settings"` in the launcher or in game (**F1 -> [BETA] Gameplay Mods**). Setting types are `"bool"`, `"int"`, `"float"`, `"choice"` (with `"options": [...]`) and `"hotkey"` (a number-row key `"1"` to `"9"`, `"0"`, or `"*"`).
 
 ```json
 {
@@ -61,19 +69,19 @@ Players can edit any mod's `"settings"` both in the **Launcher (`Tools -> HD Pac
   "version": "1.0.0",
   "author": "YourName",
   "game": "sh2-covenant",
-  "description": "Escalating Cash & pinned streak HUD for Perfect Judgment Rings.",
+  "description": "Pays out money for Perfect rings, more for longer streaks, and pins the streak on the HUD.",
   "settings": [
     {
       "key": "enabled_bonus",
       "label": "Enable Cash Bonus",
-      "description": "Award bonus Cash on Perfect Judgment Ring strikes",
+      "description": "Pay a bonus for Perfect rings",
       "type": "bool",
       "default": 1
     },
     {
       "key": "bounty_mult",
       "label": "Bounty Multiplier",
-      "description": "Cash multiplier per streak level",
+      "description": "Money multiplier per streak level",
       "type": "int",
       "default": 1,
       "min": 1,
@@ -83,7 +91,7 @@ Players can edit any mod's `"settings"` both in the **Launcher (`Tools -> HD Pac
     {
       "key": "glow_color",
       "label": "Glow Color",
-      "description": "Accent palette for HUD / lantern effects",
+      "description": "Color for the HUD and glow effects",
       "type": "choice",
       "options": ["Gold", "Cyan", "Crimson"],
       "default": "Gold"
@@ -91,7 +99,7 @@ Players can edit any mod's `"settings"` both in the **Launcher (`Tools -> HD Pac
     {
       "key": "toggle_key",
       "label": "Toggle Hotkey",
-      "description": "Keyboard key to toggle this mod in-game",
+      "description": "Key that turns the mod on and off in game",
       "type": "hotkey",
       "default": "*"
     }
@@ -99,63 +107,71 @@ Players can edit any mod's `"settings"` both in the **Launcher (`Tools -> HD Pac
 }
 ```
 
-### Load Order & Conflict Resolution
-Mods load top-to-bottom according to `active_mods` in `games/<slug>/keys.ini` (e.g. `ModA,ModB,!DisabledMod`).
-- **Top-priority mod wins** for overlapping `files/`, `textures/`, and `video/` overrides.
-- Use **Tab 6 (Conflicts & Dev Tools)** in Mod Studio or the in-game **`F10` Inspector** to inspect any overlapping files, textures, videos, or `.pnach` addresses.
+### Load order and conflicts
 
----
+Mods load in the order of `active_mods` in `games/<slug>/keys.ini`, for example `ModA,ModB,!DisabledMod`. When two mods replace the same file, texture or video, the one higher in the list wins. Mod Studio's **Conflicts & Dev Tools** tab and the in-game `F10` inspector show what overlaps, including `.pnach` addresses.
 
-## 3. Layer 3 — Sandboxed Lua 5.4.7 Runtime & Semantic RPG API
+### Dumping Koudelka's textures (Beta)
 
-Layer 3 runs an official, sandboxed **Lua 5.4.7** VM per script (`tables`, `pairs`/`ipairs`, closures, `string.*`, `math.*`, `table.*`, `utf8.*`, plus a mod-folder-jailed `require()`). Unsafe OS, filesystem, coroutine, and dynamic-bytecode APIs (`os`, `io`, `debug`, `coroutine`, `dofile`, `loadfile`, `load`) are stripped and every hook runs under a deterministic 50,000-instruction budget designed to prevent runaway scripts from freezing emulation.
+Koudelka can dump its textures so you can upscale them. Loading them back in isn't done yet. With Beta on, use **F1 -> Settings -> [BETA] HD Packs -> Dump Textures (GPU)**, the launcher's **Runtime GPU Texture Dumping** switch, or `tex_dump = on` in `games/koudelka/keys.ini`. Textures go to `games/koudelka/dumps/textures/world_3d/` if they were first drawn on a 3D polygon, or `ui_2d/` if first drawn as a 2D sprite (that includes the 16x16 room background tiles).
 
-Common RPG mechanics require **zero hex addresses** and work across all 4 games.
+- Each dump is one 64x256 block of VRAM (one texture page column) decoded with one palette: 256x256 for 4-bit, 128x256 for 8-bit, 64x256 for 15-bit. A block shared by several textures is dumped once per palette, so the parts that use a different palette come out in the wrong colors.
+- Names look like `<tex_hash>_<clut_hash>_<w>x<h>.png`, the same pattern as the PS2 dumps. `tex_hash` covers the whole block and `clut_hash` the 16 or 256 palette entries (`0000000000000000` for 15-bit).
+- Next to each PNG is a `.json` with its size, bit depth, VRAM position, palette position and kind.
+- A texel of `0x0000` (transparent on the PS1) gets alpha 0. Everything else is fully opaque.
 
-### Automatic Lifecycle & Gameplay Hooks
+Dumps come from your own disc. Keep them on your machine and don't share or commit them.
 
-| Hook Function | When It Fires |
+## Lua scripts
+
+Each script runs in its own Lua 5.4.7 sandbox with tables, closures, `string`, `math`, `table`, `utf8`, and a `require()` that can only see your mod's folder. `os`, `io`, `debug`, `coroutine`, `dofile`, `loadfile` and `load` are removed. Every hook gets a budget of 50,000 instructions, so a runaway script can't freeze the game.
+
+The common RPG things don't need memory addresses and work in all four games.
+
+### Hooks
+
+| Hook | When it runs |
 | --- | --- |
-| `on_boot()` | Once when the game boots (or after `F9` / hot-reload). |
-| `on_game_ready()` | Once a live save/gameplay state is detected in RAM. |
-| `on_frame()` | Every emulated frame (~60 Hz). |
-| `on_area_load(room_id)` | When entering a new room/area (e.g. Koudelka room transitions). |
-| `on_battle_start()` | When a battle encounter begins. |
-| `on_battle_end()` | When a battle finishes and returns to field/menus. |
-| `on_turn_begin(char_slot)` | When a party member's turn begins in battle (`0=Koudelka, 1=Edward, 2=James`). |
-| `on_level_up(char_slot)` | When a hero enters the Level-Up screen. |
-| `on_battle_win(total_wins)` | Immediately when the party wins a battle. |
-| `on_ring_result(outcome, streak)` | On any Judgment Ring outcome (`"perfect"`, `"hit"`, or `"miss"`) with current/broken `streak`. |
-| `on_ring_perfect(streak)` | On a Perfect Judgment Ring strike (`streak` = consecutive perfects). |
-| `on_ring_hit(streak)` | On a non-perfect Judgment Ring hit (`streak` = consecutive hits). |
-| `on_ring_miss(prev_streak)` | When a Judgment Ring attempt misses (`prev_streak` = broken streak). |
-| `on_hotkey(key)` | Edge-triggered when top-row number keys `1`–`9`, `0`, or `*` are pressed (engine/launcher actions use `F1`–`F12`, and save states use `Ctrl+Numpad 0`–`9` / `Shift+Numpad 0`–`9`). |
-| `on_setting_changed(key, val)` | Immediately when a player adjusts a setting live in `F1 -> MODS` (without resetting Lua globals). |
+| `on_boot()` | Once when the game starts, and after `F9` or a hot reload. |
+| `on_game_ready()` | Once a save is loaded and the game is actually running. |
+| `on_frame()` | Every frame (about 60 a second). |
+| `on_area_load(room_id)` | When you enter a new room or area. |
+| `on_battle_start()` | When a battle starts. |
+| `on_battle_end()` | When a battle ends and you're back on the field or in a menu. |
+| `on_turn_begin(char_slot)` | When a party member's battle turn starts (Koudelka: `0` Koudelka, `1` Edward, `2` James). |
+| `on_level_up(char_slot)` | When a character reaches the level-up screen. |
+| `on_battle_win(total_wins)` | Right when the party wins. |
+| `on_ring_result(outcome, streak)` | After any Judgment Ring: `"perfect"`, `"hit"` or `"miss"`, with the current (or just broken) streak. |
+| `on_ring_perfect(streak)` | After a Perfect, with the number of Perfects in a row. |
+| `on_ring_hit(streak)` | After a hit that wasn't Perfect, with the number of hits in a row. |
+| `on_ring_miss(prev_streak)` | After a miss, with the streak that just ended. |
+| `on_hotkey(key)` | When `1` to `9`, `0` or `*` is pressed. The function keys belong to the engine, and `Ctrl`/`Shift` + numpad to save states. |
+| `on_setting_changed(key, val)` | When the player changes one of your settings in game. Your globals are kept. |
 
-### High-Level Semantic Built-ins (All 4 Games)
+### Built-in functions
 
-| Category | Functions |
+| Area | Functions |
 | --- | --- |
-| **Game & Economy** | `is_in_game()`, `game_slug()`, `frame()`, `get_cash()`, `add_cash(delta)` |
-| **Battle & Ring** | `get_battles_won()`, `get_ring_attempts()`, `get_ring_successes()`, `get_ring_perfects()`, `get_max_level()` |
-| **Party Actions** | `heal_party(pct)`, `restore_party_mp(pct)`, `add_party_exp(amount)`, `sync_bench_exp()`, `unlock_all_party()` *(all 4 games)* |
-| **Per-Hero Stats** *(0-based slot)* | `get_hero_count()`, `get_hero_joined(slot)`, `get_hero_name(slot)`, `get_hero_level(slot)`, `get_hero_hp(slot)`, `get_hero_max_hp(slot)`, `set_hero_hp(slot, val)`, `get_hero_mp(slot)`, `get_hero_max_mp(slot)`, `set_hero_mp(slot, val)`, `get_hero_exp(slot)`, `set_hero_exp(slot, val)`, `get_hero_weapon_durability(slot)`, `get_hero_weapon_max_durability(slot)` |
-| **Koudelka Menu & Visuals** | `get_selected_weapon_durability()`, `get_selected_weapon_max_durability()`, `get_selected_weapon_name()`, `set_item_glow(enabled, radius, intensity, hex_color)` |
-| **Persistent Save Data** | `save_get(key, default)`, `save_set(key, val)`, `save_delete(key)` |
-| **Mod Settings** | `get_setting(key, default)`, `get_setting_str(key, default)` |
-| **Input & Hotkeys** | `is_key_down(name)`, `is_key_pressed(name)`, `is_pad_down(btn)`, `is_pad_pressed(btn)`, `pad_press(btn)`, `pad_block(btn)` |
-| **Custom 2D UI Canvas** | `draw_rect(x, y, w, h, hex, alpha)`, `draw_bar(x, y, w, h, ratio, fg_hex, bg_hex, label)`, `draw_text(x, y, text, size, hex)`, `draw_clear()` *(960×720 virtual coords)* |
-| **Custom Audio** | `play_sfx(rel_wav_path)` *(plays `.wav` from `mods/<mod>/audio/`)* |
-| **HUD & Logging** | `toast(msg)` / `notify(msg)`, `hud_set(id, label, value, color_hex)`, `hud_clear(id)`, `hud_clear_all()`, `log(msg)` / `print(...)` |
-| **Raw RAM & AOB Tools** | `read_u8/u16/u32/s32/f32(addr)`, `write_u8/u16/u32/f32(addr, val)`, `read_str(addr, max)`, `write_str(addr, str)`, `scan_bytes("4B 6F ?? 64", start, end)`, `bit_and/or/xor/shl/shr`, `min`, `max`, `clamp`, `floor`, `ceil`, `abs`, `rand()`, `randint(lo, hi)`, `tostring`, `tonumber` |
+| Game and money | `is_in_game()`, `game_slug()`, `frame()`, `get_cash()`, `add_cash(delta)` |
+| Battles and ring | `get_battles_won()`, `get_ring_attempts()`, `get_ring_successes()`, `get_ring_perfects()`, `get_max_level()` |
+| Party | `heal_party(pct)`, `restore_party_mp(pct)`, `add_party_exp(amount)`, `sync_bench_exp()`, `unlock_all_party()` |
+| One character (slot starts at 0) | `get_hero_count()`, `get_hero_joined(slot)`, `get_hero_name(slot)`, `get_hero_level(slot)`, `get_hero_hp(slot)`, `get_hero_max_hp(slot)`, `set_hero_hp(slot, val)`, `get_hero_mp(slot)`, `get_hero_max_mp(slot)`, `set_hero_mp(slot, val)`, `get_hero_exp(slot)`, `set_hero_exp(slot, val)`, `get_hero_weapon_durability(slot)`, `get_hero_weapon_max_durability(slot)` |
+| Koudelka menus and visuals | `get_selected_weapon_durability()`, `get_selected_weapon_max_durability()`, `get_selected_weapon_name()`, `set_item_glow(enabled, radius, intensity, hex_color)` |
+| Saved data | `save_get(key, default)`, `save_set(key, val)`, `save_delete(key)` |
+| Settings | `get_setting(key, default)`, `get_setting_str(key, default)` |
+| Input | `is_key_down(name)`, `is_key_pressed(name)`, `is_pad_down(btn)`, `is_pad_pressed(btn)`, `pad_press(btn)`, `pad_block(btn)` |
+| Drawing (960x720 virtual screen) | `draw_rect(x, y, w, h, hex, alpha)`, `draw_bar(x, y, w, h, ratio, fg_hex, bg_hex, label)`, `draw_text(x, y, text, size, hex)`, `draw_clear()` |
+| Sound | `play_sfx(rel_wav_path)`, playing a `.wav` from your mod's `audio/` folder |
+| HUD and logging | `toast(msg)` / `notify(msg)`, `hud_set(id, label, value, color_hex)`, `hud_clear(id)`, `hud_clear_all()`, `log(msg)` / `print(...)` |
+| Raw memory | `read_u8/u16/u32/s32/f32(addr)`, `write_u8/u16/u32/f32(addr, val)`, `read_str(addr, max)`, `write_str(addr, str)`, `scan_bytes("4B 6F ?? 64", start, end)`, `bit_and/or/xor/shl/shr`, `min`, `max`, `clamp`, `floor`, `ceil`, `abs`, `rand()`, `randint(lo, hi)`, `tostring`, `tonumber` |
 
-### Example: Persistent Hotkey + Pinned HUD Counter
+### Example: a heal key with a counter on the HUD
 
 ```lua
 function on_game_ready()
     local uses = save_get("heal_uses", 0)
     hud_set("sanctuary", "SANCTUARY HEALS", tostring(uses), "#7CD992")
-    toast("Sanctuary Hotkey Ready — Press 5 to Heal Party")
+    toast("Press 5 to heal the party")
 end
 
 function on_hotkey(key)
@@ -165,35 +181,31 @@ function on_hotkey(key)
         local uses = save_get("heal_uses", 0) + 1
         save_set("heal_uses", uses)
         hud_set("sanctuary", "SANCTUARY HEALS", tostring(uses), "#7CD992")
-        log("Sanctuary [5] heal #" .. uses .. " (+" .. pct .. "% HP)")
-        toast("Sanctuary Heal! +" .. pct .. "% HP")
+        log("Heal #" .. uses .. " (+" .. pct .. "% HP)")
+        toast("Healed +" .. pct .. "% HP")
     end
 end
 ```
 
----
+## `.pnach` patches
 
-## 4. Layer 2 — `.pnach` Memory & Code Patches
-
-Drop any `.pnach` file into `patches/` (or use **Tab 3** in Mod Studio):
+Put `.pnach` files in `patches/`, or edit them in Mod Studio's **Memory Patches (.pnach)** tab.
 
 ```text
-// Format: patch=<0=boot-only | 1=every-frame>,EE,<hex_addr>,<byte|short|word|extended>,<hex_value>
-patch=0,EE,00102D30,word,00002710  // Set SH2 Wallet 0 to 10,000 Cash on boot
+// patch=<0 = once at boot, 1 = every frame>,EE,<hex address>,<byte|short|word|extended>,<hex value>
+patch=0,EE,00102D30,word,00002710  // SH2: set wallet 0 to 10,000 at boot
 ```
 
----
+## Native C++ plugins
 
-## 5. Layer 4 — Native C++ `.dll` Plugin SDK
-
-For native x64 speed or complex custom systems, include [`sdk/nocturne_mod_api.h`](../sdk/nocturne_mod_api.h) and export `NocturneModInitV1`:
+For speed or bigger systems, include [`sdk/nocturne_mod_api.h`](../sdk/nocturne_mod_api.h) and export `NocturneModInitV1`:
 
 ```cpp
 #include "nocturne_mod_api.h"
 
 static void on_frame(const NocturneModApiV1 *api, uint64_t frame_index) {
     (void)frame_index;
-    // Direct safe guest RAM access via api->read_u32 / api->write_u32
+    // read and write game memory with api->read_u32 / api->write_u32
 }
 
 extern "C" NOCTURNE_MOD_EXPORT bool NocturneModInitV1(
@@ -204,27 +216,36 @@ extern "C" NOCTURNE_MOD_EXPORT bool NocturneModInitV1(
 }
 ```
 
-Build with the portable `llvm-mingw` toolchain (or use **Tab 5 → Generate Layer 4 C++ Plugin Project** in Mod Studio):
+Build it with the portable compiler, or let Mod Studio's **RAM Map & C++ SDK** tab generate a project (**Generate Layer 4 C++ Plugin Project**):
 
 ```powershell
 tools\portable\llvm-mingw\bin\clang++.exe -shared -O2 -std=c++20 -I sdk my_plugin.cpp -o my_plugin.dll
 ```
 
-Drop `my_plugin.dll` in `games/<slug>/mods/<YourMod>/plugins/` and set `allow_native_plugins = 1` in `games/<slug>/keys.ini`.
+Put `my_plugin.dll` in `games/<slug>/mods/<YourMod>/plugins/` and set `allow_native_plugins = 1` in `games/<slug>/keys.ini`.
 
----
+### API v2: the controller and pictures
 
-## 6. Verified RAM Quick Reference
+Export `NocturneModInitV2` instead to get `NocturneModApiV2`. It has everything in v1 (in `api->v1`), plus:
 
-| Game | Cash | Battles Won | Ring Stats | Party Array |
+- `set_pad_override(api->host, &pad, frames)` holds controller port 1 for 1 to 600 game frames, starting with the current one. Call it again to change or extend it. When it runs out the player has the controller back, so a plugin that stops can't leave a button held. `clear_pad_override` lets go early.
+- `get_player_pad` gives what the player is really pressing, never your override.
+- `request_frame` and `take_frame` give you a small RGBA copy of the game picture, without menus or overlays, fitted to a 4:3 box. The engine makes at most two a second. Koudelka only for now: on the PS2 games `request_frame` returns false.
+- `on_shutdown` runs right before the plugin is unloaded (mod turned off, mods reloaded, game closing). Stop your threads there.
+
+The engine looks for `NocturneModInitV2` first and falls back to `NocturneModInitV1`, so v1 plugins keep working. Call the v2 functions only from inside a callback. In online co-op the override and the pictures are off. Like any plugin, a v2 plugin pauses achievements.
+
+## Memory addresses
+
+These have been checked against the games.
+
+| Game | Money | Battles won | Ring stats | Party |
 | --- | --- | --- | --- | --- |
-| **SH1** | `0x00100008` (`u32`) | `0x001014A4` (`u32`) | `0x001014AC/B0/B4` | `0x00100280 + i*0x50` (6 slots) |
-| **SH2: Covenant** | `0x00102D30 + (u8[0x00100132]&3)*4` | `0x001016E4` (`u32`) | `0x001017C8/CC/D0` | `0x00100250 + i*0x90` (8 slots) |
-| **SH3: FTNW** | `0x00100D54` (`u32`) | `0x00102734` (`u32`) | `0x00102778 + i*0x90 + {0x0C,0x18,0x1C}` | `0x00100D70 + i*0x84` (7 slots) |
-| **Koudelka (PS1)** | — | — | — | Primary `GameManager 0x000AF470 -> +0xB0 -> party table [+4/+8/+C]` (fallbacks: `0x000B59A0` root `- 0x44/48/4C`, `0x000B4100`) |
+| SH1 | `0x00100008` (`u32`) | `0x001014A4` (`u32`) | `0x001014AC/B0/B4` | `0x00100280 + i*0x50` (6 slots) |
+| SH2: Covenant | `0x00102D30 + (u8[0x00100132]&3)*4` | `0x001016E4` (`u32`) | `0x001017C8/CC/D0` | `0x00100250 + i*0x90` (8 slots) |
+| SH3: From the New World | `0x00100D54` (`u32`) | `0x00102734` (`u32`) | `0x00102778 + i*0x90 + {0x0C,0x18,0x1C}` | `0x00100D70 + i*0x84` (7 slots) |
+| Koudelka | n/a | n/a | n/a | `GameManager 0x000AF470 -> +0xB0 -> party table [+4/+8/+C]` (fallbacks: root `0x000B59A0` minus `0x44/48/4C`, and `0x000B4100`) |
 
----
+## Sharing your mod
 
-## 7. Packaging & Sharing Mods
-
-Click **Export `.nocturne-mod`** in Nocturne Mod Studio & SDK (Beta) to generate a single `.nocturne-mod` archive containing your `mod.json`, `scripts/`, `patches/`, `files/`, `textures/`, `video/`, `models/`, and `audio/`. Players can install it in 1 click via **Launcher → Tools → HD Packs & Mods → Import `.zip / .nocturne-mod`**.
+Click **Export .nocturne-mod** in Mod Studio. You get one file with your `mod.json`, `scripts/`, `patches/`, `files/`, `textures/`, `video/`, `models/` and `audio/`. Players install it with **Import .zip / .nocturne-mod** in the launcher's **Mods & Packs**.

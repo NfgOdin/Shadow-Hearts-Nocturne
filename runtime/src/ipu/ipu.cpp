@@ -907,6 +907,7 @@ void write32(std::uint32_t a, std::uint32_t v) {
             g_skip_dump = g_after_bclr = false;
             g_busy = g_decoding = false;
             g_th0 = g_th1 = 0;
+            g_ctrl &= ~(0xC000u);  // Clear ECD (bit 14) and SCD (bit 15) on IPU_CTRL.RST
         }
         g_ctrl = (g_ctrl & ~0x3FFF0000u) | (v & 0x3FFF0000u);
         break;
@@ -963,6 +964,9 @@ void state(ps2::state::Stream &s) {
     s.vec(g_out);
     s.size(g_out_pos);
     if (s.loading()) {
+        if (g_bit > g_in.size() * 8u) {
+            throw std::runtime_error("state file ipu bit offset out of range");
+        }
         if (g_out_pos > g_out.size()) g_out_pos = g_out.size();
         g_dump_pos = 0;
         g_skip_dump = g_after_bclr = false;
@@ -985,7 +989,7 @@ void state(ps2::state::Stream &s) {
     s.pod(g_th0);
     s.pod(g_th1);
     s.pod(g_dc);
-    on_fmv_idle();
+    if (s.loading()) on_fmv_idle();
 }
 
 namespace {

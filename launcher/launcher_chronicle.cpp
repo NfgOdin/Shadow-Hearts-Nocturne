@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "launcher_internal.hpp"
 
 #ifdef _WIN32
@@ -5,15 +6,15 @@
 namespace launcher {
 
 // Crisp Direct2D community / links icon (two silhouettes, matching the Links page sidebar motif).
-static void draw_links_icon(ID2D1RenderTarget *rt, D2D1_RECT_F r, D2D1_COLOR_F fg) {
+static void draw_links_icon(ID2D1RenderTarget *rt, ID2D1SolidColorBrush *br, D2D1_RECT_F r, D2D1_COLOR_F fg) {
+    if (!rt || !br) return;
     const float w = r.right - r.left;
     const float h = r.bottom - r.top;
     const float cx = (r.left + r.right) * 0.5f;
     const float cy = (r.top + r.bottom) * 0.5f;
     const float s = std::min(w, h) * 0.44f;
 
-    ID2D1SolidColorBrush *br = nullptr;
-    if (FAILED(rt->CreateSolidColorBrush(fg, &br)) || !br) return;
+    br->SetColor(fg);
 
     // Primary person (slightly left)
     const float p1x = cx - s * 0.24f;
@@ -32,8 +33,6 @@ static void draw_links_icon(ID2D1RenderTarget *rt, D2D1_RECT_F r, D2D1_COLOR_F f
                  D2D1::Point2F(p2x + s * 0.42f, cy + s * 0.32f), br, 1.5f);
     rt->DrawLine(D2D1::Point2F(p2x + s * 0.42f, cy + s * 0.32f),
                  D2D1::Point2F(p2x + s * 0.42f, cy + s * 0.72f), br, 1.5f);
-
-    br->Release();
 }
 
 void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal) {
@@ -96,21 +95,14 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
 
     // Smooth vertical dark gradient over the bottom half so artwork stays crisp at top while text & buttons pop
     {
-        D2D1_GRADIENT_STOP stops[3] = {
+        const D2D1_GRADIENT_STOP stops[3] = {
             {0.0f, col_rgba(8, 8, 16, 0.10f)},
             {0.52f, col_rgba(8, 8, 16, 0.42f)},
             {1.0f, col_rgba(8, 8, 16, 0.94f)},
         };
-        ID2D1GradientStopCollection *gsc = nullptr;
-        if (SUCCEEDED(rt->CreateGradientStopCollection(stops, 3, &gsc)) && gsc) {
-            ID2D1LinearGradientBrush *g = nullptr;
-            const auto props = D2D1::LinearGradientBrushProperties(
-                D2D1::Point2F(hero_rect.left, hero_rect.top), D2D1::Point2F(hero_rect.left, hero_rect.bottom));
-            if (SUCCEEDED(rt->CreateLinearGradientBrush(props, gsc, &g)) && g) {
-                rt->FillRectangle(hero_rect, g);
-                g->Release();
-            }
-            gsc->Release();
+        if (ID2D1LinearGradientBrush *g = linear_grad_brush(
+                rt, stops, 3, D2D1::Point2F(hero_rect.left, hero_rect.top), D2D1::Point2F(hero_rect.left, hero_rect.bottom))) {
+            rt->FillRectangle(hero_rect, g);
         }
     }
     // Subtle animated Judgment Ring watermark in upper-right corner
@@ -160,14 +152,17 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
         status_badge + "   •   " +
         format_playtime(static_cast<float>(sel_sum.playtime_seconds)) + "   •   " +
         std::to_string(sel_sum.trophies_unlocked) + "/" + std::to_string(sel_sum.trophies_total) +
-        " " + nocturne::i18n::tr("launcher.nav.trophies", "Trophies") + " (" + std::to_string(pct) + "%)   •   " +
+        " " + nocturne::i18n::tr("launcher.ra.achievements", "Achievements") + " (" + std::to_string(pct) + "%)   •   " +
         std::to_string(sel_sum.occupied_slots) + " " + nocturne::i18n::tr("launcher.animus.saves_count", "Saves");
     draw_text(rt, meta_line, fmt_small_, D2D1::RectF(hx, meta_y, hx + info_w, meta_y + 22.0f),
               sel_sum.ready_to_play ? sel_pal.good : sel_pal.warn);
 
     // Separate PLAY (or glowing INSTALL GAME when unbuilt), CONTINUE (newest save slot), and ENTER GAME HUB buttons
     const bool has_latest = sel_sum.ready_to_play && sel_sum.latest_slot >= 0;
-    const D2D1_RECT_F r_play{hx, btn_y, hx + 188.0f, btn_y + 50.0f};
+    const float hero_btn_avail = std::max(280.0f, hero_rect.right - 24.0f - hx);
+    const float hero_gap = hero_btn_avail < 582.0f ? 8.0f : 12.0f;
+    const float b_scale = std::min(1.0f, (hero_btn_avail - hero_gap * 2.0f) / 558.0f);
+    const D2D1_RECT_F r_play{hx, btn_y, hx + 188.0f * b_scale, btn_y + 50.0f};
     draw_button(rt, "animus_play_now", r_play,
                 sel_sum.ready_to_play
                     ? nocturne::i18n::tr("launcher.animus.play_btn", "PLAY")
@@ -179,7 +174,11 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                         launch_game(-1);
                     } else {
                         audio_.play(SoundCue::TabSwitch);
-                        open_setup_wizard(static_cast<int>(sel_id));
+                        // Setup Wizard uses chronological order: 0=Koudelka, 1=SH1, 2=Covenant, 3=FTNW
+                        const int wiz_idx = (sel_id == GameId::Koudelka) ? 0
+                                          : (sel_id == GameId::ShadowHearts1) ? 1
+                                          : (sel_id == GameId::Covenant) ? 2 : 3;
+                        open_setup_wizard(wiz_idx);
                     }
                 });
     register_tooltip(r_play, sel_sum.ready_to_play
@@ -188,7 +187,7 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
         : nocturne::i18n::tr("launcher.tooltip.animus_install",
             "Open the built-in Setup Walkthrough to point to your retail disc image (.iso / .chd / .bin) and install this game."));
 
-    const D2D1_RECT_F r_cont{r_play.right + 12.0f, btn_y, r_play.right + 196.0f, btn_y + 50.0f};
+    const D2D1_RECT_F r_cont{r_play.right + hero_gap, btn_y, r_play.right + hero_gap + 184.0f * b_scale, btn_y + 50.0f};
     draw_button(rt, "animus_continue_now", r_cont,
                 nocturne::i18n::tr("launcher.animus.continue_btn", "CONTINUE"),
                 has_latest ? with_a(sel_pal.accent, 0.34f) : col_rgba(32, 30, 42, 0.72f),
@@ -196,7 +195,7 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                 has_latest ? col_rgba(255, 250, 238) : pal.text_dim, false, [this, sel_id, sel_sum, has_latest]() {
                     if (!has_latest) {
                         show_toast(nocturne::i18n::tr("launcher.animus.no_saves_toast",
-                            "No save states yet — press F5 in-game to create a save state."));
+                            "No save states yet. Press Ctrl + Numpad 0-9 (or F5 for slots) in-game."));
                         return;
                     }
                     select_game(sel_id, true);
@@ -212,12 +211,12 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                 "Resume immediately from your newest save state ({0}).", {slot_lbl});
         } else {
             ctip = nocturne::i18n::tr("launcher.tooltip.animus_continue_none",
-                "No save states found yet. Press F5 in-game to create one.");
+                "No save states found yet. Press Ctrl + Numpad 0-9 (or F5 for slots) in-game.");
         }
         register_tooltip(r_cont, ctip);
     }
 
-    const D2D1_RECT_F r_enter{r_cont.right + 12.0f, btn_y, r_cont.right + 198.0f, btn_y + 50.0f};
+    const D2D1_RECT_F r_enter{r_cont.right + hero_gap, btn_y, r_cont.right + hero_gap + 186.0f * b_scale, btn_y + 50.0f};
     draw_button(rt, "animus_enter_hub", r_enter,
                 nocturne::i18n::tr("launcher.animus.enter_hub", "ENTER GAME HUB"),
                 col_rgba(20, 18, 34, 0.92f), sel_pal.border_hi, sel_pal.accent, false, [this, sel_id]() {
@@ -372,14 +371,16 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
 
     // Pinned bottom utility bar on the left rail:
     //   [Update Available banner — ONLY shown above the icons when an update exists]
-    //   [Library]  [Card Binder]  [Links]  [Settings Gear]  (zero text — full tooltips on hover!)
+    //   [Library]  ([Soul Tarot [BETA]] if Beta ON)  [Links]  [Settings Gear]  (zero text — full tooltips on hover!)
     {
         const float icon_h = 46.0f;
         const float icon_y = rail_rect.bottom - icon_h - 14.0f;
         const float bar_x0 = rail_rect.left + 14.0f;
         const float bar_w = rail_rect.right - rail_rect.left - 28.0f;
         const float gap4 = 8.0f;
-        const float iw = (bar_w - gap4 * 3.0f) / 4.0f;
+        const bool show_tarot = global_cfg_.experimental_beta;
+        const int n_icons = show_tarot ? 4 : 3;
+        const float iw = (bar_w - gap4 * static_cast<float>(n_icons - 1)) / static_cast<float>(n_icons);
 
         if (has_upd) {
             const D2D1_RECT_F r_upd{bar_x0, icon_y - 44.0f, bar_x0 + bar_w, icon_y - 8.0f};
@@ -398,7 +399,8 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
 
         const D2D1_RECT_F r_lib{bar_x0, icon_y, bar_x0 + iw, icon_y + icon_h};
         const D2D1_RECT_F r_cards{r_lib.right + gap4, icon_y, r_lib.right + gap4 + iw, icon_y + icon_h};
-        const D2D1_RECT_F r_links{r_cards.right + gap4, icon_y, r_cards.right + gap4 + iw, icon_y + icon_h};
+        const float links_x = show_tarot ? (r_cards.right + gap4) : (r_lib.right + gap4);
+        const D2D1_RECT_F r_links{links_x, icon_y, links_x + iw, icon_y + icon_h};
         const D2D1_RECT_F r_gear{r_links.right + gap4, icon_y, bar_x0 + bar_w, icon_y + icon_h};
 
         auto draw_icon_tile = [&](const char *id, D2D1_RECT_F r, bool active, std::function<void()> on_click) {
@@ -421,25 +423,30 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
             card_album_from_trilogy_ = true;
             page_ = Page::Library;
         });
-        draw_library_icon(rt, D2D1::RectF(r_lib.left + 8.0f, r_lib.top + 6.0f, r_lib.right - 8.0f, r_lib.bottom - 6.0f),
+        draw_library_icon(rt, solid_brush(rt, pal.accent),
+                          D2D1::RectF(r_lib.left + 8.0f, r_lib.top + 6.0f, r_lib.right - 8.0f, r_lib.bottom - 6.0f),
                           lib_hi ? col_rgba(255, 250, 236) : pal.accent, pal.border_hi);
         register_tooltip(r_lib, nocturne::i18n::tr("launcher.hub.grimoire", "Grimoire Library") + "\n" +
             nocturne::i18n::tr("launcher.tooltip.grimoire", "Open the Grimoire Archives: manuals, lore compendiums, and strategy guides."));
 
-        // 2. 3-Ring Card Binder Icon (zero text)
-        const bool card_hi = draw_icon_tile("quad_cards", r_cards, false, [this]() {
-            audio_.play(SoundCue::TabSwitch);
-            card_collection_.reload_if_changed();
-            card_album_from_trilogy_ = true;
-            card_album_scroll_ = 0.0f;
-            card_inspect_id_.clear();
-            page_ = Page::CardAlbum;
-        });
-        draw_card_binder_icon(rt, D2D1::RectF(r_cards.left + 8.0f, r_cards.top + 6.0f, r_cards.right - 8.0f, r_cards.bottom - 6.0f),
-                              card_hi ? col_rgba(255, 250, 236) : pal.accent, with_a(pal.accent_crimson, 0.85f));
-        register_tooltip(r_cards, nocturne::i18n::tr("launcher.hub.cards", "Card Album") + " (" +
-            std::to_string(card_collection_.unique_cards_owned()) + "/" + std::to_string(cards::catalog().size()) + ")\n" +
-            nocturne::i18n::tr("launcher.tooltip.cards", "Open your Collectible Card Binder, Deck Builder, and Judgment Ring Duel."));
+        // 2. Soul Tarot [BETA] Icon (zero text — hidden when Experimental / Beta Features is OFF)
+        if (show_tarot) {
+            const bool card_hi = draw_icon_tile("quad_cards", r_cards, false, [this]() {
+                audio_.play(SoundCue::TabSwitch);
+                card_collection_.reload_if_changed();
+                card_album_from_trilogy_ = true;
+                card_album_scroll_ = 0.0f;
+                card_view_mode_ = 2;
+                card_inspect_id_.clear();
+                page_ = Page::CardAlbum;
+            });
+            draw_card_binder_icon(rt, solid_brush(rt, pal.accent),
+                                  D2D1::RectF(r_cards.left + 8.0f, r_cards.top + 6.0f, r_cards.right - 8.0f, r_cards.bottom - 6.0f),
+                                  card_hi ? col_rgba(255, 250, 236) : pal.accent, with_a(pal.accent_crimson, 0.85f));
+            register_tooltip(r_cards, nocturne::i18n::tr("launcher.hub.cards", "Soul Tarot [BETA]") + " (" +
+                std::to_string(card_collection_.unique_cards_owned()) + "/" + std::to_string(cards::catalog().size()) + ")\n" +
+                nocturne::i18n::tr("launcher.tooltip.cards", "Experimental / Beta: Play Judgment Ring Duel, build 20-card decks, and browse your 602-card Soul Tarot collection."));
+        }
 
         // 3. Project Links & Support Icon (zero text)
         const bool links_hi = draw_icon_tile("quad_links", r_links, false, [this]() {
@@ -449,7 +456,8 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
             card_album_from_trilogy_ = true;
             page_ = Page::Links;
         });
-        draw_links_icon(rt, D2D1::RectF(r_links.left + 8.0f, r_links.top + 6.0f, r_links.right - 8.0f, r_links.bottom - 6.0f),
+        draw_links_icon(rt, solid_brush(rt, pal.accent),
+                        D2D1::RectF(r_links.left + 8.0f, r_links.top + 6.0f, r_links.right - 8.0f, r_links.bottom - 6.0f),
                         links_hi ? col_rgba(255, 250, 236) : pal.accent);
         register_tooltip(r_links, nocturne::i18n::tr("launcher.links.title", "Links") + "\n" +
             nocturne::i18n::tr("launcher.tooltip.links", "GitHub repository, bug reports, portable releases, and optional PayPal support."));
@@ -506,10 +514,9 @@ void LauncherApp::render_sidebar(ID2D1RenderTarget *rt, float h, const Palette &
               D2D1::RectF(12.0f, kTitlebarH + 52.0f, kSidebarW - 12.0f, kTitlebarH + 68.0f),
               pal.text_dim, DWRITE_TEXT_ALIGNMENT_CENTER);
 
-    // 2. Main 5 Primary Navigation Items: Play, Saves, Mods & Packs, Co-op, Archives
+    // 2. Main Primary Navigation Items: Play, Saves, Mods & Packs [BETA], Co-op [BETA], Soul Tarot [BETA], Misc
     const bool is_archives_page = !updates_page_active_ &&
-        (page_ == Page::Trophies || page_ == Page::RingDojo || page_ == Page::Library ||
-         (page_ == Page::CardAlbum && !card_album_from_trilogy_));
+        (page_ == Page::Trophies || page_ == Page::RingDojo || page_ == Page::Library);
 
     struct NavItem {
         const char *id;
@@ -517,33 +524,42 @@ void LauncherApp::render_sidebar(ID2D1RenderTarget *rt, float h, const Palette &
         bool active;
         std::string label;
         std::string tip;
+        bool is_beta = false;
     };
-    const NavItem nav[5] = {
+    const NavItem nav[6] = {
         {"nav_play", Page::Home, !updates_page_active_ && page_ == Page::Home,
          nocturne::i18n::tr("launcher.nav.play", "Play"),
-         nocturne::i18n::tr("launcher.tooltip.nav_play", "Game overview, quick launch, and playtime summary.")},
+         nocturne::i18n::tr("launcher.tooltip.nav_play", "Game overview, quick launch, and playtime summary."), false},
         {"nav_saves", Page::SavesMedia, !updates_page_active_ && page_ == Page::SavesMedia,
          nocturne::i18n::tr("launcher.nav.saves", "Saves"),
-         nocturne::i18n::tr("launcher.tooltip.nav_saves", "Dedicated Save States, Area Autosave, Memory Card backups, and .zip bundles.")},
+         nocturne::i18n::tr("launcher.tooltip.nav_saves", "Dedicated Save States, Area Autosave, Memory Card backups, and .zip bundles."), false},
         {"nav_mods", Page::Tools, !updates_page_active_ && page_ == Page::Tools,
          nocturne::i18n::tr("launcher.nav.mods_packs", "Mods & Packs"),
-         nocturne::i18n::tr("launcher.tooltip.nav_mods", "Gameplay Mods, HD Texture Packs, HD Video Packs, and 1-Click AI Upscalers.")},
+         "[BETA] " + nocturne::i18n::tr("launcher.tooltip.nav_mods", "Gameplay Mods, HD Texture Packs, HD Video Packs, and 1-Click AI Upscalers."), true},
         {"nav_coop", Page::Coop, !updates_page_active_ && page_ == Page::Coop,
          nocturne::i18n::tr("launcher.nav.coop", "Co-op"),
-         nocturne::i18n::tr("launcher.tooltip.nav_coop", "2-4P Online & LAN Turn-Authority Co-op Lobby and Public Room Browser.")},
+         "[BETA] " + nocturne::i18n::tr("launcher.tooltip.nav_coop", "2-4P Online & LAN Turn-Authority Co-op Lobby and Public Room Browser."), true},
+        {"nav_cards", Page::CardAlbum, !updates_page_active_ && page_ == Page::CardAlbum && !card_album_from_trilogy_,
+         nocturne::i18n::tr("launcher.nav.cards", "Soul Tarot"),
+         nocturne::i18n::tr("launcher.tooltip.nav_cards", "Experimental / Beta: Playable Judgment Ring Card Duel, Deck Builder, and 602-card Soul Tarot Binder."), true},
         {"nav_archives", Page::Trophies, is_archives_page,
          nocturne::i18n::tr("launcher.nav.misc", "Misc"),
-         nocturne::i18n::tr("launcher.tooltip.nav_archives", "Trophies, Screenshots Gallery, Judgment Ring Dojo, Grimoire Library, and Card Album.")},
+         nocturne::i18n::tr("launcher.tooltip.nav_archives", "Trophies, Screenshots Gallery, Judgment Ring Dojo, and Grimoire Library."), false},
     };
 
+    const int visible_nav_cnt = global_cfg_.experimental_beta ? 6 : 3;
+    const float avail_nav_h = std::max(114.0f, (h - 142.0f) - (kTitlebarH + 78.0f));
+    const float nav_step = std::min(44.0f, avail_nav_h / static_cast<float>(visible_nav_cnt));
+    const float nav_h = std::clamp(nav_step - 6.0f, 24.0f, 38.0f);
     float y = kTitlebarH + 78.0f;
-    for (int i = 0; i < 5; ++i) {
-        if (!global_cfg_.experimental_beta && (nav[i].target == Page::Tools || nav[i].target == Page::Coop)) {
+    for (int i = 0; i < 6; ++i) {
+        if (!global_cfg_.experimental_beta &&
+            (nav[i].target == Page::Tools || nav[i].target == Page::Coop || nav[i].target == Page::CardAlbum)) {
             continue;
         }
         const bool active = nav[i].active;
         const bool hov = (hovered_id_ == nav[i].id || (gamepad_nav_active_ && focused_id_ == nav[i].id));
-        const D2D1_RECT_F r{10.0f, y, kSidebarW - 10.0f, y + 38.0f};
+        const D2D1_RECT_F r{10.0f, y, kSidebarW - 10.0f, y + nav_h};
         const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(r, 8.0f, 8.0f);
         if (active) {
             fill_hgrad_rounded(rt, rr, with_a(pal.accent_crimson, 0.48f), with_a(pal.accent, 0.22f));
@@ -556,9 +572,24 @@ void LauncherApp::render_sidebar(ID2D1RenderTarget *rt, float h, const Palette &
                 rt->FillRoundedRectangle(rr, br);
             }
         }
-        draw_text(rt, nav[i].label, fmt_body_, D2D1::RectF(r.left + 14.0f, r.top, r.right - 8.0f, r.bottom),
+        const float text_right = nav[i].is_beta ? (r.right - 40.0f) : (r.right - 8.0f);
+        draw_text(rt, nav[i].label, fmt_body_, D2D1::RectF(r.left + 12.0f, r.top, text_right, r.bottom),
                   active ? col_rgba(255, 248, 232) : pal.text,
                   DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        if (nav[i].is_beta) {
+            const float bh = 14.0f;
+            const float by = r.top + (nav_h - bh) * 0.5f;
+            const D2D1_RECT_F br_r{r.right - 38.0f, by, r.right - 6.0f, by + bh};
+            const D2D1_ROUNDED_RECT br_rr = D2D1::RoundedRect(br_r, 4.0f, 4.0f);
+            if (ID2D1SolidColorBrush *bg_br = solid_brush(rt, with_a(pal.accent_crimson, 0.42f))) {
+                rt->FillRoundedRectangle(br_rr, bg_br);
+            }
+            if (ID2D1SolidColorBrush *bd_br = solid_brush(rt, with_a(pal.accent, 0.65f))) {
+                rt->DrawRoundedRectangle(br_rr, bd_br, 0.8f);
+            }
+            draw_text(rt, "BETA", fmt_pill_, br_r, pal.accent,
+                      DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+        }
 
         const Page target = nav[i].target;
         hits_.push_back({nav[i].id, r, [this, target]() {
@@ -573,11 +604,17 @@ void LauncherApp::render_sidebar(ID2D1RenderTarget *rt, float h, const Palette &
                 tools_subtab_ = 1;  // Always open directly into Mods & Packs
             } else if (target == Page::Coop && !coop_net_.is_open()) {
                 coop_net_.open(0, true);
+            } else if (target == Page::CardAlbum) {
+                card_collection_.reload_if_changed();
+                card_album_from_trilogy_ = false;
+                card_album_scroll_ = 0.0f;
+                card_view_mode_ = 2;
+                card_inspect_id_.clear();
             }
             page_ = target;
         }, nullptr, false});
         register_tooltip(r, nav[i].tip);
-        y += 44.0f;
+        y += nav_step;
     }
 
     // 3. Compact Trophy Progress Strip above bottom utility bar
@@ -652,7 +689,8 @@ void LauncherApp::render_sidebar(ID2D1RenderTarget *rt, float h, const Palette &
         if (ID2D1SolidColorBrush *bd = solid_brush(rt, (lnk_active || lnk_hov) ? pal.border_hi : pal.border)) {
             rt->DrawRoundedRectangle(rr, bd, (lnk_active || lnk_hov) ? 1.4f : 1.0f);
         }
-        draw_links_icon(rt, D2D1::RectF(r_lnk.left + 8.0f, r_lnk.top + 7.0f, r_lnk.right - 8.0f, r_lnk.bottom - 7.0f),
+        draw_links_icon(rt, solid_brush(rt, pal.accent),
+                        D2D1::RectF(r_lnk.left + 8.0f, r_lnk.top + 7.0f, r_lnk.right - 8.0f, r_lnk.bottom - 7.0f),
                         (lnk_active || lnk_hov) ? col_rgba(255, 250, 236) : pal.accent);
         hits_.push_back({"nav_links_icon", r_lnk, [this]() {
             audio_.play(SoundCue::TabSwitch);
@@ -664,24 +702,18 @@ void LauncherApp::render_sidebar(ID2D1RenderTarget *rt, float h, const Palette &
     register_tooltip(r_lnk, nocturne::i18n::tr("launcher.links.title", "Links") + "\n" +
         nocturne::i18n::tr("launcher.tooltip.links", "GitHub repository, bug reports, portable releases, and optional PayPal support."));
 
-    const bool set_active = (!updates_page_active_ && page_ == Page::Settings);
+    const bool lset_active = launcher_settings_open_;
     draw_button(rt, "nav_settings_gear", r_set, "⚙",
-                set_active ? with_a(pal.accent_crimson, 0.72f) : pal.card_bg,
-                set_active ? pal.border_hi : pal.border,
-                set_active ? col_rgba(255, 250, 236) : pal.accent, false, [this]() {
+                lset_active ? with_a(pal.accent_crimson, 0.72f) : pal.card_bg,
+                lset_active ? pal.border_hi : pal.border,
+                lset_active ? col_rgba(255, 250, 236) : pal.accent, false, [this]() {
                     audio_.play(SoundCue::TabSwitch);
-                    updates_page_active_ = false;
-                    page_ = Page::Settings;
-                    settings_scroll_ = 0.0f;
+                    lang_popup_open_ = false;
+                    launcher_settings_open_ = !launcher_settings_open_;
                 });
-    if (has_vu1_badge) {
-        if (ID2D1SolidColorBrush *dot = solid_brush(rt, pal.accent)) {
-            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r_set.right - 9.0f, r_set.top + 9.0f), 4.5f, 4.5f), dot);
-        }
-    }
-    register_tooltip(r_set, has_vu1_badge
-        ? nocturne::i18n::tr("launcher.tooltip.nav_settings_vu1", "Settings & Maintenance (new captured VU1 battle effects ready to bake in Advanced).")
-        : nocturne::i18n::tr("launcher.tooltip.nav_settings", "Settings: Graphics, Post-FX, Gameplay & Launcher, and Advanced Maintenance."));
+    register_tooltip(r_set, nocturne::i18n::tr("launcher.lset.title", "Launcher Settings") + "\n" +
+        nocturne::i18n::tr("launcher.tooltip.launcher_settings", "Launcher Settings: Chimes, Startup behavior, Hide on Play, Hero Backdrop, Theme, and Updates."));
+    (void)has_vu1_badge;
 }
 
 }  // namespace launcher

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """Disc-free regression tests for PAL serial recognition, dynamic SH2 MWo3 overlay
 window derivation, and xdelta3 patch validation.
 """
@@ -40,6 +41,22 @@ def test_serial_recognition() -> None:
     assert nocturne_setup._guess_ps2_slot_from_filename("Shadow Hearts 3 (Undub).chd") == "sh3"
     assert nocturne_setup._guess_ps2_slot_from_filename("Shadow Hearts III.chd") == "sh3"
     assert nocturne_setup._guess_ps2_slot_from_filename("SH3_SLES_547.11.chd") == "sh3"
+
+    # JP serials + Disc A/B naming fallback for compressed .chd files
+    assert nocturne_setup._guess_ps2_slot_from_filename("SLPS-25041.chd") == "sh1"
+    assert nocturne_setup._guess_ps2_slot_from_filename("SLPM-66071.chd") == "sh3"
+    assert nocturne_setup._guess_ps2_slot_from_filename("SLPS-73214 Disc A.chd") == "sh2_d1"
+    assert nocturne_setup._guess_ps2_slot_from_filename("SLPS-73214 Disc B.chd") == "sh2_d2"
+    assert nocturne_setup._guess_ps2_slot_from_filename("SH2_DC_(B).chd") == "sh2_d2"
+    assert nocturne_setup._guess_ps2_slot_from_filename("SLPS-73214_B.chd") == "sh2_d2"
+    assert nocturne_setup._guess_ps2_slot_from_filename("Shadow_Hearts_2_Disc_1.chd") == "sh2_d1"
+    assert nocturne_setup._guess_ps2_slot_from_filename("Shadow_Hearts_2.chd") == "sh2_d1"
+
+    assert sh2_prepare_overlays.is_disc2_filename("SLPS-73214 Disc A.chd") is False
+    assert sh2_prepare_overlays.is_disc2_filename("SLPS-73214 Disc B.chd") is True
+    assert sh2_prepare_overlays.is_disc2_filename("SH2_DC_A.iso") is False
+    assert sh2_prepare_overlays.is_disc2_filename("SH2_DC_B.iso") is True
+    assert sh2_prepare_overlays.is_disc2_filename("Shadow_Hearts_2_CHS.chd") is False
 
     # Koudelka NTSC-U + PAL UK/ES
     assert koudelka_prepare.KOUDELKA_SERIALS["SLUS_010.51"] == 1
@@ -122,8 +139,124 @@ def test_xdelta_validation() -> None:
             assert "not found" in str(exc).lower()
 
 
+def test_sh2_jp_dc_two_disc_and_scanner() -> None:
+    def make_synthetic_ps2_iso(path: str, serial: str, pvd_marker: str) -> None:
+        # 32 sectors: 16 PVD (marker at +190), 20 root dir, 21 SYSTEM.CNF
+        img = bytearray(32 * 2048)
+        img[16 * 2048 : 16 * 2048 + 6] = b"\x01CD001"
+        struct.pack_into("<I", img, 16 * 2048 + 80, 32)
+        struct.pack_into("<I", img, 16 * 2048 + 158, 20)
+        struct.pack_into("<I", img, 16 * 2048 + 166, 2048)
+        mk_b = pvd_marker.encode("ascii")
+        img[16 * 2048 + 190 : 16 * 2048 + 190 + len(mk_b)] = mk_b
+
+        cnf = f"BOOT2 = cdrom0:\\{serial};1\r\nVER = 1.00\r\n".encode("ascii")
+        rec = bytearray(34 + len("SYSTEM.CNF;1"))
+        rec[0] = len(rec)
+        struct.pack_into("<I", rec, 2, 21)
+        struct.pack_into("<I", rec, 10, len(cnf))
+        rec[32] = len("SYSTEM.CNF;1")
+        rec[33 : 33 + rec[32]] = b"SYSTEM.CNF;1"
+        img[20 * 2048 : 20 * 2048 + len(rec)] = rec
+        img[21 * 2048 : 21 * 2048 + len(cnf)] = cnf
+        with open(path, "wb") as f:
+            f.write(img)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        # 1. Verify same-serial SLPS_732.14 Disc 1 (marker '0') & Disc 2 (marker '1') detection
+        dc1_iso = os.path.join(tmp, "SH2_DC_A.iso")
+        dc2_iso = os.path.join(tmp, "SH2_DC_B.iso")
+        make_synthetic_ps2_iso(dc1_iso, "SLPS_732.14", "0")
+        make_synthetic_ps2_iso(dc2_iso, "SLPS_732.14", "1")
+        assert sh2_prepare_overlays.detect_disc_number(dc1_iso) == 1
+        assert sh2_prepare_overlays.detect_disc_number(dc2_iso) == 2
+
+        # 2. Verify scanner promotes JP DC over JP Original (SLPS_253.34) automatically
+        jp_orig_iso = os.path.join(tmp, "SH2_Orig.iso")
+        make_synthetic_ps2_iso(jp_orig_iso, "SLPS_253.34", "0")
+        scanned = nocturne_setup.scan_folder_for_discs(tmp)
+        assert scanned["sh2_d1"] == dc1_iso
+        assert scanned["sh2_d2"] == dc2_iso
+        assert scanned["sh2_base_serial"] == "SLPS_732.14"
+        assert scanned["sh2_dc_d1"] is None
+
+        # 3. Verify 2-disc unpacked SLPS_732.14 passes sh2_prepare_overlays.prepare() cleanly
+        def make_unpacked_dc(folder: str, marker: str, total_sectors: int = 1938079) -> None:
+            l0 = os.path.join(folder, "layer0")
+            os.makedirs(l0, exist_ok=True)
+            pvd = bytearray(2048)
+            pvd[0:6] = b"\x01CD001"
+            pvd[190 : 190 + len(marker)] = marker.encode("ascii")
+            with open(os.path.join(folder, "disc_meta.bin"), "wb") as mf:
+                mf.write(pvd)
+            with open(os.path.join(folder, "disc_manifest.tsv"), "w", encoding="utf-8") as mf:
+                mf.write(f"TOTAL_SECTORS\t{total_sectors}\tLAYER1_START\t0\n")
+                mf.write("META\t16\t1\t0\n")
+                for fn in ("SYSTEM.CNF", "SLPS_732.14", "OPENING.BIN", "FIELD.BIN", "BATTLE.BIN"):
+                    mf.write(f"FILE\t0\t0\t0\t{fn}\tlayer0/{fn}\n")
+            with open(os.path.join(l0, "SYSTEM.CNF"), "wb") as f:
+                f.write(b"BOOT2 = cdrom0:\\SLPS_732.14;1\r\nVER = 1.00\r\n")
+            with open(os.path.join(l0, "SLPS_732.14"), "wb") as f:
+                f.write(_make_minimal_elf())
+            for ov in ("OPENING.BIN", "FIELD.BIN", "BATTLE.BIN"):
+                with open(os.path.join(l0, ov), "wb") as f:
+                    f.write(_make_mwo3_overlay(0x0045C000))
+
+        u1 = os.path.join(tmp, "disc1_files")
+        u2 = os.path.join(tmp, "disc2_files")
+        gdir = os.path.join(tmp, "game_jp_dc")
+        make_unpacked_dc(u1, "0", 1938079)
+        make_unpacked_dc(u2, "1", 2230852)
+        boot = sh2_prepare_overlays.prepare(gdir, u1, u2)
+        assert boot == "SLPS_732.14"
+
+        # Passing Disc 2 as Disc 1 must be rejected cleanly
+        try:
+            sh2_prepare_overlays.prepare(gdir, u2, u1)
+            raise AssertionError("Expected RuntimeError when passing JP DC Disc 2 as Disc 1")
+        except RuntimeError as exc:
+            assert "Disc 2" in str(exc)
+
+        # 4. Rebuilt fan-translation SLPS_732.14 where both discs report PVD '0':
+        #    different layouts (1938079 vs 2230852 sectors) MUST succeed, while
+        #    identical layouts (same disc supplied twice) MUST still be rejected.
+        u2_rebuilt = os.path.join(tmp, "disc2_rebuilt_files")
+        u1_copy = os.path.join(tmp, "disc1_copy_files")
+        make_unpacked_dc(u2_rebuilt, "0", 2230852)
+        make_unpacked_dc(u1_copy, "0", 1938079)
+        boot = sh2_prepare_overlays.prepare(gdir, u1, u2_rebuilt)
+        assert boot == "SLPS_732.14"
+
+        try:
+            sh2_prepare_overlays.prepare(gdir, u1, u1_copy)
+            raise AssertionError("Expected RuntimeError when identical SLPS_732.14 disc layout is provided twice")
+        except RuntimeError as exc:
+            assert "Disc 1" in str(exc)
+
+        # 5. Blank-PVD Disc A / Disc B filename fallback + rebuilt PVD-'0' Disc B scanner routing
+        blank_dir = os.path.join(tmp, "blank_pvd_scan")
+        os.makedirs(blank_dir, exist_ok=True)
+        blank_a = os.path.join(blank_dir, "SLPS_732.14_Disc_A.iso")
+        blank_b = os.path.join(blank_dir, "SLPS_732.14_Disc_B.iso")
+        make_synthetic_ps2_iso(blank_a, "SLPS_732.14", "")
+        make_synthetic_ps2_iso(blank_b, "SLPS_732.14", "")
+        assert sh2_prepare_overlays.detect_disc_number(blank_a) == 1
+        assert sh2_prepare_overlays.detect_disc_number(blank_b) == 2
+
+        rebuilt_dir = os.path.join(tmp, "rebuilt_pvd0_scan")
+        os.makedirs(rebuilt_dir, exist_ok=True)
+        reb_a = os.path.join(rebuilt_dir, "SH2_DC_A.iso")
+        reb_b = os.path.join(rebuilt_dir, "SH2_DC_B.iso")
+        make_synthetic_ps2_iso(reb_a, "SLPS_732.14", "0")
+        make_synthetic_ps2_iso(reb_b, "SLPS_732.14", "0")
+        scanned_reb = nocturne_setup.scan_folder_for_discs(rebuilt_dir)
+        assert scanned_reb["sh2_d1"] == reb_a
+        assert scanned_reb["sh2_d2"] == reb_b
+
+
 if __name__ == "__main__":
     test_serial_recognition()
     test_sh2_pal_dynamic_overlays()
     test_xdelta_validation()
+    test_sh2_jp_dc_two_disc_and_scanner()
     print("fan_translation_test: ALL PASSED")

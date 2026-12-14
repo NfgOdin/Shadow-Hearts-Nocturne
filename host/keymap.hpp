@@ -44,12 +44,20 @@ struct Config {
     // Live Graphics / Display controls
     int aspect = 0;            // 0 = 4:3 (stock), 1 = 16:9, 2 = stretch, 3 = auto, 4 = 16:10, 5 = 21:9, 6 = 32:9
     bool aspect_explicit = false; // true when keys.ini explicitly set 'aspect'
+    int foliage_sway = 0;      // [BETA] 1 = slow breeze in listed leaf textures (PS2, Covenant forests)
+    int arachnophobia = 0;     // [BETA] 1 = blur spider enemies into a soft blob (PS2)
     int fmv_keep_43 = 0;       // [BETA] 0 = off (match display aspect), 1 = pillarbox FMV cutscenes to 4:3
+    int fmv_upscale = 0;       // [BETA] 0 = off, 1 = standard, 2 = strong, 3 = cinema (2-pass deblock)
+    int fmv_deblock = 50;      // [BETA] 0..100 MPEG-2/MDEC 8x8 macroblock deblock strength
+    int fmv_sharpness = 50;    // [BETA] 0..100 clamped zero-halo RCAS edge sharpening
+    int gameplay_60fps = 0;    // [BETA] 0 = stock 30fps gameplay, 1 = 60fps gameplay (From the New World live; FMV-safe)
     int hud_anchor = 0;        // 0 = Off (stock), 1 = Ultrawide Only (21:9/32:9), 2 = All Widescreen (16:10+)
     int anisotropy = 16;       // 1 = Off, 4 = 4x, 8 = 8x, 16 = 16x (default 16x for crisp 3D textures)
-    int force_bilinear_3d = 0; // [BETA] 1 = force bilinear filtering on point-sampled 3D triangles
+    int force_bilinear_3d = 1; // 1 = force bilinear filtering on point-sampled 3D triangles (default ON)
     int ssaa_downsample = 0;   // [BETA] 1 = 4x4 Lanczos-2 anti-ringing super-res downsample filter
-    int dedither = 0;          // 0 = Authentic PS1 4x4 Bayer Dither (stock), 1 = 24-Bit Smooth De-Dither
+    int nfg_hwgs = 0;          // [BETA] 1 = NFG-HWGS hardware PS2 GS rasterizer takeover (next start)
+    int nfg_hwgs_msaa = 1;     // [BETA] NFG-HWGS MSAA sample count: 1, 2 or 4 (next start)
+    int dedither = 1;          // 1 = 24-Bit Smooth De-Dither (default ON), 0 = Authentic PS1 4x4 Bayer Dither
     int visual_preset = 0;     // 0 = Custom/Raw, 1 = Gothic Noir, 2 = Crisp Classic, 3 = Vibrant HD
     int cas_sharpen = 0;       // Wave G: AMD CAS Contrast-Adaptive Sharpening (0..100%; 1 treated as 50% for Koudelka legacy)
     int fsr_upscale = 0;       // Wave G: 0 = Off, 1 = FSR 1.0 Quality (EASU+RCAS), 2 = FSR 1.0 Ultra
@@ -69,6 +77,10 @@ struct Config {
     int ring_hud = 0;          // Wave F: 0 = off, 1 = live battle Judgment Ring streak & accuracy HUD pill
     int strict_ring_challenge = 0; // Wave F: 0 = off, 1 = live no-miss Strict Ring Challenge badge
     int turbo_speed = 3;       // Turbo / Fast-Forward speed multiplier (15 = 1.5x, 2 = 2x, 3 = 3x, 4 = 4x, or 0 = Max/Uncapped)
+    int turbo_loads = 0;       // [BETA] 1 = auto-uncap frame pacing during pure disc loading bursts, 0 = off
+    int stutter_log = 0;       // [BETA] 1 = record a stutter log from the start of the run (host/stutter_log.hpp), 0 = off
+    int button_icons = 1;     // [BETA] (Auto by default) button icons in our menus: nocturne::prompts::Mode (off, auto, xbox, playstation, nintendo, generic, keyboard)
+    int low_latency = 0;       // [BETA] 1 = Low-Latency / Ring Pro mode (latency 1, tight audio, fast pad poll), 0 = off
     int turbo_ring_pause = 0;  // Issue #13: 1 = auto-suspend toggled Fast-Forward (F3/L3) during Judgment Rings, 0 = off
     int brightness = 0;        // -50 .. +50 (percent offset)
     int contrast = 100;        //  50 .. 150 (percent)
@@ -81,7 +93,8 @@ struct Config {
     int fps_speed_sync = 1;    // Always enabled (native 60/50 Hz FMV lock)
     int toast_theme = 0;       // 0 = tier_tinted, 1 = soul_graveyard, 2 = judgment_ring, 3 = occult_grimoire
     // Live Audio controls
-    int master_volume = 100;   // 0 .. 100
+    int master_volume = 100;   // 0 .. 100 (or 0 .. 200 when volume_boost = 1)
+    int volume_boost = 0;      // 0 = max 100%, 1 = allow boost up to 200% (with soft-limiter)
     int mute = 0;              // 0 = off, 1 = on
     std::string audio_device;  // "" = system default, else SDL audio device name
     int audio_stretch = -1;    // -1 unset, 0 off, 1 on
@@ -102,9 +115,9 @@ struct Config {
     int true_widescreen = 0;         // 0 = stock 4:3 framing (default), 1 = Hor+ 16:9 3D camera projection & frustum fix
     int autosave = 1;                // 1 = rolling area-transition autosave (autosave.state, default), 0 = off
     int power_save = 1;              // 1 = pause when minimized & throttle to 15 FPS when unfocused (default), 0 = off
-    // HD Texture Packs, Smart Runtime Dumper & HD FMV Replacement
-    int hd_textures = 1;             // 1 = load enabled packs under mods/textures/ (default), 0 = off
-    int hd_fmv = 1;                  // 1 = play matching .mp4 cutscenes under mods/fmv/ (default), 0 = off
+    // HD Texture Packs, Smart Runtime Dumper & HD FMV Replacement ([BETA] default OFF)
+    int hd_textures = 0;             // [BETA] 1 = load enabled packs under texture_packs/ or mods/textures/, 0 = off (default)
+    int hd_fmv = 0;                  // [BETA] 1 = play matching .mp4 cutscenes under video_packs/ or mods/fmv/, 0 = off (default)
     int tex_dump = 0;                // 0 = off (default), 1 = dump static textures to dumps/textures/
     int fmv_dump = 0;                // 0 = off (default), 1 = log & dump MPEG-2 cutscenes to dumps/fmv/
     std::string texture_packs;       // comma-separated pack priority list ("PackA,PackB,!DisabledPack")
@@ -115,6 +128,8 @@ struct Config {
     int allow_native_plugins = 0;    // 0 = off (default), 1 = opt-in Layer 4 native .dll mod plugins
     int experimental_beta = 0;       // 0 = Greenlit stable only (default), 1 = unlock Experimental / Beta features
     int settings_schema = 0;         // 2 = Pure Stock 1x one-time migration completed
+    int menu_pos_x = -1;             // Saved F1 Quick Menu window X in UI pixels (-1 = centered default)
+    int menu_pos_y = -1;             // Saved F1 Quick Menu window Y in UI pixels (-1 = centered default)
 };
 
 // The picture looks the F2 key goes through. The number is also the video option bits (ps2/video.hpp): bit 0 smooth edges, bit 1 soft, bit 2 sharp (look 4: cubic enlargement + light sharpening; look 5 = sharp + smooth edges).

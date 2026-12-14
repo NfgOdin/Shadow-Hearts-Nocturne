@@ -1,7 +1,13 @@
+// Written by NFG.
 #include "psx/gte.hpp"
+#include "psx/interpreter.hpp"
+#include "psx/pgxp.hpp"
+#include "psx/system.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace {
 
@@ -137,17 +143,84 @@ void test_nclip_avsz_mvmva_sqr_op() {
     check_eq("OP MAC3", gte.mfc2(27), static_cast<std::uint32_t>(-3));
 }
 
+void test_interpreter_pgxp_propagation() {
+    psx::System sys;
+    sys.reset();
+    psx::pgxp::set_enabled(true);
+    psx::pgxp::clear();
+
+    // Identity RTPS with subpixel vertex: V0 = (41, -21, 0), TRZ = 512, H = 256, OFX = 160, OFY = 120
+    // => fx = 160 + 20.5 = 180.5, fy = 120 - 10.5 = 109.5, sx = 180, sy = 109, fz = 512.0
+    sys.gte.ctc2(0, 0x00001000u);
+    sys.gte.ctc2(2, 0x00001000u);
+    sys.gte.ctc2(4, 0x00001000u);
+    sys.gte.ctc2(7, 512u);
+    sys.gte.ctc2(24, 160 << 16);
+    sys.gte.ctc2(25, 120 << 16);
+    sys.gte.ctc2(26, 256u);
+    sys.gte.mtc2(0, (static_cast<std::uint32_t>(static_cast<std::uint16_t>(-21)) << 16) | 41u);
+    sys.gte.mtc2(1, 0u);
+    sys.gte.execute(0x0180001u);  // RTPS (sf=1, lm=0)
+
+    const std::uint32_t expected_xy = (109u << 16) | 180u;
+    const std::uint32_t code_addr = 0x00010000u;
+    const std::uint32_t data_addr = 0x00020000u;
+    const std::uint32_t program[] = {
+        0x48087000u,  // mfc2  $t0, $14 (SXY2)
+        0x00000000u,  // nop   (load-delay slot)
+        0x01004021u,  // addu  $t0, $t0, $zero (self-move must preserve PGXP)
+        0xAD280000u,  // sw    $t0, 0($t1)
+        0x8D2A0000u,  // lw    $t2, 0($t1)
+        0x00000000u,  // nop   (load-delay slot)
+        0xAD2A0004u,  // sw    $t2, 4($t1)
+    };
+    for (std::size_t i = 0; i < sizeof(program) / sizeof(program[0]); ++i) {
+        std::memcpy(sys.mem.ram + code_addr + i * 4u, &program[i], 4u);
+    }
+
+    sys.cpu.pc = 0x80000000u | code_addr;
+    sys.cpu.npc = sys.cpu.pc + 4u;
+    sys.cpu.r[9] = 0x80000000u | data_addr;  // $t1
+    sys.cpu.budget = 64;
+    for (std::size_t i = 0; i < sizeof(program) / sizeof(program[0]); ++i) {
+        psx::step_instruction(sys);
+    }
+
+    check_eq("PGXP interp SW0 raw RAM", sys.mem.ram32(data_addr), expected_xy);
+    check_eq("PGXP interp SW1 raw RAM", sys.mem.ram32(data_addr + 4u), expected_xy);
+
+    psx::pgxp::VertexData v0{}, v1{};
+    psx::pgxp::set_dma_word_addr(data_addr);
+    const bool hit0 = psx::pgxp::lookup_gp0_word(expected_xy, v0);
+    psx::pgxp::set_dma_word_addr(data_addr + 4u);
+    const bool hit1 = psx::pgxp::lookup_gp0_word(expected_xy, v1);
+    psx::pgxp::clear_dma_word_addr();
+    psx::pgxp::set_enabled(false);
+
+    check_eq("PGXP interp MFC2+ADDU+SW hit", hit0 ? 1u : 0u, 1u);
+    check_eq("PGXP interp LW+SW hit", hit1 ? 1u : 0u, 1u);
+    if (hit0 && (std::fabs(v0.fx - 180.5f) > 0.05f || std::fabs(v0.fy - 109.5f) > 0.05f || std::fabs(v0.fz - 512.0f) > 1.0f)) {
+        std::fprintf(stderr, "[FAIL] PGXP interp v0 mismatch: (%.2f, %.2f, %.1f)\n", v0.fx, v0.fy, v0.fz);
+        ++g_failures;
+    }
+    if (hit1 && (std::fabs(v1.fx - 180.5f) > 0.05f || std::fabs(v1.fy - 109.5f) > 0.05f || std::fabs(v1.fz - 512.0f) > 1.0f)) {
+        std::fprintf(stderr, "[FAIL] PGXP interp v1 mismatch: (%.2f, %.2f, %.1f)\n", v1.fx, v1.fy, v1.fz);
+        ++g_failures;
+    }
+}
+
 }  // namespace
 
 int main() {
     test_registers_and_special_io();
     test_unr_division_and_rtps();
     test_nclip_avsz_mvmva_sqr_op();
+    test_interpreter_pgxp_propagation();
 
     if (g_failures != 0) {
-        std::fprintf(stderr, "psxgtetest FAILED (%d failure(s))\n", g_failures);
+        std::fprintf(stderr, "nfg_psxgte_test FAILED (%d failure(s))\n", g_failures);
         return 1;
     }
-    std::printf("psxgtetest PASSED (all GTE registers, UNR division, RTPS, NCLIP, AVSZ3/4, SQR, OP verified)\n");
+    std::printf("nfg_psxgte_test PASSED (all GTE registers, UNR division, RTPS, NCLIP, AVSZ3/4, SQR, OP, interp PGXP verified)\n");
     return 0;
 }

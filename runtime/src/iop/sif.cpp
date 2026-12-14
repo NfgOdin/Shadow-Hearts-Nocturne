@@ -585,6 +585,18 @@ void other_data(const std::uint8_t *packet) {
 }
 
 void command(std::uint32_t src, std::uint32_t size) {
+    // Bounds-check the 56-byte SIF command header against EE scratchpad (16 KiB) or RAM (32 MiB)
+    constexpr std::uint32_t kMinCmdBytes = 56u;
+    const std::uint32_t phys = src & 0x1FFFFFFFu;
+    if (src >= 0x70000000u && src < 0x70004000u) {
+        if (src - 0x70000000u + kMinCmdBytes > 0x4000u) {
+            std::fprintf(stderr, "[sif] reject command: scratchpad src 0x%08X + %u exceeds SPR\n", src, kMinCmdBytes);
+            return;
+        }
+    } else if ((phys & (kRamSize - 1u)) + kMinCmdBytes > kRamSize) {
+        std::fprintf(stderr, "[sif] reject command: EE src 0x%08X + %u exceeds RAM\n", src, kMinCmdBytes);
+        return;
+    }
     const std::uint8_t *packet = ee_ptr(src);
     const auto *h = reinterpret_cast<const Header *>(packet);
     if (g_options.trace_iop_modules) {
@@ -2029,6 +2041,20 @@ void state(ps2::state::Stream &s) {
     // waiting, and a load into a running program must not keep the replies of the time before the load.
     if (s.version() >= 5) s.deque(g_hle_replies, [&s](Call &c) { s.pod(c); });
     else if (s.loading()) g_hle_replies.clear();
+    // Preserve mirrored IOPUTY user SIF command handler table & active exec state (version >= 12).
+    if (s.version() >= 12) {
+        s.pod(g_user_cmd_buf);
+        s.pod(g_user_cmd_buf_len);
+        s.map(g_taken, [&s](Request &r) {
+            s.pod(r.call);
+            s.pod(r.size);
+            s.vec(r.data);
+        });
+        s.map(g_exec_return);
+    } else if (s.loading()) {
+        g_taken.clear();
+        g_exec_return.clear();
+    }
 }
 
 }

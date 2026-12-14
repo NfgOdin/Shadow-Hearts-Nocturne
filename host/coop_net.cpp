@@ -1,3 +1,4 @@
+// Written by NFG.
 #include "coop_net.hpp"
 
 #include <algorithm>
@@ -722,8 +723,10 @@ bool CoopTransport::open(std::uint16_t local_port, bool listen_lan_beacons) {
     NativeSocket s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s == kInvalidSock) return false;
 
+#ifndef _WIN32
     int reuse = 1;
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&reuse), sizeof(reuse));
+#endif
     int bcast = 1;
     setsockopt(s, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char *>(&bcast), sizeof(bcast));
     int rcvbuf = 2 * 1024 * 1024;
@@ -753,7 +756,8 @@ bool CoopTransport::open(std::uint16_t local_port, bool listen_lan_beacons) {
     if (listen_lan_beacons) {
         NativeSocket bs = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (bs != kInvalidSock) {
-            setsockopt(bs, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&reuse), sizeof(reuse));
+            int breuse = 1;
+            setsockopt(bs, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&breuse), sizeof(breuse));
             sockaddr_in bsa{};
             bsa.sin_family = AF_INET;
             bsa.sin_addr.s_addr = htonl(INADDR_ANY);

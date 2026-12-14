@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 // Standalone Native C++ Win32 + Direct2D / DirectWrite / WIC / DWM desktop launcher
@@ -5,14 +6,20 @@
 
 #include "launcher_audio.hpp"
 #include "launcher_bugreport.hpp"
+#include "launcher_credits.hpp"
 #include "launcher_data.hpp"
+#include "nfg_memcard_slots.hpp"
+#include "nfg_memcard_suite.hpp"
+#include "nfg_card_packs.hpp"
 #include "library_reader.hpp"
 #include "ring_dojo.hpp"
 #include "card_album.hpp"
 #include "card_game.hpp"
 #include "coop_net.hpp"
 #include "coop_session.hpp"
+#include "retro_achievements.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -21,6 +28,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #ifdef _WIN32
@@ -67,11 +75,12 @@ public:
     void select_game(GameId id, bool enter_hub = true);
     void return_to_trilogy();
     GameId active_game() const { return active_game_; }
+    static bool is_non_interactive_hit_id(const std::string &id);
     GlobalLauncherConfig &global_config() { return global_cfg_; }
     void set_page(Page p);
     void set_trophy_tier(int tier_filter);
-    void set_reveal_secrets(bool show);
     void set_saves_subtab(int subtab);  // 0 = Save States, 1 = Screenshots
+    void set_settings_subtab(int subtab) { settings_subtab_ = subtab < 0 ? 0 : subtab > 3 ? 3 : subtab; }  // see settings_subtab_
     void set_tools_subtab(int subtab);  // 0 = System Health, 1 = HD Packs & Mods, 2 = Updates
     void set_packs_view_mode(int mode) { packs_view_mode_ = (mode >= 0 && mode <= 3) ? mode : 0; }
     void set_settings_scroll(float s) { settings_scroll_ = s; }
@@ -143,6 +152,11 @@ private:
 
     // Bitmap & brush helpers (cached per RenderTarget generation)
     ID2D1Bitmap *load_bitmap_cached(ID2D1RenderTarget *rt, const std::filesystem::path &path, int max_w, int max_h);
+    ID2D1Bitmap *load_bitmap_from_memory_cached(ID2D1RenderTarget *rt, const std::string &cache_key,
+                                                const std::uint8_t *data, std::size_t size, int max_w, int max_h);
+    ID2D1Bitmap *load_card_art_bitmap(ID2D1RenderTarget *rt, const cards::CardDef &def,
+                                      int max_w, int max_h, std::string *out_artist = nullptr);
+    ID2D1Bitmap *load_card_back_bitmap(ID2D1RenderTarget *rt, int max_w, int max_h);
     ID2D1Bitmap *load_slot_bitmap_cached(ID2D1RenderTarget *rt, const SaveSlot &slot);
     ID2D1SolidColorBrush *solid_brush(ID2D1RenderTarget *rt, D2D1_COLOR_F col);
     void clear_bitmap_caches();
@@ -158,6 +172,27 @@ private:
     void render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_trophies(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_saves_media(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
+    void render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view, const Palette &pal);
+    void refresh_memcard_cache();
+    void run_memcard_async(std::function<bool(const nfg::memcard::ProgressFn &, std::string *)> task);
+    // The card the Memory Card Suite shows and works on (launcher_memcard_ui.cpp): the one picked in the card bar, else slot 1's.
+    std::filesystem::path mc_view_path() const;
+    bool mc_card_busy(const std::filesystem::path &card);  // a running game holds it: says so, returns true
+    float render_memcard_card_bar(ID2D1RenderTarget *rt, float x, float y, float w, const Palette &pal, bool busy);
+    bool handle_memcard_name_char(wchar_t ch);  // true when the card name box took the key
+    void commit_memcard_name();
+    void after_memcard_card_change();
+    // after New Card: which slot the new card goes in (launcher_memcard_ui.cpp, nfg_memcard_slots.hpp place_card)
+    void begin_memcard_placement(const std::filesystem::path &card);
+    void finish_memcard_placement(nfg::memcard_slots::Placement where);
+    void memcard_placement_back();
+    void render_memcard_place_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
+    // Copy to... / Move to... for one save (launcher_memcard_transfer.cpp, nfg_memcard_transfer.hpp)
+    void open_memcard_transfer(bool move, const std::string &save, int ps1_block);
+    void start_memcard_transfer(const std::filesystem::path &dst, bool overwrite);
+    void render_memcard_transfer_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
+    void render_memcard_transfer_buttons(ID2D1RenderTarget *rt, const std::string &id, std::size_t row, D2D1_RECT_F copy_rect,
+                                         D2D1_RECT_F move_rect, const std::string &save, int ps1_block, bool busy, const Palette &pal);
     void render_screenshots_gallery(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_archives(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_updates_view(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
@@ -167,6 +202,11 @@ private:
     void start_setup_build();
     void render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
+    // Content from other game versions (launcher_extras.cpp): Covenant Director's Cut, Koudelka extras.
+    int version_content_button_count() const;
+    float draw_version_content_buttons(ID2D1RenderTarget *rt, float left, float y, float width, float btn_h,
+                                       float btn_step, const Palette &pal);
+    void launch_dc_upgrade();
     void render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_ring_dojo(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
@@ -175,6 +215,7 @@ private:
     void render_card_deck_builder(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_card_rules_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
+    void render_card_packs_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
     void render_card_inspector(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
     void draw_collectible_card(ID2D1RenderTarget *rt, const cards::CardDef &def,
                                const cards::OwnedCard *owned, int display_finish,
@@ -222,15 +263,20 @@ private:
     void draw_activity_bar(ID2D1RenderTarget *rt, D2D1_RECT_F rect, float progress, bool active, bool ok, const Palette &pal);
 
     // Actions & Win32 message handling
+    bool any_modal_open() const;
     void launch_game(int load_slot = -1);
     void poll_gamepad();
     bool handle_card_duel_gamepad(std::uint32_t pressed, int dx, int dy);
     void ensure_valid_focus();
     void persist_settings(const std::string &toast_msg = {});
+    void flush_pending_settings_save();
     void show_toast(const std::string &msg);
     void open_in_explorer(const std::filesystem::path &path);
     void start_update_check();
     void start_quick_update();
+    void apply_update_channel(const std::string &next_channel, bool show_feedback = true);
+    void request_dev_branch_switch(const std::string &branch);
+    void render_dev_branch_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
     void render_quick_update_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
     void open_bug_report_modal();
     void start_bug_report_collect(bool auto_open_github);
@@ -264,6 +310,33 @@ private:
 
     ID2D1RenderTarget *bitmap_cache_rt_ = nullptr;
     ID2D1SolidColorBrush *solid_brush_ = nullptr;
+    struct CachedLinearGrad {
+        std::uint64_t hash = 0;
+        std::vector<D2D1_GRADIENT_STOP> stops;
+        ID2D1LinearGradientBrush *brush = nullptr;
+    };
+    struct CachedRadialGrad {
+        D2D1_COLOR_F center{};
+        D2D1_COLOR_F edge{};
+        ID2D1RadialGradientBrush *brush = nullptr;
+    };
+    std::vector<CachedLinearGrad> linear_grad_cache_;
+    std::vector<CachedRadialGrad> radial_grad_cache_;
+    ID2D1PathGeometry *jring_hit_geo_[3]{};
+    ID2D1PathGeometry *jring_perf_geo_[3]{};
+    ID2D1PathGeometry *jring_trail_geo_ = nullptr;
+    struct DojoWedgeCache {
+        float cx = 0.0f, cy = 0.0f, r = 0.0f, a0 = 0.0f, a1 = 0.0f;
+        ID2D1PathGeometry *geo = nullptr;
+    };
+    DojoWedgeCache dojo_wedge_cache_[6]{};
+    ID2D1PathGeometry *altar_rim_geo_ = nullptr;
+    ID2D1PathGeometry *altar_top_geo_ = nullptr;
+    float altar_geo_rcx_ = -1.0f, altar_geo_rcy_ = -1.0f, altar_geo_aw_ = -1.0f, altar_geo_ah_ = -1.0f;
+    void ensure_jring_geometries();
+    IDWriteTextLayout *hover_tooltip_layout_ = nullptr;
+    std::string hover_tooltip_layout_text_;
+    DWRITE_TEXT_METRICS hover_tooltip_metrics_{};
     std::unordered_map<std::string, ID2D1Bitmap *> image_cache_;
     std::list<std::string> image_cache_lru_;
     std::unordered_map<std::string, std::list<std::string>::iterator> image_cache_lru_pos_;
@@ -273,6 +346,13 @@ private:
     bool has_clip_rect_ = false;
     D2D1_RECT_F active_clip_rect_{};
     bool in_render_ = false;
+
+    ID2D1LinearGradientBrush *linear_grad_brush(ID2D1RenderTarget *rt, const D2D1_GRADIENT_STOP *stops, UINT32 count,
+                                                 D2D1_POINT_2F p0, D2D1_POINT_2F p1);
+    ID2D1RadialGradientBrush *radial_grad_brush(ID2D1RenderTarget *rt, D2D1_COLOR_F center, D2D1_COLOR_F edge,
+                                                 D2D1_POINT_2F c, float rx, float ry);
+    void fill_hgrad_rounded(ID2D1RenderTarget *rt, D2D1_ROUNDED_RECT rr, D2D1_COLOR_F c0, D2D1_COLOR_F c1);
+    void fill_radial_glow(ID2D1RenderTarget *rt, float cx, float cy, float rx, float ry, D2D1_COLOR_F center, D2D1_COLOR_F edge);
 #endif
 
     LauncherState state_;
@@ -283,9 +363,11 @@ private:
 
     Page page_ = Page::Trilogy;
     float time_sec_ = 0.0f;
+    std::uint32_t anim_tick_counter_ = 0;
     std::vector<Ember> embers_;
     bool anim_running_ = false;
     bool game_running_ = false;
+    bool settings_save_dirty_ = false;
 
     // Interaction state
     std::string hovered_id_;
@@ -313,12 +395,59 @@ private:
     D2D1_RECT_F lang_flag_rect_{};
     float settings_scroll_ = 0.0f;
     float settings_max_scroll_ = 0.0f;
-    int trophy_tier_ = -1;       // -1 = All, 0..6 = Tier
+    D2D1_RECT_F settings_view_rect_{};
+    D2D1_RECT_F settings_sb_rect_{};
+    int trophy_tier_ = -1;       // -1 = All, else achievements::Tier (RA type)
     int trophy_status_ = 0;      // 0 = All, 1 = Unlocked, 2 = Locked
-    bool reveal_secrets_ = false;
     int trophy_selected_ = 0;
     int trophy_scroll_ = 0;
-    int saves_subtab_ = 0;       // 0 = Save States, 1 = Screenshots
+    // RetroAchievements page (launcher_retroachievements.cpp)
+    std::string ra_user_input_;
+    std::string ra_pass_input_;  // cleared as soon as it is sent
+    int ra_edit_field_ = 0;      // 0 = none, 1 = user name, 2 = password
+    std::unique_ptr<nocturne::ra::Session> ra_login_;
+    std::string ra_status_;
+    bool ra_status_bad_ = false;
+    bool ra_account_checked_ = false;
+    std::string ra_account_;  // logged-in RA user, empty when logged out
+    std::unique_ptr<nocturne::ra::Transport> ra_badge_net_;
+    std::unordered_set<std::string> ra_badge_requested_;
+    void ra_refresh_account();
+    void ra_begin_login();
+    void ra_poll_login();
+    void ra_logout();
+    bool ra_handle_char(wchar_t ch);
+    std::filesystem::path ra_badge_file(const std::string &badge, bool locked);
+    int saves_subtab_ = 0;       // 0 = Save States, 1 = Memory Card Manager
+    std::mutex mc_mu_;
+    std::thread mc_thread_;
+    bool mc_busy_ = false;
+    float mc_progress_ = 0.0f;
+    std::string mc_stage_;
+    bool mc_has_result_ = false;
+    bool mc_result_ok_ = false;
+    std::string mc_result_msg_;
+    bool mc_cache_dirty_ = true;
+    GameId mc_cached_game_ = GameId::Covenant;
+    nfg::memcard::Ps1CardSummary mc_ps1_summary_;
+    nfg::memcard::Ps2CardSummary mc_ps2_summary_;
+    int mc_armed_delete_idx_ = -1;
+    std::filesystem::path mc_view_card_;   // empty: the card in slot 1
+    std::filesystem::path mc_cached_card_;
+    int mc_name_edit_ = 0;                  // 0 no name box, 1 new card, 2 rename, 3 copy
+    std::string mc_name_input_;
+    bool mc_card_delete_armed_ = false;
+    int mc_place_step_ = 0;                 // 0 closed, 1 pick a slot, 2 move the old slot 1 card to slot 2?
+    std::filesystem::path mc_place_card_;
+    GameId mc_place_game_ = GameId::Covenant;
+    int mc_xfer_mode_ = 0;                  // 0 closed, 1 Copy to..., 2 Move to...
+    std::string mc_xfer_save_;              // PS2 save folder or PS1 save file name
+    int mc_xfer_block_ = 0;                 // PS1: the save's first block on the card it is on
+    std::filesystem::path mc_xfer_src_;
+    std::filesystem::path mc_xfer_dup_;     // the picked card has the save already: asking to overwrite or skip
+    GameId mc_xfer_game_ = GameId::Covenant;
+    float mc_xfer_scroll_ = 0.0f;
+    float mc_xfer_max_scroll_ = 0.0f;
     int tools_subtab_ = 0;       // 0 = System Health, 1 = HD Packs & Mods, 2 = Updates
     int packs_view_mode_ = 0;    // 0 = Texture Packs, 1 = Video Packs, 2 = Gameplay Mods
     int fmv_upscale_scale_ = 2;  // 2, 3, or 4 (realesr-animevideov3)
@@ -371,6 +500,13 @@ private:
     std::string quick_upd_stage_;
     std::string quick_upd_detail_;
     std::string quick_upd_error_;
+
+    // [BETA] Dev Branch double-confirmation modal & local build clean option
+    int dev_branch_modal_step_ = 0;      // 0 = closed, 1 = caution warning, 2 = final "are you really sure?"
+    std::string dev_branch_pending_;     // "NfgOdin" or "NfgAnarchy"
+    bool clean_build_on_update_ = false; // Opt-in: wipe build/engine before local compile
+    bool build_audit_mismatch_ = false;
+    std::string build_header_badge_;
 
     // 1-Click Bug Report & Diagnostic Collector Modal state
     std::mutex bug_mu_;
@@ -432,7 +568,7 @@ private:
     // Collectible Card Binder, Deck Builder & Judgment Ring Duel
     cards::Collection card_collection_;
     bool card_album_from_trilogy_ = true;
-    int card_view_mode_ = 0;         // 0 = 3-Ring Binder, 1 = Deck Builder, 2 = Judgment Ring Duel
+    int card_view_mode_ = 2;         // 0 = 3-Ring Binder, 1 = Deck Builder, 2 = Judgment Ring Duel (default)
     int card_game_filter_ = -1;      // -1 = All, 0..3 = SeriesGame
     int card_cat_filter_ = -1;       // -1 = All, 0 = Main Characters, 1 = NPCs, 2 = Beasts
     int card_rarity_filter_ = -1;    // -1 = All, 0..4 = Fixed Rarity, 5 = Foil, 6 = Animated
@@ -442,6 +578,17 @@ private:
     float card_binder_flip_t_ = 0.0f;  // 1.0 -> 0.0 animated page-turn transition
     int card_binder_flip_dir_ = 1;
     bool card_rules_open_ = false;     // Illustrated "How to Play" Gothic Grimoire modal
+    nfg::card_packs::PackManager card_packs_;
+    bool card_packs_modal_open_ = false;
+    float card_packs_scroll_ = 0.0f;
+    float card_packs_max_scroll_ = 0.0f;
+    int card_packs_edit_field_ = 0;    // 0=none, 1=pack name, 2=artist credit, 3=version
+    std::filesystem::path cpack_src_dir_;
+    std::string cpack_name_;
+    std::string cpack_artist_;
+    std::string cpack_version_ = "1.0";
+    nfg::card_packs::BuildScanSummary cpack_scan_;
+    bool cpack_has_scan_ = false;
     std::string card_last_reward_msg_; // Celebratory banner text after Duel victory
     std::string card_last_drop_id_;    // Card ID dropped on Duel victory for live reveal!
     int card_last_drop_finish_ = 0;    // Finish of the dropped victory card
@@ -494,6 +641,8 @@ private:
     std::string setup_disc2_[4];
     std::string setup_dc_d1_;
     std::string setup_dc_d2_;
+    std::string setup_sh2_base_serial_;
+    int setup_dc_mode_ = 0;  // 0 = Base Only, 1 = US + DC Regular, 2 = US + DC UnDub, 3 = Native JP DC Direct
     bool setup_keep_sources_ = true;
     bool setup_apply_dc_ = false;
     bool setup_scanning_ = false;
@@ -508,6 +657,47 @@ private:
     std::vector<std::string> setup_log_lines_;
     std::mutex setup_mu_;
     std::thread setup_thread_;
+
+    // Credits & Notable Mentions (launcher_credits.cpp)
+    int links_subtab_ = 0;  // 0 = Links & Info, 1 = Credits & Notable Mentions
+    bool credits_loaded_ = false;
+    bool credits_remote_attempted_ = false;
+    CreditsRoster credits_roster_;
+    CreditsRoster credits_pending_roster_;
+    bool credits_has_pending_ = false;
+    CreditCategory credits_filter_ = CreditCategory::All;
+    CreditSort credits_sort_ = CreditSort::Featured;
+    float credits_scroll_ = 0.0f;
+    float credits_max_scroll_ = 0.0f;
+    float links_scroll_ = 0.0f;
+    float links_max_scroll_ = 0.0f;
+    bool credits_rules_open_ = false;
+    std::atomic<bool> credits_fetching_{false};
+    std::atomic<bool> credits_avatars_fetching_{false};
+    std::atomic<bool> credits_avatars_stop_{false};
+    bool credits_avatars_started_ = false;
+    std::mutex credits_mtx_;
+    std::thread credits_fetch_thread_;
+    std::thread credits_avatar_thread_;
+    bool hover_credit_active_ = false;
+    MergedCreditPerson hover_credit_person_;
+    struct CreditTileHit {
+        D2D1_RECT_F rect{};
+        MergedCreditPerson person;
+    };
+    std::vector<CreditTileHit> credit_tile_hits_;
+    bool credit_proof_open_ = false;
+    MergedCreditPerson credit_proof_person_;
+    float credit_proof_scroll_ = 0.0f;
+    float credit_proof_max_scroll_ = 0.0f;
+    std::string lib_armed_remove_id_;
+    std::uint64_t last_chime_preview_ms_ = 0;
+    void ensure_credits_loaded(bool force_github_refresh);
+    void start_credits_avatar_fetch();
+    void render_credits_view(ID2D1RenderTarget *rt, D2D1_RECT_F view, const Palette &pal);
+    void render_credit_hover_card(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
+    void render_credits_rules_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
+    void render_credit_proof_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
 };
 
 }  // namespace launcher

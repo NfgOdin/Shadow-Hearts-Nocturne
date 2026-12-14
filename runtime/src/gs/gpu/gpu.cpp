@@ -1,5 +1,13 @@
 #include "gpu.hpp"
 #include "hwdraw.hpp"
+#include "nfg_hwgs.hpp"
+#include "nfg_hwgs_prof.hpp"
+#include "nfg_hwgs_census.hpp"
+#include "scene_depth.hpp"
+#include "tex_census.hpp"
+#include "arachno.hpp"
+#include "foliage.hpp"
+#include "native_scale.hpp"
 #include "overlay.hpp"
 #include "setup.hpp"
 #include "tex_pack.hpp"
@@ -56,16 +64,17 @@ namespace {
 
 enum Pipeline {
     kUpload, kCopyRead, kCopyWrite, kLoadClut, kDisplay, kRaster, kResolve, kSnapshot, kDecode,
-    kRasterGpu, kDisplayDepth,
+    kRasterGpu, kDisplayDepth, kBlobWrite,
     kPipelines
 };
 const char *const kEntryPoints[kPipelines] = {
     "upload", "copy_read", "copy_write", "load_clut", "display", "raster", "resolve", "snapshot", "decode",
-    "raster_gpu", "display_depth"
+    "raster_gpu", "display_depth", "blob_write"
 };
 
 constexpr std::uint32_t kMaxDepthW = 1024u;            // 3.5 MiB fixed cap for half-res depth buffer at any scale
 constexpr std::uint32_t kMaxDepthH = 896u;
+constexpr std::uint64_t kDepthSlotBytes = static_cast<std::uint64_t>(kMaxDepthW) * kMaxDepthH * 4u;
 
 constexpr std::uint32_t kParamStride = 256;
 constexpr std::uint32_t kClutSlots = 2048;
@@ -95,6 +104,8 @@ WGPUSurface g_surface = nullptr;
 WGPUTextureFormat g_surface_format = WGPUTextureFormat_Undefined;
 WGPUPresentMode g_present_mode = WGPUPresentMode_Fifo;
 std::uint32_t g_frame_latency = 0;  // pictures the swap chain may keep in flight; 0 = the library's default (2)
+std::uint32_t g_default_frame_latency = 0;
+std::atomic<bool> g_low_latency_mode{false};
 std::uint32_t g_surface_width = 0, g_surface_height = 0;
 WGPURenderPipeline g_blit = nullptr;
 WGPUBindGroup g_blit_group = nullptr;
@@ -120,6 +131,35 @@ struct BlitHw {
     std::uint32_t copy_color_w = 0, copy_color_h = 0;
     bool copy_depth_pending = false;
     std::uint32_t copy_depth_w = 0, copy_depth_h = 0;
+    // Cinema (2-Pass) FMV Deblock intermediate target (native MPEG-2 pitch, e.g. 640x448)
+    WGPURenderPipeline fmv_deblock_pipeline = nullptr;
+    WGPUTexture fmv_tex = nullptr;
+    WGPUTextureView fmv_view = nullptr;
+    WGPUBindGroup fmv_group = nullptr;
+    std::uint32_t fmv_w = 0, fmv_h = 0;
+    bool fmv_2pass_pending = false;
+    // Multi-pass half-res Post-FX (Kawase Bloom pyramid + bilateral half-res SSAO/SSGI)
+    WGPUTexture post_dummy_tex = nullptr;
+    WGPUTextureView post_dummy_view = nullptr;
+    WGPUBindGroup src_groups[2] = {nullptr, nullptr};
+    WGPURenderPipeline bloom_extract_pipeline = nullptr;
+    WGPURenderPipeline bloom_down_pipeline = nullptr;
+    WGPURenderPipeline bloom_up_pipeline = nullptr;
+    WGPURenderPipeline aogi_half_pipeline = nullptr;
+    WGPURenderPipeline aogi_blur_pipeline = nullptr;
+    WGPUTexture bloom_tex[3] = {nullptr, nullptr, nullptr};
+    WGPUTextureView bloom_view[3] = {nullptr, nullptr, nullptr};
+    WGPUTexture bloom_up_tex[2] = {nullptr, nullptr};
+    WGPUTextureView bloom_up_view[2] = {nullptr, nullptr};
+    WGPUBindGroup bloom_down_group[2] = {nullptr, nullptr};
+    WGPUBindGroup bloom_up_group[2] = {nullptr, nullptr};
+    std::uint32_t bloom_w = 0, bloom_h = 0;
+    bool bloom_pending = false;
+    WGPUTexture aogi_raw_tex = nullptr, aogi_blur_tex = nullptr;
+    WGPUTextureView aogi_raw_view = nullptr, aogi_blur_view = nullptr;
+    WGPUBindGroup aogi_blur_group = nullptr;
+    std::uint32_t aogi_w = 0, aogi_h = 0;
+    bool aogi_pending = false;
 } g_blit_hw;
 std::uint32_t g_max_texture_2d = 8192;
 // The overlay (overlay.hpp): the quick menu's panel, drawn over the game's picture in the present pass with alpha blending. Its pixels
@@ -127,9 +167,11 @@ std::uint32_t g_max_texture_2d = 8192;
 struct Overlay {
     WGPURenderPipeline pipeline = nullptr;
     WGPUBindGroupLayout layout = nullptr;
-    WGPUBindGroup group = nullptr;
-    WGPUBuffer pixels = nullptr, rect = nullptr;
-    std::uint64_t capacity = 0;  // bytes of `pixels`
+    WGPUBindGroup group[2] = {nullptr, nullptr};
+    WGPUBuffer pixels[2] = {nullptr, nullptr};
+    WGPUBuffer rect[2] = {nullptr, nullptr};
+    std::uint64_t capacity[2] = {0, 0};  // bytes of `pixels`
+    int slot = 0;
     std::uint32_t x = 0, y = 0, width = 0, height = 0;
     bool on = false;
 } g_overlay;
@@ -194,11 +236,13 @@ bool low_ram_vram_guard_active() {
 }
 std::vector<std::string> g_supported_present_modes;
 std::atomic<double> g_recent_submit_ms{0.0};
+std::atomic<bool> g_half_res_postfx_active{false};
 std::uint32_t g_headless_submits = 0;
 
 std::uint32_t field_base(std::uint32_t field) { return g_copy_words + (field & 1u) * g_field_words; }
 
 bool g_timestamps = false;
+bool g_msaa2 = false;  // the device can make the 2x multisampled surfaces NFG-HWGS needs (probe_msaa2)
 std::uint32_t g_vendor_id = 0;  // PCI vendor id of the chosen adapter (0x8086 Intel), 0 when unknown
 WGPUQuerySet g_queries = nullptr;
 WGPUBuffer g_query_resolve = nullptr, g_query_read = nullptr;
@@ -226,10 +270,12 @@ WGPUBindGroup g_group = nullptr;
 WGPUBuffer g_depth = nullptr;
 WGPUBindGroupLayout g_depth_layout = nullptr;
 WGPUPipelineLayout g_depth_pl = nullptr;
-WGPUBindGroup g_depth_group = nullptr;
+WGPUBindGroup g_depth_group[SceneDepth::kSlots] = {};
 std::atomic<int> g_gpu_bin_override{-1};  // -1 = auto (on for scale >= 2), 0 = off, 1 = on
-std::uint32_t g_scene_zbp = 0, g_scene_zbw = 0, g_scene_zpsm = 0, g_scene_z_area = 0;
-bool g_scene_z_valid = false;
+SceneDepth g_scene_depth;                // which Z buffer holds the scene, and the depth kept per frame buffer (scene_depth.hpp)
+WGPUBuffer g_depth_slots = nullptr;      // SceneDepth::kSlots resolved depths; the shown one is copied to g_depth
+DisplaySource g_depth_view{};             // the rectangle shown last, for a depth resolved before the present; width 0 = no effect needs depth
+std::uint32_t g_depth_copy_slot = SceneDepth::kSlots;  // the slot the next submit copies to g_depth (kSlots = none)
 std::uint32_t g_depth_w = 0, g_depth_h = 0;
 bool g_depth_valid = false;
 WGPUComputePipeline g_pipelines[kPipelines] = {};
@@ -619,6 +665,7 @@ struct Batch {
     std::uint32_t texflushes = 0;
     int rx0 = 0, ry0 = 0, rx1 = -2, ry1 = -2;
     Range fb_range, z_range;
+    int blob_x0 = 1 << 30, blob_y0 = 1 << 30, blob_x1 = -1, blob_y1 = -1;  // Arachnophobia Mode: the box of the batch's spider shapes (arachno.hpp)
 } g_batch;
 
 struct SetupCache {
@@ -1307,7 +1354,7 @@ std::uint64_t mix64(std::uint64_t a, std::uint64_t b) {
 }
 
 struct DecStat {
-    std::uint64_t walks = 0, cells = 0, picture_walks = 0, asked = 0, found = 0, decoded = 0, decoded_words = 0, pictures = 0, picture_words = 0, evicted = 0, refused = 0, in_place = 0;
+    std::uint64_t walks = 0, cells = 0, picture_walks = 0, asked = 0, found = 0, decoded = 0, decoded_words = 0, pictures = 0, picture_words = 0, evicted = 0, refused = 0, in_place = 0, earned = 0;
 } g_dec_count;
 
 struct Identities {
@@ -1556,6 +1603,12 @@ struct Kept {
 std::vector<Kept> g_kept;
 std::vector<std::uint32_t> g_kept_free;
 std::unordered_multimap<std::uint64_t, std::uint32_t> g_kept_index;
+// Taps read in place so far, per texture not kept yet (kept_hash). A texture a game draws a little of in many small batches,
+// every frame (Covenant draws its scenes that way), never earned a decode from one batch's taps alone and was walked through
+// the swizzle tables on every tap, frame after frame. Counted over the frames it is read, it earns one by the same rule.
+// Emptied every 600 frames so textures read once don't pile up.
+std::unordered_map<std::uint64_t, double> g_unkept_taps;
+std::uint64_t g_unkept_taps_frame = 0;
 std::vector<std::uint32_t> g_space[kCachedOrder + 1];
 std::uint64_t g_dec_batch = 0;
 
@@ -1623,7 +1676,8 @@ void dec_reset() {
 
 // Room for 2^order words: the least recently used textures leave as needed (never one this batch reads; none at all while the frame is captured for
 // PS2_GPU_BENCH, whose replays use what was kept before the frame and must find it unchanged).
-bool kept_room(std::uint32_t order, std::uint32_t &offset) {
+// idle_submits: only textures unused for at least that many submits may be evicted (0: any but this batch's own).
+bool kept_room(std::uint32_t order, std::uint32_t &offset, std::uint64_t idle_submits = 0) {
     for (;;) {
         if (space_take(order, offset)) return true;
         if (g_bench.capturing) return false;
@@ -1632,7 +1686,7 @@ bool kept_room(std::uint32_t order, std::uint32_t &offset) {
             const Kept &e = g_kept[i];
             if (e.live && e.batch != g_dec_batch && (victim == ~0u || e.used < g_kept[victim].used)) victim = i;
         }
-        if (victim == ~0u) return false;
+        if (victim == ~0u || g_kept[victim].used + idle_submits > g_serial) return false;
         kept_drop(victim);
         ++g_dec_count.evicted;
     }
@@ -1645,11 +1699,11 @@ void dec_stat_frame() {
     for (const Kept &e : g_kept)
         if (e.live) ++live, words += 1ull << e.order;
     std::fprintf(stderr, "[decode-cache] frame %llu, last 300 frames: %llu asked, %llu found (%.1f %%), %llu decoded (%.1f MB), %llu pictures decoded (%.1f MB), %llu evicted, "
-                         "%llu refused, %llu read in place; kept %llu (%.1f MB); %llu walks (%llu of pictures), %llu cells\n",
+                         "%llu refused, %llu read in place, %llu earned over frames; kept %llu (%.1f MB); %llu walks (%llu of pictures), %llu cells\n",
                  static_cast<unsigned long long>(frame_count()), static_cast<unsigned long long>(c.asked), static_cast<unsigned long long>(c.found),
                  c.asked ? 100.0 * static_cast<double>(c.found) / static_cast<double>(c.asked) : 0.0, static_cast<unsigned long long>(c.decoded),
                  static_cast<double>(c.decoded_words) * 4 / 1e6, static_cast<unsigned long long>(c.pictures), static_cast<double>(c.picture_words) * 4 / 1e6,
-                 static_cast<unsigned long long>(c.evicted), static_cast<unsigned long long>(c.refused), static_cast<unsigned long long>(c.in_place), static_cast<unsigned long long>(live),
+                 static_cast<unsigned long long>(c.evicted), static_cast<unsigned long long>(c.refused), static_cast<unsigned long long>(c.in_place), static_cast<unsigned long long>(c.earned), static_cast<unsigned long long>(live),
                  static_cast<double>(words) * 4 / 1e6, static_cast<unsigned long long>(c.walks), static_cast<unsigned long long>(c.picture_walks),
                  static_cast<unsigned long long>(c.cells));
     g_dec_count = DecStat{};
@@ -1682,7 +1736,7 @@ std::atomic<bool> g_shadow_vram_sync_needed{false};
 std::uint64_t g_submit_serial = 1;
 
 inline bool tex_shadow_active() {
-    return g_tex_pack.overrides_active() || g_tex_pack.dump_active();
+    return g_tex_pack.overrides_active() || g_tex_pack.dump_active() || tex_census::on() || arachno::on() || foliage::on();
 }
 
 void ensure_tex_shadow() {
@@ -2025,6 +2079,7 @@ void ensure_decoded_override_pool_live() {
     if (g_decoded) wgpuBufferRelease(g_decoded);
     WGPUBuffer make_buffer(std::uint64_t size, WGPUBufferUsage usage);
     g_decoded = make_buffer(decoded_words * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+    if (nfg_hwgs::active()) nfg_hwgs::set_decoded_buffer(g_decoded);
     dec_reset();
     void rebuild_group();
     rebuild_group();
@@ -2081,14 +2136,54 @@ std::vector<Decode> g_decodes;   // the decodes this batch dispatches
 std::vector<Decode> g_assigned;  // every decoded texture a setup of this batch reads, dispatched or kept, for setups that share it
 std::vector<double> g_setup_taps;  // per setup of the batch: pixels in the boxes of its shapes (plan_decodes, filled when first asked)
 
-void plan_decodes(std::uint32_t prims) {
+// NFG_TEX_CENSUS (tex_census.hpp): every textured set-up of the open batch, with its shapes' count and screen box.
+void note_census(std::uint32_t setups) {
+    Batch &b = g_batch;
+    struct Box { std::uint32_t n = 0; int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1; };
+    std::vector<Box> boxes(setups);
+    const std::uint32_t *sp = g_shapes.data();
+    const std::size_t scount = g_shapes.size() / kPrimWords;
+    for (std::size_t p = 0; p < scount; ++p) {
+        const std::uint32_t *r = sp + p * kPrimWords;
+        if (r[0] >= setups) continue;
+        Box &x = boxes[r[0]];
+        ++x.n;
+        x.x0 = std::min(x.x0, static_cast<int>(r[2] & 0xFFFFu));
+        x.y0 = std::min(x.y0, static_cast<int>(r[2] >> 16));
+        x.x1 = std::max(x.x1, static_cast<int>(r[3] & 0xFFFFu));
+        x.y1 = std::max(x.y1, static_cast<int>(r[3] >> 16));
+    }
+    for (std::uint32_t i = 0; i < setups; ++i) {
+        const std::uint32_t *w = b.setups.data() + i * kSetupWords;
+        if (!(w[0] & 2u) || !boxes[i].n) continue;
+        const std::uint32_t base_w = 1u << (w[15] & 0xFFu), base_h = 1u << (w[15] >> 8);
+        const TexPackKey tk = resolve_setup_tex_key(w, base_w, base_h);
+        const Box &x = boxes[i];
+        tex_census::note(tk.tex_hash, tk.clut_hash, base_w, base_h, x.n, x.x0, x.y0, x.x1, x.y1, frame_count(),
+                         [&](std::vector<std::uint32_t> &rgba) { return decode_shadow_texture_rgba(w, base_w, base_h, rgba); });
+    }
+}
+
+// How plan_decodes runs for a batch. With NFG-HWGS on, flush_batch plans a batch twice when HWGS turns it down:
+// - HwgsFirst, before the batch is offered to HWGS: HD overrides, dumps and the census, and the kept decodes only. A decode
+//   for this submit alone (a picture) is left out: HWGS may still hold the newest copy of that memory in a target of its own,
+//   stored to memory only when its draw is queued, after the decode would have run. A setup given an HD override keeps it:
+//   HWGS samples the pack's picture itself (nfg_hwgs.wgsl sample_hd).
+// - AfterHwgs, when the painter takes the batch after all: the rest, as Full would, without doing the first part again and
+//   without starting a new decode batch, so nothing assigned by HwgsFirst can be evicted for this batch (kept_room).
+enum class DecodePlan : std::uint8_t { Full, HwgsFirst, AfterHwgs };
+
+void plan_decodes(std::uint32_t prims, DecodePlan mode = DecodePlan::Full) {
     Batch &b = g_batch;
     g_decodes.clear();
     g_assigned.clear();
     g_setup_taps.clear();
     const std::uint32_t setups = static_cast<std::uint32_t>(b.setups.size() / kSetupWords);
-    const bool ov_on = g_tex_pack.overrides_active();
-    const bool dump_on = g_tex_pack.dump_active();
+    const bool first_part = mode != DecodePlan::AfterHwgs;
+    const bool ov_on = first_part && g_tex_pack.overrides_active();
+    const bool dump_on = first_part && g_tex_pack.dump_active();
+    const bool census_on = first_part && tex_census::collecting(frame_count());
+    if (census_on) note_census(setups);
     if (ov_on || dump_on) {
         if (ov_on) drain_tex_pack_uploads(g_submit_serial);
         std::vector<std::uint8_t> setup_ui;
@@ -2115,8 +2210,14 @@ void plan_decodes(std::uint32_t prims) {
             if (tk.tex_hash == 0ull) continue;
 
             if (ov_on) {
-                const std::uint32_t ov = g_tex_pack.resolve_or_enqueue(tk, base_w, base_h, g_submit_serial);
-                if (ov != 0xFFFFFFFFu) w[24] = ov;
+                const std::uint32_t mu = (w[7] >> 24) & 3u, mv = (w[7] >> 26) & 3u;
+                const auto inside_ov = [](std::uint32_t mode, std::uint32_t region, std::uint32_t size) {
+                    return mode < 2 || ((region & 0x3FFu) < (1u << size) && (region >> 16) < (1u << size));
+                };
+                if (inside_ov(mu, w[18], tw) && inside_ov(mv, w[19], th)) {
+                    const std::uint32_t ov = g_tex_pack.resolve_or_enqueue(tk, base_w, base_h, g_submit_serial);
+                    if (ov != 0xFFFFFFFFu) w[24] = ov;
+                }
             }
             if (dump_on && !ps2::fmv_active()) {
                 const std::uint32_t dbp = w[12] & 0x3FFFu;
@@ -2132,9 +2233,10 @@ void plan_decodes(std::uint32_t prims) {
         }
     }
     if (!g_decode) return;
-    const bool big = prims > kDecodePrims, cache = g_dec_on && !hw::enabled();
+    const bool hw_active = g_live || (g_bench.capturing && hw::enabled());
+    const bool big = prims > kDecodePrims, cache = g_dec_on && !hw_active;
     if (!big && !(cache && g_dec_small)) return;  // a small batch decodes nothing, but may read what is kept
-    ++g_dec_batch;
+    if (mode != DecodePlan::AfterHwgs) ++g_dec_batch;
     static const int kKey[] = {12, 13, 14, 15, 16, 17, 20, 22};
     for (std::uint32_t i = 0; i < setups; ++i) {
         std::uint32_t *w = b.setups.data() + i * kSetupWords;
@@ -2161,7 +2263,7 @@ void plan_decodes(std::uint32_t prims) {
         // A texture whose shapes cover few pixels is read in place, as a small batch's are (the same texels either way): Silent Hill 2 draws
         // its 512 x 512 palette pages with a few pixels per set-up and many palettes, and decoded 6 to 8 million texels a frame for that.
         // The pixels are the shapes' boxes (more than they cover), four taps each when filtered, and decoding wins from an eighth of the texels on.
-        const auto worth = [&] {
+        const auto setup_taps = [&] {
             if (g_setup_taps.empty()) {
                 g_setup_taps.assign(setups, 0.0);
                 for (std::uint32_t q = 0; q < prims; ++q) {
@@ -2170,9 +2272,9 @@ void plan_decodes(std::uint32_t prims) {
                         g_setup_taps[rec[0]] += static_cast<double>((rec[3] & 0xFFFFu) - (rec[2] & 0xFFFFu) + 1) * static_cast<double>((rec[3] >> 16) - (rec[2] >> 16) + 1);
                 }
             }
-            const double taps = g_setup_taps[i] * ((w[0] & 16384u) ? 4.0 : 1.0) * g_scale * g_scale;
-            return taps * 8.0 >= static_cast<double>(words);
+            return g_setup_taps[i] * ((w[0] & 16384u) ? 4.0 : 1.0) * g_scale * g_scale;
         };
+        const auto worth = [&] { return setup_taps() * 8.0 >= static_cast<double>(words); };
         if (cache && tw <= 10 && th <= 10) {
             std::uint64_t ident;
             if (texture_id(w, ident) && !(g_scale > 1 && rendered(pages(w[12], w[13], w[14], 0, 0, (1 << tw) - 1, (1 << th) - 1), w[14]))) {
@@ -2194,13 +2296,32 @@ void plan_decodes(std::uint32_t prims) {
                     g_assigned.push_back({i, found->offset, words});
                     continue;
                 }
-                if (!big) continue;
-                if (!worth()) {
-                    ++g_dec_count.in_place;
-                    continue;
+                bool earned = false;
+                if (!(big && worth())) {
+                    // Not worth it for this batch alone: add its taps to what the texture has been read so far, and decode
+                    // once the reads add up to the same eighth of its texels (worth()).
+                    if (frame_count() >= g_unkept_taps_frame + 600) {
+                        g_unkept_taps.clear();
+                        g_unkept_taps_frame = frame_count();
+                    }
+                    const std::uint64_t h = kept_hash(key, pal, ident);
+                    double &acc = g_unkept_taps[h];
+                    acc += setup_taps();
+                    if (acc * 8.0 < static_cast<double>(words)) {
+                        ++g_dec_count.in_place;
+                        continue;
+                    }
+                    earned = true;
                 }
+                // A decode earned over frames takes free room or the room of a texture unused for about two seconds, never that of
+                // one still in use: a scene that streams more textures than the cache holds would otherwise trade them back and forth
+                // every frame (Covenant's autosave scene decoded and evicted one a frame and drew 0.7 ms slower).
                 std::uint32_t offset;
-                if (kept_room(tw + th, offset)) {
+                if (kept_room(tw + th, offset, earned ? 120u : 0u)) {
+                    if (earned) {
+                        g_unkept_taps.erase(kept_hash(key, pal, ident));
+                        ++g_dec_count.earned;
+                    }
                     std::uint32_t at;
                     if (!g_kept_free.empty()) {
                         at = g_kept_free.back();
@@ -2223,7 +2344,7 @@ void plan_decodes(std::uint32_t prims) {
                 ++g_dec_count.refused;
             }
         }
-        if (!big) continue;
+        if (!big || mode == DecodePlan::HwgsFirst) continue;
         // a picture (or no room): decoded for this submit only, after the kept part
         if (!worth()) {
             ++g_dec_count.in_place;
@@ -2349,6 +2470,8 @@ void reset_batch() {
     b.key = ~0ull;
     b.minx = b.miny = 1 << 30;
     b.maxx = b.maxy = -1;
+    b.blob_x0 = b.blob_y0 = 1 << 30;
+    b.blob_x1 = b.blob_y1 = -1;
 }
 
 // Puts the lists of a job the helper has finished into the arena and fills in the parameter record and the command that flush_batch left open for them.
@@ -2379,7 +2502,7 @@ void finish_tiles(bool all) {
 }
 
 // The tile helper may build the lists (tiles.hpp); see flush_batch.
-bool tiles_to_helper() { return tiles::threaded() && !g_live && !g_bench.capturing && !g_profile_out && !hw::enabled(); }
+bool tiles_to_helper() { return tiles::threaded() && !g_live && !g_bench.capturing && !g_profile_out; }
 
 bool gpu_binning_pref() {
     const int ov = g_gpu_bin_override.load(std::memory_order_acquire);
@@ -2395,8 +2518,105 @@ bool gpu_binning_pref() {
 }
 
 bool gpu_binning_active() {
-    if (g_live || g_bench.capturing || g_profile_out || hw::enabled() || !g_pipelines[kRasterGpu]) return false;
+    if (g_live || g_bench.capturing || g_profile_out || !g_pipelines[kRasterGpu]) return false;
     return gpu_binning_pref();
+}
+
+// The HD pack texture hash of what was last uploaded at a textured set-up's base pointer (note_tex_upload_key), any palette.
+// Arachnophobia Mode (arachno.hpp) and the foliage sway (foliage.hpp) find their textures by it.
+std::uint64_t setup_tex_hash(const std::uint32_t *setup) {
+    const std::uint32_t dbp = setup[12] & 0x3FFFu;
+    std::uint64_t th = g_dbp_tex_key[dbp];
+    if (!th && g_shadow_vram.size() >= kMemorySize) {
+        th = recover_shadow_vram_tex_key(setup, 1u << (setup[15] & 0xFFu), 1u << (setup[15] >> 8));
+        g_dbp_tex_key[dbp] = th ? th : 1ull;
+    }
+    return th;
+}
+
+bool is_blob_setup(const std::uint32_t *setup) { return arachno::is_target(setup_tex_hash(setup)); }
+
+// Foliage sway (foliage.hpp): a textured shape into a full-width frame buffer (512 pixels or more, so never the 128-wide
+// shadow map) that reads a listed leaf texture.
+bool is_foliage_setup(const std::uint32_t *setup, std::uint32_t flags) {
+    return (flags & 2u) && setup[2] * 64u >= 512u && foliage::is_target(setup_tex_hash(setup));
+}
+
+// NFG_FOLIAGE_STAT=1: how many shapes the breeze moved, printed every 600 vblanks (a measuring aid).
+const bool g_foliage_stat = [] { const char *v = std::getenv("NFG_FOLIAGE_STAT"); return v && v[0] == '1'; }();
+std::uint64_t g_foliage_shapes = 0, g_foliage_stat_at = 0;
+
+// After the batch that drew spider shapes: blur the frame buffer under their box into a soft blob (gs.wgsl blob_write). It runs
+// in the command stream right after the batch's raster (painter or NFG-HWGS), so whatever is drawn later stays sharp.
+void queue_blob(const Batch &b) {
+    if (b.blob_x1 < 0 || b.fbw == 0) return;
+    // A quarter of the box on every side (8 pixels at least): the blob fades out at its rim, and leg tips at the box corners
+    // must already be well inside it.
+    const int mx = std::max(8, (b.blob_x1 - b.blob_x0) / 4), my = std::max(8, (b.blob_y1 - b.blob_y0) / 4);
+    const int x0 = std::max(0, b.blob_x0 - mx), y0 = std::max(0, b.blob_y0 - my);
+    const int x1 = std::min(static_cast<int>(b.fbw) * 64 - 1, b.blob_x1 + mx), y1 = std::min(2047, b.blob_y1 + my);
+    if (x1 < x0 || y1 < y0) return;
+    const std::uint32_t w = static_cast<std::uint32_t>(x1 - x0 + 1), h = static_cast<std::uint32_t>(y1 - y0 + 1);
+    const std::uint64_t items64 = static_cast<std::uint64_t>(w) * h * g_scale * g_scale;
+    if (items64 > g_copy_words) return;  // more than scratch's copy area holds: leave it (a spider never fills the screen)
+    const Range dst = pages(b.fbp, b.fbw, b.fpsm, x0, y0, x1, y1);
+    if (nfg_hwgs::active()) {  // NFG-HWGS drew the batch into its own target: store it to memory first, and reload it after the blur
+        const std::uint32_t cmd_pos = static_cast<std::uint32_t>(g_commands.size());
+        nfg_hwgs::on_vram_read(cmd_pos);
+        nfg_hwgs::on_vram_write(cmd_pos, b.fbp, b.fpsm, false, dst.lo, dst.hi);
+    }
+    mark_rendered(dst, b.fpsm);
+    stream_invalidate_range(dst);
+    if (g_dec_on) stamp_pages(dst, true, b.fpsm);
+    const std::uint32_t param = push_params({b.fbp, b.fbw, b.fpsm, static_cast<std::uint32_t>(x0), static_cast<std::uint32_t>(y0), w, h});
+    dispatch_linear(kCopyRead, static_cast<std::uint32_t>(items64), param);
+    dispatch_linear(kBlobWrite, static_cast<std::uint32_t>(items64), param);
+}
+
+// Resolves one scene's depth (half resolution, linear) into the slot of the frame buffer it was drawn into.
+void resolve_depth(const SceneDepthSource &scene, const DisplaySource &view) {
+    const std::uint32_t w = std::min<std::uint32_t>(kMaxDepthW, std::max<std::uint32_t>(1u, (view.width * g_scale + 1u) / 2u));
+    const std::uint32_t h = std::min<std::uint32_t>(kMaxDepthH, std::max<std::uint32_t>(1u, (view.height * g_scale + 1u) / 2u));
+    const std::uint32_t slot = g_scene_depth.store(scene.fbp, w, h);
+    if (!scene.hw) {
+        // Word 10 is the slot: the submit picks the bind group with it.
+        const std::uint32_t param = push_params({scene.zbp, scene.zbw, scene.zpsm, view.width, view.height, w, h, view.dbx, view.dby, view.halved ? 1u : 0u, slot});
+        g_commands.push_back({kDisplayDepth, (w + 7u) / 8u, (h + 7u) / 8u, param, false, false});
+        return;
+    }
+    nfg_hwgs::SceneDepthTarget to;
+    to.dbx = view.dbx; to.dby = view.dby; to.width = view.width; to.height = view.height; to.halved = view.halved;
+    to.out = g_depth_slots; to.out_at = static_cast<std::uint32_t>(slot * (kDepthSlotBytes / 4u)); to.out_w = w; to.out_h = h;
+    if (!nfg_hwgs::queue_scene_depth(static_cast<std::uint32_t>(g_commands.size()), scene.fbp, scene.zbp, to)) g_scene_depth.drop(slot);
+}
+
+// A batch that clears the whole Z buffer (sprites with depth test ALWAYS over at least half the screen) takes the
+// scene's depth with it: resolve that first. Called before the batch draws, for both renderers.
+void save_depth_before_clear() {
+    const Batch &b = g_batch;
+    if (!b.zwrite || g_depth_view.width == 0) return;
+    const std::uint32_t rows = g_depth_view.halved ? g_depth_view.height / 2u : g_depth_view.height;
+    const std::uint64_t half = static_cast<std::uint64_t>(g_depth_view.width) * rows / 2u;
+    if (b.maxx < b.minx || b.maxy < b.miny || static_cast<std::uint64_t>(b.maxx - b.minx + 1) * static_cast<std::uint64_t>(b.maxy - b.miny + 1) < half) return;
+    std::uint64_t cleared = 0;
+    for (std::size_t p = 0; p + kPrimWords <= b.prims.size(); p += kPrimWords) {
+        if ((b.prims[p + 1] & 0xFFu) != 1u) continue;  // a sprite
+        const std::uint32_t *st = b.setups.data() + static_cast<std::size_t>(b.prims[p]) * kSetupWords;
+        if ((st[0] & 512u) == 0u || (st[0] & 32u) != 0u || ((st[7] >> 8u) & 3u) != 1u) continue;  // writes Z, ZTST ALWAYS
+        const std::uint32_t lo = b.prims[p + 2], hi = b.prims[p + 3];
+        if ((hi & 0xFFFFu) < (lo & 0xFFFFu) || (hi >> 16u) < (lo >> 16u)) continue;
+        cleared += static_cast<std::uint64_t>((hi & 0xFFFFu) - (lo & 0xFFFFu) + 1u) * ((hi >> 16u) - (lo >> 16u) + 1u);
+    }
+    if (cleared < half) return;
+    if (const SceneDepthSource scene = g_scene_depth.before_clear(b.zbp); scene.valid) resolve_depth(scene, g_depth_view);
+}
+
+// SSAO and SSGI take their depth from the Z buffer the scene was drawn with: tell g_scene_depth about a batch that writes one.
+void note_scene_depth(bool hw) {
+    const Batch &b = g_batch;
+    if (!b.zwrite || b.maxx < b.minx || b.maxy < b.miny) return;
+    const std::uint32_t area = static_cast<std::uint32_t>(b.maxx - b.minx + 1) * static_cast<std::uint32_t>(b.maxy - b.miny + 1);
+    g_scene_depth.note_batch(hw, b.fbp, b.zbp, b.fbw, b.zpsm, area, static_cast<std::uint32_t>(b.prims.size() / kPrimWords));
 }
 
 void flush_batch() {
@@ -2406,6 +2626,17 @@ void flush_batch() {
         return;
     }
     const std::uint32_t prims = static_cast<std::uint32_t>(b.prims.size() / kPrimWords);
+    if (native_scale::census_on()) {  // PS2_SCALE_CENSUS=1: which sprite batches shrink, stretch or copy a drawn picture (native_scale.hpp)
+        const native_scale::Bounds nb = native_scale::sprite_bounds(b.prims.data(), prims, kPrimWords, b.setups.data(), kSetupWords);
+        if (nb.ok) {
+            const std::uint32_t *st = b.setups.data() + static_cast<std::size_t>(b.prims[0]) * kSetupWords;
+            const int tw = 1 << std::min(st[15] & 0xFFu, 10u), th = 1 << std::min(st[15] >> 8, 10u);
+            const bool src_target = (b.prims[1] & kUpscaledSource) != 0u || nfg_hwgs::has_target(st[12]) ||
+                                    rendered(pages(st[12], st[13], st[14], 0, 0, tw - 1, th - 1), st[14]);
+            native_scale::census_batch(nb, st, b.fbp, b.fbw, b.fpsm, src_target, frame_count());
+        }
+    }
+    save_depth_before_clear();
     if (g_live) {  // the card takes the batch, or the painter does and the card's pictures are told what it reads and writes
         static_assert(sizeof(Range) == 16, "the card path reads the texture ranges as pairs of 64-bit numbers");
         hw::live_position(static_cast<std::uint32_t>(g_commands.size()));
@@ -2419,19 +2650,82 @@ void flush_batch() {
         }
         hw::live_painter(lb);
     }
+    bool hwgs_planned = false;  // plan_decodes ran as DecodePlan::HwgsFirst for this batch
+    if (nfg_hwgs::active() && !b.setups.empty()) {
+        // Kept decodes and HD overrides before the batch is offered: HWGS then reads a kept texture from the decoded buffer instead
+        // of walking the swizzle tables on every tap, and a setup with an HD override is sent to the painter. The decodes go into
+        // the command stream here, before the position HWGS queues this batch at, so they run first.
+        plan_decodes(prims, DecodePlan::HwgsFirst);
+        hwgs_planned = true;
+        if (!g_decodes.empty()) {
+            const std::uint32_t pre_setups = arena_append(b.setups.data(), b.setups.size() * 4);
+            for (const Decode &d : g_decodes) dispatch_linear(kDecode, d.words, push_params({pre_setups + d.setup * kSetupWords, d.offset, d.words}));
+        }
+        const Range fb = region(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy);
+        const std::uint32_t setup_count = static_cast<std::uint32_t>(b.setups.size() / kSetupWords);
+        std::vector<std::uint8_t> setup_overlaps(setup_count, 0u);
+        bool any_overlap = false;
+        for (std::uint32_t s = 0; s < setup_count; ++s) {
+            const std::uint32_t *st = b.setups.data() + static_cast<std::size_t>(s) * kSetupWords;
+            if ((st[0] & 2u) != 0u && st[24] == 0xFFFFFFFFu) {
+                const std::uint32_t tw = std::min<std::uint32_t>(st[15] & 0xFFu, 10u);
+                const std::uint32_t th = std::min<std::uint32_t>(st[15] >> 8u, 10u);
+                const int tex_w = std::max(1 << tw, static_cast<int>((st[18] >> 16u) & 0x3FFu) + 1);
+                const int tex_h = std::max(1 << th, static_cast<int>((st[19] >> 16u) & 0x3FFu) + 1);
+                const Range tr = region(st[12], st[13], st[14], 0, 0, tex_w - 1, tex_h - 1);
+                // Covenant's motion trail draws the other buffer, 448 lines read as a 512-line texture, over this one:
+                // only that tail reaches this one, and enqueue_batch stores this buffer first (nfg_hwgs::reads_other_target).
+                if (tr.overlaps(fb.lo, fb.hi) && !nfg_hwgs::reads_other_target(st[12], st[13], st[14], b.fbp)) {
+                    setup_overlaps[s] = 1u;
+                    any_overlap = true;
+                }
+            }
+        }
+        const auto cls = nfg_hwgs::limit_to_fb_width(nfg_hwgs::classify_batch(b.prims.data(), prims, b.setups.data(), setup_count, kSetupWords,
+                                                                               any_overlap, setup_overlaps.data()),
+                                                     b.fbw, b.maxx);
+        nfg_hwgs::record_batch(cls, prims);
+        if (cls.route == nfg_hwgs::Route::PainterFallback && nfg_hwgs::census::enabled()) {
+            nfg_hwgs::census::record(cls, b.setups.data(), setup_count, kSetupWords, setup_overlaps.data(), any_overlap, b.fbp, b.fbw,
+                                     b.maxx, b.prims.data(), prims);
+        }
+        const std::uint32_t cmd_pos = static_cast<std::uint32_t>(g_commands.size());
+        if (cls.route != nfg_hwgs::Route::PainterFallback &&
+            nfg_hwgs::enqueue_batch(cls, b.prims.data(), prims, b.setups.data(), setup_count, kSetupWords,
+                                    b.fbp, b.fbw, b.fpsm, b.maxx, b.maxy, cmd_pos, b.zbp)) {
+            // What the painter's batches do after drawing (below), minus mark_rendered, which would change how later shapes
+            // read these pages (the upscaled-source bit) and is a separate question: the streamed tiles and the decode cache
+            // learn that these pages now hold a picture, so neither hands out a copy of what was there before.
+            stream_invalidate_batch_writes(b);
+            if (g_dec_on) {
+                stamp_pages(pages(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy), true, b.fpsm);
+                if (b.zwrite) stamp_pages(pages(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy), true, b.zpsm);
+            }
+            if (hwcache::g_on) {
+                hwcache::write_region(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy, hwcache::kDraw);
+                if (b.zwrite) hwcache::write_region(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy, hwcache::kDraw);
+            }
+            note_scene_depth(true);
+            queue_blob(b);
+            reset_batch();
+            return;
+        }
+        bool z_clear = false;
+        if (b.zwrite) {
+            for (std::uint32_t s = 0; s < setup_count; ++s) {
+                const std::uint32_t *st = b.setups.data() + static_cast<std::size_t>(s) * kSetupWords;
+                if ((st[0] & 512u) != 0u && (st[0] & 32u) == 0u && ((st[7] >> 8u) & 3u) == 1u) {
+                    z_clear = true;
+                    break;
+                }
+            }
+        }
+        nfg_hwgs::on_painter_batch(cmd_pos, b.fbp, b.fbw, b.fpsm, z_clear, b.zbp);
+    }
     // The tile lists (tiles.cpp): which tiles every shape touches, and the table and lists the raster program reads. On a threaded run the helper builds them
     // while this thread goes on with the batch, and finish_tiles fills in what they are for (the numbers in the parameter record and the command) when they are
     // done; else they are built here, as they always were. The card path and the replay capture (PS2_GPU_BENCH) want the numbers at once, so they build here.
-    if (b.zwrite && b.maxx >= b.minx && b.maxy >= b.miny) {
-        const std::uint32_t area = static_cast<std::uint32_t>(b.maxx - b.minx + 1) * static_cast<std::uint32_t>(b.maxy - b.miny + 1);
-        if (area >= g_scene_z_area) {
-            g_scene_z_area = area;
-            g_scene_zbp = b.zbp;
-            g_scene_zbw = b.fbw;
-            g_scene_zpsm = b.zpsm;
-            g_scene_z_valid = true;
-        }
-    }
+    note_scene_depth(false);
     const std::uint32_t tx_min = static_cast<std::uint32_t>(std::max(0, b.minx)) * g_scale / static_cast<std::uint32_t>(g_tile);
     const std::uint32_t ty_min = static_cast<std::uint32_t>(std::max(0, b.miny)) * g_scale / static_cast<std::uint32_t>(g_tile);
     const std::uint32_t tx_max = (static_cast<std::uint32_t>(std::max(0, b.maxx)) * g_scale + g_scale - 1u) / static_cast<std::uint32_t>(g_tile);
@@ -2446,7 +2740,7 @@ void flush_batch() {
     finish_tiles(false);
     if (use_gpu_bin) {
         drop_stream();
-        plan_decodes(prims);
+        plan_decodes(prims, hwgs_planned ? DecodePlan::AfterHwgs : DecodePlan::Full);
         const std::uint32_t prim_offset = static_cast<std::uint32_t>(b.prims.begin);
         const std::uint32_t setup_offset = arena_append(b.setups.data(), b.setups.size() * 4);
         const std::uint32_t mip_offset = b.any_mip && b.mips.size() / kMipWords == b.setups.size() / kSetupWords ? arena_append(b.mips.data(), b.mips.size() * 4) : 0xFFFFFFFFu;
@@ -2469,6 +2763,7 @@ void flush_batch() {
             hwcache::write_region(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy, hwcache::kDraw);
             if (b.zwrite) hwcache::write_region(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy, hwcache::kDraw);
         }
+        queue_blob(b);
         b.prims.commit();
         reset_batch();
         return;
@@ -2483,7 +2778,7 @@ void flush_batch() {
     // over (and waking the helper) costs more than building it (the God of War ship fight ends about 100 batches a frame after one shape).
     tiles::Job *const job = streamed ? streamed
                             : tiles_to_helper() && prims >= tiles::kMinJob && tiles::backlog() < tiles::kMaxBacklog ? tiles::start(b.prims.data(), prims) : nullptr;
-    plan_decodes(prims);
+    plan_decodes(prims, hwgs_planned ? DecodePlan::AfterHwgs : DecodePlan::Full);
     const std::uint32_t prim_offset = static_cast<std::uint32_t>(b.prims.begin);  // the records stay where draw() wrote them (g_shapes, kept by commit() below); place_shapes adds the arena's size at submit
     const std::uint32_t setup_offset = arena_append(b.setups.data(), b.setups.size() * 4);
     // The mipmap table only when a setup of the batch has one (the draw program then reads it for every setup; prm 9 is ~0 otherwise)
@@ -2537,6 +2832,7 @@ void flush_batch() {
             rec[2] = 0x7FFF7FFFu;
             rec[3] = 0;
         }
+    queue_blob(b);
     b.prims.commit();
     reset_batch();
 }
@@ -2797,6 +3093,11 @@ void finish_image_if_done() {
     // clear only the upper-byte plane so a co-located 24-bit framebuffer/Z-buffer stays marked as rendered on the low 24 bits.
     const std::uint32_t per_row = std::max<std::uint32_t>(1, im.dbw * 64 / pw), rows = im.rrw ? im.total / im.rrw : 0;
     if (!rows) return;
+    const Range wr = region(im.dbp, im.dbw, psm, static_cast<int>(im.dsax), static_cast<int>(im.dsay),
+                          static_cast<int>(im.dsax + im.rrw) - 1, static_cast<int>(im.dsay + rows) - 1);
+    if (nfg_hwgs::active()) {
+        nfg_hwgs::on_vram_write(static_cast<std::uint32_t>(g_commands.size()), im.dbp, im.dpsm, false, wr.lo, wr.hi);
+    }
     for (std::uint32_t py = im.dsay / ph; py <= (im.dsay + rows - 1) / ph; ++py)
         for (std::uint32_t px = im.dsax / pw; px <= (im.dsax + im.rrw - 1) / pw; ++px)
             g_rendered[((im.dbp * 256 + (px + py * per_row) * 8192) >> 13) & 511u] &= static_cast<std::uint8_t>(~clear_mask);
@@ -2819,6 +3120,75 @@ void flush_all() {
 
 void on_error(WGPUDevice const *, WGPUErrorType type, WGPUStringView message, void *, void *) {
     std::fprintf(stderr, "[gpu] error %d: %.*s\n", static_cast<int>(type), static_cast<int>(message.length == WGPU_STRLEN ? std::strlen(message.data) : message.length), message.data);
+}
+
+// WebGPU only promises 1 and 4 samples. 2x comes with wgpu-native's TextureAdapterSpecificFormatFeatures, and even then a
+// format may not offer it, and wgpu-native has no call that asks. So make the two surfaces an NFG-HWGS target uses (RGBA8
+// colour, Depth32Float) at 2x inside a validation scope, plus a render pass that resolves the colour one.
+bool probe_msaa2(WGPUDevice device) {
+#ifdef __EMSCRIPTEN__
+    (void)device;
+    return false;
+#else
+    wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
+    WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    td.size = {8, 8, 1};
+    td.dimension = WGPUTextureDimension_2D;
+    td.mipLevelCount = 1;
+    td.usage = WGPUTextureUsage_RenderAttachment;
+    td.format = WGPUTextureFormat_RGBA8Unorm;
+    td.sampleCount = 2;
+    WGPUTexture ms = wgpuDeviceCreateTexture(device, &td);
+    td.format = WGPUTextureFormat_Depth32Float;
+    WGPUTexture dms = wgpuDeviceCreateTexture(device, &td);
+    td.format = WGPUTextureFormat_RGBA8Unorm;
+    td.sampleCount = 1;
+    WGPUTexture rs = wgpuDeviceCreateTexture(device, &td);
+    if (ms && dms && rs) {
+        WGPUTextureView msv = wgpuTextureCreateView(ms, nullptr), dmsv = wgpuTextureCreateView(dms, nullptr), rsv = wgpuTextureCreateView(rs, nullptr);
+        WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+        ca.view = msv;
+        ca.resolveTarget = rsv;
+        ca.loadOp = WGPULoadOp_Clear;
+        ca.storeOp = WGPUStoreOp_Discard;
+        WGPURenderPassDepthStencilAttachment da = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
+        da.view = dmsv;
+        da.depthLoadOp = WGPULoadOp_Clear;
+        da.depthStoreOp = WGPUStoreOp_Discard;
+        da.depthClearValue = 1.0f;
+        WGPURenderPassDescriptor rpd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+        rpd.colorAttachmentCount = 1;
+        rpd.colorAttachments = &ca;
+        rpd.depthStencilAttachment = &da;
+        WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(device, nullptr);
+        WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rpd);
+        wgpuRenderPassEncoderEnd(rp);
+        wgpuRenderPassEncoderRelease(rp);
+        WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, nullptr);
+        wgpuCommandBufferRelease(cb);  // validated, never submitted
+        wgpuCommandEncoderRelease(enc);
+        wgpuTextureViewRelease(msv);
+        wgpuTextureViewRelease(dmsv);
+        wgpuTextureViewRelease(rsv);
+    }
+    if (ms) wgpuTextureRelease(ms);
+    if (dms) wgpuTextureRelease(dms);
+    if (rs) wgpuTextureRelease(rs);
+    struct Result { bool done = false; bool ok = false; } res;
+    WGPUPopErrorScopeCallbackInfo cb = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+    cb.mode = WGPUCallbackMode_AllowSpontaneous;
+    cb.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView message, void *u1, void *) {
+        auto *r = static_cast<Result *>(u1);
+        r->ok = status == WGPUPopErrorScopeStatus_Success && type == WGPUErrorType_NoError;
+        if (!r->ok && message.data)
+            std::fprintf(stderr, "[gpu] 2x MSAA probe: %.*s\n", static_cast<int>(message.length == WGPU_STRLEN ? std::strlen(message.data) : message.length), message.data);
+        r->done = true;
+    };
+    cb.userdata1 = &res;
+    wgpuDevicePopErrorScope(device, cb);
+    for (int i = 0; i < 1000 && !res.done; ++i) wgpuDevicePoll(device, true, nullptr);
+    return res.done && res.ok && ms && dms && rs;
+#endif
 }
 
 void pump() {
@@ -3032,7 +3402,7 @@ void profile_submit() {
         wgpuComputePassEncoderSetPipeline(pass, pipeline_of(c));
         const std::uint32_t offset = c.param * kParamStride;
         wgpuComputePassEncoderSetBindGroup(pass, 0, g_group, 1, &offset);
-        if (c.pipeline == kDisplayDepth && g_depth_group) wgpuComputePassEncoderSetBindGroup(pass, 1, g_depth_group, 0, nullptr);
+        if (c.pipeline == kDisplayDepth) wgpuComputePassEncoderSetBindGroup(pass, 1, g_depth_group[g_param_records[c.param][10]], 0, nullptr);
         wgpuComputePassEncoderDispatchWorkgroups(pass, c.x, c.y, 1);
         wgpuComputePassEncoderEnd(pass);
         wgpuComputePassEncoderRelease(pass);
@@ -3118,6 +3488,7 @@ void submit(WGPUTextureView present_view = nullptr) {
     };
     if (g_commands.empty() && !present_view
         && !(g_live && hw::live_pending())
+        && !(nfg_hwgs::active() && nfg_hwgs::has_staged())
         ) {
         write_blit();
         return;
@@ -3134,6 +3505,11 @@ void submit(WGPUTextureView present_view = nullptr) {
     ensure_capacity();
     const bool card_work = g_live && hw::live_pending();
     if (card_work) hw::live_prepare();
+    const bool nfg_hwgs_work = nfg_hwgs::active();
+    if (nfg_hwgs_work) {
+        post::drain();
+        nfg_hwgs::prepare_submit();
+    }
     if (ps2::hitch::on()) {
         for (const Command &c : g_commands) {
             ++g_hitch_now.commands[c.pipeline];
@@ -3143,8 +3519,10 @@ void submit(WGPUTextureView present_view = nullptr) {
         ++g_hitch_now.submits;
     }
     // the submit thread takes the writes, finish, submit and present (post above); a present only with its surface texture (present())
+    // NFG_HWGS_PROF reads its timestamps right after the submit, so it keeps the submit on this thread.
+    const bool hwgs_prof = nfg_hwgs_work && nfg_hwgs::prof::on();
     const bool async = post::enabled() && !g_live && !hwcache::g_on && !ps2::hitch::on() && !g_bench.configured && !hw::g_memlog
-        && (!present_view || post::g_present_texture);
+        && !hwgs_prof && (!present_view || post::g_present_texture);
     post::g_presented_async = false;
     const bool post_writes = async && post::mode() == 1;
     const bool post_blit = post::g_blit_pending && post_writes && present_view;
@@ -3171,7 +3549,7 @@ void submit(WGPUTextureView present_view = nullptr) {
         g_query_ready = g_query_pending = false;
     }
     const bool measure = g_timestamps && !g_query_pending
-        && !card_work
+        && !card_work && !nfg_hwgs_work
         ;
     if (wt::g_on) ++wt::g_submits;
     WGPUCommandEncoder enc;
@@ -3185,10 +3563,15 @@ void submit(WGPUTextureView present_view = nullptr) {
     writes.endOfPassWriteIndex = 1;
     WGPUComputePassDescriptor cd = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
     if (measure) cd.timestampWrites = &writes;
+    // NFG_HWGS_PROF: every gs.wgsl compute pass of the frame is timed too, as one more kind next to NFG-HWGS's own passes.
+    const auto begin_gs_pass = [&] {
+        if (hwgs_prof) cd.timestampWrites = nfg_hwgs::prof::next(nfg_hwgs::prof::kGsCompute);
+        return wgpuCommandEncoderBeginComputePass(enc, &cd);
+    };
     WGPUComputePassEncoder pass;
     {
         wt::Scope s(wt::kBeginPass);
-        pass = wgpuCommandEncoderBeginComputePass(enc, &cd);
+        pass = begin_gs_pass();
     }
     Pipeline current = kPipelines;
     bool current_mip = false;
@@ -3210,6 +3593,12 @@ void submit(WGPUTextureView present_view = nullptr) {
             current = kPipelines;
             active_g1 = 0;
         }
+        if (nfg_hwgs_work && nfg_hwgs::has_pending_before(command_index)) {
+            pass = nfg_hwgs::encode_until(enc, command_index, pass);
+            if (!pass) pass = begin_gs_pass();
+            current = kPipelines;
+            active_g1 = 0;
+        }
         ++command_index;
         ++g_dispatches[c.pipeline];
         if (c.pipeline < 31 && (skip & (1u << c.pipeline))) continue;
@@ -3219,8 +3608,8 @@ void submit(WGPUTextureView present_view = nullptr) {
             current = c.pipeline;
             current_mip = c.mip;
         }
-        if (c.pipeline == kDisplayDepth && active_g1 != 3) {
-            wgpuComputePassEncoderSetBindGroup(pass, 1, g_depth_group, 0, nullptr);
+        if (c.pipeline == kDisplayDepth) {
+            wgpuComputePassEncoderSetBindGroup(pass, 1, g_depth_group[g_param_records[c.param][10]], 0, nullptr);
             active_g1 = 3;
         }
         const std::uint32_t offset = c.param * kParamStride;
@@ -3232,11 +3621,13 @@ void submit(WGPUTextureView present_view = nullptr) {
         wgpuComputePassEncoderDispatchWorkgroups(pass, c.x, c.y, 1);
     }
     if (card_work) pass = hw::live_encode(enc, ~0u, pass);
+    if (nfg_hwgs_work) pass = nfg_hwgs::encode_until(enc, ~0u, pass);
     if (pass) {
         wt::Scope s(wt::kEndPass);
         wgpuComputePassEncoderEnd(pass);
         wgpuComputePassEncoderRelease(pass);
     }
+    if (hwgs_prof) nfg_hwgs::prof::resolve(enc);
     if (g_blit_hw.copy_color_pending && g_blit_hw.color_tex[g_blit_hw.copy_color_slot]) {
         WGPUTexelCopyBufferInfo csrc = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
         csrc.buffer = g_scratch;
@@ -3248,6 +3639,11 @@ void submit(WGPUTextureView present_view = nullptr) {
         const WGPUExtent3D cext{g_blit_hw.copy_color_w, g_blit_hw.copy_color_h, 1};
         wgpuCommandEncoderCopyBufferToTexture(enc, &csrc, &cdst, &cext);
         g_blit_hw.copy_color_pending = false;
+    }
+    if (g_depth_copy_slot < SceneDepth::kSlots) {
+        wgpuCommandEncoderCopyBufferToBuffer(enc, g_depth_slots, g_depth_copy_slot * kDepthSlotBytes, g_depth, 0,
+                                             static_cast<std::uint64_t>(g_depth_w) * g_depth_h * 4u);
+        g_depth_copy_slot = SceneDepth::kSlots;
     }
     if (g_blit_hw.copy_depth_pending && g_blit_hw.depth_tex) {
         WGPUTexelCopyBufferInfo dsrc = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
@@ -3267,6 +3663,66 @@ void submit(WGPUTextureView present_view = nullptr) {
     }
     if (present_view) {
         wt::Scope s(wt::kRenderPass);
+        const float w = static_cast<float>(g_surface_width), h = static_cast<float>(g_surface_height);
+        const ps2::VideoParams vp = ps2::video_params();
+        const bool draw_hd_fmv = g_fmv.on && g_fmv.group && g_fmv.pipeline && g_fmv.width > 0 && g_fmv.height > 0;
+        const auto run_post_pass = [&](WGPURenderPipeline pipe, WGPUTextureView dst, WGPUBindGroup bg, std::uint32_t pw, std::uint32_t ph) {
+            WGPURenderPassColorAttachment col = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+            col.view = dst;
+            col.loadOp = WGPULoadOp_Clear;
+            col.storeOp = WGPUStoreOp_Store;
+            WGPURenderPassDescriptor rpd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+            rpd.colorAttachmentCount = 1;
+            rpd.colorAttachments = &col;
+            WGPURenderPassEncoder rpe = wgpuCommandEncoderBeginRenderPass(enc, &rpd);
+            wgpuRenderPassEncoderSetViewport(rpe, 0.0f, 0.0f, static_cast<float>(pw), static_cast<float>(ph), 0.0f, 1.0f);
+            wgpuRenderPassEncoderSetPipeline(rpe, pipe);
+            wgpuRenderPassEncoderSetBindGroup(rpe, 0, bg, 0, nullptr);
+            wgpuRenderPassEncoderDraw(rpe, 3, 1, 0, 0);
+            wgpuRenderPassEncoderEnd(rpe);
+            wgpuRenderPassEncoderRelease(rpe);
+        };
+        const bool run_fmv_2pass = !draw_hd_fmv && g_blit_hw.fmv_2pass_pending &&
+                                   g_blit_hw.fmv_deblock_pipeline && g_blit_hw.fmv_view && g_blit_hw.fmv_group &&
+                                   g_blit_hw.fmv_w > 0 && g_blit_hw.fmv_h > 0;
+        const bool run_bloom = !draw_hd_fmv && !run_fmv_2pass && g_blit_hw.bloom_pending &&
+                               g_blit_hw.bloom_extract_pipeline && g_blit_hw.bloom_down_pipeline && g_blit_hw.bloom_up_pipeline &&
+                               g_blit_hw.src_groups[g_blit_hw.active_slot] && g_blit_hw.bloom_view[0] &&
+                               g_blit_hw.bloom_view[1] && g_blit_hw.bloom_view[2] &&
+                               g_blit_hw.bloom_up_view[0] && g_blit_hw.bloom_up_view[1] &&
+                               g_blit_hw.bloom_down_group[0] && g_blit_hw.bloom_down_group[1] &&
+                               g_blit_hw.bloom_up_group[0] && g_blit_hw.bloom_up_group[1] &&
+                               g_blit_hw.bloom_w > 0 && g_blit_hw.bloom_h > 0;
+        const bool run_aogi = !draw_hd_fmv && !run_fmv_2pass && g_blit_hw.aogi_pending &&
+                              g_blit_hw.aogi_half_pipeline && g_blit_hw.aogi_blur_pipeline &&
+                              g_blit_hw.src_groups[g_blit_hw.active_slot] &&
+                              g_blit_hw.aogi_raw_view && g_blit_hw.aogi_blur_view && g_blit_hw.aogi_blur_group &&
+                              g_blit_hw.aogi_w > 0 && g_blit_hw.aogi_h > 0;
+        g_blit_hw.fmv_2pass_pending = false;
+        g_blit_hw.bloom_pending = false;
+        g_blit_hw.aogi_pending = false;
+        if (run_fmv_2pass) {
+            WGPUBindGroup src_blit = g_blit_hw.src_groups[g_blit_hw.active_slot]
+                ? g_blit_hw.src_groups[g_blit_hw.active_slot]
+                : (g_blit_hw.groups[g_blit_hw.active_slot] ? g_blit_hw.groups[g_blit_hw.active_slot] : g_blit_group);
+            run_post_pass(g_blit_hw.fmv_deblock_pipeline, g_blit_hw.fmv_view, src_blit, g_blit_hw.fmv_w, g_blit_hw.fmv_h);
+        }
+        if (run_bloom) {
+            const std::uint32_t w0 = std::max(1u, g_blit_hw.bloom_w / 2u), h0 = std::max(1u, g_blit_hw.bloom_h / 2u);
+            const std::uint32_t w1 = std::max(1u, w0 / 2u), h1 = std::max(1u, h0 / 2u);
+            const std::uint32_t w2 = std::max(1u, w1 / 2u), h2 = std::max(1u, h1 / 2u);
+            WGPUBindGroup src_bg = g_blit_hw.src_groups[g_blit_hw.active_slot];
+            run_post_pass(g_blit_hw.bloom_extract_pipeline, g_blit_hw.bloom_view[0], src_bg, w0, h0);
+            run_post_pass(g_blit_hw.bloom_down_pipeline, g_blit_hw.bloom_view[1], g_blit_hw.bloom_down_group[0], w1, h1);
+            run_post_pass(g_blit_hw.bloom_down_pipeline, g_blit_hw.bloom_view[2], g_blit_hw.bloom_down_group[1], w2, h2);
+            run_post_pass(g_blit_hw.bloom_up_pipeline, g_blit_hw.bloom_up_view[0], g_blit_hw.bloom_up_group[0], w1, h1);
+            run_post_pass(g_blit_hw.bloom_up_pipeline, g_blit_hw.bloom_up_view[1], g_blit_hw.bloom_up_group[1], w0, h0);
+        }
+        if (run_aogi) {
+            const std::uint32_t aw = std::max(1u, g_blit_hw.aogi_w / 2u), ah = std::max(1u, g_blit_hw.aogi_h / 2u);
+            run_post_pass(g_blit_hw.aogi_half_pipeline, g_blit_hw.aogi_raw_view, g_blit_hw.src_groups[g_blit_hw.active_slot], aw, ah);
+            run_post_pass(g_blit_hw.aogi_blur_pipeline, g_blit_hw.aogi_blur_view, g_blit_hw.aogi_blur_group, aw, ah);
+        }
         WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
         color.view = present_view;
         color.loadOp = WGPULoadOp_Clear;
@@ -3276,12 +3732,9 @@ void submit(WGPUTextureView present_view = nullptr) {
         rd.colorAttachmentCount = 1;
         rd.colorAttachments = &color;
         WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rd);
-        const float w = static_cast<float>(g_surface_width), h = static_cast<float>(g_surface_height);
-        const ps2::VideoParams vp = ps2::video_params();
-        const bool draw_hd_fmv = g_fmv.on && g_fmv.group && g_fmv.pipeline && g_fmv.width > 0 && g_fmv.height > 0;
         if (!draw_hd_fmv) {
             float vx = 0.0f, vy = 0.0f, vw = w, vh = h;
-            if (vp.aspect_mode != 2 && h > 0.0f) {
+            if ((vp.aspect_mode != 2 || (vp.fmv_keep_43 && ps2::fmv_active())) && h > 0.0f) {
                 const float aspect = ps2::effective_present_aspect(vp, w / h);
                 vw = std::min(w, h * aspect);
                 vh = vw / aspect;
@@ -3290,16 +3743,20 @@ void submit(WGPUTextureView present_view = nullptr) {
             }
             wgpuRenderPassEncoderSetViewport(rp, vx, vy, vw, vh, 0.0f, 1.0f);
             wgpuRenderPassEncoderSetPipeline(rp, g_blit);
-            WGPUBindGroup active_blit = g_blit_hw.groups[g_blit_hw.active_slot] ? g_blit_hw.groups[g_blit_hw.active_slot] : g_blit_group;
+            WGPUBindGroup active_blit = run_fmv_2pass
+                ? g_blit_hw.fmv_group
+                : (g_blit_hw.groups[g_blit_hw.active_slot] ? g_blit_hw.groups[g_blit_hw.active_slot] : g_blit_group);
             wgpuRenderPassEncoderSetBindGroup(rp, 0, active_blit, 0, nullptr);
             wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
         } else {
-            // Smart aspect-fit: preserve HD MP4's native aspect ratio (or 4:3 if fmv_keep_43) cleanly on black pillarboxes
-            const float fmv_aspect = vp.fmv_keep_43
-                ? (4.0f / 3.0f)
-                : (static_cast<float>(g_fmv.width) / static_cast<float>(g_fmv.height));
+            // Smart aspect-fit: preserve HD MP4's display aspect ratio cleanly on black pillarboxes.
+            // Standard PS2 FMVs (512x448 -> 1024x896, 640x448 -> 1280x896, etc.) have non-square SAR (1.143-1.429)
+            // with 4:3 container DAR; treat [1.05, 1.48] as 4:3 so upscaled FMVs never display squished narrow.
+            const float raw_ar = static_cast<float>(g_fmv.width) / static_cast<float>(g_fmv.height);
+            const float nat_ar = (raw_ar >= 1.05f && raw_ar <= 1.48f) ? (4.0f / 3.0f) : raw_ar;
+            const float fmv_aspect = vp.fmv_keep_43 ? (4.0f / 3.0f) : nat_ar;
             float fw = w, fh = h, fx = 0.0f, fy = 0.0f;
-            if (vp.aspect_mode != 2) {
+            if (vp.aspect_mode != 2 || vp.fmv_keep_43) {
                 fw = std::min(w, h * fmv_aspect);
                 fh = fw / fmv_aspect;
                 fx = (w - fw) * 0.5f;
@@ -3310,13 +3767,13 @@ void submit(WGPUTextureView present_view = nullptr) {
             wgpuRenderPassEncoderSetBindGroup(rp, 0, g_fmv.group, 0, nullptr);
             wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
         }
-        if (g_overlay.on && g_overlay.group && g_surface_width && g_surface_height) {
+        if (g_overlay.on && g_overlay.group[g_overlay.slot] && g_surface_width && g_surface_height) {
             // the panel's own rectangle, cut to the window (a window made smaller than the panel shows its top left part)
             const std::uint32_t ox = std::min(g_overlay.x, g_surface_width - 1), oy = std::min(g_overlay.y, g_surface_height - 1);
             const std::uint32_t ow = std::min(g_overlay.width, g_surface_width - ox), oh = std::min(g_overlay.height, g_surface_height - oy);
             wgpuRenderPassEncoderSetViewport(rp, static_cast<float>(ox), static_cast<float>(oy), static_cast<float>(ow), static_cast<float>(oh), 0.0f, 1.0f);
             wgpuRenderPassEncoderSetPipeline(rp, g_overlay.pipeline);
-            wgpuRenderPassEncoderSetBindGroup(rp, 0, g_overlay.group, 0, nullptr);
+            wgpuRenderPassEncoderSetBindGroup(rp, 0, g_overlay.group[g_overlay.slot], 0, nullptr);
             wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
         }
         if (g_toast.on && g_toast.group[g_toast.slot] && g_overlay.pipeline && g_surface_width && g_surface_height) {
@@ -3375,6 +3832,7 @@ void submit(WGPUTextureView present_view = nullptr) {
         wgpuQueueSubmit(g_queue, 1, &cmd);
     }
     if (g_live) hw::live_wgpu_time(card_work, t_finish, t_submit, hw::live_clock());
+    if (hwgs_prof) nfg_hwgs::prof::collect(frame_count());
     {
         wt::Scope s(wt::kSubmit);  // the releases belong to the submit's cost (wgpu frees the recorded commands here)
         wgpuCommandBufferRelease(cmd);
@@ -3955,11 +4413,17 @@ std::uint32_t make_setup(const State &st, std::uint64_t attr, std::uint32_t *w) 
     if (c.fba & 1u) flags |= 4096u;
     if ((c.tex0 >> 34) & 1u) flags |= 8192u;
     if ((c.tex1 >> 5) & 1u) flags |= 16384u;
+    const bool is_3d_textured = (flags & 2u) != 0u && (attr & 7u) != 6u && !(attr & 0x100u);
     // [BETA] Optional Forced Bilinear on 3D textured triangles (keeps 2D sprites/FST UI crisp)
-    if ((flags & 2u) && !(flags & 16384u) && (attr & 7u) != 6u && !(attr & 0x100u) && ps2::video_params().force_bilinear_3d) {
+    if (is_3d_textured && !(flags & 16384u) && ps2::force_bilinear_3d_active()) {
         flags |= 16384u;
     }
     if ((st.texa >> 15) & 1u) flags |= 32768u;
+    // Pack 3D anisotropic filtering tap cap (4/8/16) in upper flags bits 16..20 for 3D textured triangles (0 = 1x/Off).
+    if (is_3d_textured) {
+        const std::uint32_t aniso = ps2::anisotropic_filtering_level();
+        if (aniso > 1u) flags |= (aniso << 16u);
+    }
     const std::uint32_t zpsm = 0x30u | (static_cast<std::uint32_t>(c.zbuf >> 24) & 0xFu);
     w[0] = flags;
     w[1] = (static_cast<std::uint32_t>(c.frame) & 0x1FFu) * 32u;
@@ -4004,8 +4468,17 @@ std::uint32_t make_mip(const State &st, std::uint64_t attr, std::uint32_t *m) {
     static const bool off = std::getenv("PS2_MIPMAP") && std::getenv("PS2_MIPMAP")[0] == '0';  // PS2_MIPMAP=0: level 0 and MMAG's filter, as before (an A/B aid)
     if (!(attr & 0x10u) || off) return 0;
     const Context &c = st.ctx[(attr >> 9) & 1u];
-    const std::uint32_t lcm = c.tex1 & 1u, mxl = std::min<std::uint32_t>(static_cast<std::uint32_t>(c.tex1 >> 2) & 7u, 6u), mmag = static_cast<std::uint32_t>(c.tex1 >> 5) & 1u;
-    const std::uint32_t mmin = static_cast<std::uint32_t>(c.tex1 >> 6) & 7u, l = static_cast<std::uint32_t>(c.tex1 >> 19) & 3u;
+    const std::uint32_t lcm = c.tex1 & 1u, mxl = std::min<std::uint32_t>(static_cast<std::uint32_t>(c.tex1 >> 2) & 7u, 6u);
+    std::uint32_t mmag = static_cast<std::uint32_t>(c.tex1 >> 5) & 1u;
+    std::uint32_t mmin = static_cast<std::uint32_t>(c.tex1 >> 6) & 7u;
+    const std::uint32_t l = static_cast<std::uint32_t>(c.tex1 >> 19) & 3u;
+    // [BETA] Forced Bilinear 3D also upgrades TEX1 minification/mipmap nearest modes on 3D triangles.
+    if ((attr & 7u) != 6u && !(attr & 0x100u) && ps2::force_bilinear_3d_active()) {
+        mmag = 1u;
+        if (mmin == 0u) mmin = 1u;
+        else if (mmin == 2u) mmin = 4u;
+        else if (mmin == 3u) mmin = 5u;
+    }
     std::int32_t k_signed = static_cast<std::int32_t>(((static_cast<std::uint32_t>(c.tex1 >> 32) & 0xFFFu) << 20)) >> 20;
     k_signed = std::clamp<std::int32_t>(k_signed + ps2::lod_bias_fixed(), -2048, 2047);
     const std::uint32_t kraw = static_cast<std::uint32_t>(k_signed) & 0xFFFu;
@@ -4431,10 +4904,17 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
     if (supported.maxTextureDimension2D >= 2048u) limits.maxTextureDimension2D = supported.maxTextureDimension2D;
     WGPUDeviceDescriptor dd = WGPU_DEVICE_DESCRIPTOR_INIT;
     dd.requiredLimits = &limits;
-    WGPUFeatureName features[2];
+    WGPUFeatureName features[3];
     g_timestamps = wgpuAdapterHasFeature(adapter, WGPUFeatureName_TimestampQuery);
     if (g_timestamps) features[dd.requiredFeatureCount++] = WGPUFeatureName_TimestampQuery;
     if (hw::enabled() && wgpuAdapterHasFeature(adapter, WGPUFeatureName_DualSourceBlending)) features[dd.requiredFeatureCount++] = WGPUFeatureName_DualSourceBlending;  // stored alpha in one draw; asked for only when the card path is on and the adapter offers it
+#ifndef __EMSCRIPTEN__
+    // 2x MSAA for NFG-HWGS needs the adapter's own format features (WebGPU alone allows 1 and 4). Asked for only when 2x
+    // was picked, so every other setting gets the same device as before.
+    const bool want_msaa2 = nfg_hwgs::enabled() && nfg_hwgs::requested_msaa() == 2u &&
+                            wgpuAdapterHasFeature(adapter, static_cast<WGPUFeatureName>(WGPUNativeFeature_TextureAdapterSpecificFormatFeatures));
+    if (want_msaa2) features[dd.requiredFeatureCount++] = static_cast<WGPUFeatureName>(WGPUNativeFeature_TextureAdapterSpecificFormatFeatures);
+#endif
     dd.requiredFeatures = features;
     dd.uncapturedErrorCallbackInfo.callback = on_error;
     bool device_done = false;
@@ -4454,6 +4934,9 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
         return give_up();
     }
     g_adapter = adapter;
+#ifndef __EMSCRIPTEN__
+    g_msaa2 = want_msaa2 && probe_msaa2(g_device);
+#endif
     g_max_binding_bytes = std::min<std::uint64_t>(supported.maxStorageBufferBindingSize, supported.maxBufferSize);
     if (g_max_binding_bytes < (128ull << 20)) g_max_binding_bytes = 128ull << 20;
     g_max_texture_2d = supported.maxTextureDimension2D >= 2048u ? supported.maxTextureDimension2D : 8192u;
@@ -4552,9 +5035,16 @@ bool init(Mode m) {
     if (const char *scale = std::getenv("PS2_SCALE")) {
         const int asked = std::atoi(scale);
         g_scale = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::max(1, asked)), 1u, max_sc);
-        if (asked > static_cast<int>(max_sc))
-            std::fprintf(stderr, "[gpu] requested scale %dx exceeds this GPU's single-buffer limit (%llu MiB -> max %ux); clamped to %ux\n",
-                         asked, static_cast<unsigned long long>(g_max_binding_bytes >> 20), max_sc, g_scale);
+        if (asked > static_cast<int>(max_sc)) {
+            // Say which limit it was: on a PC with 10 GiB of RAM or less the low-memory guard (the launcher's Beta "VRAM
+            // Budget Guard", PS2_VRAM_GUARD) stops first, long before the card's largest buffer would.
+            if (max_sc < max_scale_for_binding())
+                std::fprintf(stderr, "[gpu] requested scale %dx clamped to %ux by the low-memory guard (10 GiB RAM or less: about %llu MiB of video memory at %ux, the guard allows 400); the card itself allows %ux. PS2_VRAM_GUARD=0 lifts it\n",
+                             asked, g_scale, static_cast<unsigned long long>(estimate_vram_bytes(max_sc + 1u) >> 20), max_sc + 1u, max_scale_for_binding());
+            else
+                std::fprintf(stderr, "[gpu] requested scale %dx exceeds this GPU's largest buffer (%llu MiB -> max %ux); clamped to %ux\n",
+                             asked, static_cast<unsigned long long>(g_max_binding_bytes >> 20), max_sc, g_scale);
+        }
     }
     // PS2_SHARP_2D: how upscaled 2D art (text, icons, menus) is filtered, see SHARP in gs.wgsl: 0 plain bilinear, 1 sharp (the
     // default), 2 sharpest, 3 HD Crisp-AA (diagonal-aware anti-aliased 2D UI/font upscaler). PS2_SHARP_3D: 1 tightens 3D bilinear texture filtering for crisper oblique floors/walls.
@@ -4618,7 +5108,8 @@ bool init(Mode m) {
     g_pipeline_layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
 
     // Phase 2: Half-res GPU depth buffer + @group(1) binding 0 layout for display_depth
-    g_depth = make_buffer(static_cast<std::uint64_t>(kMaxDepthW) * kMaxDepthH * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+    g_depth = make_buffer(kDepthSlotBytes, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
+    g_depth_slots = make_buffer(kDepthSlotBytes * SceneDepth::kSlots, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
     {
         WGPUBindGroupLayoutEntry de = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
         de.binding = 0;
@@ -4635,13 +5126,16 @@ bool init(Mode m) {
         g_depth_pl = wgpuDeviceCreatePipelineLayout(g_device, &dpld);
         WGPUBindGroupEntry dge = WGPU_BIND_GROUP_ENTRY_INIT;
         dge.binding = 0;
-        dge.buffer = g_depth;
-        dge.size = WGPU_WHOLE_SIZE;
+        dge.buffer = g_depth_slots;
+        dge.size = kDepthSlotBytes;
         WGPUBindGroupDescriptor dgd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
         dgd.layout = g_depth_layout;
         dgd.entryCount = 1;
         dgd.entries = &dge;
-        g_depth_group = wgpuDeviceCreateBindGroup(g_device, &dgd);
+        for (std::uint32_t i = 0; i < SceneDepth::kSlots; ++i) {
+            dge.offset = i * kDepthSlotBytes;
+            g_depth_group[i] = wgpuDeviceCreateBindGroup(g_device, &dgd);
+        }
     }
 
     // PS2_GS_SHADER=<file>: use this WGSL text instead of the built-in one (shader experiments without a rebuild)
@@ -4831,6 +5325,17 @@ bool init(Mode m) {
             g_live = hw::live_init(hc);
         }
     }
+    if (nfg_hwgs::enabled() && !g_live && !g_bench.configured) {
+        std::uint32_t msaa = nfg_hwgs::requested_msaa();
+        if (msaa == 2u && !g_msaa2) {
+            // 4x is the one multisample count every WebGPU device has.
+            std::fprintf(stderr, "[nfg-hwgs] this GPU can't do 2x MSAA on the surfaces Hardware GS uses; using 4x\n");
+            msaa = 4u;
+        }
+        nfg_hwgs::Context nhc{g_device, g_queue, g_vram, g_tables, g_clut, g_scratch, g_decoded, g_scale, msaa, g_sharp_2d, g_sharp_3d};
+        nfg_hwgs::init(nhc);
+        nfg_hwgs::prof::init(g_device, g_timestamps);
+    }
     g_mode = m;
     g_current_mode = m;
     return true;
@@ -4842,6 +5347,11 @@ void draw(const State &st, const Vertex *v, int count) {
     if (!(st.prmodecont & 1u)) attr = (st.prim & 7u) | (st.prmode & ~7ull);
     const std::uint32_t prim = static_cast<std::uint32_t>(st.prim) & 7u;
     const Context &c = st.ctx[(attr >> 9) & 1u];
+    static std::uint32_t s_seen_filter_gen = 0;
+    if (const std::uint32_t fgen = ps2::video_filter_generation(); fgen != s_seen_filter_gen) {
+        s_seen_filter_gen = fgen;
+        ++g_setup_generation;
+    }
     SetupCache &cache = g_setup_cache;
     if (cache.generation != g_setup_generation || cache.attr != attr || cache.clut != g_clut_slot
         || (cache.waits && hw::live_ready_changed(cache.ready_seen))
@@ -4880,6 +5390,8 @@ void draw(const State &st, const Vertex *v, int count) {
 
     // Wave D: 2D HUD & Judgment Ring 4:3 Pillar-Anchoring + Photo Mode 2D HUD Hide
     Vertex v_hud_scaled[3];
+    int eff_scax0 = scax0, eff_scax1 = scax1;
+    std::uint32_t eff_scissor_x = setup[10];
     const bool hide_hud = ps2::photo_hide_hud_active();
     const float hud_scale = ps2::hud_pillar_scale();
     const int fb_w_raw = static_cast<int>(setup[2]) * 64;
@@ -4888,16 +5400,17 @@ void draw(const State &st, const Vertex *v, int count) {
         const std::uint32_t ztst = (setup[7] >> 8) & 3u;
         const bool zwrite_flag = zte_flag && (ztst >= 2u) && !(flags & 32u);
         bool has_perspective_q = false;
-        if ((flags & 2u) && zte_flag && ztst >= 2u && prim != 6 && !fst) {
+        if ((flags & 2u) && prim != 6 && !fst) {
             for (int i = 0; i < count; ++i) {
-                if (v[i].q > 0.0f && std::fabs(v[i].q - 1.0f) > 1e-3f) {
+                if (std::isfinite(v[i].q) && v[i].q > 1e-6f && std::fabs(v[i].q - 1.0f) > 1e-3f) {
                     has_perspective_q = true;
                     break;
                 }
             }
         }
         const bool is_3d_depth = zwrite_flag || has_perspective_q;
-        if (!is_3d_depth || prim == 6 || fst) {
+        const bool is_3d_sprite = (prim == 6) && !fst && zwrite_flag;
+        if (!is_3d_depth || (prim == 6 && !is_3d_sprite) || fst) {
             float rminx = sx(v[0]), rmaxx = rminx, rminy = sy(v[0]), rmaxy = rminy;
             for (int i = 1; i < count; ++i) {
                 const float px = sx(v[i]), py = sy(v[i]);
@@ -4907,7 +5420,14 @@ void draw(const State &st, const Vertex *v, int count) {
                 rmaxy = std::max(rmaxy, py);
             }
             const float fb_w = static_cast<float>(std::clamp<int>(fb_w_raw, 512, 640));
-            const bool is_fb_tex = (flags & 2u) && (setup[12] == setup[1] || rendered(cache.tex, setup[14]));
+            // Paletted textures packed into the unused top 8 bits of a 24-bit framebuffer
+            // (PSMT8H=0x1B, PSMT4HL=0x24, PSMT4HH=0x2C — used by SH2 Covenant for UI/font atlases
+            // at tbp=0) are never framebuffer color post-FX readbacks; treating tbp==fbp as post-FX
+            // caused HUD text to alternate between stretched (fbp==0) and pillar-anchored (fbp!=0).
+            const std::uint32_t tpsm = setup[14];
+            const bool is_high_bit_atlas = (tpsm == 0x1Bu || tpsm == 0x24u || tpsm == 0x2Cu);
+            const bool is_fb_tex = (flags & 2u) && !is_high_bit_atlas &&
+                                   (setup[12] == setup[1] || rendered(cache.tex, tpsm));
             const bool is_fb_postfx = is_fb_tex && (setup[12] == setup[1] ||
                                       ((rmaxx - rminx) >= fb_w * 0.45f && (rmaxy - rminy) >= 96.0f));
             if (!is_fb_postfx) {
@@ -4917,18 +5437,72 @@ void draw(const State &st, const Vertex *v, int count) {
                      (prim == 6 && rminy <= 2.0f && rmaxy >= 220.0f && (rmaxx - rminx) >= 31.0f));
                 if (!is_fullscreen_fill) {
                     if (hide_hud) return;
-                    const float center_vx = static_cast<float>(ofx) + (fb_w * 0.5f) * 16.0f;
-                    for (int i = 0; i < count; ++i) {
-                        v_hud_scaled[i] = v[i];
-                        const float dx = static_cast<float>(v[i].x) - center_vx;
-                        const long scaled_x = std::lround(center_vx + dx * hud_scale);
-                        v_hud_scaled[i].x = static_cast<std::uint32_t>(std::clamp<long>(scaled_x, 0L, 0xFFFFL));
+                    // Shadow Hearts 1 battle target-selection arrows (prim=3, untextured, near-plane z=0xFFFF0)
+                    // are already projected through the Hor+ 3D view-screen matrix. Scaling them around screen
+                    // center would double-scale their X offset off the enemy; scale their width locally around
+                    // their world-projected tip instead so they stay both dead-center on the target and unstretched.
+                    const bool is_sh1_world_target_marker =
+                        ps2::sh1_battle_active() && prim == 3u && !(flags & 2u) && !fst && count == 3 &&
+                        v[0].z == 0xFFFF0u && v[1].z == 0xFFFF0u && v[2].z == 0xFFFF0u;
+                    if (is_sh1_world_target_marker) {
+                        const float min_vx = static_cast<float>(std::min({v[0].x, v[1].x, v[2].x}));
+                        const float max_vx = static_cast<float>(std::max({v[0].x, v[1].x, v[2].x}));
+                        const float anchor_vx = (v[0].x == v[1].x) ? static_cast<float>(v[1].x)
+                                                                   : (min_vx + max_vx) * 0.5f;
+                        for (int i = 0; i < count; ++i) {
+                            v_hud_scaled[i] = v[i];
+                            const float dx = static_cast<float>(v[i].x) - anchor_vx;
+                            const long scaled_x = std::lround(anchor_vx + dx * hud_scale);
+                            v_hud_scaled[i].x = static_cast<std::uint32_t>(std::clamp<long>(scaled_x, 0L, 0xFFFFL));
+                        }
+                        v = v_hud_scaled;
+                    } else {
+                        const float center_vx = static_cast<float>(ofx) + (fb_w * 0.5f) * 16.0f;
+                        for (int i = 0; i < count; ++i) {
+                            v_hud_scaled[i] = v[i];
+                            const float dx = static_cast<float>(v[i].x) - center_vx;
+                            const long scaled_x = std::lround(center_vx + dx * hud_scale);
+                            v_hud_scaled[i].x = static_cast<std::uint32_t>(std::clamp<long>(scaled_x, 0L, 0xFFFFL));
+                        }
+                        if (count == 2 && v[0].x != v[1].x && v_hud_scaled[0].x == v_hud_scaled[1].x) {
+                            v_hud_scaled[1].x += (v[1].x > v[0].x) ? 16 : -16;
+                        }
+                        // Scale sub-screen horizontal SCISSOR bounds in lockstep so off-center scissored
+                        // UI/text widgets aren't clipped when their vertices are pillar-anchored inward.
+                        if (scax0 > 0 || scax1 < static_cast<int>(fb_w) - 1) {
+                            const float cx = fb_w * 0.5f;
+                            eff_scax0 = std::clamp<int>(static_cast<int>(std::floor(cx + (static_cast<float>(scax0) - cx) * hud_scale)), 0, 2047);
+                            eff_scax1 = std::clamp<int>(static_cast<int>(std::ceil(cx + (static_cast<float>(scax1 + 1) - cx) * hud_scale)) - 1, eff_scax0, 2047);
+                            eff_scissor_x = static_cast<std::uint32_t>(eff_scax0) | (static_cast<std::uint32_t>(eff_scax1) << 16);
+                        }
+                        v = v_hud_scaled;
                     }
-                    if (count == 2 && v[0].x != v[1].x && v_hud_scaled[0].x == v_hud_scaled[1].x) {
-                        v_hud_scaled[1].x += (v[1].x > v[0].x) ? 16 : -16;
-                    }
-                    v = v_hud_scaled;
                 }
+            }
+        }
+    }
+
+    // Foliage sway [BETA] (foliage.hpp): move the corners of a leaf shape by the breeze at their own position, before anything
+    // reads them, so the painter and NFG-HWGS draw the same moved shape. Off, this costs one relaxed load per shape.
+    Vertex v_sway[3];
+    if (foliage::on() && !g_live && count <= 3 && is_foliage_setup(setup, flags)) {
+        const std::uint64_t vblank = frame_count();
+        for (int i = 0; i < count; ++i) {
+            v_sway[i] = v[i];
+            float dx, dy;
+            foliage::sway_offset(static_cast<float>(v[i].x) / 16.0f, static_cast<float>(v[i].y) / 16.0f, vblank, dx, dy);
+            v_sway[i].x = static_cast<std::uint32_t>(std::clamp<long>(static_cast<long>(v[i].x) + std::lround(dx * 16.0f), 0L, 0xFFFFL));
+            v_sway[i].y = static_cast<std::uint32_t>(std::clamp<long>(static_cast<long>(v[i].y) + std::lround(dy * 16.0f), 0L, 0xFFFFL));
+        }
+        v = v_sway;
+        if (g_foliage_stat) {
+            if (!g_foliage_stat_at) g_foliage_stat_at = vblank;
+            ++g_foliage_shapes;
+            if (vblank >= g_foliage_stat_at + 600u) {
+                std::fprintf(stderr, "[foliage] %llu shapes moved by vblank %llu\n", static_cast<unsigned long long>(g_foliage_shapes),
+                             static_cast<unsigned long long>(vblank));
+                g_foliage_shapes = 0;
+                g_foliage_stat_at = vblank;
             }
         }
     }
@@ -4940,7 +5514,7 @@ void draw(const State &st, const Vertex *v, int count) {
         if (count < 3) return;
         // the corners, the edge rule and the box as vectors (setup.hpp; tests/draw_setup.cpp checks it against the scalar arithmetic)
         int box[4];
-        if (!prim_setup::triangle(rec, box, v, ofx, ofy, samples, setup[10], setup[11], fst, iip)) return;
+        if (!prim_setup::triangle(rec, box, v, ofx, ofy, samples, eff_scissor_x, setup[11], fst, iip)) return;
         minx = box[0];
         miny = box[1];
         maxx = box[2];
@@ -4949,8 +5523,8 @@ void draw(const State &st, const Vertex *v, int count) {
     }
     case 6: {
         const float x0 = sx(v[0]), y0 = sy(v[0]), x1 = sx(v[1]), y1 = sy(v[1]);
-        minx = std::max(scax0, static_cast<int>(std::ceil(std::min(x0, x1))));
-        maxx = std::min(scax1, static_cast<int>(std::ceil(std::max(x0, x1))) - 1);
+        minx = std::max(eff_scax0, static_cast<int>(std::ceil(std::min(x0, x1))));
+        maxx = std::min(eff_scax1, static_cast<int>(std::ceil(std::max(x0, x1))) - 1);
         miny = std::max(scay0, static_cast<int>(std::ceil(std::min(y0, y1))));
         maxy = std::min(scay1, static_cast<int>(std::ceil(std::max(y0, y1))) - 1);
         rec[1] = 1;
@@ -5051,7 +5625,11 @@ void draw(const State &st, const Vertex *v, int count) {
     int cached_rect[4] = {};
     int cached_rect_state = 0;  // 0 = uncomputed, 1 = valid, -1 = invalid
     std::uint32_t stream_dec_offset = 0xFFFFFFFFu;
-    if ((flags & 2u) && !g_live && !hw::enabled() && !g_bench.capturing && !g_profile_out && !cache.mip_top &&
+    // Streamed tiles stay off only while the card path runs (hw-live) or the bench is set up to compare it. The launcher's
+    // Hardware Rasterizer toggle (PS2_GPU_HW=1) alone used to switch them off too, at 2x and up where hw-live never starts:
+    // SH1's backgrounds, one 16x8 tile at a time through one small texture, then broke into about 1,240 batches a frame
+    // (8.6 FPS instead of 131 at 3x with the Hardware GS on the train and water scenes, #20).
+    if ((flags & 2u) && !g_live && !(hw::enabled() && g_bench.configured) && !g_bench.capturing && !g_profile_out && !cache.mip_top &&
         setup[14] == PSMCT32 && (!g_tex_pack.overrides_active() || g_dbp_churn_count[setup[12] & 0x3FFFu] > 3u)) {
         const std::uint32_t tw = setup[15] & 0xFFu, th = setup[15] >> 8;
         const std::uint32_t mu = (setup[7] >> 24) & 3u, mv = (setup[7] >> 26) & 3u;
@@ -5169,13 +5747,14 @@ void draw(const State &st, const Vertex *v, int count) {
     const std::size_t setups = b.setups.size() / kSetupWords;
     std::uint32_t local_setup[kSetupWords];
     const std::uint32_t *eff_setup = setup;
-    if (stream_dec_offset != 0xFFFFFFFFu) {
+    if (stream_dec_offset != 0xFFFFFFFFu || eff_scissor_x != setup[10]) {
         std::memcpy(local_setup, setup, sizeof local_setup);
-        local_setup[24] = stream_dec_offset;
+        if (stream_dec_offset != 0xFFFFFFFFu) local_setup[24] = stream_dec_offset;
+        local_setup[10] = eff_scissor_x;
         eff_setup = local_setup;
     }
     std::uint32_t setup_index;
-    if (setups && stream_dec_offset == 0xFFFFFFFFu && b.setup_serial == cache.serial && b.setups[(setups - 1) * kSetupWords + 24] == 0xFFFFFFFFu) {
+    if (setups && stream_dec_offset == 0xFFFFFFFFu && eff_scissor_x == setup[10] && b.setup_serial == cache.serial && b.setups[(setups - 1) * kSetupWords + 24] == 0xFFFFFFFFu) {
         // the setup words did not change since the shape that wrote the last entry (the cache is only rebuilt in the block at the top)
         setup_index = static_cast<std::uint32_t>(setups - 1);
     } else {
@@ -5217,6 +5796,12 @@ void draw(const State &st, const Vertex *v, int count) {
     rec[0] = setup_index;
     rec[2] = static_cast<std::uint32_t>(minx) | (static_cast<std::uint32_t>(miny) << 16);
     rec[3] = static_cast<std::uint32_t>(maxx) | (static_cast<std::uint32_t>(maxy) << 16);
+    if ((flags & 2u) && !g_live && arachno::on() && is_blob_setup(setup)) {
+        b.blob_x0 = std::min(b.blob_x0, minx);
+        b.blob_y0 = std::min(b.blob_y0, miny);
+        b.blob_x1 = std::max(b.blob_x1, maxx);
+        b.blob_y1 = std::max(b.blob_y1, maxy);
+    }
     const bool fresh_batch = b.prims.empty();
     b.prims.append(rec, kPrimWords);
     // Every kStreamStep shapes of a big batch go to the tile helper at once (tiles.hpp), so its lists are mostly built when the batch ends.
@@ -5278,6 +5863,15 @@ void local_copy(const State &s) {
     const std::uint64_t buf = s.bitbltbuf, pos = s.trxpos, reg = s.trxreg;
     const std::uint32_t w = static_cast<std::uint32_t>(reg) & 0xFFFu, h = static_cast<std::uint32_t>(reg >> 32) & 0xFFFu;
     if (!w || !h) return;
+    const std::uint32_t dst_psm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu;
+    const Range dst_pages = pages(static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, static_cast<std::uint32_t>(buf >> 48) & 0x3Fu, dst_psm,
+                                  static_cast<int>(pos >> 32) & 0x7FF, static_cast<int>(pos >> 48) & 0x7FF, (static_cast<int>(pos >> 32) & 0x7FF) + static_cast<int>(w) - 1,
+                                  (static_cast<int>(pos >> 48) & 0x7FF) + static_cast<int>(h) - 1);
+    if (nfg_hwgs::active()) {
+        const std::uint32_t cmd_pos = static_cast<std::uint32_t>(g_commands.size());
+        nfg_hwgs::on_vram_read(cmd_pos);
+        nfg_hwgs::on_vram_write(cmd_pos, static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, dst_psm, false, dst_pages.lo, dst_pages.hi);
+    }
     if (g_live) {  // the copy reads the source rectangle and overwrites the destination rectangle
         const int sx = static_cast<int>(pos) & 0x7FF, sy = static_cast<int>(pos >> 16) & 0x7FF, dx = static_cast<int>(pos >> 32) & 0x7FF, dy = static_cast<int>(pos >> 48) & 0x7FF;
         const Range from = pages(static_cast<std::uint32_t>(buf) & 0x3FFFu, static_cast<std::uint32_t>(buf >> 16) & 0x3Fu, static_cast<std::uint32_t>(buf >> 24) & 0x3Fu, sx, sy, sx + static_cast<int>(w) - 1, sy + static_cast<int>(h) - 1);
@@ -5293,10 +5887,6 @@ void local_copy(const State &s) {
                               (static_cast<int>(pos >> 48) & 0x7FF) + static_cast<int>(h) - 1, hwcache::kCopy);
     if (stat::g_on) stat::local_copy(static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, static_cast<std::uint32_t>(buf >> 48) & 0x3Fu, static_cast<std::uint32_t>(buf >> 56) & 0x3Fu,
                                      static_cast<int>(pos >> 32) & 0x7FF, static_cast<int>(pos >> 48) & 0x7FF, w, h);
-    const std::uint32_t dst_psm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu;
-    const Range dst_pages = pages(static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, static_cast<std::uint32_t>(buf >> 48) & 0x3Fu, dst_psm,
-                                  static_cast<int>(pos >> 32) & 0x7FF, static_cast<int>(pos >> 48) & 0x7FF, (static_cast<int>(pos >> 32) & 0x7FF) + static_cast<int>(w) - 1,
-                                  (static_cast<int>(pos >> 48) & 0x7FF) + static_cast<int>(h) - 1);
     mark_rendered(dst_pages, dst_psm);
     stream_invalidate_range(dst_pages);
     if (g_dec_on) stamp_pages(dst_pages, true, dst_psm);
@@ -5406,6 +5996,16 @@ void wait_idle() {
     wait_until(done);
 }
 
+// Waits for reads of graphics memory, for the stutter log: the copy queues behind every picture already given to the card.
+std::uint64_t g_downloads_waited = 0, g_download_wait_us = 0;
+struct DownloadWaitTimer {
+    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    ~DownloadWaitTimer() {
+        ++g_downloads_waited;
+        g_download_wait_us += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
+    }
+};
+
 struct PendingDownload {
     WGPUBuffer buffer = nullptr;
     std::uint64_t capacity = 0;
@@ -5431,6 +6031,7 @@ bool download_async(std::uint8_t *memory, std::uint32_t offset, std::uint32_t by
         g_pending.buffer = make_buffer(bytes, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
     }
     flush_all();
+    if (nfg_hwgs::active()) nfg_hwgs::on_vram_read(static_cast<std::uint32_t>(g_commands.size()));
     if (g_live) hw::live_position(static_cast<std::uint32_t>(g_commands.size())), hw::live_reader(offset, static_cast<std::uint64_t>(offset) + bytes);
     if (g_scale != 1) dispatch_linear(kResolve, bytes / 4, push_params({offset / 4}));
     submit();
@@ -5462,6 +6063,7 @@ bool finish_download(std::uint32_t serial) {
     const bool diagnose = readback_log_enabled();
     const auto started = diagnose ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     wt::Scope s(wt::kWait);
+    const DownloadWaitTimer timed;
     while (g_pending.busy && !g_pending.ready) pump();
     if (diagnose && log_slow_readback(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count())) std::fprintf(stderr, "[readback] async frame %llu serial %u bytes %u: wait %.3f ms\n",
         static_cast<unsigned long long>(frame_count()), serial, g_pending.bytes,
@@ -5472,7 +6074,9 @@ bool finish_download(std::uint32_t serial) {
 }
 
 void download(std::uint8_t *memory, std::uint32_t offset, std::uint32_t bytes) {
+    const DownloadWaitTimer timed;
     flush_all();
+    if (nfg_hwgs::active()) nfg_hwgs::on_vram_read(static_cast<std::uint32_t>(g_commands.size()));
     if (g_live) hw::live_position(static_cast<std::uint32_t>(g_commands.size())), hw::live_reader(offset, static_cast<std::uint64_t>(offset) + bytes);
     if (g_scale == 1) {
         submit();
@@ -5551,6 +6155,7 @@ void trip_read(std::uint32_t slot, std::uint32_t bytes, std::uint8_t *out) {
 
 void read_state(std::vector<std::uint32_t> &vram, std::uint32_t &scale, std::vector<std::uint32_t> &clut) {
     flush_all();
+    if (nfg_hwgs::active()) nfg_hwgs::on_vram_read(static_cast<std::uint32_t>(g_commands.size()));
     if (g_live) hw::live_position(static_cast<std::uint32_t>(g_commands.size())), hw::live_reader(0, kMemorySize);
     submit();
     // Phase 2: Save 1x base VRAM (via gs::download into g_memory) rather than 4 MiB * scale^2 upscaled GPU VRAM,
@@ -5563,6 +6168,7 @@ void read_state(std::vector<std::uint32_t> &vram, std::uint32_t &scale, std::vec
 
 void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, const std::vector<std::uint32_t> &clut) {
     wait_idle();
+    if (nfg_hwgs::active()) nfg_hwgs::on_vram_write(0u, 0u, 0u, true);
     g_fmv.on = false;
     if (stat::g_on) stat::state_loaded();
     if (hwcache::g_on) hwcache::state_loaded();
@@ -5621,6 +6227,13 @@ void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, co
 void stats() {
     if (g_mode == Mode::off) return;
     if (g_live) hw::live_stats();
+    if (nfg_hwgs::active()) {
+        post::drain();
+        nfg_hwgs::report();
+        nfg_hwgs::census::report();
+        nfg_hwgs::shutdown();
+    }
+    native_scale::census_report();
     if (tiles::owner()) finish_tiles(true);  // the lists of the batches that were flushed but not submitted yet count in the fingerprint below; not from the emulation thread,
                                              // which calls this at the end of a run while the window thread may still be placing jobs (a crash at the end, 2026-11-11)
     tiles::report();
@@ -5665,42 +6278,199 @@ const char *present_mode_name(WGPUPresentMode mode) {
     }
 }
 
+WGPUBindGroup make_blit_bind_group(WGPUTextureView cur_v, WGPUTextureView prev_v,
+                                    WGPUTextureView bloom_v, WGPUTextureView aogi_v) {
+    if (!g_device || !g_blit_hw.layout || !g_blit_hw.linear_sampler || !g_blit_hw.depth_view || !g_blit_hw.post_dummy_view)
+        return nullptr;
+    WGPUBindGroupEntry be[9] = {
+        WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
+        WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
+        WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
+    };
+    be[0].binding = 0; be[0].buffer = g_scratch;     be[0].size = WGPU_WHOLE_SIZE;
+    be[1].binding = 1; be[1].buffer = g_blit_params; be[1].size = 144;
+    be[2].binding = 2; be[2].buffer = g_depth;       be[2].size = WGPU_WHOLE_SIZE;
+    be[3].binding = 3; be[3].textureView = cur_v ? cur_v : g_blit_hw.post_dummy_view;
+    be[4].binding = 4; be[4].textureView = prev_v ? prev_v : g_blit_hw.post_dummy_view;
+    be[5].binding = 5; be[5].sampler = g_blit_hw.linear_sampler;
+    be[6].binding = 6; be[6].textureView = g_blit_hw.depth_view;
+    be[7].binding = 7; be[7].textureView = bloom_v ? bloom_v : g_blit_hw.post_dummy_view;
+    be[8].binding = 8; be[8].textureView = aogi_v ? aogi_v : g_blit_hw.post_dummy_view;
+    WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    bd.layout = g_blit_hw.layout;
+    bd.entryCount = 9;
+    bd.entries = be;
+    return wgpuDeviceCreateBindGroup(g_device, &bd);
+}
+
 void rebuild_blit_groups() {
-    if (!g_device || !g_blit_hw.layout || !g_blit_hw.linear_sampler || !g_blit_hw.color_view[0] || !g_blit_hw.color_view[1] || !g_blit_hw.depth_view) return;
+    if (!g_device || !g_blit_hw.layout || !g_blit_hw.linear_sampler ||
+        !g_blit_hw.color_view[0] || !g_blit_hw.color_view[1] || !g_blit_hw.depth_view || !g_blit_hw.post_dummy_view)
+        return;
+    WGPUTextureView bl_v = g_blit_hw.bloom_up_view[1] ? g_blit_hw.bloom_up_view[1] : g_blit_hw.post_dummy_view;
+    WGPUTextureView ag_v = g_blit_hw.aogi_blur_view ? g_blit_hw.aogi_blur_view : g_blit_hw.post_dummy_view;
     for (int slot = 0; slot < 2; ++slot) {
-        if (g_blit_hw.groups[slot]) {
-            wgpuBindGroupRelease(g_blit_hw.groups[slot]);
-            g_blit_hw.groups[slot] = nullptr;
-        }
-        WGPUBindGroupEntry be[7] = {
-            WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
-            WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
-            WGPU_BIND_GROUP_ENTRY_INIT,
-        };
-        be[0].binding = 0;
-        be[0].buffer = g_scratch;
-        be[0].size = WGPU_WHOLE_SIZE;
-        be[1].binding = 1;
-        be[1].buffer = g_blit_params;
-        be[1].size = 144;
-        be[2].binding = 2;
-        be[2].buffer = g_depth;
-        be[2].size = WGPU_WHOLE_SIZE;
-        be[3].binding = 3;
-        be[3].textureView = g_blit_hw.color_view[slot];
-        be[4].binding = 4;
-        be[4].textureView = g_blit_hw.color_view[slot ^ 1];
-        be[5].binding = 5;
-        be[5].sampler = g_blit_hw.linear_sampler;
-        be[6].binding = 6;
-        be[6].textureView = g_blit_hw.depth_view;
-        WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-        bd.layout = g_blit_hw.layout;
-        bd.entryCount = 7;
-        bd.entries = be;
-        g_blit_hw.groups[slot] = wgpuDeviceCreateBindGroup(g_device, &bd);
+        if (g_blit_hw.groups[slot]) { wgpuBindGroupRelease(g_blit_hw.groups[slot]); g_blit_hw.groups[slot] = nullptr; }
+        g_blit_hw.groups[slot] = make_blit_bind_group(g_blit_hw.color_view[slot], g_blit_hw.color_view[slot ^ 1], bl_v, ag_v);
+        if (g_blit_hw.src_groups[slot]) { wgpuBindGroupRelease(g_blit_hw.src_groups[slot]); g_blit_hw.src_groups[slot] = nullptr; }
+        g_blit_hw.src_groups[slot] = make_blit_bind_group(g_blit_hw.color_view[slot], g_blit_hw.color_view[slot ^ 1],
+                                                          g_blit_hw.post_dummy_view, g_blit_hw.post_dummy_view);
     }
     g_blit_group = g_blit_hw.groups[g_blit_hw.active_slot & 1u];
+    if (g_blit_hw.fmv_view) {
+        if (g_blit_hw.fmv_group) { wgpuBindGroupRelease(g_blit_hw.fmv_group); g_blit_hw.fmv_group = nullptr; }
+        g_blit_hw.fmv_group = make_blit_bind_group(g_blit_hw.fmv_view, g_blit_hw.fmv_view,
+                                                   g_blit_hw.post_dummy_view, g_blit_hw.post_dummy_view);
+    }
+    if (g_blit_hw.aogi_raw_view) {
+        if (g_blit_hw.aogi_blur_group) { wgpuBindGroupRelease(g_blit_hw.aogi_blur_group); g_blit_hw.aogi_blur_group = nullptr; }
+        g_blit_hw.aogi_blur_group = make_blit_bind_group(g_blit_hw.aogi_raw_view, g_blit_hw.post_dummy_view,
+                                                         g_blit_hw.post_dummy_view, g_blit_hw.post_dummy_view);
+    }
+    if (g_blit_hw.bloom_view[0] && g_blit_hw.bloom_view[1] && g_blit_hw.bloom_view[2] && g_blit_hw.bloom_up_view[0]) {
+        for (int i = 0; i < 2; ++i) {
+            if (g_blit_hw.bloom_down_group[i]) { wgpuBindGroupRelease(g_blit_hw.bloom_down_group[i]); g_blit_hw.bloom_down_group[i] = nullptr; }
+            if (g_blit_hw.bloom_up_group[i]) { wgpuBindGroupRelease(g_blit_hw.bloom_up_group[i]); g_blit_hw.bloom_up_group[i] = nullptr; }
+        }
+        g_blit_hw.bloom_down_group[0] = make_blit_bind_group(g_blit_hw.bloom_view[0], g_blit_hw.post_dummy_view,
+                                                             g_blit_hw.post_dummy_view, g_blit_hw.post_dummy_view);
+        g_blit_hw.bloom_down_group[1] = make_blit_bind_group(g_blit_hw.bloom_view[1], g_blit_hw.post_dummy_view,
+                                                             g_blit_hw.post_dummy_view, g_blit_hw.post_dummy_view);
+        g_blit_hw.bloom_up_group[0]   = make_blit_bind_group(g_blit_hw.bloom_view[1], g_blit_hw.bloom_view[2],
+                                                             g_blit_hw.post_dummy_view, g_blit_hw.post_dummy_view);
+        g_blit_hw.bloom_up_group[1]   = make_blit_bind_group(g_blit_hw.bloom_view[0], g_blit_hw.bloom_up_view[0],
+                                                             g_blit_hw.post_dummy_view, g_blit_hw.post_dummy_view);
+    }
+}
+
+bool create_post_target(std::uint32_t w, std::uint32_t h, WGPUTexture &out_tex, WGPUTextureView &out_view) {
+    WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    td.dimension = WGPUTextureDimension_2D;
+    td.size = {std::max(1u, w), std::max(1u, h), 1};
+    td.mipLevelCount = 1;
+    td.sampleCount = 1;
+    td.format = WGPUTextureFormat_RGBA16Float;
+    td.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+    WGPUTexture t = wgpuDeviceCreateTexture(g_device, &td);
+    WGPUTextureView v = t ? wgpuTextureCreateView(t, nullptr) : nullptr;
+    if (!v) {
+        if (t) wgpuTextureRelease(t);
+        return false;
+    }
+    out_tex = t;
+    out_view = v;
+    return true;
+}
+
+bool ensure_bloom_targets(std::uint32_t w, std::uint32_t h) {
+    if (!g_device || !g_blit_hw.layout || !g_blit_hw.bloom_extract_pipeline ||
+        !g_blit_hw.bloom_down_pipeline || !g_blit_hw.bloom_up_pipeline || w == 0 || h == 0)
+        return false;
+    if (g_blit_hw.bloom_w == w && g_blit_hw.bloom_h == h &&
+        g_blit_hw.bloom_tex[0] && g_blit_hw.bloom_tex[1] && g_blit_hw.bloom_tex[2] &&
+        g_blit_hw.bloom_up_tex[0] && g_blit_hw.bloom_up_tex[1] &&
+        g_blit_hw.bloom_down_group[0] && g_blit_hw.bloom_down_group[1] &&
+        g_blit_hw.bloom_up_group[0] && g_blit_hw.bloom_up_group[1])
+        return true;
+
+    const std::uint32_t w0 = std::max(1u, w / 2u), h0 = std::max(1u, h / 2u);
+    const std::uint32_t w1 = std::max(1u, w0 / 2u), h1 = std::max(1u, h0 / 2u);
+    const std::uint32_t w2 = std::max(1u, w1 / 2u), h2 = std::max(1u, h1 / 2u);
+    WGPUTexture nt[3] = {}, nu[2] = {};
+    WGPUTextureView nv[3] = {}, nvu[2] = {};
+    const bool ok = create_post_target(w0, h0, nt[0], nv[0]) &&
+                    create_post_target(w1, h1, nt[1], nv[1]) &&
+                    create_post_target(w2, h2, nt[2], nv[2]) &&
+                    create_post_target(w1, h1, nu[0], nvu[0]) &&
+                    create_post_target(w0, h0, nu[1], nvu[1]);
+    if (!ok) {
+        for (int i = 0; i < 3; ++i) { if (nv[i]) wgpuTextureViewRelease(nv[i]); if (nt[i]) wgpuTextureRelease(nt[i]); }
+        for (int i = 0; i < 2; ++i) { if (nvu[i]) wgpuTextureViewRelease(nvu[i]); if (nu[i]) wgpuTextureRelease(nu[i]); }
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (g_blit_hw.bloom_view[i]) wgpuTextureViewRelease(g_blit_hw.bloom_view[i]);
+        if (g_blit_hw.bloom_tex[i]) wgpuTextureRelease(g_blit_hw.bloom_tex[i]);
+        g_blit_hw.bloom_tex[i] = nt[i];
+        g_blit_hw.bloom_view[i] = nv[i];
+    }
+    for (int i = 0; i < 2; ++i) {
+        if (g_blit_hw.bloom_up_view[i]) wgpuTextureViewRelease(g_blit_hw.bloom_up_view[i]);
+        if (g_blit_hw.bloom_up_tex[i]) wgpuTextureRelease(g_blit_hw.bloom_up_tex[i]);
+        g_blit_hw.bloom_up_tex[i] = nu[i];
+        g_blit_hw.bloom_up_view[i] = nvu[i];
+    }
+    g_blit_hw.bloom_w = w;
+    g_blit_hw.bloom_h = h;
+    rebuild_blit_groups();
+    const bool ready = g_blit_hw.bloom_down_group[0] && g_blit_hw.bloom_down_group[1] &&
+                       g_blit_hw.bloom_up_group[0] && g_blit_hw.bloom_up_group[1] &&
+                       g_blit_hw.groups[0] && g_blit_hw.groups[1];
+    if (ready) {
+        std::fprintf(stderr, "[gpu] half-res Kawase bloom targets ready (%ux%u -> %ux%u/%ux%u/%ux%u)\n",
+                     w, h, w0, h0, w1, h1, w2, h2);
+    }
+    return ready;
+}
+
+bool ensure_aogi_targets(std::uint32_t w, std::uint32_t h) {
+    if (!g_device || !g_blit_hw.layout || !g_blit_hw.aogi_half_pipeline || !g_blit_hw.aogi_blur_pipeline || w == 0 || h == 0)
+        return false;
+    if (g_blit_hw.aogi_w == w && g_blit_hw.aogi_h == h &&
+        g_blit_hw.aogi_raw_tex && g_blit_hw.aogi_blur_tex && g_blit_hw.aogi_blur_group)
+        return true;
+
+    const std::uint32_t hw = std::max(1u, w / 2u), hh = std::max(1u, h / 2u);
+    WGPUTexture nraw = nullptr, nblur = nullptr;
+    WGPUTextureView vraw = nullptr, vblur = nullptr;
+    if (!create_post_target(hw, hh, nraw, vraw) || !create_post_target(hw, hh, nblur, vblur)) {
+        if (vraw) wgpuTextureViewRelease(vraw); if (nraw) wgpuTextureRelease(nraw);
+        if (vblur) wgpuTextureViewRelease(vblur); if (nblur) wgpuTextureRelease(nblur);
+        return false;
+    }
+    if (g_blit_hw.aogi_raw_view) wgpuTextureViewRelease(g_blit_hw.aogi_raw_view);
+    if (g_blit_hw.aogi_raw_tex) wgpuTextureRelease(g_blit_hw.aogi_raw_tex);
+    if (g_blit_hw.aogi_blur_view) wgpuTextureViewRelease(g_blit_hw.aogi_blur_view);
+    if (g_blit_hw.aogi_blur_tex) wgpuTextureRelease(g_blit_hw.aogi_blur_tex);
+    g_blit_hw.aogi_raw_tex = nraw;
+    g_blit_hw.aogi_raw_view = vraw;
+    g_blit_hw.aogi_blur_tex = nblur;
+    g_blit_hw.aogi_blur_view = vblur;
+    g_blit_hw.aogi_w = w;
+    g_blit_hw.aogi_h = h;
+    rebuild_blit_groups();
+    const bool ready = g_blit_hw.aogi_blur_group != nullptr && g_blit_hw.groups[0] && g_blit_hw.groups[1];
+    if (ready) {
+        std::fprintf(stderr, "[gpu] half-res bilateral AO/GI targets ready (%ux%u -> %ux%u)\n", w, h, hw, hh);
+    }
+    return ready;
+}
+
+bool ensure_fmv_deblock_texture(std::uint32_t w, std::uint32_t h) {
+    if (!g_device || !g_blit_hw.layout || !g_blit_hw.fmv_deblock_pipeline || w == 0 || h == 0) return false;
+    if (g_blit_hw.fmv_w == w && g_blit_hw.fmv_h == h && g_blit_hw.fmv_tex && g_blit_hw.fmv_view && g_blit_hw.fmv_group)
+        return true;
+    WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    td.dimension = WGPUTextureDimension_2D;
+    td.size = {w, h, 1};
+    td.mipLevelCount = 1;
+    td.sampleCount = 1;
+    td.format = WGPUTextureFormat_RGBA8Unorm;
+    td.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+    WGPUTexture nt = wgpuDeviceCreateTexture(g_device, &td);
+    WGPUTextureView nv = nt ? wgpuTextureCreateView(nt, nullptr) : nullptr;
+    if (!nv) {
+        if (nt) wgpuTextureRelease(nt);
+        return false;
+    }
+    if (g_blit_hw.fmv_view) wgpuTextureViewRelease(g_blit_hw.fmv_view);
+    if (g_blit_hw.fmv_tex) wgpuTextureRelease(g_blit_hw.fmv_tex);
+    g_blit_hw.fmv_tex = nt;
+    g_blit_hw.fmv_view = nv;
+    g_blit_hw.fmv_w = w;
+    g_blit_hw.fmv_h = h;
+    rebuild_blit_groups();
+    return g_blit_hw.fmv_group != nullptr;
 }
 
 bool ensure_blit_color_textures(std::uint32_t w, std::uint32_t h) {
@@ -5836,6 +6606,10 @@ bool attach_surface(const SurfaceTarget &target) {
         // Triple-buffered Vulkan swapchain prevents AMD/RDNA scanout acquire stalls (wgpu-native defaults to 2)
         g_frame_latency = 3;
     }
+    g_default_frame_latency = g_frame_latency;
+    if (g_low_latency_mode.load(std::memory_order_relaxed)) {
+        g_frame_latency = 1u;
+    }
     {
         g_supported_present_modes.clear();
         std::string offers;
@@ -5858,10 +6632,10 @@ bool attach_surface(const SurfaceTarget &target) {
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
     md.nextInChain = &source.chain;
     WGPUShaderModule module = wgpuDeviceCreateShaderModule(g_device, &md);
-    WGPUBindGroupLayoutEntry le[7] = {
+    WGPUBindGroupLayoutEntry le[9] = {
         WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
         WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
-        WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
+        WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
     };
     le[0].binding = 0;
     le[0].visibility = WGPUShaderStage_Fragment;
@@ -5887,27 +6661,44 @@ bool attach_surface(const SurfaceTarget &target) {
     le[6].visibility = WGPUShaderStage_Fragment;
     le[6].texture.sampleType = WGPUTextureSampleType_UnfilterableFloat;
     le[6].texture.viewDimension = WGPUTextureViewDimension_2D;
+    le[7].binding = 7;
+    le[7].visibility = WGPUShaderStage_Fragment;
+    le[7].texture.sampleType = WGPUTextureSampleType_Float;
+    le[7].texture.viewDimension = WGPUTextureViewDimension_2D;
+    le[8].binding = 8;
+    le[8].visibility = WGPUShaderStage_Fragment;
+    le[8].texture.sampleType = WGPUTextureSampleType_Float;
+    le[8].texture.viewDimension = WGPUTextureViewDimension_2D;
     WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
-    ld.entryCount = 7;
+    ld.entryCount = 9;
     ld.entries = le;
     g_blit_hw.layout = wgpuDeviceCreateBindGroupLayout(g_device, &ld);
     WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
     pld.bindGroupLayoutCount = 1;
     pld.bindGroupLayouts = &g_blit_hw.layout;
     WGPUPipelineLayout pipeline_layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
-    WGPUColorTargetState color = WGPU_COLOR_TARGET_STATE_INIT;
-    color.format = g_surface_format;
-    WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
-    fragment.module = module;
-    fragment.entryPoint = view("fs");
-    fragment.targetCount = 1;
-    fragment.targets = &color;
-    WGPURenderPipelineDescriptor rd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
-    rd.layout = pipeline_layout;
-    rd.vertex.module = module;
-    rd.vertex.entryPoint = view("vs");
-    rd.fragment = &fragment;
-    g_blit = wgpuDeviceCreateRenderPipeline(g_device, &rd);
+    auto make_post_pipe = [&](const char *entry, WGPUTextureFormat fmt) -> WGPURenderPipeline {
+        WGPUColorTargetState col = WGPU_COLOR_TARGET_STATE_INIT;
+        col.format = fmt;
+        WGPUFragmentState frag = WGPU_FRAGMENT_STATE_INIT;
+        frag.module = module;
+        frag.entryPoint = view(entry);
+        frag.targetCount = 1;
+        frag.targets = &col;
+        WGPURenderPipelineDescriptor prd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+        prd.layout = pipeline_layout;
+        prd.vertex.module = module;
+        prd.vertex.entryPoint = view("vs");
+        prd.fragment = &frag;
+        return wgpuDeviceCreateRenderPipeline(g_device, &prd);
+    };
+    g_blit = make_post_pipe("fs", g_surface_format);
+    g_blit_hw.fmv_deblock_pipeline = make_post_pipe("fs_fmv_deblock", WGPUTextureFormat_RGBA8Unorm);
+    g_blit_hw.bloom_extract_pipeline = make_post_pipe("fs_bloom_extract", WGPUTextureFormat_RGBA16Float);
+    g_blit_hw.bloom_down_pipeline    = make_post_pipe("fs_bloom_down",    WGPUTextureFormat_RGBA16Float);
+    g_blit_hw.bloom_up_pipeline      = make_post_pipe("fs_bloom_up",      WGPUTextureFormat_RGBA16Float);
+    g_blit_hw.aogi_half_pipeline     = make_post_pipe("fs_ao_gi_half",    WGPUTextureFormat_RGBA16Float);
+    g_blit_hw.aogi_blur_pipeline     = make_post_pipe("fs_ao_gi_blur",    WGPUTextureFormat_RGBA16Float);
     wgpuShaderModuleRelease(module);
     wgpuPipelineLayoutRelease(pipeline_layout);
     g_blit_params = make_buffer(144, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
@@ -5919,6 +6710,27 @@ bool attach_surface(const SurfaceTarget &target) {
     samp_d.mipmapFilter = WGPUMipmapFilterMode_Linear;
     samp_d.maxAnisotropy = static_cast<std::uint16_t>(std::clamp(ps2::video_params().anisotropic_filtering, 1, 16));
     g_blit_hw.linear_sampler = wgpuDeviceCreateSampler(g_device, &samp_d);
+    {
+        WGPUTextureDescriptor ptd = WGPU_TEXTURE_DESCRIPTOR_INIT;
+        ptd.dimension = WGPUTextureDimension_2D;
+        ptd.size = {1, 1, 1};
+        ptd.mipLevelCount = 1;
+        ptd.sampleCount = 1;
+        ptd.format = WGPUTextureFormat_RGBA8Unorm;
+        ptd.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+        g_blit_hw.post_dummy_tex = wgpuDeviceCreateTexture(g_device, &ptd);
+        g_blit_hw.post_dummy_view = g_blit_hw.post_dummy_tex ? wgpuTextureCreateView(g_blit_hw.post_dummy_tex, nullptr) : nullptr;
+        if (g_blit_hw.post_dummy_tex) {
+            const std::uint8_t zero_px[4] = {0, 0, 0, 255};
+            WGPUTexelCopyTextureInfo pdst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+            pdst.texture = g_blit_hw.post_dummy_tex;
+            WGPUTexelCopyBufferLayout play = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+            play.bytesPerRow = 4;
+            play.rowsPerImage = 1;
+            const WGPUExtent3D pext{1, 1, 1};
+            wgpuQueueWriteTexture(g_queue, &pdst, zero_px, 4, &play, &pext);
+        }
+    }
     // Allocate 1x1 dummy textures so both bind groups are valid immediately (resized lazily on first present)
     ensure_blit_color_textures(1, 1);
     ensure_blit_depth_texture(1, 1);
@@ -6031,6 +6843,13 @@ struct FakeStatus {
 // rectangle of the second read circuit that goes over it (all zero when there is none).
 // The display kernel's work: the picture comes from a card target when one holds it current, else from memory (after what the card holds newer there is written back).
 void push_display(const DisplaySource &src, std::uint32_t scratch_at, std::uint32_t param) {
+    if (nfg_hwgs::active() && nfg_hwgs::takeover_enabled()) {
+        if (nfg_hwgs::try_display(static_cast<std::uint32_t>(g_commands.size()),
+                                  src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height,
+                                  scratch_at, src.halved, src.overlay.active)) {
+            return;
+        }
+    }
     if (g_live) {
         const DisplayOverlay &o = src.overlay;
         hw::live_position(static_cast<std::uint32_t>(g_commands.size()));
@@ -6099,17 +6918,38 @@ void sync_live_present_and_sampler_prefs(const ps2::VideoParams &vp) {
     }
 }
 
+// SSAO and SSGI: resolves the depth of a scene drawn since the last picture into a slot, and picks the slot of the frame
+// buffer on screen (scene_depth.hpp says why they differ). True when the effects have depth for this picture.
+bool resolve_scene_depth(const DisplaySource &src, const ps2::VideoParams &vp) {
+    g_scene_depth.next_picture();
+    const SceneDepthSource scene = g_scene_depth.take();
+    g_depth_copy_slot = SceneDepth::kSlots;
+    if ((vp.ssao <= 0.001f && vp.ssgi <= 0.001f) || ps2::fmv_active() || src.width == 0 || src.height == 0) {
+        g_scene_depth.forget();
+        g_depth_view = {};
+        return false;
+    }
+    g_depth_view = src;
+    if (scene.valid) resolve_depth(scene, src);
+    const std::uint32_t shown = g_scene_depth.find(src.fbp);
+    if (shown == SceneDepth::kSlots) return false;
+    g_depth_w = g_scene_depth.slot(shown).width;
+    g_depth_h = g_scene_depth.slot(shown).height;
+    g_depth_copy_slot = shown;
+    return true;
+}
+
 bool present(const DisplaySource &src) {
     if (!g_surface) return false;
     static PresentLog log;
+    log.on = log.report || ps2::hitch::on() || ps2::hitch::picture_hook_set();  // the stutter log can start and stop during a run
     const double flush0 = log.flush, acquire0 = log.acquire, submit0 = log.submit, present0 = log.present;
     if (log.on) log.mark = PresentLog::Clock::now();
     flush_all();
     if (log.on) log.lap(log.flush);
     const ps2::VideoParams vp = ps2::video_params();
     if (vp.skip_present) {
-        g_scene_z_area = 0;
-        g_scene_z_valid = false;
+        resolve_scene_depth(src, vp);
         submit(nullptr);
         return true;
     }
@@ -6122,21 +6962,11 @@ bool present(const DisplaySource &src) {
     const bool blend = weave_1x_on && src.halved && g_scale == 1u && g_have_previous && g_last_width == src.width && g_last_height == src.height && vp.deinterlace && !weave_env_off;
     const std::uint32_t param = display_params(src, current);
     push_display(src, current, param);
-    // Resolve active PS2 GS Z-buffer on GPU into half-res g_depth only when SSAO or SSGI is active
-    g_depth_valid = false;
-    const bool need_depth = vp.ssao > 0.001f || vp.ssgi > 0.001f;
-    if (need_depth && g_scene_z_valid && g_depth_group && src.width > 0 && src.height > 0) {
-        g_depth_w = std::min<std::uint32_t>(kMaxDepthW, std::max<std::uint32_t>(1u, (src.width * g_scale + 1u) / 2u));
-        g_depth_h = std::min<std::uint32_t>(kMaxDepthH, std::max<std::uint32_t>(1u, (src.height * g_scale + 1u) / 2u));
-        const std::uint32_t dparam = push_params({g_scene_zbp, g_scene_zbw, g_scene_zpsm, src.width, src.height, g_depth_w, g_depth_h, src.dbx, src.dby, src.halved ? 1u : 0u});
-        g_commands.push_back({kDisplayDepth, (g_depth_w + 7u) / 8u, (g_depth_h + 7u) / 8u, dparam, false, false});
-        g_depth_valid = true;
-    }
-    g_scene_z_area = 0;
-    g_scene_z_valid = false;
+    // After push_display, so an MSAA target is resolved for the display pass first.
+    g_depth_valid = resolve_scene_depth(src, vp);
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
     float vw = sw, vh = sh;
-    if (vp.aspect_mode != 2 && sh > 0.0f) {
+    if ((vp.aspect_mode != 2 || (vp.fmv_keep_43 && ps2::fmv_active())) && sh > 0.0f) {
         const float aspect = ps2::effective_present_aspect(vp, sw / sh);
         vw = std::min(sw, sh * aspect);
         vh = vw / aspect;
@@ -6188,15 +7018,59 @@ bool present(const DisplaySource &src) {
          std::fabs(vp.color_temp) <= 0.001f && vp.scanlines <= 0.001f && vp.ssao <= 0.001f &&
          vp.bloom <= 0.001f && vp.ssgi <= 0.001f && vp.vignette <= 0.001f &&
          vp.film_grain <= 0.001f && !vp.filmic && vp.crt_mask == 0) ? 1u : 0u;
+    std::uint32_t fmv_enh = (ps2::fmv_active() && vp.fmv_upscale > 0)
+        ? static_cast<std::uint32_t>(std::clamp(vp.fmv_upscale, 0, 3))
+        : 0u;
+    std::uint32_t fmv_w = 0u, fmv_h = 0u;
+    g_blit_hw.fmv_2pass_pending = false;
+    if (fmv_enh != 0u) {
+        const auto finfo = ps2::fmv_stream_info();
+        fmv_w = (finfo.width >= 64u && finfo.width <= 1023u)
+            ? finfo.width
+            : std::min<std::uint32_t>(src.width > 0 ? src.width : 640u, 1023u);
+        fmv_h = (finfo.height >= 64u && finfo.height <= 1023u)
+            ? finfo.height
+            : std::min<std::uint32_t>(src.height > 0 ? src.height : 448u, 1023u);
+        if (fmv_enh == 3u) {
+            if (use_hw_tex && ensure_fmv_deblock_texture(fmv_w, fmv_h)) {
+                g_blit_hw.fmv_2pass_pending = true;
+            } else {
+                fmv_enh = 2u;  // Graceful 1-pass fallback if HW blit textures are unavailable
+            }
+        }
+    }
+    const std::uint32_t fmv_db_pct = static_cast<std::uint32_t>(std::clamp(vp.fmv_deblock, 0, 100));
+    const std::uint32_t fmv_sh_pct = static_cast<std::uint32_t>(std::clamp(vp.fmv_sharpness, 0, 100));
+    const std::uint32_t fmv_split_pct = (vp.fmv_split_pos > 0)
+        ? static_cast<std::uint32_t>(std::clamp(vp.fmv_split_pos, 5, 95))
+        : 0u;
+    const std::uint32_t eff_fsr = (fmv_enh != 0u)
+        ? ((fmv_db_pct & 0x7Fu) | ((fmv_sh_pct & 0x7Fu) << 7u) | (1u << 14u) | ((fmv_split_pct & 0x7Fu) << 15u))
+        : static_cast<std::uint32_t>(std::clamp(vp.fsr_upscale, 0, 2));
+    const float eff_cas = std::clamp(vp.cas_sharpen, 0.0f, 1.0f);
+    std::uint32_t half_opts = 0u;
+    const bool allow_half = !post_bypass && fmv_enh == 0u && !(g_fmv.on && g_fmv.group && g_fmv.pipeline && g_fmv.width > 0 && g_fmv.height > 0);
+    g_blit_hw.bloom_pending = false;
+    g_blit_hw.aogi_pending = false;
+    if (allow_half && use_hw_tex && vp.bloom > 0.001f && ensure_bloom_targets(out_w, out_h)) {
+        g_blit_hw.bloom_pending = true;
+        half_opts |= (1u << 26u);
+    }
+    if (allow_half && use_hw_tex && use_depth_tex && g_depth_valid && (vp.ssao > 0.001f || vp.ssgi > 0.001f) && ensure_aogi_targets(out_w, out_h)) {
+        g_blit_hw.aogi_pending = true;
+        half_opts |= (1u << 27u);
+    }
+    g_half_res_postfx_active.store(g_blit_hw.bloom_pending || g_blit_hw.aogi_pending, std::memory_order_relaxed);
     const std::uint32_t blit[36] = {
         out_w, out_h, current, previous, blend ? 1u : 0u,
         static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh),
-        ps2::video_options() | (vp.ssaa_downsample ? 8u : 0u),
+        (ps2::video_options() & 7u) | (vp.ssaa_downsample ? 8u : 0u) |
+            (fmv_enh << 4u) | ((fmv_w & 1023u) << 6u) | ((fmv_h & 1023u) << 16u) | half_opts,
         f2u(vp.brightness), f2u(vp.contrast), f2u(vp.saturation), f2u(vp.gamma), f2u(vp.scanlines),
         f2u(vp.ssao), f2u(vp.bloom), f2u(vp.ssgi), f2u(vp.vignette), vp.filmic ? 1u : 0u,
         g_depth_w, g_depth_h, g_depth_valid ? 1u : 0u, use_hw_tex ? 1u : 0u, use_depth_tex ? 1u : 0u,
         vp.photo_mode ? 1u : 0u, f2u(vp.photo_pan_x), f2u(vp.photo_pan_y), f2u(vp.photo_zoom), f2u(roll_rad),
-        static_cast<std::uint32_t>(std::clamp(vp.fsr_upscale, 0, 2)), f2u(std::clamp(vp.cas_sharpen, 0.0f, 1.0f)),
+        eff_fsr, f2u(eff_cas),
         static_cast<std::uint32_t>(std::clamp(vp.aa_mode, 0, 2)), f2u(std::clamp(vp.color_temp, -1.0f, 1.0f)),
         f2u(std::clamp(vp.film_grain, 0.0f, 1.0f)), static_cast<std::uint32_t>(std::clamp(vp.crt_mask, 0, 2)),
         static_cast<std::uint32_t>(g_field & 0xFFFFu), post_bypass
@@ -6238,6 +7112,7 @@ bool present(const DisplaySource &src) {
     post::g_present_texture = st.texture;
     submit(target);
     post::g_present_texture = nullptr;
+    if (vp.ssao > 0.001f || vp.ssgi > 0.001f) nfg_hwgs::want_scene_depth();
     if (log.on) log.lap(log.submit);
     if (!post::g_presented_async) {  // else the submit thread presents it and releases the texture (post)
 #ifndef __EMSCRIPTEN__
@@ -6258,6 +7133,9 @@ bool present(const DisplaySource &src) {
         wgpuTextureRelease(st.texture);
     }
     ps2::hitch::enter_present_stage(nullptr);
+    if (log.on && !ps2::hitch::on()) {  // the stutter log alone: the steps of this picture, nothing printed
+        ps2::hitch::picture_times() = {log.flush - flush0, log.acquire - acquire0, log.submit - submit0, log.present - present0};
+    }
     if (ps2::hitch::on()) {  // PS2_HITCH_LOG=<ms>: a picture whose hand-over took long, with the steps of it (docs/hitches.md)
         const double f = log.flush - flush0, a = log.acquire - acquire0, s = log.submit - submit0, p = log.present - present0;
         ps2::hitch::picture_times() = {f, a, s, p};
@@ -6346,7 +7224,8 @@ bool make_overlay_pipeline() {
     g_overlay.pipeline = wgpuDeviceCreateRenderPipeline(g_device, &rd);
     wgpuShaderModuleRelease(module);
     wgpuPipelineLayoutRelease(pipeline_layout);
-    g_overlay.rect = make_buffer(16, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+    g_overlay.rect[0] = make_buffer(16, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+    g_overlay.rect[1] = make_buffer(16, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
     if (!g_overlay.pipeline) std::fprintf(stderr, "[gpu] cannot make the overlay's pipeline: the quick menu is not shown\n");
     return g_overlay.pipeline != nullptr;
 }
@@ -6354,39 +7233,50 @@ bool make_overlay_pipeline() {
 }  // namespace
 
 void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t x, std::uint32_t y) {
-    post::drain();
     if (!rgba || !width || !height || !g_surface) {
         g_overlay.on = false;
         return;
     }
-    if (!g_overlay.pipeline && !make_overlay_pipeline()) return;
+    if (!g_overlay.pipeline) {
+        post::drain();
+        if (!make_overlay_pipeline()) return;
+    }
+    // Alternate between 2 double-buffered overlay slots so steady-state HUD/Co-op repaints
+    // never race post::loop() AND never stall the async GPU submit thread on post::drain().
+    const int next_slot = g_overlay.slot ^ 1;
+    if (!g_overlay.rect[next_slot]) {
+        post::drain();
+        g_overlay.rect[next_slot] = make_buffer(16, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+    }
     const std::uint64_t bytes = static_cast<std::uint64_t>(width) * height * 4;
-    if (bytes > g_overlay.capacity) {
-        if (g_overlay.group) wgpuBindGroupRelease(g_overlay.group);
-        if (g_overlay.pixels) wgpuBufferRelease(g_overlay.pixels);
-        g_overlay.capacity = std::max<std::uint64_t>(bytes, 1u << 20);
-        g_overlay.pixels = make_buffer(g_overlay.capacity, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+    if (bytes > g_overlay.capacity[next_slot]) {
+        post::drain();
+        if (g_overlay.group[next_slot]) { wgpuBindGroupRelease(g_overlay.group[next_slot]); g_overlay.group[next_slot] = nullptr; }
+        if (g_overlay.pixels[next_slot]) { wgpuBufferRelease(g_overlay.pixels[next_slot]); g_overlay.pixels[next_slot] = nullptr; }
+        g_overlay.capacity[next_slot] = std::max<std::uint64_t>(bytes, 1u << 20);
+        g_overlay.pixels[next_slot] = make_buffer(g_overlay.capacity[next_slot], WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
         WGPUBindGroupEntry be[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
         be[0].binding = 0;
-        be[0].buffer = g_overlay.pixels;
+        be[0].buffer = g_overlay.pixels[next_slot];
         be[0].size = WGPU_WHOLE_SIZE;
         be[1].binding = 1;
-        be[1].buffer = g_overlay.rect;
+        be[1].buffer = g_overlay.rect[next_slot];
         be[1].size = 16;
         WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
         bd.layout = g_overlay.layout;
         bd.entryCount = 2;
         bd.entries = be;
-        g_overlay.group = wgpuDeviceCreateBindGroup(g_device, &bd);
+        g_overlay.group[next_slot] = wgpuDeviceCreateBindGroup(g_device, &bd);
     }
-    wgpuQueueWriteBuffer(g_queue, g_overlay.pixels, 0, rgba, bytes);
+    wgpuQueueWriteBuffer(g_queue, g_overlay.pixels[next_slot], 0, rgba, bytes);
     const std::uint32_t rect[4] = {x, y, width, height};
-    wgpuQueueWriteBuffer(g_queue, g_overlay.rect, 0, rect, sizeof rect);
+    wgpuQueueWriteBuffer(g_queue, g_overlay.rect[next_slot], 0, rect, sizeof rect);
+    g_overlay.slot = next_slot;
     g_overlay.x = x;
     g_overlay.y = y;
     g_overlay.width = width;
     g_overlay.height = height;
-    g_overlay.on = g_overlay.group != nullptr;
+    g_overlay.on = g_overlay.group[next_slot] != nullptr;
 }
 
 void set_toast_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t x, std::uint32_t y) {
@@ -6749,7 +7639,7 @@ bool present_again() {
     sync_live_present_and_sampler_prefs(vp);
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
     float vw = sw, vh = sh;
-    if (vp.aspect_mode != 2 && sh > 0.0f) {
+    if ((vp.aspect_mode != 2 || (vp.fmv_keep_43 && ps2::fmv_active())) && sh > 0.0f) {
         const float aspect = ps2::effective_present_aspect(vp, sw / sh);
         vw = std::min(sw, sh * aspect);
         vh = vw / aspect;
@@ -6761,15 +7651,62 @@ bool present_again() {
          std::fabs(vp.color_temp) <= 0.001f && vp.scanlines <= 0.001f && vp.ssao <= 0.001f &&
          vp.bloom <= 0.001f && vp.ssgi <= 0.001f && vp.vignette <= 0.001f &&
          vp.film_grain <= 0.001f && !vp.filmic && vp.crt_mask == 0) ? 1u : 0u;
+    std::uint32_t fmv_enh = (ps2::fmv_active() && vp.fmv_upscale > 0)
+        ? static_cast<std::uint32_t>(std::clamp(vp.fmv_upscale, 0, 3))
+        : 0u;
+    std::uint32_t fmv_w = 0u, fmv_h = 0u;
+    g_blit_hw.fmv_2pass_pending = false;
+    if (fmv_enh != 0u) {
+        const auto finfo = ps2::fmv_stream_info();
+        fmv_w = (finfo.width >= 64u && finfo.width <= 1023u)
+            ? finfo.width
+            : std::min<std::uint32_t>(g_last_width > 0 ? g_last_width : 640u, 1023u);
+        fmv_h = (finfo.height >= 64u && finfo.height <= 1023u)
+            ? finfo.height
+            : std::min<std::uint32_t>(g_last_height > 0 ? g_last_height : 448u, 1023u);
+        if (fmv_enh == 3u) {
+            if (g_blit_hw.last_used_hw_tex && ensure_fmv_deblock_texture(fmv_w, fmv_h)) {
+                g_blit_hw.fmv_2pass_pending = true;
+            } else {
+                fmv_enh = 2u;
+            }
+        }
+    }
+    const std::uint32_t fmv_db_pct = static_cast<std::uint32_t>(std::clamp(vp.fmv_deblock, 0, 100));
+    const std::uint32_t fmv_sh_pct = static_cast<std::uint32_t>(std::clamp(vp.fmv_sharpness, 0, 100));
+    const std::uint32_t fmv_split_pct = (vp.fmv_split_pos > 0)
+        ? static_cast<std::uint32_t>(std::clamp(vp.fmv_split_pos, 5, 95))
+        : 0u;
+    const std::uint32_t eff_fsr = (fmv_enh != 0u)
+        ? ((fmv_db_pct & 0x7Fu) | ((fmv_sh_pct & 0x7Fu) << 7u) | (1u << 14u) | ((fmv_split_pct & 0x7Fu) << 15u))
+        : static_cast<std::uint32_t>(std::clamp(vp.fsr_upscale, 0, 2));
+    const float eff_cas = std::clamp(vp.cas_sharpen, 0.0f, 1.0f);
+    std::uint32_t half_opts = 0u;
+    const bool allow_half = !post_bypass && fmv_enh == 0u && !(g_fmv.on && g_fmv.group && g_fmv.pipeline && g_fmv.width > 0 && g_fmv.height > 0);
+    g_blit_hw.bloom_pending = false;
+    g_blit_hw.aogi_pending = false;
+    if (allow_half && g_blit_hw.last_used_hw_tex && g_blit_hw.color_w > 0 && g_blit_hw.color_h > 0 &&
+        vp.bloom > 0.001f && ensure_bloom_targets(g_blit_hw.color_w, g_blit_hw.color_h)) {
+        g_blit_hw.bloom_pending = true;
+        half_opts |= (1u << 26u);
+    }
+    if (allow_half && g_blit_hw.last_used_hw_tex && g_blit_hw.last_used_depth_tex && g_depth_valid &&
+        g_blit_hw.color_w > 0 && g_blit_hw.color_h > 0 &&
+        (vp.ssao > 0.001f || vp.ssgi > 0.001f) && ensure_aogi_targets(g_blit_hw.color_w, g_blit_hw.color_h)) {
+        g_blit_hw.aogi_pending = true;
+        half_opts |= (1u << 27u);
+    }
+    g_half_res_postfx_active.store(g_blit_hw.bloom_pending || g_blit_hw.aogi_pending, std::memory_order_relaxed);
     const std::uint32_t tail[post::kBlitWords - 5] = {
         static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh),
-        ps2::video_options() | (vp.ssaa_downsample ? 8u : 0u),
+        (ps2::video_options() & 7u) | (vp.ssaa_downsample ? 8u : 0u) |
+            (fmv_enh << 4u) | ((fmv_w & 1023u) << 6u) | ((fmv_h & 1023u) << 16u) | half_opts,
         f2u(vp.brightness), f2u(vp.contrast), f2u(vp.saturation), f2u(vp.gamma), f2u(vp.scanlines),
         f2u(vp.ssao), f2u(vp.bloom), f2u(vp.ssgi), f2u(vp.vignette), vp.filmic ? 1u : 0u,
         g_depth_w, g_depth_h, g_depth_valid ? 1u : 0u,
         g_blit_hw.last_used_hw_tex ? 1u : 0u, g_blit_hw.last_used_depth_tex ? 1u : 0u,
         vp.photo_mode ? 1u : 0u, f2u(vp.photo_pan_x), f2u(vp.photo_pan_y), f2u(vp.photo_zoom), f2u(roll_rad),
-        static_cast<std::uint32_t>(std::clamp(vp.fsr_upscale, 0, 2)), f2u(std::clamp(vp.cas_sharpen, 0.0f, 1.0f)),
+        eff_fsr, f2u(eff_cas),
         static_cast<std::uint32_t>(std::clamp(vp.aa_mode, 0, 2)), f2u(std::clamp(vp.color_temp, -1.0f, 1.0f)),
         f2u(std::clamp(vp.film_grain, 0.0f, 1.0f)), static_cast<std::uint32_t>(std::clamp(vp.crt_mask, 0, 2)),
         static_cast<std::uint32_t>(g_field & 0xFFFFu), post_bypass
@@ -6823,6 +7760,103 @@ const std::string &active_backend() { return g_active_backend; }
 std::uint32_t active_scale() { return g_scale; }
 std::uint32_t allocated_scale_limit() { return g_allocated_scale; }
 double recent_submit_ms() { return g_recent_submit_ms.load(std::memory_order_relaxed); }
+bool half_res_postfx_active() { return g_half_res_postfx_active.load(std::memory_order_relaxed); }
+std::uint32_t active_frame_latency() { return g_frame_latency ? g_frame_latency : 2u; }
+
+std::string format_diagnostic_markdown() {
+    std::string md;
+    md.reserve(1024);
+    const char *path_name = "Stock gs.wgsl Compute";
+    if (nfg_hwgs::active()) {
+        path_name = nfg_hwgs::takeover_enabled() ? "NFG-HWGS Hardware Takeover" : "NFG-HWGS Shadow (gs.wgsl output)";
+    } else if (g_live) {
+        path_name = "Upstream hwdraw Live";
+    }
+    char buf[512]{};
+    const double avg_gpu_ms = g_measured ? (static_cast<double>(g_measured_ns) / static_cast<double>(g_measured) / 1e6) : 0.0;
+    std::snprintf(buf, sizeof(buf),
+                  "## PS2 GPU / GS Internals\n"
+                  "- **Active Renderer Path:** %s\n"
+                  "- **Scale / Limits:** %ux (alloc limit %ux, max safe %ux) | **Tile Size:** %d | **Submits:** %llu | **Recent Submit:** %.2f ms\n",
+                  path_name,
+                  g_scale, g_allocated_scale, max_safe_scale(),
+                  g_tile,
+                  static_cast<unsigned long long>(g_submits),
+                  recent_submit_ms());
+    md += buf;
+    if (g_measured > 0) {
+        std::snprintf(buf, sizeof(buf), "- **GPU Pass Timestamp Avg:** %.2f ms (%llu samples)\n",
+                      avg_gpu_ms, static_cast<unsigned long long>(g_measured));
+        md += buf;
+    }
+    std::snprintf(buf, sizeof(buf),
+                  "- **Subsystems:** submit_thread=%s | low_latency=%s (lat=%u) | gpu_bin=%s | half_res_postfx=%s | dec_cache=%s | tex_shadow=%s\n"
+                  "- **gs.wgsl Dispatches:** upload=%llu copy_read=%llu copy_write=%llu load_clut=%llu display=%llu raster=%llu resolve=%llu snapshot=%llu decode=%llu raster_gpu=%llu display_depth=%llu\n\n",
+                  submit_thread_enabled() ? "ON" : "OFF",
+                  low_latency_enabled() ? "ON" : "OFF",
+                  active_frame_latency(),
+                  gpu_binning_enabled() ? "ON" : "OFF",
+                  half_res_postfx_active() ? "ON" : "OFF",
+                  g_dec_on ? "ON" : "OFF",
+                  tex_shadow_active() ? "ON" : "OFF",
+                  static_cast<unsigned long long>(g_dispatches[kUpload]),
+                  static_cast<unsigned long long>(g_dispatches[kCopyRead]),
+                  static_cast<unsigned long long>(g_dispatches[kCopyWrite]),
+                  static_cast<unsigned long long>(g_dispatches[kLoadClut]),
+                  static_cast<unsigned long long>(g_dispatches[kDisplay]),
+                  static_cast<unsigned long long>(g_dispatches[kRaster]),
+                  static_cast<unsigned long long>(g_dispatches[kResolve]),
+                  static_cast<unsigned long long>(g_dispatches[kSnapshot]),
+                  static_cast<unsigned long long>(g_dispatches[kDecode]),
+                  static_cast<unsigned long long>(g_dispatches[kRasterGpu]),
+                  static_cast<unsigned long long>(g_dispatches[kDisplayDepth]));
+    md += buf;
+    md += nfg_hwgs::format_diagnostic_markdown();
+    return md;
+}
+
+HwgsHudStats hwgs_hud_stats() {
+    const auto s = nfg_hwgs::hud_snapshot();
+    HwgsHudStats out{};
+    out.enabled = s.enabled;
+    out.takeover = s.takeover;
+    out.active = s.active;
+    out.scale = s.scale;
+    out.msaa = s.msaa;
+    out.compiled_pipelines = s.compiled_pipelines;
+    out.total_pipelines = s.total_pipelines;
+    out.batches_total = s.batches_total;
+    out.batches_hw = s.batches_hw;
+    out.shapes_hw = s.shapes_hw;
+    out.hw_eligible_pct = s.hw_eligible_pct;
+    out.passes = s.passes;
+    out.draws = s.draws;
+    out.verts = s.verts;
+    out.loads = s.loads;
+    out.stores = s.stores;
+    out.displays = s.displays;
+    out.target_count = s.target_count;
+    out.target_vram_mb = s.target_vram_mb;
+    out.top_fallback_reason = s.top_fallback_reason;
+    out.top_fallback_count = s.top_fallback_count;
+    return out;
+}
+
+StutterCounters stutter_counters() {
+    const nfg_hwgs::Stats s = nfg_hwgs::stats();
+    StutterCounters out{};
+    out.hwgs_active = nfg_hwgs::active();
+    out.hwgs_batches_hw = s.batches_hw;
+    out.hwgs_batches_fallback = s.batches_fallback;
+    out.hwgs_shapes_fallback = s.shapes_fallback;
+    out.pipelines_waited = s.pipelines_waited;
+    out.pipeline_wait_us = s.pipeline_wait_us;
+    out.surfaces_made = s.surfaces_made;
+    out.surface_make_us = s.surface_make_us;
+    out.downloads_waited = g_downloads_waited;
+    out.download_wait_us = g_download_wait_us;
+    return out;
+}
 
 namespace {
 struct AsyncGameShot {
@@ -6888,8 +7922,85 @@ bool poll_async_game_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &widt
     return true;
 }
 
+namespace {
+// Makes g_vram, g_scratch and g_readback big enough for `scale` (sizes as in init) and carries over the 1x VRAM copy
+// that set_live_scale step 1 left at the start of g_scratch. The old buffers are released; WebGPU keeps them alive
+// until work already submitted is done with them.
+bool grow_scaled_buffers(std::uint32_t scale) {
+    const std::uint64_t s2 = static_cast<std::uint64_t>(scale) * scale;
+    const std::uint64_t copy_words = (1ull << 20) * s2, field_words = (1ull << 19) * s2;
+    WGPUBuffer vram = make_buffer(static_cast<std::uint64_t>(kMemorySize) * s2, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
+    // CopyDst too, for the carried-over copy below (init makes it without, as nothing copies into it there)
+    WGPUBuffer scratch = make_buffer((copy_words + 2ull * field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
+    WGPUBuffer readback = make_buffer(copy_words * 4, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
+    if (!vram || !scratch || !readback) {
+        if (vram) wgpuBufferRelease(vram);
+        if (scratch) wgpuBufferRelease(scratch);
+        if (readback) wgpuBufferRelease(readback);
+        std::fprintf(stderr, "[gpu] could not grow GS buffers to %ux; the new scale applies on next start\n", scale);
+        return false;
+    }
+    WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
+    wgpuCommandEncoderCopyBufferToBuffer(enc, g_scratch, 0, scratch, 0, kMemorySize);
+    WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
+    wgpuQueueSubmit(g_queue, 1, &cmd);
+    wgpuCommandBufferRelease(cmd);
+    wgpuCommandEncoderRelease(enc);
+
+    wgpuBufferRelease(g_vram);
+    wgpuBufferRelease(g_scratch);
+    wgpuBufferRelease(g_readback);
+    g_vram = vram;
+    g_scratch = scratch;
+    g_readback = readback;
+    g_allocated_scale = scale;
+
+    rebuild_group();
+    rebuild_blit_groups();
+    if (g_fmv.group) { wgpuBindGroupRelease(g_fmv.group); g_fmv.group = nullptr; }
+    g_fmv.width = g_fmv.height = 0;  // set_fmv_frame makes its texture and group again on the next frame
+    nfg_hwgs::set_buffers(g_vram, g_scratch);
+    std::fprintf(stderr, "[gpu] GS buffers grown live to %ux (~%llu MiB)\n", scale,
+                 static_cast<unsigned long long>(estimate_vram_bytes(scale) >> 20));
+    return true;
+}
+}  // namespace
+
+void set_foliage_sway(bool on) {
+    // Leaves are found by their texture hash like the spider above, so the CPU copy of graphics memory is filled on the next
+    // frame when the breeze is turned on mid-game.
+    if (on && g_device && !foliage::on()) g_shadow_vram_sync_needed.store(true, std::memory_order_relaxed);
+    foliage::set_on(on);
+}
+bool foliage_sway() { return foliage::on(); }
+
+void set_arachnophobia(bool on) {
+    // The spider is found by its texture hash, read from the CPU copy of graphics memory. Turned on mid-game, that copy is
+    // filled from the card on the next frame (on the render thread, like the texture dumper), because the spider's texture
+    // was usually uploaded before and would not be in it otherwise.
+    if (on && g_device && !arachno::on()) g_shadow_vram_sync_needed.store(true, std::memory_order_relaxed);
+    arachno::set_on(on);
+}
+bool arachnophobia() { return arachno::on(); }
+
+std::uint32_t live_scale_limit() {
+    // The live path (hwdraw) and bench mode keep their own references to the buffers, so they stay at the launch size.
+    if (!g_device || !g_gs_module || g_live || g_bench.configured) return g_allocated_scale;
+    return std::max(g_allocated_scale, max_safe_scale());
+}
+
 bool set_live_scale(std::uint32_t new_scale) {
-    if (!g_device || !g_gs_module || g_live || new_scale < 1 || new_scale > g_allocated_scale || new_scale > 64) return false;
+    if (!g_device || !g_gs_module || g_live || new_scale < 1 || new_scale > live_scale_limit() || new_scale > 64) {
+        // Said once per reason and scale, as the host may ask again every frame.
+        static std::uint32_t told = 0;
+        const char *why = !g_device ? "no GPU device" : !g_gs_module ? "the GS shader module is gone"
+                        : g_live ? "the experimental PS2_GPU_HW path keeps its buffers" : "above this GPU's safe limit";
+        if (told != new_scale) {
+            told = new_scale;
+            std::fprintf(stderr, "[gpu] live switch to %ux refused: %s (limit %ux); it applies on next start\n", new_scale, why, live_scale_limit());
+        }
+        return false;
+    }
     if (new_scale == g_scale) return true;
     if (!g_raster_mip_ready.load(std::memory_order_acquire)) {
         std::lock_guard<std::mutex> lock(g_raster_mip_lock);
@@ -6949,17 +8060,41 @@ bool set_live_scale(std::uint32_t new_scale) {
             g_scale_cache[new_scale].raster_gpu_mip = make_for_scale(kRasterGpu, true);
         }
 #endif
-        for (int i = 0; i < kPipelines; ++i)
-            if (!g_scale_cache[new_scale].plain[i]) return false;
+        for (int i = 0; i < kPipelines; ++i) {
+            if (!g_scale_cache[new_scale].plain[i]) {
+                for (int j = 0; j < kPipelines; ++j) {
+                    if (g_scale_cache[new_scale].plain[j]) {
+                        wgpuComputePipelineRelease(g_scale_cache[new_scale].plain[j]);
+                        g_scale_cache[new_scale].plain[j] = nullptr;
+                    }
+                }
+                if (g_scale_cache[new_scale].raster_mip) {
+                    wgpuComputePipelineRelease(g_scale_cache[new_scale].raster_mip);
+                    g_scale_cache[new_scale].raster_mip = nullptr;
+                }
+                if (g_scale_cache[new_scale].raster_gpu_mip) {
+                    wgpuComputePipelineRelease(g_scale_cache[new_scale].raster_gpu_mip);
+                    g_scale_cache[new_scale].raster_gpu_mip = nullptr;
+                }
+                std::fprintf(stderr, "[gpu] live switch to %ux failed: the GS programs for that scale did not build\n", new_scale);
+                return false;
+            }
+        }
         g_scale_cache[new_scale].built = true;
     }
 
     flush_all();
+    // NFG-HWGS keeps its latest draws in its own render targets; store them into VRAM before it is resolved.
+    if (nfg_hwgs::active()) nfg_hwgs::on_vram_read(static_cast<std::uint32_t>(g_commands.size()));
     // Step 1: Resolve sample-0 of all 1,048,576 GS VRAM words at old_scale into g_scratch[0..1048575]
     dispatch_linear(kResolve, kMemorySize / 4, push_params({0u, 0u}));
     submit();
     post::drain();
     tiles::drain();
+
+    // Step 1b: a scale above the one the buffers were made for grows them now instead of waiting for a restart.
+    // The 1x copy from step 1 moves to the new scratch; everything bound to the old buffers is bound again.
+    if (new_scale > g_allocated_scale && !grow_scaled_buffers(new_scale)) return false;
 
     // Step 2: Switch g_scale, tile config, and active pipelines (plain + mipmap variants) to new_scale
     const std::uint32_t old_scale = g_scale;
@@ -6981,6 +8116,7 @@ bool set_live_scale(std::uint32_t new_scale) {
     g_blit_hw.last_used_depth_tex = false;
     ++g_setup_generation;
     dec_reset();
+    nfg_hwgs::set_scale(new_scale);  // it read the scale once at init and would keep drawing at the old one
 
     // Step 3: Unresolve g_scratch[0..1048575] into all new_scale^2 subsamples of g_vram
     dispatch_linear(kResolve, kMemorySize / 4, push_params({0u, 1u}));
@@ -6988,10 +8124,10 @@ bool set_live_scale(std::uint32_t new_scale) {
     std::fprintf(stderr, "[gpu] resolution scale switched live on GPU: %ux -> %ux\n", old_scale, new_scale);
     return true;
 }
-std::uint32_t max_safe_scale() {
+namespace {
+std::uint32_t scale_limit(bool vram_guard) {
     // Largest single buffer is g_scratch = 8 MiB * scale^2; also keep u32 word offsets safely below 2^31.
     const std::uint64_t limit = std::min<std::uint64_t>(g_max_binding_bytes, 2048ull << 20);
-    const bool vram_guard = low_ram_vram_guard_active();
     std::uint32_t s = 1;
     while (s < 64) {
         const std::uint64_t next = static_cast<std::uint64_t>(s + 1);
@@ -7001,6 +8137,9 @@ std::uint32_t max_safe_scale() {
     }
     return s;
 }
+}  // namespace
+std::uint32_t max_scale_for_binding() { return scale_limit(false); }
+std::uint32_t max_safe_scale() { return scale_limit(low_ram_vram_guard_active()); }
 std::uint64_t estimate_vram_bytes(std::uint32_t scale) {
     const std::uint64_t s = std::max<std::uint32_t>(1u, scale);
     // g_vram (4 MiB * s^2) + g_scratch (8 MiB * s^2) + g_readback (4 MiB * s^2) + fixed caches (~96 MiB)
@@ -7032,6 +8171,17 @@ void set_present_mode(const std::string &mode) {
     g_present_mode = asked;
     configure_surface();
     std::fprintf(stderr, "[gpu] present mode switched live to %s\n", present_mode_name(g_present_mode));
+}
+bool low_latency_enabled() { return g_low_latency_mode.load(std::memory_order_relaxed); }
+void set_low_latency(bool on) {
+    g_low_latency_mode.store(on, std::memory_order_relaxed);
+    const std::uint32_t target = on ? 1u : g_default_frame_latency;
+    if (target == g_frame_latency) return;
+    g_frame_latency = target;
+    if (!g_surface) return;
+    configure_surface();
+    std::fprintf(stderr, "[gpu] low-latency swapchain: %s (frame latency %s)\n",
+                 on ? "ON" : "OFF", g_frame_latency ? std::to_string(g_frame_latency).c_str() : "default");
 }
 bool submit_thread_enabled() { return post::enabled(); }
 void set_submit_thread_enabled(bool on) {

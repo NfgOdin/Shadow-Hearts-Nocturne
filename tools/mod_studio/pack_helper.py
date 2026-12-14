@@ -1,3 +1,4 @@
+# Written by NFG.
 """PCSX2 (.dds/.png) texture pack conversion bridge for Nocturne Mod Studio."""
 
 from __future__ import annotations

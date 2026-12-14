@@ -1,3 +1,4 @@
+// Written by NFG.
 #pragma once
 
 #include "coop_net.hpp"
@@ -8,6 +9,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -67,6 +69,10 @@ public:
     // - If spectating: fills effective_pad from the adaptive 2-4 frame jitter buffer.
     // Returns true if effective_pad should be applied to controller port 0.
     bool tick_frame(std::uint32_t frame, const PadSample &local_pad, PadSample &effective_pad);
+
+    // Lightweight inter-frame network pump (receives UDP packets & pumps blob chunks without
+    // sending duplicate InputFrames or advancing the jitter buffer on high-frequency window polls).
+    void poll_network();
 
     // True when the host/spectator should hold advancing sys.run_frame() for 1 tick
     // (either sender waiting for pre-handoff checkpoint ACK or spectator waiting for exact frame N).
@@ -312,7 +318,10 @@ private:
     mutable std::uint32_t catchup_phase_ = 0u;
 };
 
-// Parse CLI flags (--coop-host, --coop-join, --coop-code, --coop-relay, --coop-name, --coop-campaign, --coop-port, --coop-slots)
+// Returns number of value arguments consumed by a --coop-* CLI flag (0 or 1), or -1 if not a co-op flag.
+int cli_arg_arity(std::string_view flag);
+
+// Parse CLI flags (--coop-host, --coop-join, --coop-code, --coop-relay, --coop-name, --coop-campaign, --coop-port, --coop-slots, --coop-public, --coop-note, etc.)
 void parse_coop_cli_args(int argc, char **argv, GameKind game, LaunchConfig &out);
 
 // Build CLI arguments for spawning a co-op game process from the Gothic Launcher

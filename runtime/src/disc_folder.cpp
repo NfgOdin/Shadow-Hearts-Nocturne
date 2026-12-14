@@ -11,12 +11,24 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <list>
 #include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace ps2::disc {
 
@@ -31,7 +43,16 @@ struct Span {
 
 struct VirtualDisc {
     static constexpr std::size_t kCacheSlots = 32;
-    static constexpr std::size_t kReadAheadBytes = 256u * 1024u;  // 256 KiB per-slot read-ahead window (128 sectors)
+    static constexpr std::size_t kReadAheadBytes = 256u * 1024u;     // 256 KiB per-slot read-ahead window (128 sectors)
+    static constexpr std::size_t kHotCacheMaxBytes = 128u * 1024u * 1024u; // 128 MiB hot-file LRU RAM cache
+    static constexpr std::size_t kHotFileMaxBytes = 16u * 1024u * 1024u;   // Files <= 16 MiB cached whole in RAM
+    static constexpr std::size_t kMaxMmapViews = 8;                        // Active zero-copy mmap views for >16 MiB archives
+    static constexpr std::uint64_t kMaxMmapFileBytes = 8ull << 30;
+
+    struct HotEntry {
+        std::list<std::uint32_t>::iterator lru_it;
+        std::vector<std::uint8_t> bytes;
+    };
 
     struct CacheSlot {
         std::uint32_t file_id = UINT32_MAX;
@@ -43,12 +64,28 @@ struct VirtualDisc {
     };
 
     std::vector<std::string> files;
+    std::vector<std::uint8_t> file_not_hot;
     std::vector<Span> spans;
     std::uint64_t total_sectors = 0;
     std::uint32_t layer1_sector = 0;
 
     std::mutex lock;
     std::array<CacheSlot, kCacheSlots> cache{};
+    std::size_t hot_bytes = 0;
+    std::unordered_map<std::uint32_t, HotEntry> hot_cache;
+    std::list<std::uint32_t> hot_lru;
+#if defined(_WIN32)
+    struct MmapEntry {
+        HANDLE hfile = INVALID_HANDLE_VALUE;
+        HANDLE hmap = nullptr;
+        const std::uint8_t *view = nullptr;
+        std::uint64_t size = 0;
+        std::uint64_t last_tick = 0;
+        bool failed = false;
+    };
+    std::unordered_map<std::uint32_t, MmapEntry> mmap_cache;
+    std::size_t mmap_active_views = 0;
+#endif
     std::uint64_t tick = 0;
     std::uint32_t short_read_logs = 0;
 
@@ -66,6 +103,95 @@ struct VirtualDisc {
     std::vector<std::uint8_t> pf_ready_buf;
     std::thread pf_thread;
 
+#if defined(_WIN32)
+    void close_mmap_entry(MmapEntry &e) {
+        if (e.view) {
+            UnmapViewOfFile(e.view);
+            e.view = nullptr;
+        }
+        if (e.hmap) {
+            CloseHandle(e.hmap);
+            e.hmap = nullptr;
+        }
+        if (e.hfile != INVALID_HANDLE_VALUE) {
+            CloseHandle(e.hfile);
+            e.hfile = INVALID_HANDLE_VALUE;
+        }
+        e.size = 0;
+    }
+
+    const MmapEntry *try_mmap(std::uint32_t file_id) {
+        if (file_id >= files.size()) return nullptr;
+        if (auto it = mmap_cache.find(file_id); it != mmap_cache.end()) {
+            if (it->second.failed || !it->second.view) return nullptr;
+            it->second.last_tick = ++tick;
+            return &it->second;
+        }
+        while (mmap_active_views >= kMaxMmapViews) {
+            std::uint32_t vic_id = UINT32_MAX;
+            std::uint64_t vic_tick = UINT64_MAX;
+            for (const auto &kv : mmap_cache) {
+                if (kv.second.view && kv.second.last_tick < vic_tick) {
+                    vic_tick = kv.second.last_tick;
+                    vic_id = kv.first;
+                }
+            }
+            if (vic_id == UINT32_MAX) break;
+            auto vit = mmap_cache.find(vic_id);
+            close_mmap_entry(vit->second);
+            mmap_cache.erase(vit);
+            if (mmap_active_views > 0) --mmap_active_views;
+        }
+
+        const std::wstring wpath = os::path(files[file_id]).wstring();
+        HANDLE hfile = CreateFileW(
+            wpath.c_str(), GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr, OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_RANDOM_ACCESS, nullptr);
+        if (hfile == INVALID_HANDLE_VALUE) {
+            MmapEntry fail{};
+            fail.failed = true;
+            mmap_cache.emplace(file_id, fail);
+            return nullptr;
+        }
+        LARGE_INTEGER fsz{};
+        if (!GetFileSizeEx(hfile, &fsz) || fsz.QuadPart <= 0 ||
+            static_cast<std::uint64_t>(fsz.QuadPart) > kMaxMmapFileBytes) {
+            CloseHandle(hfile);
+            MmapEntry fail{};
+            fail.failed = true;
+            mmap_cache.emplace(file_id, fail);
+            return nullptr;
+        }
+        HANDLE hmap = CreateFileMappingW(hfile, nullptr, PAGE_READONLY, 0, 0, nullptr);
+        if (!hmap) {
+            CloseHandle(hfile);
+            MmapEntry fail{};
+            fail.failed = true;
+            mmap_cache.emplace(file_id, fail);
+            return nullptr;
+        }
+        const void *view = MapViewOfFile(hmap, FILE_MAP_READ, 0, 0, 0);
+        if (!view) {
+            CloseHandle(hmap);
+            CloseHandle(hfile);
+            MmapEntry fail{};
+            fail.failed = true;
+            mmap_cache.emplace(file_id, fail);
+            return nullptr;
+        }
+        MmapEntry entry{};
+        entry.hfile = hfile;
+        entry.hmap = hmap;
+        entry.view = static_cast<const std::uint8_t *>(view);
+        entry.size = static_cast<std::uint64_t>(fsz.QuadPart);
+        entry.last_tick = ++tick;
+        ++mmap_active_views;
+        return &mmap_cache.emplace(file_id, entry).first->second;
+    }
+#endif
+
     ~VirtualDisc() {
         {
             std::lock_guard<std::mutex> lk(pf_mtx);
@@ -73,6 +199,13 @@ struct VirtualDisc {
         }
         pf_cv.notify_all();
         if (pf_thread.joinable()) pf_thread.join();
+#if defined(_WIN32)
+        for (auto &kv : mmap_cache) {
+            close_mmap_entry(kv.second);
+        }
+        mmap_cache.clear();
+        mmap_active_views = 0;
+#endif
         for (CacheSlot &slot : cache) {
             if (slot.fp) {
                 std::fclose(slot.fp);
@@ -223,15 +356,72 @@ struct VirtualDisc {
         return avail;
     }
 
+    const HotEntry *try_hot_cache(std::uint32_t file_id, CacheSlot *opened_slot = nullptr) {
+        if (file_id >= files.size()) return nullptr;
+        if (auto it = hot_cache.find(file_id); it != hot_cache.end()) {
+            if (it->second.lru_it != hot_lru.begin()) {
+                hot_lru.splice(hot_lru.begin(), hot_lru, it->second.lru_it);
+            }
+            return &it->second;
+        }
+        if (file_id < file_not_hot.size() && file_not_hot[file_id]) return nullptr;
+        if (file_not_hot.size() < files.size()) file_not_hot.resize(files.size(), 0);
+
+        std::FILE *fp = opened_slot ? opened_slot->fp : nullptr;
+        bool close_local = false;
+        if (!fp) {
+            fp = os::open(files[file_id], "rb");
+            if (!fp) return nullptr;
+            close_local = true;
+        }
+#if defined(_WIN32)
+        if (_fseeki64(fp, 0, SEEK_END) != 0) { if (close_local) std::fclose(fp); return nullptr; }
+        const long long raw_sz = _ftelli64(fp);
+#else
+        if (fseeko(fp, 0, SEEK_END) != 0) { if (close_local) std::fclose(fp); return nullptr; }
+        const long long raw_sz = ftello(fp);
+#endif
+        if (raw_sz <= 0 || static_cast<std::size_t>(raw_sz) > kHotFileMaxBytes) {
+            file_not_hot[file_id] = 1;
+            if (close_local) std::fclose(fp);
+            return nullptr;
+        }
+        const std::size_t fsz = static_cast<std::size_t>(raw_sz);
+        while (!hot_lru.empty() && (hot_bytes + fsz > kHotCacheMaxBytes || hot_cache.size() >= 512u)) {
+            const std::uint32_t vic = hot_lru.back();
+            hot_lru.pop_back();
+            auto vit = hot_cache.find(vic);
+            if (vit != hot_cache.end()) {
+                hot_bytes -= vit->second.bytes.size();
+                hot_cache.erase(vit);
+            }
+        }
+        HotEntry entry;
+        entry.bytes.resize(fsz);
+#if defined(_WIN32)
+        _fseeki64(fp, 0, SEEK_SET);
+#else
+        fseeko(fp, 0, SEEK_SET);
+#endif
+        const std::size_t got = std::fread(entry.bytes.data(), 1, fsz, fp);
+        if (close_local) std::fclose(fp);
+        if (got == 0) return nullptr;
+        entry.bytes.resize(got);
+        hot_lru.push_front(file_id);
+        entry.lru_it = hot_lru.begin();
+        hot_bytes += entry.bytes.size();
+        return &hot_cache.emplace(file_id, std::move(entry)).first->second;
+    }
+
     std::size_t read_bytes(std::uint64_t offset, void *out, std::size_t bytes) {
         const std::uint64_t total_bytes = total_sectors * kSector;
         if (offset >= total_bytes || bytes == 0) return 0;
         const std::size_t clamped = static_cast<std::size_t>(std::min<std::uint64_t>(bytes, total_bytes - offset));
         std::uint8_t *dst = static_cast<std::uint8_t *>(out);
-        std::memset(dst, 0, clamped);
 
         const std::uint64_t req_start = offset;
         const std::uint64_t req_end = offset + clamped;
+        std::uint64_t covered = req_start;
 
         // Binary search for the first span whose end (disk_offset + length) > req_start.
         auto it = std::upper_bound(spans.begin(), spans.end(), req_start, [](std::uint64_t pos, const Span &s) {
@@ -244,18 +434,44 @@ struct VirtualDisc {
             const std::uint64_t ov_end = std::min(req_end, it->disk_offset + it->length);
             if (ov_end <= ov_start) continue;
 
-            CacheSlot *slot = acquire_slot(it->file_id);
-            if (!slot) continue;
+            if (ov_start > covered) {
+                std::memset(dst + (covered - req_start), 0, static_cast<std::size_t>(ov_start - covered));
+            }
+            covered = std::max(covered, ov_end);
 
             const std::uint64_t file_pos = it->file_offset + (ov_start - it->disk_offset);
             const std::size_t chunk_len = static_cast<std::size_t>(ov_end - ov_start);
             std::uint8_t *chunk_dst = dst + (ov_start - req_start);
 
-            const std::size_t got = read_from_slot(*slot, file_pos, chunk_dst, chunk_len);
-            if (got < chunk_len && short_read_logs++ < 20) {
-                std::fprintf(stderr, "[disc-folder] short read in %s at +%llu (%zu of %zu bytes)\n",
-                             files[it->file_id].c_str(), static_cast<unsigned long long>(file_pos), got, chunk_len);
+            std::size_t got = 0;
+            if (const HotEntry *hot = try_hot_cache(it->file_id)) {
+                if (file_pos < hot->bytes.size()) {
+                    got = std::min<std::size_t>(chunk_len, hot->bytes.size() - static_cast<std::size_t>(file_pos));
+                    std::memcpy(chunk_dst, hot->bytes.data() + file_pos, got);
+                }
+#if defined(_WIN32)
+            } else if (const MmapEntry *mm = try_mmap(it->file_id)) {
+                if (file_pos < mm->size) {
+                    got = std::min<std::size_t>(chunk_len, static_cast<std::size_t>(mm->size - file_pos));
+                    std::memcpy(chunk_dst, mm->view + file_pos, got);
+                }
+#endif
+            } else {
+                CacheSlot *slot = acquire_slot(it->file_id);
+                if (slot) {
+                    got = read_from_slot(*slot, file_pos, chunk_dst, chunk_len);
+                }
             }
+            if (got < chunk_len) {
+                std::memset(chunk_dst + got, 0, chunk_len - got);
+                if (short_read_logs++ < 20) {
+                    std::fprintf(stderr, "[disc-folder] short read in %s at +%llu (%zu of %zu bytes)\n",
+                                 files[it->file_id].c_str(), static_cast<unsigned long long>(file_pos), got, chunk_len);
+                }
+            }
+        }
+        if (covered < req_end) {
+            std::memset(dst + (covered - req_start), 0, static_cast<std::size_t>(req_end - covered));
         }
         return clamped;
     }
@@ -296,6 +512,34 @@ bool parse_u64(const std::string &s, std::uint64_t &out) {
     return end && *end == '\0';
 }
 
+std::string json_find_str(const std::string &json, const char *key) {
+    const std::string needle = std::string("\"") + key + "\"";
+    std::size_t pos = json.find(needle);
+    if (pos == std::string::npos) return {};
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos) return {};
+    ++pos;
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) ++pos;
+    if (pos >= json.size() || json[pos] != '"') return {};
+    ++pos;
+    std::string out;
+    while (pos < json.size() && json[pos] != '"') {
+        if (json[pos] == '\\' && pos + 1 < json.size()) ++pos;
+        out.push_back(json[pos++]);
+    }
+    return out;
+}
+
+bool json_has_false_installed(const std::string &json) {
+    const std::size_t pos = json.find("\"installed\"");
+    if (pos == std::string::npos) return false;
+    const std::size_t col = json.find(':', pos + 11);
+    if (col == std::string::npos) return false;
+    std::size_t p = col + 1;
+    while (p < json.size() && (json[p] == ' ' || json[p] == '\t')) ++p;
+    return json.compare(p, 5, "false") == 0;
+}
+
 }  // namespace
 
 bool open_folder(const std::string &path) {
@@ -316,6 +560,44 @@ bool open_folder(const std::string &path) {
 
     if (!std::filesystem::is_regular_file(manifest_path, ec)) return false;
 
+    // Optional non-destructive dc_pack_v2 overlay mount (<game_dir>/dc_pack/<edition>/<disc_tag>_{manifest.tsv,meta.bin})
+    bool dc_pack_active = false;
+    std::string dc_pack_edition;
+    std::filesystem::path dc_pack_root;
+    std::filesystem::path meta_path = base_dir / "disc_meta.bin";
+    {
+        const std::filesystem::path game_dir = base_dir.parent_path();
+        const std::filesystem::path dc_json = game_dir / "dc_upgrade.json";
+        if (std::filesystem::is_regular_file(dc_json, ec)) {
+            if (std::FILE *jf = os::open(os::utf8(dc_json), "rb")) {
+                std::string jtxt;
+                char jbuf[4096];
+                for (std::size_t n; (n = std::fread(jbuf, 1, sizeof jbuf, jf)) > 0;) jtxt.append(jbuf, n);
+                std::fclose(jf);
+                const std::string fmt = json_find_str(jtxt, "pack_format");
+                std::string ed = json_find_str(jtxt, "edition");
+                for (char &ch : ed) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (fmt == "dc_pack_v2" && !json_has_false_installed(jtxt) &&
+                    (ed == "regular" || ed == "undub")) {
+                    std::string dir_low = base_dir.filename().string();
+                    for (char &ch : dir_low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                    const std::string disc_tag = (dir_low.find("disc2") != std::string::npos) ? "disc2" : "disc1";
+                    const std::filesystem::path cand_root = game_dir / "dc_pack";
+                    const std::filesystem::path cand_man = cand_root / ed / (disc_tag + "_manifest.tsv");
+                    const std::filesystem::path cand_meta = cand_root / ed / (disc_tag + "_meta.bin");
+                    if (std::filesystem::is_regular_file(cand_man, ec) &&
+                        std::filesystem::is_regular_file(cand_meta, ec)) {
+                        dc_pack_active = true;
+                        dc_pack_edition = ed;
+                        dc_pack_root = cand_root;
+                        manifest_path = cand_man;
+                        meta_path = cand_meta;
+                    }
+                }
+            }
+        }
+    }
+
     const std::string manifest_utf8 = os::utf8(manifest_path);
     std::FILE *mf = os::open(manifest_utf8, "rb");
     if (!mf) return false;
@@ -325,8 +607,8 @@ bool open_folder(const std::string &path) {
     std::fclose(mf);
 
     auto vdisc = std::make_shared<VirtualDisc>();
-    // File ID 0 is always disc_meta.bin (system/PVD/directory metadata sectors).
-    vdisc->files.push_back(os::utf8(base_dir / "disc_meta.bin"));
+    // File ID 0 is always disc_meta.bin (or dc_pack/<edition>/<disc>_meta.bin when dc_pack_v2 is active).
+    vdisc->files.push_back(os::utf8(meta_path));
 
     // Discover active Layer 1 mod file-override roots under <game_dir>/mods/<mod>/files/
     // Honors PS2_ACTIVE_MODS priority & "!DisabledMod" exclusions identically to mod_engine::Engine.
@@ -430,24 +712,39 @@ bool open_folder(const std::string &path) {
             }
         } else if (kind == "FILE" && cols.size() >= 6) {
             std::uint64_t start_sector = 0, size_bytes = 0;
+            const std::string &iso_rel = cols[4];
             const std::string &local_rel = cols[5];
             if (parse_u64(cols[2], start_sector) && parse_u64(cols[3], size_bytes)) {
-                if (!safe_relative_path(local_rel)) {
-                    std::fprintf(stderr, "[disc-folder] skipping unsafe path in manifest: %s\n", local_rel.c_str());
-                    continue;
+                std::filesystem::path resolved_file;
+                static constexpr const char kDcPrefix[] = "@dc_pack/";
+                const bool is_dc_rel = dc_pack_active && local_rel.rfind(kDcPrefix, 0) == 0;
+                if (is_dc_rel) {
+                    const std::string sub_rel = local_rel.substr(sizeof(kDcPrefix) - 1);
+                    if (!safe_relative_path(sub_rel)) {
+                        std::fprintf(stderr, "[disc-folder] skipping unsafe dc_pack path in manifest: %s\n", local_rel.c_str());
+                        continue;
+                    }
+                    resolved_file = dc_pack_root / os::path(sub_rel);
+                } else {
+                    if (!safe_relative_path(local_rel)) {
+                        std::fprintf(stderr, "[disc-folder] skipping unsafe path in manifest: %s\n", local_rel.c_str());
+                        continue;
+                    }
+                    resolved_file = base_dir / os::path(local_rel);
                 }
-                std::filesystem::path resolved_file = base_dir / os::path(local_rel);
                 if (!mod_file_roots.empty()) {
-                    std::string stripped_rel = local_rel;
+                    std::string stripped_rel = is_dc_rel ? iso_rel : local_rel;
                     if (stripped_rel.rfind("layer0/", 0) == 0 || stripped_rel.rfind("layer0\\", 0) == 0) {
                         stripped_rel = stripped_rel.substr(7);
                     }
                     for (const auto &mroot : mod_file_roots) {
-                        const std::filesystem::path cand1 = mroot / os::path(local_rel);
-                        if (std::filesystem::is_regular_file(cand1, ec)) {
-                            resolved_file = cand1;
-                            ++mod_overridden_files;
-                            break;
+                        if (!is_dc_rel) {
+                            const std::filesystem::path cand1 = mroot / os::path(local_rel);
+                            if (std::filesystem::is_regular_file(cand1, ec)) {
+                                resolved_file = cand1;
+                                ++mod_overridden_files;
+                                break;
+                            }
                         }
                         const std::filesystem::path cand2 = mroot / os::path(stripped_rel);
                         if (std::filesystem::is_regular_file(cand2, ec)) {
@@ -495,6 +792,10 @@ bool open_folder(const std::string &path) {
     vdisc->spans = std::move(unique_spans);
 
     const std::uint64_t total_bytes = vdisc->total_sectors * kSector;
+    if (dc_pack_active) {
+        std::fprintf(stderr, "[disc-folder] mounting non-destructive Director's Cut pack (%s) over %s\n",
+                     dc_pack_edition.c_str(), os::utf8(base_dir).c_str());
+    }
     std::fprintf(stderr, "[disc-folder] mounted extracted disc directory %s (%zu extracted files, %zu mod override(s), %llu virtual sectors)\n",
                  os::utf8(base_dir).c_str(), extracted_files, mod_overridden_files, static_cast<unsigned long long>(vdisc->total_sectors));
 

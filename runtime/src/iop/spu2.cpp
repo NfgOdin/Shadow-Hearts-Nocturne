@@ -346,6 +346,21 @@ std::int32_t volume(std::uint16_t reg, Envelope &e) {
 
 std::int16_t clamp16(std::int32_t v) { return static_cast<std::int16_t>(std::clamp(v, -32768, 32767)); }
 
+// Gentle soft-knee master limiter: bit-exact for normal levels (|v| <= 28672), smoothly compresses
+// loud multi-voice / reverb peaks into 28672..32767 instead of harsh digital clipping.
+std::int16_t soft_limit16(std::int32_t v) {
+    constexpr std::int32_t kKnee = 28672;
+    const std::int32_t av = (v < 0) ? -v : v;
+    if (av <= kKnee) return static_cast<std::int16_t>(v);
+    const std::int32_t over = av - kKnee;
+    const std::int32_t head = 32767 - kKnee;  // 4095
+    const std::int32_t compressed = kKnee + static_cast<std::int32_t>((static_cast<std::int64_t>(head) * over) / (over + head));
+    return static_cast<std::int16_t>(v < 0 ? -compressed : compressed);
+}
+
+// Non-serialized 1-sample previous-block history for seamless 4-tap Gaussian voice interpolation (zero save-state ABI change).
+std::int16_t g_voice_prev[2][24] = {};
+
 // Where one core sends what it makes (registers VMIXL/VMIXR = dry left/right, VMIXEL/VMIXER = into the reverb, one bit per voice, and
 // MMIX for the mixer as a whole: bits 9 and 8 let the voices into the reverb left and right, bits 5 and 4 do the same for the sound
 // that comes in by DMA (ADMA)). The reverb is only on while bit 7 of the core's attribute register is set.
@@ -399,8 +414,11 @@ void run_noise(Core &k, std::int16_t *out) {
     k.regs[(kNoiseTimer + 2) >> 1] = static_cast<std::uint16_t>(static_cast<std::uint32_t>(timer) >> 16);
 }
 
-void render_voice(Voice &v, unsigned voice, const Routing &route, std::int32_t (*dry)[2], std::int32_t (*wet)[2], std::int16_t *raw, const std::int16_t *noise) {
-    if (v.key_on) key_on(v);
+void render_voice(int core, Voice &v, unsigned voice, const Routing &route, std::int32_t (*dry)[2], std::int32_t (*wet)[2], std::int16_t *raw, const std::int16_t *noise) {
+    if (v.key_on) {
+        key_on(v);
+        g_voice_prev[core][voice] = 0;
+    }
     const std::uint32_t bit = 1u << voice;
     const std::uint32_t step = std::min<std::uint32_t>(v.pitch, 0x3FFFu);
     const bool sweep_l = v.voll & 0x8000u, sweep_r = v.volr & 0x8000u;
@@ -409,10 +427,27 @@ void render_voice(Voice &v, unsigned voice, const Routing &route, std::int32_t (
     for (unsigned n = 0; n < kBatch; ++n) {
         if (v.phase == kOff) break;
         const std::uint32_t index = position >> 12, frac = position & 0xFFFu;
-        const std::int32_t sample = noise ? noise[n] : (v.buffer[index] * static_cast<std::int32_t>(0x1000 - frac) + v.buffer[index + 1] * static_cast<std::int32_t>(frac)) >> 12;
+        std::int32_t sample = 0;
+        if (noise) {
+            sample = noise[n];
+        } else {
+            // 4-tap smooth PS2 Gaussian-style cubic B-spline interpolation (eliminates 2-point linear aliasing, zero overshoot)
+            const std::int32_t xm1 = (index == 0u) ? g_voice_prev[core][voice] : v.buffer[index - 1u];
+            const std::int32_t x0  = v.buffer[index];
+            const std::int32_t x1  = v.buffer[index + 1u];
+            const std::int32_t x2  = v.buffer[index + 2u];
+            const float t = static_cast<float>(frac) * (1.0f / 4096.0f);
+            const float omt = 1.0f - t;
+            const float w0 = (omt * omt * omt) * (1.0f / 6.0f);
+            const float w1 = (3.0f * t * t * t - 6.0f * t * t + 4.0f) * (1.0f / 6.0f);
+            const float w2 = (-3.0f * t * t * t + 3.0f * t * t + 3.0f * t + 1.0f) * (1.0f / 6.0f);
+            const float w3 = (t * t * t) * (1.0f / 6.0f);
+            sample = static_cast<std::int32_t>(w0 * xm1 + w1 * x0 + w2 * x1 + w3 * x2);
+        }
         position += step;
         while ((position >> 12) >= 28) {
             position -= 28u << 12;
+            g_voice_prev[core][voice] = v.buffer[27];
             std::memmove(v.buffer, v.buffer + 28, 28 * sizeof(std::int16_t));
             if (block_end(v)[0]) {
                 v.end = true;
@@ -446,7 +481,12 @@ void feed_input(int core) {
     while (!k.transfers.empty() && k.input_count + 256 <= kInputFrames) {
         Transfer &t = k.transfers.front();
         const std::uint32_t chunk = std::min<std::uint32_t>(t.bytes, 1024);
-        const std::uint32_t frames = std::max<std::uint32_t>(chunk / 4, 1);
+        if (chunk < 4u) {
+            t.bytes = 0;
+            k.transfers.pop_front();
+            continue;
+        }
+        const std::uint32_t frames = chunk / 4u;
         const std::uint8_t *src = ram_ptr(t.madr);
         // A block that runs over the end of the IOP's memory (only a bad address does that): read round to the start, as the
         // mirrored memory would, instead of up to 1 KiB past the array (its padding is 16 bytes).
@@ -684,7 +724,7 @@ void tick() {
                 ++active;
                 ++phases[v.phase];
             }
-            render_voice(v, i, route, sum[c], wet[c], i == 1 ? rings[c][2] : i == 3 ? rings[c][3] : nullptr,
+            render_voice(c, v, i, route, sum[c], wet[c], i == 1 ? rings[c][2] : i == 3 ? rings[c][3] : nullptr,
                          (non >> i) & 1u ? noise : nullptr);
             if (!v.key_on && v.phase == kOff) g_cores[c].active_mask &= ~(1u << i);
         }
@@ -730,8 +770,8 @@ void tick() {
             mix[0] += (cg == 32768) ? l : static_cast<std::int32_t>((static_cast<std::int64_t>(l) * cg) >> 15);
             mix[1] += (cg == 32768) ? r : static_cast<std::int32_t>((static_cast<std::int64_t>(r) * cg) >> 15);
         }
-        out[n * 2] = clamp16(mix[0]);
-        out[n * 2 + 1] = clamp16(mix[1]);
+        out[n * 2] = soft_limit16(mix[0]);
+        out[n * 2 + 1] = soft_limit16(mix[1]);
         peak_out = std::max({peak_out, std::abs(static_cast<std::int32_t>(out[n * 2])), std::abs(static_cast<std::int32_t>(out[n * 2 + 1]))});
     }
     note_batch(peak_pre, peak_out);
@@ -1009,6 +1049,7 @@ void reset() {
     for (Core &k : g_cores) k = Core{};
     std::memset(g_block_end, 0, sizeof g_block_end);
     std::memset(g_last_echo, 0, sizeof g_last_echo);
+    std::memset(g_voice_prev, 0, sizeof g_voice_prev);
     g_spdif_out = g_spdif_mode = g_spdif_media = 0;
     g_next_tick = 0;
     g_reverb_off = os::env("PS2_SPU2_REVERB") == "0";

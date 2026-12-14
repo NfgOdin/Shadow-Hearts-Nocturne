@@ -1,0 +1,75 @@
+# AI Player (Beta)
+
+A program on your own PC that can watch a running Nocturne game and hold controller 1. It is meant for grinding and
+for testing whether a game plays start to finish. Koudelka first; the PS2 games can take controller input but don't
+give pictures yet.
+
+Right now this is the groundwork: the bridge plugin, its protocol and a small command line. The grinder and the
+playtester come next.
+
+## Parts
+
+- `bridge/ai_bridge.cpp`: a native plugin (API v2, `sdk/nocturne_mod_api.h`). Built by the CMake target
+  `nocturne_ai_bridge`, which lays out a ready mod folder at `build/<dir>/ai_player_game/mods/NFG-AIPlayer/`.
+- `mod/mod.json`: the mod's description. Off by default.
+- `ai_player/`: the Python side. Standard library only, Python 3.11 or newer.
+
+## Setup
+
+```powershell
+tools\portable\ninja\ninja.exe -C build\engine nocturne_ai_bridge
+cd tools\ai_player
+python -m ai_player install --game-dir "<Nocturne folder>\games\koudelka"
+```
+
+Then turn on "AI Player Bridge [BETA]" in the launcher's Mods page and set `allow_native_plugins = 1` in that game's
+`keys.ini`. Start the game, then `python -m ai_player status --game-dir ...` to check the connection.
+
+## What it can and can't do
+
+- It reads game memory. It can't write it: there is no command for that.
+- It holds controller 1 in steps of 1 to 600 frames. Every frame it renews a 2 frame hold, so if the plugin or the
+  program stops for any reason, the buttons let go right away.
+- **Touch your controller (or a key mapped to it) and you have it back.** The program is locked out until it sends
+  `resume`. Closing the program also lets go.
+- It is off in online co-op. Achievements pause while it is loaded, like any native plugin.
+- It listens on 127.0.0.1 only, and only talks after the random token from `bridge.json`.
+
+## Protocol 1
+
+`bridge.json` appears in the mod folder while the game runs and is deleted when it closes:
+`{"port": 51234, "token": "<64 hex digits>", "pid": 1234, "game": "koudelka"}`.
+
+Connect over TCP to `127.0.0.1:<port>`. One client at a time. Send one ASCII line per request, ending in `\n`, at
+most 8 KB. Each answer is one line of JSON and then exactly `bytes` raw bytes. Every answer has `ok` and, after the
+greeting, `frame`: the game frame it was served on. A refusal is `{"ok": false, "error": "..."}`.
+
+Requests are served between game frames, on the game's own thread. A request waits up to 5 seconds for a frame (60
+for `wait`); while the game is paused, minimized or in the F1 menu, it times out with "the game is not running frames".
+
+| Request | Answer adds | Notes |
+|---|---|---|
+| `hello <token>` | `protocol`, `game`, `ram_size`, `lockstep` | Must come first. Anything else closes the connection. |
+| `status` | `pad_frames_left`, `player_buttons`, `player_took_over` | |
+| `read <addr> <len> ...` | the bytes, areas back to back | Decimal numbers. Up to 256 areas, 1 MB in all, all from one frame. Addresses are masked to the memory size, so PS1 `0x80xxxxxx` addresses work. |
+| `pad <buttons> <lx> <ly> <rx> <ry> <frames>,...` | | Replaces whatever was queued. Up to 64 steps, 1 to 600 frames each. Buttons are the `NOCTURNE_PAD_*` bits, sticks 0 to 255 with 128 in the middle. Refused after a takeover. |
+| `wait` | `player_took_over` | Answers when the queue is empty. |
+| `release` | | Drops the queue and lets go now. |
+| `resume` | | Ends a takeover. |
+| `picture <w> <h>` | `picture_frame`, `width`, `height`, RGBA rows top first | Fits a 4:3 box inside w x h (32 to 1024). At most two a second; asking sooner waits. Koudelka only. |
+
+Button bits: cross 1, circle 2, square 4, triangle 8, L1 16, R1 32, L2 64, R2 128, select 256, start 512, up 1024,
+down 2048, left 4096, right 8192.
+
+## Tests
+
+`nocturne_ai_bridge_test` loads the real plugin through the mod engine, runs frames and talks to it over the socket
+(handshake, reads, steps, takeover, letting go on disconnect). It is part of `scripts/verify_all.ps1`.
+
+Headless runs can set `NOCTURNE_AI_LOCKSTEP=1`: the game then waits between frames until the program says what to
+press, so a test script never misses a frame. Never use it in a normal game window.
+
+## Rules
+
+- Walkthroughs, pictures and logs stay on your PC unless you point the program at a cloud model yourself.
+- Don't send pictures of movies, and never of Koudelka's opening movie.
