@@ -64,6 +64,7 @@ import sh2_dc_graft  # noqa: E402
 import sh2_dc_menudata  # noqa: E402
 import sh2_dc_msc  # noqa: E402
 import sh2_dc_sources  # noqa: E402
+import sh2_dc_subtitles  # noqa: E402
 import sh2_dc_titles  # noqa: E402
 import sh2_pcms  # noqa: E402
 import sh2_dc_translate  # noqa: E402
@@ -1379,12 +1380,14 @@ def apply_dc_upgrade_to_virtual_discs(
         undub_lsd_swapped = 0
         undub_lsd_skipped = 0
         undub_lsd_resampled = 0
+        undub_subs_retimed = 0
         discs_done = [1] if not has_d2 else [1, 2]
 
         pack_hashes: Dict[str, Dict[str, object]] = {"FIELD_dc.bin": {"sha256": field_sha, "size": len(patched_fb)}}
 
         def build_edition_pack(ed: str) -> None:
             nonlocal undub_btl_count, undub_fld_count, undub_lsd_swapped, undub_lsd_skipped, undub_lsd_resampled
+            nonlocal undub_subs_retimed
             ed_dir = os.path.join(dc_pack_root, ed)
             os.makedirs(ed_dir, exist_ok=True)
             shared_items = list(base_shared_items)
@@ -1417,7 +1420,7 @@ def apply_dc_upgrade_to_virtual_discs(
                 dc_reader: DiscReader,
                 dc_iso_path: str,
             ) -> Tuple[int, int]:
-                nonlocal undub_lsd_swapped, undub_lsd_skipped, undub_lsd_resampled
+                nonlocal undub_lsd_swapped, undub_lsd_skipped, undub_lsd_resampled, undub_subs_retimed
                 disc_tag = "disc2" if disc_num == 2 else "disc1"
                 base_sec = us_reader.total_sectors
                 shared_start_lba = base_sec
@@ -1445,14 +1448,19 @@ def apply_dc_upgrade_to_virtual_discs(
                             ub = u_loc.read(k)
                             db = d_loc.read(k)
                         res, st = swap_lsd_pcms_audio(ub, db)
-                        return k, (res if st == "swapped" else None), st
+                        if st != "swapped":
+                            return k, None, st, ""
+                        # The English lines move to where the Japanese lines play.
+                        res, sub = sh2_dc_subtitles.retime_lsd(res, db)
+                        return k, res, st, sub
 
                     other_rate: List[str] = []
                     with ThreadPoolExecutor(max_workers=n_workers) as ex:
-                        for k, payload, st in ex.map(_swap_one, lsd_keys):
+                        for k, payload, st, sub in ex.map(_swap_one, lsd_keys):
                             if st == "swapped" and payload is not None:
                                 disc_items.append((k, payload))
                                 undub_lsd_swapped += 1
+                                undub_subs_retimed += sub == "retimed"
                             elif st == "skipped_rate":
                                 other_rate.append(k)
                             else:
@@ -1463,7 +1471,11 @@ def apply_dc_upgrade_to_virtual_discs(
                         print(f"        Resampling the Japanese voices of {k} to the US sample rate...")
                         try:
                             ub = us_reader.read(k)
-                            res, st = swap_lsd_pcms_audio(ub, dc_reader.read(k), resample=True)
+                            db = dc_reader.read(k)
+                            res, st = swap_lsd_pcms_audio(ub, db, resample=True)
+                            sub = ""
+                            if st == "resampled":
+                                res, sub = sh2_dc_subtitles.retime_lsd(res, db)
                         except Exception as exc:  # keep going with English audio rather than stop the whole upgrade
                             print(f"        [Warning] {k}: resampling failed ({exc}); it keeps its English voices.")
                             res, st = None, "failed"
@@ -1471,6 +1483,7 @@ def apply_dc_upgrade_to_virtual_discs(
                             disc_items.append((k, res))
                             undub_lsd_swapped += 1
                             undub_lsd_resampled += 1
+                            undub_subs_retimed += sub == "retimed"
                         else:
                             undub_lsd_skipped += 1
 
@@ -1609,6 +1622,7 @@ def apply_dc_upgrade_to_virtual_discs(
             "undub_cutscenes_swapped": undub_lsd_swapped,
             "undub_cutscenes_kept_en": undub_lsd_skipped,
             "undub_cutscenes_resampled": undub_lsd_resampled,
+            "undub_subtitles_retimed": undub_subs_retimed,
             "elapsed_sec": round(time.monotonic() - t0, 2),
         }
         return meta

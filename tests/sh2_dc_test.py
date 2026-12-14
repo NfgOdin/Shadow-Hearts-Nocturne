@@ -590,6 +590,66 @@ def test_resampled_lsd_swap() -> None:
     assert b"\x11" * 32 not in out, "English audio is gone"
 
 
+def test_undub_subtitle_retiming() -> None:
+    import sh2_dc_subtitles as sub
+
+    def make_lsd(times, pcms: bytes = b"\x11" * 64) -> bytes:
+        hdr = bytearray(0x40)
+        hdr[0:4] = b"LSDH"
+        t0 = bytearray(32)
+        t0[0:4] = b"SBTD"
+        struct.pack_into("<HH", t0, 0x10, 2, 0)
+        t1 = bytearray(64)
+        t1[0:4] = b"PCMS"
+        struct.pack_into("<HH", t1, 0x10, 4, 2)
+        struct.pack_into("<II", t1, 0x24, (48000 << 16) | 2, len(pcms) // 2)
+        sb = bytearray(0x20 + 0x20 * len(times))
+        struct.pack_into("<H", sb, 0, len(times))
+        struct.pack_into("<I", sb, 0x14, 0x20)
+        for i, (s, e) in enumerate(times):
+            sb[0x20 + 0x20 * i : 0x34 + 0x20 * i] = bytes([0x40 + i]) * 0x14  # stands in for the text offsets
+            struct.pack_into("<ff", sb, 0x34 + 0x20 * i, s, e)
+        sb += bytes(-len(sb) % 16)
+        p0 = struct.pack("<4I", 0, 0, len(sb) // 16, 0) + bytes(sb)
+        p1 = struct.pack("<4I", 1, 0, len(pcms) // 16, 0) + pcms
+        return bytes(hdr + t0 + t1 + p0 + p1 + struct.pack("<4I", 0xFFFFFFFF, 0, 0, 0))
+
+    def close(a, b) -> bool:
+        return len(a) == len(b) and all(abs(x[0] - y[0]) < 0.02 and abs(x[1] - y[1]) < 0.02 for x, y in zip(a, b))
+
+    # Same line count, the Japanese lines a little later or earlier: each English line takes its Japanese time.
+    us = [(2.0, 4.0), (6.0, 9.0), (12.0, 14.0)]
+    jp = [(2.0, 4.5), (7.5, 10.0), (11.0, 13.5)]
+    assert close(sub.retime(us, jp), jp)
+    # Same count but one line split in the DC and two joined later (seen in N120): the split pair is covered by one
+    # English line, the joined line is shared by two English lines by their lengths.
+    us = [(10.0, 13.0), (20.0, 22.0), (22.5, 26.5), (30.0, 32.0)]
+    jp = [(10.0, 11.5), (11.8, 13.0), (20.2, 26.2), (30.0, 32.0)]
+    assert close(sub.retime(us, jp), [(10.0, 13.0), (20.2, 22.2), (22.2, 26.2), (30.0, 32.0)])
+    # An English line with no Japanese line moves with its neighbour and never overlaps the next line.
+    us = [(5.0, 7.0), (30.0, 39.5), (40.0, 42.0)]
+    jp = [(8.0, 10.0), (41.0, 43.0)]
+    assert close(sub.retime(us, jp), [(8.0, 10.0), (33.0, 41.0), (41.0, 43.0)])
+    # Tables that do not line up keep the US times.
+    assert sub.retime([(1.0, 2.0), (50.0, 51.0), (90.0, 91.0)], [(200.0, 201.0)]) is None
+
+    # Whole files: the voice swap keeps US times, the retime then moves only the time floats.
+    us_t = [(2.0, 4.0), (6.0, 9.0)]
+    dc_t = [(2.5, 4.5), (6.0, 8.0)]
+    us_lsd = make_lsd(us_t)
+    dc_lsd = make_lsd(dc_t, b"\x22" * 64)
+    swapped, st = dc.swap_lsd_pcms_audio(us_lsd, dc_lsd)
+    assert st == "swapped" and sub.read_times(swapped) == us_t
+    out, st = sub.retime_lsd(swapped, dc_lsd)
+    assert st == "retimed" and len(out) == len(swapped)
+    assert sub.read_times(out) == dc_t
+    diff = [i for i in range(len(out)) if out[i] != swapped[i]]
+    table = sub._table(out)[0]
+    assert all((i - table) % 0x20 >= 0x14 and (i - table) % 0x20 < 0x1C for i in diff), "only start/end floats change"
+    assert sub.retime_lsd(out, dc_lsd)[1] == "same"
+    assert sub.retime_lsd(swapped, b"LSDH" + bytes(0x3C))[1] == "no_sbtd"
+
+
 def test_known_disc_hash_list() -> None:
     import sh2_dc_sources as src
 
@@ -908,9 +968,10 @@ if __name__ == "__main__":
     test_verified_writes_and_hash_list()
     test_pcms_codec_and_resampled_swap()
     test_resampled_lsd_swap()
+    test_undub_subtitle_retiming()
     test_known_disc_hash_list()
     test_graft_dc_block_into_us_script()
     test_menu_data_editing()
     test_personal_titles()
     test_world_map_names()
-    print("sh2_dc_test: ALL 16 TESTS PASSED")
+    print("sh2_dc_test: ALL 20 TESTS PASSED")
