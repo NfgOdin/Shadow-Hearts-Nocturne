@@ -706,7 +706,7 @@ constexpr WGPUCompareFunction kDepthCompares[3] = {
     WGPUCompareFunction_Greater,
 };
 
-std::uint32_t select_pipeline_idx(const std::uint32_t *setup, bool depth_write) noexcept {
+std::uint32_t select_pipeline_idx(const std::uint32_t *setup, bool depth_write, bool keep_alpha) noexcept {
     const std::uint32_t flags = setup[0];
     const std::uint32_t w7 = setup[7];
     const std::uint32_t blend_mode = blend_mode_for(flags, w7);
@@ -721,6 +721,7 @@ std::uint32_t select_pipeline_idx(const std::uint32_t *setup, bool depth_write) 
     const std::uint32_t depth_mode = cmp_slot * 2u + (zw ? 1u : 0u);
     std::uint32_t wm = 0xFu;
     fbmsk_to_write_mask(setup[4], setup[3], wm);
+    if (keep_alpha) wm &= 7u;
     const std::uint32_t wm_slot = (wm ^ 0xFu) & 0xFu;
     return wm_slot * 36u + blend_mode * 6u + depth_mode;
 }
@@ -1451,6 +1452,12 @@ void report() {
                  static_cast<unsigned long long>(s.sync_loads),
                  static_cast<unsigned long long>(s.sync_stores),
                  static_cast<unsigned long long>(s.hw_displays));
+    if (s.twopass_fb_only + s.twopass_fb_only_zw + s.twopass_rgb_only + s.twopass_rgb_only_zw > 0) {
+        std::fprintf(stderr, "[nfg-hwgs] two-pass alpha test runs: fb_only=%llu (+depth write %llu) rgb_only=%llu (+depth write %llu) | rgb_only on a frame with alpha=%llu\n",
+                     static_cast<unsigned long long>(s.twopass_fb_only), static_cast<unsigned long long>(s.twopass_fb_only_zw),
+                     static_cast<unsigned long long>(s.twopass_rgb_only), static_cast<unsigned long long>(s.twopass_rgb_only_zw),
+                     static_cast<unsigned long long>(s.twopass_fail_alpha_target));
+    }
     const std::uint64_t taps_all = s.tex_taps_decoded + s.tex_taps_raw_static + s.tex_taps_raw_target;
     if (taps_all > 0) {
         const auto share = [&](std::uint64_t v) { return 100.0 * static_cast<double>(v) / static_cast<double>(taps_all); };
@@ -2077,8 +2084,8 @@ bool enqueue_batch(const Classification &cls,
             g_gpu.staged_ops.push_back({cmd_pos, OpKind::CopySelfColor, 0u, fbp, target_w_px, target_h_px});
         }
 
-        auto push_draw = [&](std::uint32_t pass_mode, bool zw) -> bool {
-            const std::uint32_t p_idx = select_pipeline_idx(st, zw);
+        auto push_draw = [&](std::uint32_t pass_mode, bool zw, bool keep_alpha) -> bool {
+            const std::uint32_t p_idx = select_pipeline_idx(st, zw, keep_alpha);
             if (!get_or_create_pipeline(p_idx)) return false;
             PendingDraw pd{};
             pd.fbp = fbp;
@@ -2103,12 +2110,26 @@ bool enqueue_batch(const Classification &cls,
         };
 
         bool ok = true;
+        const bool fail_keeps_alpha = ((w7 >> 4u) & 3u) == 3u;
         if (run_cls.route == Route::HwTwoPassRgbOnly) {
-            ok = push_draw(1u, zwrite_cfg) && (run_wm == 0u || push_draw(2u, false));
+            {
+                std::lock_guard<std::mutex> slk(g_stats_mutex);
+                if (fail_keeps_alpha) {
+                    ++(zwrite_cfg ? g_stats.twopass_rgb_only_zw : g_stats.twopass_rgb_only);
+                    if ((run_wm & 8u) != 0u && st[3] != 0x01u) ++g_stats.twopass_fail_alpha_target;
+                } else {
+                    ++(zwrite_cfg ? g_stats.twopass_fb_only_zw : g_stats.twopass_fb_only);
+                }
+            }
+            // AFAIL RGB_ONLY: a failing pixel writes its colour but keeps the frame's alpha and depth (the GS TEST register;
+            // gs.wgsl's alpha test does the same). The second pass used the first pass's write mask, so on a frame with
+            // alpha (SH1's 32 bit targets) every failing pixel replaced the stored alpha with its own.
+            const std::uint32_t fail_wm = fail_keeps_alpha ? (run_wm & 7u) : run_wm;
+            ok = push_draw(1u, zwrite_cfg, false) && (fail_wm == 0u || push_draw(2u, false, fail_keeps_alpha));
         } else if (run_cls.route == Route::HwColorOnly) {
-            ok = push_draw(3u, false);
+            ok = (fail_keeps_alpha && (run_wm & 7u) == 0u) || push_draw(3u, false, fail_keeps_alpha);  // every pixel fails (ATST NEVER)
         } else {
-            ok = push_draw(0u, zwrite_cfg);
+            ok = push_draw(0u, zwrite_cfg, false);
         }
         if (!ok) {
             g_gpu.staged_verts.resize(orig_verts);

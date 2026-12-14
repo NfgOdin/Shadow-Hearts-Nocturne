@@ -58,6 +58,12 @@ struct Stats {
     std::uint64_t shapes_hw_twopass = 0;
     std::uint64_t shapes_hw_color_only = 0;
     std::uint64_t shapes_fallback = 0;
+    // Two-pass alpha test runs, split by what the failing pixels write (AFAIL 1 FB_ONLY, 3 RGB_ONLY) and whether the
+    // passing ones write depth (then the passes differ in depth and one pass can't do both). fail_alpha_target: runs
+    // whose failing pixels must keep the frame's alpha (RGB_ONLY on a format with alpha, frame mask allowing alpha).
+    std::uint64_t twopass_fb_only = 0, twopass_fb_only_zw = 0;
+    std::uint64_t twopass_rgb_only = 0, twopass_rgb_only_zw = 0;
+    std::uint64_t twopass_fail_alpha_target = 0;
     std::uint64_t fallback_by_reason[10] = {};
     std::uint64_t vertices_packed = 0;
     std::uint64_t hw_draw_calls = 0;
