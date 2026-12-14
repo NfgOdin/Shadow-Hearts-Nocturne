@@ -4,6 +4,24 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Covenant: 60 FPS no longer stops the game
+
+- With **60 FPS gameplay (Beta)** on, Covenant could stop partway through play with "missing code at 0x00000002". A 60 FPS hook in the magic and item sequencer jumped to the wrong place and left the game's stack one step off, so a few calls later it ran into data. The hook never worked as meant, so taking it out changes nothing else: the game plays exactly as it did, minus the stop.
+- The fix is in Covenant's game module, so it needs a rebuild: run the Director's Cut upgrade again, or rebuild Covenant from the setup menu. Quick Update alone keeps your old module.
+
+### Covenant: faster at high resolutions
+
+- Covenant does less texture work on the graphics card, up to about a quarter less GPU time per frame depending on the scene. On an RTX 2050 laptop one area went from 5.7 to 4.3 ms per frame, and two busier scenes saved about 1.5 ms each.
+- When the resolution is held back to fit your graphics memory, the log now says so and names the low memory guard when that is the reason.
+
+### Hardware GS: alpha test accuracy
+
+- **Hardware GS (Beta):** when the alpha test fails and the game asks to keep the frame's alpha, failing pixels now leave that alpha alone, as the PS2 does. Before, they wrote their own. None of the scenes we checked show a difference, since they never read that alpha back, and speed is the same.
+
+### For contributors: save state regression runner
+
+- `scripts/state_regress.py` runs every save state of all four games with your own settings and compares pictures, sound and speed against a baseline: `record`, then `check` after a change. `--set key=value` runs with one setting changed. Baselines stay on your machine in `regress/`.
+
 ### Koudelka: item descriptions in the item list
 
 - **Item Descriptions (Beta)** shows the highlighted item's description right next to the item list, in the field and in battle. Before, you only saw it after **Use -> Examine**.
