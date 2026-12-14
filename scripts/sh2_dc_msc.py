@@ -379,6 +379,12 @@ def collect_sjis_strings(dc_msc_bytes: bytes) -> List[bytes]:
     return out
 
 
+def us_font_text(text: bytes) -> bytes:
+    """The US font draws `~` as an apostrophe: a spaced `~` separator becomes a dash, any other `~` (a drawn-out
+    sound, like the Japanese wavy dash) becomes `...`."""
+    return text.replace(b" ~ ", b" - ").replace(b"~", b"...")
+
+
 def localize_line(raw: bytes, translations: Optional[Dict[str, str]] = None) -> bytes:
     """One Shift-JIS script line in the US font: its translation when there is one, else the offline ASCII fallback."""
     h16 = hashlib.md5(raw).hexdigest()[:16]
@@ -386,7 +392,7 @@ def localize_line(raw: bytes, translations: Optional[Dict[str, str]] = None) -> 
         out = translations[h16].encode("ascii", errors="ignore")
     else:
         out = _jp_to_us_ascii(raw.decode("cp932", errors="ignore")).encode("ascii", errors="ignore")
-    return out or b"..."
+    return us_font_text(out) or b"..."
 
 
 def sanitize_dc_msc_for_us_font(
@@ -421,6 +427,7 @@ def sanitize_dc_msc_for_us_font(
                 except Exception:
                     decoded = ""
                 clean_ascii = _jp_to_us_ascii(decoded).encode("ascii", errors="ignore")
+            clean_ascii = us_font_text(clean_ascii)
             if not clean_ascii:
                 clean_ascii = b"..."
             if len(clean_ascii) <= len(raw):

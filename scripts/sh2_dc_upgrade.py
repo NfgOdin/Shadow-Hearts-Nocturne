@@ -844,15 +844,16 @@ def patch_sse_voice_bank(us_sse: bytes, dc_sse: bytes) -> bytes:
         return dc_sse
     if us_sse[:4] != b"SDRH" or dc_sse[:4] != b"SDRH":
         return dc_sse
-    us_bank = struct.unpack_from("<I", us_sse, 0x0C)[0]
-    dc_bank = struct.unpack_from("<I", dc_sse, 0x0C)[0]
-    if us_bank == dc_bank:
-        return dc_sse
     out = bytearray(dc_sse)
-    struct.pack_into("<I", out, 0x0C, us_bank)
-    # High 16 bits at +0x28 store the matching wave-bank ID
-    us_w10_hi = struct.unpack_from("<H", us_sse, 0x2A)[0]
-    struct.pack_into("<H", out, 0x2A, us_w10_hi)
+    us_bank = struct.unpack_from("<I", us_sse, 0x0C)[0]
+    if struct.unpack_from("<I", dc_sse, 0x0C)[0] != us_bank:
+        struct.pack_into("<I", out, 0x0C, us_bank)
+    # The wave-bank ID (high 16 bits at +0x28) is checked on its own: 009W08 has the same bank number at +0x0C in
+    # both releases but a different wave-bank ID (US 0x9001, DC 0x9009). It keeps the US ID like the other three
+    # renumbered banks (006W00, 006W09, 226M).
+    us_wave = struct.unpack_from("<H", us_sse, 0x2A)[0]
+    if struct.unpack_from("<H", dc_sse, 0x2A)[0] != us_wave:
+        struct.pack_into("<H", out, 0x2A, us_wave)
     return bytes(out)
 
 

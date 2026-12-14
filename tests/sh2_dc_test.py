@@ -102,6 +102,13 @@ def test_tailor_dat_splice() -> None:
     assert dc.FOOL_COSTUME_DESC.encode("ascii") in merged
 
 
+def test_us_font_tilde() -> None:
+    import sh2_dc_msc as msc
+    assert msc.us_font_text(b"Kya~!") == b"Kya...!"
+    assert msc.us_font_text(b"First ~ Cannes ~ Temple") == b"First - Cannes - Temple"
+    assert msc.localize_line("\uff5e".encode("cp932"), {}) == b"..."
+
+
 def test_sse_bank_id_preserve() -> None:
     us = bytearray(64)
     us[0:4] = b"SDRH"
@@ -117,6 +124,12 @@ def test_sse_bank_id_preserve() -> None:
     assert struct.unpack_from("<I", patched, 0x0C)[0] == 0x9005
     assert struct.unpack_from("<H", patched, 0x2A)[0] == 0x9005
     assert patched[48:64] == b"\xAB" * 16
+
+    # 009W08: same bank number in both, different wave-bank ID; the US wave-bank ID is still kept
+    struct.pack_into("<I", jp, 0x0C, 0x9005)
+    struct.pack_into("<H", jp, 0x2A, 0x9009)
+    patched = dc.patch_sse_voice_bank(bytes(us), bytes(jp))
+    assert struct.unpack_from("<H", patched, 0x2A)[0] == 0x9005
 
 
 def test_lsdh_pcms_swap_and_sbtd_graft() -> None:
@@ -870,6 +883,7 @@ if __name__ == "__main__":
     test_pkf_key_roundtrip()
     test_pkf_tree_insert_and_serialize()
     test_tailor_dat_splice()
+    test_us_font_tilde()
     test_sse_bank_id_preserve()
     test_lsdh_pcms_swap_and_sbtd_graft()
     test_iso_meta_patch()
