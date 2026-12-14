@@ -109,6 +109,20 @@ def test_us_font_tilde() -> None:
     assert msc.localize_line("\uff5e".encode("cp932"), {}) == b"..."
 
 
+def test_ks00_caption_fits() -> None:
+    import sh2_dc_msc as msc
+    # the typed lines have 12, 12 and 10 string slots of up to 3 characters, in a 20-column window (40 half-width)
+    for line, slots in zip(msc.KS00_CAPTION, (12, 12, 10)):
+        assert line.isascii() and "~" not in line, line
+        assert len(line) <= slots * msc.KS00_SLOT_CHARS and len(line) <= 2 * msc.KS00_COLUMNS[1], line
+    # a script that is not the DC's KS_00_U is refused, not half patched
+    try:
+        msc.ks00_opening_caption(b"\x00" * 0x20 + b"EVNT" + b"\x00" * 0x2C)
+        raise AssertionError("expected ValueError")
+    except ValueError:
+        pass
+
+
 def test_sse_bank_id_preserve() -> None:
     us = bytearray(64)
     us[0:4] = b"SDRH"
@@ -884,6 +898,7 @@ if __name__ == "__main__":
     test_pkf_tree_insert_and_serialize()
     test_tailor_dat_splice()
     test_us_font_tilde()
+    test_ks00_caption_fits()
     test_sse_bank_id_preserve()
     test_lsdh_pcms_swap_and_sbtd_graft()
     test_iso_meta_patch()

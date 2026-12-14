@@ -1260,6 +1260,11 @@ def apply_dc_upgrade_to_virtual_discs(
         for p in shared_dc_only:
             if p in raw_dc_mscs:
                 raw_item = raw_dc_mscs[p]
+                if p == sh2_dc_msc.KS00_PATH:
+                    try:
+                        raw_item = sh2_dc_msc.ks00_opening_caption(raw_item)
+                    except Exception as exc:
+                        print(f"        [Warning] Left the Nahash opening caption as it was: {exc}")
                 try:
                     raw_item, nloc = sh2_dc_msc.sanitize_dc_msc_for_us_font(raw_item, translations=tr_map)
                     if nloc > 0:

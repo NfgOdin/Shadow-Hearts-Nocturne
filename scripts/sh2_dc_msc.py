@@ -194,6 +194,66 @@ def hook_nd20u_deeper_neam_exit(us_msc_bytes: bytes) -> bytes:
 
 
 # ---------------------------------------------------------------------------
+# Nahash opening caption (KS_00_U)
+# ---------------------------------------------------------------------------
+
+KS00_PATH = "FIELD/MPS/KS_00_U.MSC"
+KS00_TYPEWRITER = 0x6246  # script function that types one pushed string after another
+KS00_WINDOW = 0x2564  # script function that opens a caption window: (id, x, y, columns, rows, kind)
+KS00_SLOT_CHARS = 3  # the typewriter waits only briefly per string: a longer one loses the rest of the line
+KS00_COLUMNS = (12, 20)  # 12 columns fit 12 kana; 20 (x 150 + 20 * 17 px = 490 of 512) fit the English lines
+# Our own wording for the three caption lines, in typing order, each within its slots (12, 12, 10) x 3 characters.
+KS00_CAPTION = ("Hours before Yuri arrived in Cannes", "Sunken ruins, southern Mediterranean",
+                "       - The Nahash Temple -")  # indented like the Japanese line
+
+
+def ks00_opening_caption(dc_msc_bytes: bytes) -> bytes:
+    """English for the typed caption that opens the Nahash temple (DC `KS_00_U.MSC`).
+
+    The caption is typed by a script function that takes each piece as its own string, about one kana each. Translated
+    piece by piece it reads as nonsense, and a long piece cuts the line short. Each line is given as English pieces of up
+    to 3 characters (new strings, so pieces that shared a kana string get their own), and the caption windows are
+    widened from 12 to 20 columns. Raises ValueError when the script is not the one this was measured on.
+    """
+    from sh2_dc_graft import Script, _u16
+
+    msc = MscFile(dc_msc_bytes)
+    s = Script(dc_msc_bytes)
+    if s.code0 != msc.code0:
+        raise ValueError("KS_00_U.MSC: code segment starts differ")
+    ins = sorted(s.insns)
+    calls = [ip for ip in ins if s.insns[ip][0] == 0x1B and _u16(s.code, ip + 1) == KS00_TYPEWRITER]
+    if len(calls) != len(KS00_CAPTION):
+        raise ValueError("KS_00_U.MSC: expected %d typed lines, found %d" % (len(KS00_CAPTION), len(calls)))
+    prev = 0
+    for call, line in zip(calls, KS00_CAPTION):
+        pushes = [ip for ip in ins if prev < ip < call and s.insns[ip][0] == 0x15]
+        slots = pushes[-(s.code[call + 3] - 1) :]  # the first argument is the count, the rest are strings
+        if not slots or not any(c >= 0x80 for ip in slots for c in s.cstr(_u16(s.code, ip + 1))):
+            raise ValueError("KS_00_U.MSC: the caption at %#x is not Japanese" % call)
+        pieces = [line[i : i + KS00_SLOT_CHARS] for i in range(0, len(line), KS00_SLOT_CHARS)]
+        if len(pieces) > len(slots):
+            raise ValueError("KS_00_U.MSC: %r needs %d slots, the line has %d" % (line, len(pieces), len(slots)))
+        pieces += [""] * (len(slots) - len(pieces))
+        for ip, piece in zip(slots, pieces):
+            off = msc.append_data(piece.encode("ascii") + b"\x00")
+            if off > 0xFFFF:
+                raise ValueError("KS_00_U.MSC: data segment past 64 KiB")
+            struct.pack_into("<H", msc.code, ip + 1, off)
+        prev = call
+    windows = [ip for ip in ins if s.insns[ip][0] == 0x1B and _u16(s.code, ip + 1) == KS00_WINDOW]
+    if len(windows) != len(KS00_CAPTION):
+        raise ValueError("KS_00_U.MSC: expected %d caption windows, found %d" % (len(KS00_CAPTION), len(windows)))
+    for call in windows:
+        args = ins[ins.index(call) - 6 : ins.index(call)]
+        cols = args[3]
+        if s.code[cols] != 0x0A or s.code[cols + 1] != KS00_COLUMNS[0]:
+            raise ValueError("KS_00_U.MSC: caption window at %#x is not %d columns" % (call, KS00_COLUMNS[0]))
+        msc.code[cols + 1] = KS00_COLUMNS[1]
+    return msc.serialize()
+
+
+# ---------------------------------------------------------------------------
 # Clean-Room US-Font Shift-JIS -> ASCII Localizer for DC-Only .MSC Scripts
 # ---------------------------------------------------------------------------
 
