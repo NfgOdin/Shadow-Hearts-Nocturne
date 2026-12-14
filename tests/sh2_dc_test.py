@@ -728,6 +728,13 @@ def test_menu_data_editing() -> None:
     assert md.fit("Short one. Then a much longer second sentence.", 12, 1) == "Short one."
     assert md.fit("aaaa bbbb cccc dddd", 9, 1) == "aaaa ..."
 
+    # the DC monsters' Library text is whole: nothing is cut to fit its box
+    assert sorted(md.LIBRARY_EN) == list(md.DC_MONSTERS)
+    for mid, (note, text) in md.LIBRARY_EN.items():
+        assert md.fit(note, 56, 1) == note, mid
+        assert md.fit(text, 24, 7).replace("$", " ") == text, mid
+        assert all(0x20 <= ord(c) < 0x7F for c in note + text), mid
+
     # a text database that does not end the file is refused
     try:
         md.MenuDb(raw + b"x")

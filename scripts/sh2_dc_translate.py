@@ -51,6 +51,8 @@ _SH2_PROPER_NOUNS: List[Tuple[str, str]] = [
     ("ナハシュ", "Nahash"),
     ("樹海", "Sea of Woods"),
     ("ネアム", "Neam"),
+    ("七福神", "Seven Gods of Luck"),
+    ("マリス", "Malice"),
     ("サント・マルグリット", "Sainte-Marguerite"),
     ("カンヌ", "Cannes"),
     ("フィレンツェ", "Florence"),

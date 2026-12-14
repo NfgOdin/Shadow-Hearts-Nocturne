@@ -22,7 +22,10 @@ The US release cut or left in Japanese a few things the Director's Cut content n
 Files touched: MENU/DAT/CMDMENU.MSD, COMMON/SSHMES.NA (names and notes) and COMMON/SSHDAT.NA (item and skill records).
 Every fix checks the bytes it expects first and is skipped on its own if they differ (another release, or already fixed).
 English comes from the official US text where the US has it (profile text, 35 of the 43 attack names, paired through
-the attack records both versions share), else from the upgrader's translation of the DC's Japanese.
+the attack records both versions share), else from the upgrader's translation of the DC's Japanese. The ten Library
+monsters are the exception: machine English for their text runs 210-300 characters, but the box holds 7 lines of 24
+(the US maximum), so only the first sentence or two survived. They use our own short wording, written to fit, in
+LIBRARY_EN.
 
 Formats, as read from the release files:
 
@@ -314,6 +317,31 @@ NOBLE_NOTE = "The tools of a famous gentleman thief."
 NOBLE_EXPLAIN = ("The working tools of Louis Mandrin, the 18th century outlaw hero of France. They are over a "
                  "hundred years old, and his descendants have kept them with care.")
 
+# Library > Monsters note (1 line of 56) and text (7 lines of 24) for the ten DC monsters, in our own words. Each one
+# fits its box whole; fit() leaves it unchanged (tests check that).
+LIBRARY_EN: Dict[int, Tuple[str, str]] = {
+    223: ("A demon formed when a girl and a crow melted together.",
+          "A girl and a crow given to a dark god fused into this demon. It drinks human bodily fluids. It turns into a fair woman or a ram at whim, but keeps its claws."),
+    222: ("A greater demon that absorbs humans to extend its life.",
+          "A demon of high rank in the demon world. Absorbing people lets it live for millennia. Many famous people who died strangely live on in its flesh."),
+    221: ("A two-headed snake with a deadly fang and a curing fang.",
+          "A two-headed viper of Ethiopian lore. Its right head's bite always kills, but if the victim begs for mercy, the left head bites to cure it."),
+    220: ("A faithful guard dog in the service of a dark god.",
+          "A dark god's loyal hound, flayed long ago for betraying the high god. Fresh water harms it, so it lives in the sea, burned by salt every day."),
+    219: ("A maggot spirit born from an executed villain's corpse.",
+          "Maggot spirits from the corpse of Tsunemoto, a villain executed 400 years ago. Millions poured out at once and buried the execution ground."),
+    218: ("A god of pestilence who spreads every kind of plague.",
+          "A god who spreads smallpox and other plagues. It can also cure any disease, and wants wine and women in return for healing what it spread."),
+    217: ("The vengeful ghost of a foot soldier, bound to a fly.",
+          'A slain foot soldier\'s soul inside a fly that feeds on corpses. It wails "Itsumade..." over its unburied body. If it sees you, it haunts you until put to rest.'),
+    216: ("An ant grown huge after gaining spiritual power.",
+          "A creature that lives for centuries and takes any form is a Futsutachi. This ant nearly burned under a magnifying glass, and grew huge to eat people."),
+    215: ("An Indian demon that lives inside the brains of cattle.",
+          "A demon that nests in a cow's brain and rules its body. Driven from India for defiling a sacred animal, it works its cows past their limits."),
+    214: ("Gods of fortune twisted by Malice.",
+          "Falling Malice filled the Seven Gods of Luck and made them demons, their seven blessings now seven curses. If they lose all reason, Malice floods Japan."),
+}
+
 
 def _first_id(tail: bytes) -> int:
     return struct.unpack_from("<h", tail, 2)[0]
@@ -357,7 +385,7 @@ def lines_needed(src: Sources) -> List[bytes]:
     """Every Japanese line the fixes translate, as they will be looked up."""
     out: List[bytes] = []
     for _i, ptrs, tail in src.dc_library():
-        if _first_id(tail) in DC_MONSTERS:
+        if _first_id(tail) in DC_MONSTERS and _first_id(tail) not in LIBRARY_EN:
             o = src.dc_cmd.chunk(LIBRARY_CHUNK)[0]
             out += [prose(_cstr(src.dc_cmd.mdt, o + ptrs[1])), prose(_cstr(src.dc_cmd.mdt, o + ptrs[2]))]
     out += list(src.gods_attacks().values())
@@ -396,8 +424,11 @@ def build(src: Sources, translate: Callable[[bytes], str]) -> Tuple[Dict[str, by
             mid = _first_id(tail)
             if mid in DC_MONSTERS:
                 dm = src.dc_cmd.mdt
-                note = fit(translate(prose(_cstr(dm, dco + ptrs[1]))), 56, 1)
-                text = fit(translate(prose(_cstr(dm, dco + ptrs[2]))), 24, 7)
+                if mid in LIBRARY_EN:
+                    note, text = LIBRARY_EN[mid][0], fit(LIBRARY_EN[mid][1], 24, 7)
+                else:
+                    note = fit(translate(prose(_cstr(dm, dco + ptrs[1]))), 56, 1)
+                    text = fit(translate(prose(_cstr(dm, dco + ptrs[2]))), 24, 7)
                 view = Blob(dm[dco + ptrs[3] : dco + ptrs[3] + 16], 16, ptrs[3] % 16)
                 motions = [_cstr(dm, dco + p) for p in ptrs[4:]]
                 plan.append(NewRecord([b"", note.encode(), text.encode(), view] + motions, tail))
