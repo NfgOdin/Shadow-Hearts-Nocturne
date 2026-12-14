@@ -1498,6 +1498,15 @@
     "launcher.lightbox.close_hint": "(Click anywhere or press {0} to close)",
     "launcher.reader.close": "Close",
     "launcher.reader.turn_pad": "{0} to turn pages",
-    "launcher.reader.turn_keys": "{0} or click the edges to turn pages"
+    "launcher.reader.turn_keys": "{0} or click the edges to turn pages",
+    "launcher.settings.rtx_dlss": "NVIDIA DLSS Super Resolution",
+    "launcher.settings.rtx_dlss_tip": "[BETA] Runs NVIDIA Streamline DLSS Super Resolution / DLAA on RTX GPUs. Auto-bypasses FSR 1.0, SSAA, and MSAA when active.",
+    "launcher.settings.rtx_nis_sharpen": "NVIDIA NIS Sharpening",
+    "launcher.settings.rtx_nis_sharpen_tip": "[BETA] Optional NVIDIA Image Scaling sharpen pass applied after DLSS upscaling.",
+    "launcher.settings.rtx_reflex": "NVIDIA Reflex Low Latency",
+    "launcher.settings.rtx_reflex_tip": "[BETA] Enables NVIDIA Reflex and PCL latency markers on RTX GPUs to reduce render queue delay.",
+    "launcher.settings.rtx_frame_gen": "NVIDIA DLSS Frame Generation",
+    "launcher.settings.rtx_frame_gen_sub": "RTX 40+ AI frame generation (auto-disabled if unsupported)",
+    "launcher.settings.rtx_frame_gen_tip": "[BETA] Enables Streamline DLSS-G frame generation on supported RTX 40+ GPUs (auto-disabled if unsupported)."
   }
 }

@@ -621,6 +621,32 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
         }
             continue;
         }
+        if (name == "rtxdlss") {
+            const std::string v = squash(value);
+            if (v == "dlaa" || v == "1") config.rtx_dlss = 1;
+            else if (v == "quality" || v == "2") config.rtx_dlss = 2;
+            else if (v == "balanced" || v == "3") config.rtx_dlss = 3;
+            else if (v == "performance" || v == "perf" || v == "4") config.rtx_dlss = 4;
+            else if (v == "ultraperformance" || v == "ultra" || v == "5") config.rtx_dlss = 5;
+            else config.rtx_dlss = 0;
+            continue;
+        }
+        if (name == "rtxnissharpen") {
+            config.rtx_nis_sharpen = std::clamp(std::atoi(value.c_str()), 0, 100);
+            continue;
+        }
+        if (name == "rtxreflex") {
+            const std::string v = squash(value);
+            if (v == "on" || v == "1" || v == "true") config.rtx_reflex = 1;
+            else if (v == "boost" || v == "onboost" || v == "2") config.rtx_reflex = 2;
+            else config.rtx_reflex = 0;
+            continue;
+        }
+        if (name == "rtxframegen") {
+            const std::string v = squash(value);
+            config.rtx_frame_gen = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
         if (name == "autosave") {
             const std::string v = squash(value);
             if (v == "on" || v == "yes" || v == "1" || v == "true") config.autosave = 1;

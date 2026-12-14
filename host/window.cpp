@@ -14,6 +14,7 @@
 #include "cheat_engine.hpp"
 #include "mod_engine.hpp"
 #include "mod_overlays.hpp"
+#include "ps2_rtx_bridge.hpp"
 #include "ring_detect.hpp"
 #include "stick_map.hpp"
 #include "turbo_load.hpp"
@@ -267,6 +268,11 @@ bool g_force_bilinear_3d = true;  // Force bilinear filtering on 3D triangles (d
 bool g_ssaa_downsample = false;   // [BETA] Lanczos-2 SSAA super-res downsample (forced OFF when Beta OFF)
 bool g_nfg_hwgs = false;          // [BETA] Standalone NFG-HWGS hardware PS2 GS rasterizer takeover (next start)
 int g_nfg_hwgs_msaa = 1;          // [BETA] NFG-HWGS MSAA sample count: 1, 2 or 4 (next start)
+int g_rtx_dlss = 0;               // [BETA] 0=Off, 1=DLAA, 2=Quality, 3=Balanced, 4=Performance, 5=UltraPerformance
+int g_rtx_nis_sharpen = 0;        // [BETA] 0..100 Streamline NIS sharpen-only after DLSS
+int g_rtx_reflex = 0;             // [BETA] 0=Off, 1=On, 2=On+Boost
+bool g_rtx_frame_gen = false;     // [BETA] DLSS Frame Generation (RTX 40+, runtime gated)
+int g_rtx_dlss_env = -1;          // Optional PS2_RTX_DLSS runtime override (never written to keys.ini)
 std::string g_dc_badge;           // Non-empty when Covenant Director's Cut upgrade is detected
 int g_hud_anchor_mode = 0;   // 0 = Off (stock), 1 = Ultrawide Only (21:9/32:9), 2 = All Widescreen (16:10+)
 int g_anisotropy = 16;       // 1, 4, 8, 16 (default 16x for crisp 3D textures)
@@ -566,11 +572,26 @@ bool attach_gpu() {
         break;
 #endif
 #if defined(SDL_VIDEO_DRIVER_WINDOWS)
-    case SDL_SYSWM_WINDOWS:
+    case SDL_SYSWM_WINDOWS: {
         target.kind = ps2::WindowTarget::Win32;
         target.display = info.info.win.hinstance;
         target.surface = info.info.win.window;
+        const bool want_rtx = nocturne::ps2_rtx::compiled_with_rtx() &&
+                              (g_rtx_dlss > 0 || g_rtx_reflex > 0 || g_rtx_frame_gen ||
+                               std::getenv("NOCTURNE_RTX_HEADLESS") != nullptr);
+        if (want_rtx) {
+            nocturne::ps2_rtx::Settings rs{};
+            rs.dlss_mode = g_rtx_dlss;
+            rs.nis_sharpen = g_rtx_nis_sharpen;
+            rs.reflex_mode = g_rtx_reflex;
+            rs.frame_gen = g_rtx_frame_gen;
+            rs.vsync = (g_present_mode == "Fifo");
+            if (nocturne::ps2_rtx::init(info.info.win.window, target.width, target.height, rs)) {
+                return true;
+            }
+        }
         break;
+    }
 #endif
     default: return false;
     }
@@ -807,6 +828,24 @@ void load_keys() {
     g_ssaa_downsample = beta_on && (config.ssaa_downsample != 0);
     g_nfg_hwgs = beta_on && (config.nfg_hwgs != 0);
     g_nfg_hwgs_msaa = (config.nfg_hwgs_msaa == 4 || config.nfg_hwgs_msaa == 2) ? config.nfg_hwgs_msaa : 1;
+    if (const std::string env_dlss = ps2::os::env("PS2_RTX_DLSS"); !env_dlss.empty()) {
+        std::string lv = env_dlss;
+        for (char &ch : lv) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (lv == "dlaa" || lv == "1") g_rtx_dlss_env = 1;
+        else if (lv == "quality" || lv == "2") g_rtx_dlss_env = 2;
+        else if (lv == "balanced" || lv == "3") g_rtx_dlss_env = 3;
+        else if (lv == "performance" || lv == "perf" || lv == "4") g_rtx_dlss_env = 4;
+        else if (lv == "ultraperformance" || lv == "ultra" || lv == "5") g_rtx_dlss_env = 5;
+        else if (lv == "off" || lv == "0") g_rtx_dlss_env = 0;
+        else g_rtx_dlss_env = 2;
+    }
+    g_rtx_dlss = (g_rtx_dlss_env >= 0) ? g_rtx_dlss_env : (beta_on ? std::clamp(config.rtx_dlss, 0, 5) : 0);
+    g_rtx_nis_sharpen = (beta_on || g_rtx_dlss_env > 0) ? std::clamp(config.rtx_nis_sharpen, 0, 100) : 0;
+    g_rtx_reflex = beta_on ? std::clamp(config.rtx_reflex, 0, 2) : 0;
+    g_rtx_frame_gen = beta_on && (config.rtx_frame_gen != 0);
+    if (g_rtx_dlss > 0) {
+        g_nfg_hwgs_msaa = 1;
+    }
     g_autosave_on.store(config.autosave != 0, std::memory_order_relaxed);
     g_ssao = beta_on ? std::clamp(config.ssao, 0, 100) : 0;
     g_bloom = std::clamp(config.bloom, 0, 100);
@@ -2061,6 +2100,29 @@ debug_hud::Snapshot build_ps2_debug_hud_snapshot(int win_w, int win_h) {
         snap.right_sections.push_back(std::move(sec));
     }
 #endif
+    if (const auto rtx = nocturne::ps2_rtx::hud_stats(); rtx.active) {
+        debug_hud::Section sec;
+        sec.title = "NVIDIA RTX / STREAMLINE [BETA]";
+        char buf[160];
+        if (rtx.dlss_active && rtx.render_w > 0 && rtx.output_w > 0) {
+            std::snprintf(buf, sizeof(buf), "DLSS %s (%ux%u -> %ux%u)",
+                          rtx.dlss_label, rtx.render_w, rtx.render_h, rtx.output_w, rtx.output_h);
+        } else {
+            std::snprintf(buf, sizeof(buf), "DLSS %s%s", rtx.dlss_label, rtx.vram_fallback ? " [VRAM FALLBACK]" : "");
+        }
+        sec.rows.push_back({"Upscaler", buf, rtx.vram_fallback ? debug_hud::Tone::Warn : debug_hud::Tone::Good});
+        std::snprintf(buf, sizeof(buf), "NIS %s  |  Reflex %s  |  FG %s",
+                      rtx.nis_active ? "On" : "Off",
+                      rtx.reflex_label,
+                      rtx.frame_gen_active ? "On" : (rtx.frame_gen_supported ? "Off" : "N/A"));
+        sec.rows.push_back({"Features", buf, debug_hud::Tone::Normal});
+        std::snprintf(buf, sizeof(buf), "%llu / %llu MB  |  %.2f ms",
+                      static_cast<unsigned long long>(rtx.vram_usage_mb),
+                      static_cast<unsigned long long>(rtx.vram_budget_mb),
+                      rtx.present_ms);
+        sec.rows.push_back({"RTX VRAM / Time", buf, rtx.vram_fallback ? debug_hud::Tone::Warn : debug_hud::Tone::Accent});
+        snap.right_sections.push_back(std::move(sec));
+    }
 
     // ---- RIGHT 2: SESSION, MODS & CO-OP ----
     {
@@ -2215,6 +2277,12 @@ void menu_paint(bool show_again) {
         v.ssaa_downsample = g_ssaa_downsample;
         v.nfg_hwgs = g_nfg_hwgs;
         v.nfg_hwgs_msaa = g_nfg_hwgs_msaa;
+        v.rtx_dlss = g_rtx_dlss;
+        v.rtx_nis_sharpen = g_rtx_nis_sharpen;
+        v.rtx_reflex = g_rtx_reflex;
+        v.rtx_frame_gen = g_rtx_frame_gen;
+        v.rtx_available = nocturne::ps2_rtx::compiled_with_rtx() && nocturne::ps2_rtx::hardware_available();
+        v.rtx_active = nocturne::ps2_rtx::is_active();
         v.fsr_upscale = g_fsr_upscale;
         v.cas_sharpen = g_cas_sharpen;
         v.aa_mode = g_aa_mode;
@@ -3717,6 +3785,10 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
                           (g_fmv_upscale_env >= 0) ? g_fmv_upscale_env : (snap.experimental_beta ? g_fmv_upscale : 0),
                           g_adaptive_scale ? "ON" : "OFF");
             snap.extra_graphics = gflags;
+            if (const std::string rtx_diag = nocturne::ps2_rtx::format_diagnostic_line(); !rtx_diag.empty()) {
+                snap.extra_graphics += " | ";
+                snap.extra_graphics += rtx_diag;
+            }
             static constexpr const char *kEnvKeys[] = {
                 "NFG_HWGS", "NFG_HWGS_TAKEOVER", "NFG_HWGS_MSAA",
                 "PS2_GPU_HW", "PS2_GPU_HW_DUAL", "PS2_GPU_BACKEND",
@@ -3739,6 +3811,10 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
 #ifdef PS2_GPU
         snap.gpu_adapter = ps2::gs::gpu::active_adapter();
         snap.gpu_diagnostics_md = ps2::gs::gpu::format_diagnostic_markdown();
+        if (const std::string rtx_diag = nocturne::ps2_rtx::format_diagnostic_line(); !rtx_diag.empty()) {
+            if (!snap.gpu_diagnostics_md.empty()) snap.gpu_diagnostics_md += "\n";
+            snap.gpu_diagnostics_md += "- " + rtx_diag;
+        }
         const auto tps = ps2::gs::gpu::tex_pack_stats();
         snap.hd_tex_packs = g_hd_textures_on
             ? ("ON (" + std::to_string(tps.active_packs) + " packs, " + std::to_string(tps.resident_textures) + "/" + std::to_string(tps.indexed_textures) + " res)")
@@ -3835,6 +3911,19 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_ssaa_downsample = next && (g_keys.ssaa_downsample != 0);
         nocturne::prompts::configure(g_keys.button_icons, next);
         g_nfg_hwgs = next && (g_keys.nfg_hwgs != 0);
+        g_rtx_dlss = (g_rtx_dlss_env >= 0) ? g_rtx_dlss_env : (next ? std::clamp(g_keys.rtx_dlss, 0, 5) : 0);
+        g_rtx_nis_sharpen = (next || g_rtx_dlss_env > 0) ? std::clamp(g_keys.rtx_nis_sharpen, 0, 100) : 0;
+        g_rtx_reflex = next ? std::clamp(g_keys.rtx_reflex, 0, 2) : 0;
+        g_rtx_frame_gen = next && (g_keys.rtx_frame_gen != 0);
+        if (nocturne::ps2_rtx::is_active()) {
+            nocturne::ps2_rtx::Settings rs{};
+            rs.dlss_mode = g_rtx_dlss;
+            rs.nis_sharpen = g_rtx_nis_sharpen;
+            rs.reflex_mode = g_rtx_reflex;
+            rs.frame_gen = g_rtx_frame_gen;
+            rs.vsync = (g_present_mode == "Fifo");
+            nocturne::ps2_rtx::apply_live_settings(rs);
+        }
         g_crt_mask = next ? std::clamp(g_keys.crt_mask, 0, 2) : 0;
         g_scanlines = next ? std::clamp(g_keys.scanlines, 0, 100) : 0;
         g_ssao = next ? std::clamp(g_keys.ssao, 0, 100) : 0;
@@ -3918,6 +4007,20 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         set_notice(std::string("Adaptive resolution: ") + (g_adaptive_scale ? "on (auto step-down under heavy GPU load)" : "off"));
         break;
     case Command::present_mode: {
+        if (nocturne::ps2_rtx::is_active()) {
+            g_present_mode = (g_present_mode == "Fifo") ? "Immediate" : "Fifo";
+            g_keys.present_mode = g_present_mode;
+            nocturne::ps2_rtx::Settings rs{};
+            rs.dlss_mode = g_rtx_dlss;
+            rs.nis_sharpen = g_rtx_nis_sharpen;
+            rs.reflex_mode = g_rtx_reflex;
+            rs.frame_gen = g_rtx_frame_gen;
+            rs.vsync = (g_present_mode == "Fifo");
+            nocturne::ps2_rtx::apply_live_settings(rs);
+            save_setting("present_mode", g_present_mode, "VSync / Present mode");
+            set_notice("VSync / Present mode: " + g_present_mode);
+            break;
+        }
 #ifdef PS2_GPU
         if (g_gpu_present) {
             const auto &modes = ps2::gs::gpu::supported_present_modes();
@@ -4161,6 +4264,61 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         save_setting("nfg_hwgs_msaa", std::to_string(g_nfg_hwgs_msaa), "Hardware GS MSAA");
         set_notice(std::string("[BETA] Hardware GS MSAA: ") + (g_nfg_hwgs_msaa == 4 ? "4x MSAA (next start)" : g_nfg_hwgs_msaa == 2 ? "2x MSAA (next start)" : "1x (next start)"));
         break;
+    case Command::rtx_dlss: {
+        static const char *const kWords[] = {"off", "dlaa", "quality", "balanced", "performance", "ultra_performance"};
+        static const char *const kLabels[] = {"Off", "DLAA", "Quality", "Balanced", "Performance", "Ultra Performance"};
+        g_rtx_dlss = (g_rtx_dlss + step % 6 + 6) % 6;
+        g_keys.rtx_dlss = g_rtx_dlss;
+        if (g_rtx_dlss > 0) {
+            g_nfg_hwgs_msaa = 1;
+            g_keys.nfg_hwgs_msaa = 1;
+        }
+        save_setting("rtx_dlss", kWords[g_rtx_dlss], "NVIDIA DLSS Super Resolution");
+        const bool live = nocturne::ps2_rtx::is_active();
+        if (live) {
+            nocturne::ps2_rtx::Settings rs{g_rtx_dlss, g_rtx_nis_sharpen, g_rtx_reflex, g_rtx_frame_gen, g_present_mode == "Fifo"};
+            nocturne::ps2_rtx::apply_live_settings(rs);
+        }
+        set_notice(std::string("[BETA] NVIDIA DLSS: ") + kLabels[g_rtx_dlss] + (live ? "" : " (next start)"));
+        break;
+    }
+    case Command::rtx_nis_sharpen: {
+        g_rtx_nis_sharpen = std::clamp(g_rtx_nis_sharpen + step * 5, 0, 100);
+        g_keys.rtx_nis_sharpen = g_rtx_nis_sharpen;
+        save_setting("rtx_nis_sharpen", std::to_string(g_rtx_nis_sharpen), "NVIDIA NIS Sharpening");
+        if (nocturne::ps2_rtx::is_active()) {
+            nocturne::ps2_rtx::Settings rs{g_rtx_dlss, g_rtx_nis_sharpen, g_rtx_reflex, g_rtx_frame_gen, g_present_mode == "Fifo"};
+            nocturne::ps2_rtx::apply_live_settings(rs);
+        }
+        set_notice(std::string("[BETA] NVIDIA NIS Sharpening: ") + (g_rtx_nis_sharpen <= 0 ? "Off" : (std::to_string(g_rtx_nis_sharpen) + "%")));
+        break;
+    }
+    case Command::rtx_reflex: {
+        static const char *const kWords[] = {"off", "on", "boost"};
+        static const char *const kLabels[] = {"Off", "On", "On + Boost"};
+        g_rtx_reflex = (g_rtx_reflex + step % 3 + 3) % 3;
+        g_keys.rtx_reflex = g_rtx_reflex;
+        save_setting("rtx_reflex", kWords[g_rtx_reflex], "NVIDIA Reflex Low Latency");
+        const bool live = nocturne::ps2_rtx::is_active();
+        if (live) {
+            nocturne::ps2_rtx::Settings rs{g_rtx_dlss, g_rtx_nis_sharpen, g_rtx_reflex, g_rtx_frame_gen, g_present_mode == "Fifo"};
+            nocturne::ps2_rtx::apply_live_settings(rs);
+        }
+        set_notice(std::string("[BETA] NVIDIA Reflex: ") + kLabels[g_rtx_reflex] + (live ? "" : " (next start)"));
+        break;
+    }
+    case Command::rtx_frame_gen: {
+        g_rtx_frame_gen = !g_rtx_frame_gen;
+        g_keys.rtx_frame_gen = g_rtx_frame_gen ? 1 : 0;
+        save_setting("rtx_frame_gen", g_rtx_frame_gen ? "on" : "off", "NVIDIA DLSS Frame Generation");
+        const bool live = nocturne::ps2_rtx::is_active();
+        if (live) {
+            nocturne::ps2_rtx::Settings rs{g_rtx_dlss, g_rtx_nis_sharpen, g_rtx_reflex, g_rtx_frame_gen, g_present_mode == "Fifo"};
+            nocturne::ps2_rtx::apply_live_settings(rs);
+        }
+        set_notice(std::string("[BETA] NVIDIA Frame Generation: ") + (g_rtx_frame_gen ? (live ? "ON" : "ON (next start)") : "OFF"));
+        break;
+    }
     case Command::hud_anchor: {
         static const char *const kWords[3] = {"off", "ultrawide", "on"};
         static const char *const kLabels[3] = {"Off (Stretched HUD)", "Ultrawide Only (21:9 / 32:9)", "All Widescreen (16:10+)"};
@@ -4530,6 +4688,19 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_keys.nfg_hwgs = 0;
         g_nfg_hwgs_msaa = 1;
         g_keys.nfg_hwgs_msaa = 1;
+        g_rtx_dlss = 0;
+        g_keys.rtx_dlss = 0;
+        g_rtx_nis_sharpen = 0;
+        g_keys.rtx_nis_sharpen = 0;
+        g_rtx_reflex = 0;
+        g_keys.rtx_reflex = 0;
+        g_rtx_frame_gen = false;
+        g_keys.rtx_frame_gen = 0;
+        if (nocturne::ps2_rtx::is_active()) {
+            nocturne::ps2_rtx::Settings rs{};
+            rs.vsync = (g_present_mode == "Fifo");
+            nocturne::ps2_rtx::apply_live_settings(rs);
+        }
         g_hud_anchor_mode = 0;
         g_anisotropy = 16;
         g_fsr_upscale = 0;
@@ -4592,6 +4763,10 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
             s = keymap::with_setting(s, "ssaa_downsample", "off");
             s = keymap::with_setting(s, "nfg_hwgs", "off");
             s = keymap::with_setting(s, "nfg_hwgs_msaa", "1");
+            s = keymap::with_setting(s, "rtx_dlss", "off");
+            s = keymap::with_setting(s, "rtx_nis_sharpen", "0");
+            s = keymap::with_setting(s, "rtx_reflex", "off");
+            s = keymap::with_setting(s, "rtx_frame_gen", "off");
             s = keymap::with_setting(s, "hud_anchor", "off");
             s = keymap::with_setting(s, "anisotropy", "16");
             s = keymap::with_setting(s, "fsr_upscale", "off");
@@ -6073,6 +6248,17 @@ void show_speed() {
         } else {
             hbuf[0] = '\0';
         }
+        if (const auto rtx = nocturne::ps2_rtx::hud_stats(); rtx.active && hbuf[0] != '\0') {
+            char rtxbuf[64];
+            if (rtx.dlss_active) {
+                std::snprintf(rtxbuf, sizeof rtxbuf, "  |  DLSS %s", rtx.dlss_label);
+            } else if (rtx.vram_fallback) {
+                std::snprintf(rtxbuf, sizeof rtxbuf, "  |  RTX [VRAM CAP]");
+            } else {
+                std::snprintf(rtxbuf, sizeof rtxbuf, "  |  RTX");
+            }
+            std::strncat(hbuf, rtxbuf, sizeof(hbuf) - std::strlen(hbuf) - 1);
+        }
         // Wave F: Optional live SH2 / SH3 Judgment Ring Streak & Strict Ring Challenge telemetry pill
         if (g_ring_hud || g_strict_ring) {
             const auto rs = nocturne::ring::read_ps2_ring_stats(ps2::g_ram, ps2::kRamSize, nocturne::active_ps2_game());
@@ -7043,12 +7229,20 @@ int run_window(const std::function<int()> &emulate) {
     g_gpu_present = attach_gpu();
 #ifdef PS2_GPU
     if (g_gpu_present) {
-        if (!g_keys.present_mode.empty()) ps2::gs::gpu::set_present_mode(g_keys.present_mode);
-        g_present_mode = ps2::gs::gpu::active_present_mode();
+        if (!nocturne::ps2_rtx::is_active()) {
+            if (!g_keys.present_mode.empty()) ps2::gs::gpu::set_present_mode(g_keys.present_mode);
+            g_present_mode = ps2::gs::gpu::active_present_mode();
+        } else if (g_keys.present_mode == "Fifo" || g_keys.present_mode == "fifo") {
+            g_present_mode = "Fifo";
+        } else {
+            g_present_mode = "Immediate";
+        }
         ps2::gs::gpu::set_low_latency(g_low_latency.load(std::memory_order_relaxed));
     }
 #endif
-    std::fprintf(stderr, "[window] %s\n", g_gpu_present ? "presenting through WebGPU" : "presenting through SDL");
+    std::fprintf(stderr, "[window] %s\n",
+                 nocturne::ps2_rtx::is_active() ? "presenting through D3D12 + NVIDIA Streamline"
+                 : (g_gpu_present ? "presenting through WebGPU" : "presenting through SDL"));
     if (!g_gpu_present && !create_renderer()) return 1;
     if (g_experimental_beta.load(std::memory_order_relaxed) && g_keys.stutter_log != 0 && !stutter_start())
         std::fprintf(stderr, "[stutter] could not open a file in the stutter folder\n");
@@ -7161,6 +7355,7 @@ int run_window(const std::function<int()> &emulate) {
         g_coop.stop();
     }
     finish_audio();
+    nocturne::ps2_rtx::shutdown();
     const bool game_stopped = tell_if_game_stopped();
 #ifdef __APPLE__
     destroy_metal_view();

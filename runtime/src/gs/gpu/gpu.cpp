@@ -107,6 +107,21 @@ std::uint32_t g_frame_latency = 0;  // pictures the swap chain may keep in fligh
 std::uint32_t g_default_frame_latency = 0;
 std::atomic<bool> g_low_latency_mode{false};
 std::uint32_t g_surface_width = 0, g_surface_height = 0;
+struct ExternalPresentState {
+    bool active = false;
+    bool want_depth = false;
+    ExternalPresentCallbacks cb{};
+    WGPUTexture color_tex = nullptr;
+    WGPUTextureView color_view = nullptr;
+    std::uint32_t color_w = 0, color_h = 0;
+    WGPUBuffer color_readback = nullptr;
+    std::uint64_t color_readback_bytes = 0;
+    WGPUBuffer depth_readback = nullptr;
+    std::uint64_t depth_readback_bytes = 0;
+    std::vector<std::uint8_t> color_cpu;
+    std::vector<float> depth_cpu;
+};
+ExternalPresentState g_ext;
 WGPURenderPipeline g_blit = nullptr;
 WGPUBindGroup g_blit_group = nullptr;
 WGPUBuffer g_blit_params = nullptr;
@@ -3522,7 +3537,7 @@ void submit(WGPUTextureView present_view = nullptr) {
     // NFG_HWGS_PROF reads its timestamps right after the submit, so it keeps the submit on this thread.
     const bool hwgs_prof = nfg_hwgs_work && nfg_hwgs::prof::on();
     const bool async = post::enabled() && !g_live && !hwcache::g_on && !ps2::hitch::on() && !g_bench.configured && !hw::g_memlog
-        && !hwgs_prof && (!present_view || post::g_present_texture);
+        && !hwgs_prof && !(g_ext.active && present_view) && (!present_view || post::g_present_texture);
     post::g_presented_async = false;
     const bool post_writes = async && post::mode() == 1;
     const bool post_blit = post::g_blit_pending && post_writes && present_view;
@@ -3663,7 +3678,9 @@ void submit(WGPUTextureView present_view = nullptr) {
     }
     if (present_view) {
         wt::Scope s(wt::kRenderPass);
-        const float w = static_cast<float>(g_surface_width), h = static_cast<float>(g_surface_height);
+        const bool ext_render = g_ext.active && present_view == g_ext.color_view;
+        const float w = ext_render ? static_cast<float>(g_ext.color_w) : static_cast<float>(g_surface_width);
+        const float h = ext_render ? static_cast<float>(g_ext.color_h) : static_cast<float>(g_surface_height);
         const ps2::VideoParams vp = ps2::video_params();
         const bool draw_hd_fmv = g_fmv.on && g_fmv.group && g_fmv.pipeline && g_fmv.width > 0 && g_fmv.height > 0;
         const auto run_post_pass = [&](WGPURenderPipeline pipe, WGPUTextureView dst, WGPUBindGroup bg, std::uint32_t pw, std::uint32_t ph) {
@@ -3734,7 +3751,7 @@ void submit(WGPUTextureView present_view = nullptr) {
         WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rd);
         if (!draw_hd_fmv) {
             float vx = 0.0f, vy = 0.0f, vw = w, vh = h;
-            if ((vp.aspect_mode != 2 || (vp.fmv_keep_43 && ps2::fmv_active())) && h > 0.0f) {
+            if (!ext_render && (vp.aspect_mode != 2 || (vp.fmv_keep_43 && ps2::fmv_active())) && h > 0.0f) {
                 const float aspect = ps2::effective_present_aspect(vp, w / h);
                 vw = std::min(w, h * aspect);
                 vh = vw / aspect;
@@ -3752,22 +3769,24 @@ void submit(WGPUTextureView present_view = nullptr) {
             // Smart aspect-fit: preserve HD MP4's display aspect ratio cleanly on black pillarboxes.
             // Standard PS2 FMVs (512x448 -> 1024x896, 640x448 -> 1280x896, etc.) have non-square SAR (1.143-1.429)
             // with 4:3 container DAR; treat [1.05, 1.48] as 4:3 so upscaled FMVs never display squished narrow.
-            const float raw_ar = static_cast<float>(g_fmv.width) / static_cast<float>(g_fmv.height);
-            const float nat_ar = (raw_ar >= 1.05f && raw_ar <= 1.48f) ? (4.0f / 3.0f) : raw_ar;
-            const float fmv_aspect = vp.fmv_keep_43 ? (4.0f / 3.0f) : nat_ar;
             float fw = w, fh = h, fx = 0.0f, fy = 0.0f;
-            if (vp.aspect_mode != 2 || vp.fmv_keep_43) {
-                fw = std::min(w, h * fmv_aspect);
-                fh = fw / fmv_aspect;
-                fx = (w - fw) * 0.5f;
-                fy = (h - fh) * 0.5f;
+            if (!ext_render) {
+                const float raw_ar = static_cast<float>(g_fmv.width) / static_cast<float>(g_fmv.height);
+                const float nat_ar = (raw_ar >= 1.05f && raw_ar <= 1.48f) ? (4.0f / 3.0f) : raw_ar;
+                const float fmv_aspect = vp.fmv_keep_43 ? (4.0f / 3.0f) : nat_ar;
+                if (vp.aspect_mode != 2 || vp.fmv_keep_43) {
+                    fw = std::min(w, h * fmv_aspect);
+                    fh = fw / fmv_aspect;
+                    fx = (w - fw) * 0.5f;
+                    fy = (h - fh) * 0.5f;
+                }
             }
             wgpuRenderPassEncoderSetViewport(rp, fx, fy, fw, fh, 0.0f, 1.0f);
             wgpuRenderPassEncoderSetPipeline(rp, g_fmv.pipeline);
             wgpuRenderPassEncoderSetBindGroup(rp, 0, g_fmv.group, 0, nullptr);
             wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
         }
-        if (g_overlay.on && g_overlay.group[g_overlay.slot] && g_surface_width && g_surface_height) {
+        if (!ext_render && g_overlay.on && g_overlay.group[g_overlay.slot] && g_surface_width && g_surface_height) {
             // the panel's own rectangle, cut to the window (a window made smaller than the panel shows its top left part)
             const std::uint32_t ox = std::min(g_overlay.x, g_surface_width - 1), oy = std::min(g_overlay.y, g_surface_height - 1);
             const std::uint32_t ow = std::min(g_overlay.width, g_surface_width - ox), oh = std::min(g_overlay.height, g_surface_height - oy);
@@ -3776,7 +3795,7 @@ void submit(WGPUTextureView present_view = nullptr) {
             wgpuRenderPassEncoderSetBindGroup(rp, 0, g_overlay.group[g_overlay.slot], 0, nullptr);
             wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
         }
-        if (g_toast.on && g_toast.group[g_toast.slot] && g_overlay.pipeline && g_surface_width && g_surface_height) {
+        if (!ext_render && g_toast.on && g_toast.group[g_toast.slot] && g_overlay.pipeline && g_surface_width && g_surface_height) {
             const std::uint32_t tx = std::min(g_toast.x, g_surface_width - 1), ty = std::min(g_toast.y, g_surface_height - 1);
             const std::uint32_t tw = std::min(g_toast.width, g_surface_width - tx), th = std::min(g_toast.height, g_surface_height - ty);
             wgpuRenderPassEncoderSetViewport(rp, static_cast<float>(tx), static_cast<float>(ty), static_cast<float>(tw), static_cast<float>(th), 0.0f, 1.0f);
@@ -6538,95 +6557,58 @@ bool ensure_blit_depth_texture(std::uint32_t w, std::uint32_t h) {
     return g_blit_hw.groups[0] != nullptr && g_blit_hw.groups[1] != nullptr;
 }
 
-bool attach_surface(const SurfaceTarget &target) {
-    if (g_mode != Mode::primary || !g_device) return false;
-    post::drain();
-    WGPUSurfaceDescriptor sd = WGPU_SURFACE_DESCRIPTOR_INIT;
-#ifdef __EMSCRIPTEN__
-    WGPUEmscriptenSurfaceSourceCanvasHTMLSelector canvas = WGPU_EMSCRIPTEN_SURFACE_SOURCE_CANVAS_HTML_SELECTOR_INIT;
-    canvas.selector = view(target.selector ? target.selector : "#canvas");
-    sd.nextInChain = &canvas.chain;
-#elif defined(_WIN32)
-    WGPUSurfaceSourceWindowsHWND hwnd = WGPU_SURFACE_SOURCE_WINDOWS_HWND_INIT;
-    if (target.kind != SurfaceTarget::Win32) return false;
-    hwnd.hinstance = target.display;
-    hwnd.hwnd = target.surface;
-    sd.nextInChain = &hwnd.chain;
-#elif defined(__APPLE__)
-    if (target.kind != SurfaceTarget::Metal || !target.surface) return false;
-    WGPUSurfaceSourceMetalLayer metal = WGPU_SURFACE_SOURCE_METAL_LAYER_INIT;
-    metal.layer = target.surface;
-    sd.nextInChain = &metal.chain;
-#else
-    WGPUSurfaceSourceXlibWindow xlib = WGPU_SURFACE_SOURCE_XLIB_WINDOW_INIT;
-    WGPUSurfaceSourceWaylandSurface wayland = WGPU_SURFACE_SOURCE_WAYLAND_SURFACE_INIT;
-    if (target.kind == SurfaceTarget::X11) {
-        xlib.display = target.display;
-        xlib.window = target.window;
-        sd.nextInChain = &xlib.chain;
-    } else if (target.kind == SurfaceTarget::Wayland) {
-        wayland.display = target.display;
-        wayland.surface = target.surface;
-        sd.nextInChain = &wayland.chain;
-    } else {
-        return false;
-    }
-#endif
-    g_surface = wgpuInstanceCreateSurface(g_instance, &sd);
-    if (!g_surface) return false;
-    WGPUSurfaceCapabilities caps = WGPU_SURFACE_CAPABILITIES_INIT;
-    if (wgpuSurfaceGetCapabilities(g_surface, g_adapter, &caps) != WGPUStatus_Success || !caps.formatCount) {
-        wgpuSurfaceRelease(g_surface);
-        g_surface = nullptr;
-        return false;
-    }
-    g_surface_format = caps.formats[0];
-    for (std::size_t i = 0; i < caps.formatCount; ++i)
-        if (caps.formats[i] == WGPUTextureFormat_BGRA8Unorm || caps.formats[i] == WGPUTextureFormat_RGBA8Unorm) {
-            g_surface_format = caps.formats[i];
-            break;
-        }
-    g_present_mode = WGPUPresentMode_Fifo;
-    for (const WGPUPresentMode wanted : {WGPUPresentMode_Immediate, WGPUPresentMode_Mailbox})
-        for (std::size_t i = 0; i < caps.presentModeCount; ++i)
-            if (caps.presentModes[i] == wanted) g_present_mode = wanted;
-    // PS2_PRESENT_MODE=fifo, relaxed, mailbox or immediate asks for one mode (when the surface offers it); PS2_FRAME_LATENCY=1..8 sets how many
-    // pictures the swap chain keeps in flight. Both are for experiments (docs/speed.md); the log line below says what is used.
-    if (std::string want = os::env("PS2_PRESENT_MODE"); !want.empty()) {
-        for (char &c : want) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        const WGPUPresentMode asked = want == "fifo" ? WGPUPresentMode_Fifo : want == "relaxed" ? WGPUPresentMode_FifoRelaxed : want == "mailbox" ? WGPUPresentMode_Mailbox : want == "immediate" ? WGPUPresentMode_Immediate : WGPUPresentMode_Undefined;
-        bool offered = false;
-        for (std::size_t i = 0; i < caps.presentModeCount; ++i) offered |= caps.presentModes[i] == asked;
-        if (offered) g_present_mode = asked;
-        else std::fprintf(stderr, "[gpu] PS2_PRESENT_MODE=%s is not fifo, relaxed, mailbox or immediate, or this surface does not offer it: ignored\n", want.c_str());
-    }
-    if (const int latency = std::atoi(os::env("PS2_FRAME_LATENCY").c_str()); latency >= 1 && latency <= 8) {
-        g_frame_latency = static_cast<std::uint32_t>(latency);
-    } else if (g_active_backend == "vulkan") {
-        // Triple-buffered Vulkan swapchain prevents AMD/RDNA scanout acquire stalls (wgpu-native defaults to 2)
-        g_frame_latency = 3;
-    }
-    g_default_frame_latency = g_frame_latency;
-    if (g_low_latency_mode.load(std::memory_order_relaxed)) {
-        g_frame_latency = 1u;
-    }
-    {
-        g_supported_present_modes.clear();
-        std::string offers;
-        for (std::size_t i = 0; i < caps.presentModeCount; ++i) {
-            const char *mn = present_mode_name(caps.presentModes[i]);
-            offers += std::string(i ? ", " : "") + mn;
-            if (mn[0] != '?' && std::find(g_supported_present_modes.begin(), g_supported_present_modes.end(), mn) == g_supported_present_modes.end())
-                g_supported_present_modes.push_back(mn);
-        }
-        std::fprintf(stderr, "[gpu] presenting with %s (the surface offers %s), frame latency %s\n", present_mode_name(g_present_mode), offers.c_str(),
-                     g_frame_latency ? std::to_string(g_frame_latency).c_str() : "default");
-    }
-    wgpuSurfaceCapabilitiesFreeMembers(caps);
-    g_surface_width = target.width;
-    g_surface_height = target.height;
-    configure_surface();
+void release_ext_targets() {
+    if (g_ext.color_view) { wgpuTextureViewRelease(g_ext.color_view); g_ext.color_view = nullptr; }
+    if (g_ext.color_tex) { wgpuTextureRelease(g_ext.color_tex); g_ext.color_tex = nullptr; }
+    g_ext.color_w = g_ext.color_h = 0;
+    if (g_ext.color_readback) { wgpuBufferRelease(g_ext.color_readback); g_ext.color_readback = nullptr; }
+    g_ext.color_readback_bytes = 0;
+    if (g_ext.depth_readback) { wgpuBufferRelease(g_ext.depth_readback); g_ext.depth_readback = nullptr; }
+    g_ext.depth_readback_bytes = 0;
+}
 
+bool ensure_ext_targets(std::uint32_t rw, std::uint32_t rh, std::uint32_t dw, std::uint32_t dh) {
+    if (!g_device || rw == 0 || rh == 0) return false;
+    if (!g_ext.color_tex || g_ext.color_w != rw || g_ext.color_h != rh) {
+        if (g_ext.color_view) { wgpuTextureViewRelease(g_ext.color_view); g_ext.color_view = nullptr; }
+        if (g_ext.color_tex) { wgpuTextureRelease(g_ext.color_tex); g_ext.color_tex = nullptr; }
+        WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+        td.dimension = WGPUTextureDimension_2D;
+        td.size = {rw, rh, 1};
+        td.mipLevelCount = 1;
+        td.sampleCount = 1;
+        td.format = WGPUTextureFormat_RGBA8Unorm;
+        td.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+        g_ext.color_tex = wgpuDeviceCreateTexture(g_device, &td);
+        g_ext.color_view = g_ext.color_tex ? wgpuTextureCreateView(g_ext.color_tex, nullptr) : nullptr;
+        if (!g_ext.color_view) {
+            if (g_ext.color_tex) { wgpuTextureRelease(g_ext.color_tex); g_ext.color_tex = nullptr; }
+            g_ext.color_w = g_ext.color_h = 0;
+            return false;
+        }
+        g_ext.color_w = rw;
+        g_ext.color_h = rh;
+    }
+    const std::uint64_t row_pitch = (static_cast<std::uint64_t>(rw) * 4u + 255ull) & ~255ull;
+    const std::uint64_t cbytes = row_pitch * rh;
+    if (!g_ext.color_readback || g_ext.color_readback_bytes < cbytes) {
+        if (g_ext.color_readback) wgpuBufferRelease(g_ext.color_readback);
+        g_ext.color_readback = make_buffer(cbytes, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
+        g_ext.color_readback_bytes = g_ext.color_readback ? cbytes : 0;
+        if (!g_ext.color_readback) return false;
+    }
+    if (dw > 0 && dh > 0) {
+        const std::uint64_t dbytes = static_cast<std::uint64_t>(dw) * dh * 4ull;
+        if (!g_ext.depth_readback || g_ext.depth_readback_bytes < dbytes) {
+            if (g_ext.depth_readback) wgpuBufferRelease(g_ext.depth_readback);
+            g_ext.depth_readback = make_buffer(dbytes, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
+            g_ext.depth_readback_bytes = g_ext.depth_readback ? dbytes : 0;
+        }
+    }
+    return true;
+}
+
+bool init_present_pipelines() {
     WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
     source.code = view(kBlitShader);
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
@@ -6741,14 +6723,140 @@ bool attach_surface(const SurfaceTarget &target) {
     return g_blit != nullptr && g_blit_hw.groups[0] != nullptr && g_blit_hw.groups[1] != nullptr;
 }
 
+bool attach_surface(const SurfaceTarget &target) {
+    if (g_mode != Mode::primary || !g_device) return false;
+    post::drain();
+    WGPUSurfaceDescriptor sd = WGPU_SURFACE_DESCRIPTOR_INIT;
+#ifdef __EMSCRIPTEN__
+    WGPUEmscriptenSurfaceSourceCanvasHTMLSelector canvas = WGPU_EMSCRIPTEN_SURFACE_SOURCE_CANVAS_HTML_SELECTOR_INIT;
+    canvas.selector = view(target.selector ? target.selector : "#canvas");
+    sd.nextInChain = &canvas.chain;
+#elif defined(_WIN32)
+    WGPUSurfaceSourceWindowsHWND hwnd = WGPU_SURFACE_SOURCE_WINDOWS_HWND_INIT;
+    if (target.kind != SurfaceTarget::Win32) return false;
+    hwnd.hinstance = target.display;
+    hwnd.hwnd = target.surface;
+    sd.nextInChain = &hwnd.chain;
+#elif defined(__APPLE__)
+    if (target.kind != SurfaceTarget::Metal || !target.surface) return false;
+    WGPUSurfaceSourceMetalLayer metal = WGPU_SURFACE_SOURCE_METAL_LAYER_INIT;
+    metal.layer = target.surface;
+    sd.nextInChain = &metal.chain;
+#else
+    WGPUSurfaceSourceXlibWindow xlib = WGPU_SURFACE_SOURCE_XLIB_WINDOW_INIT;
+    WGPUSurfaceSourceWaylandSurface wayland = WGPU_SURFACE_SOURCE_WAYLAND_SURFACE_INIT;
+    if (target.kind == SurfaceTarget::X11) {
+        xlib.display = target.display;
+        xlib.window = target.window;
+        sd.nextInChain = &xlib.chain;
+    } else if (target.kind == SurfaceTarget::Wayland) {
+        wayland.display = target.display;
+        wayland.surface = target.surface;
+        sd.nextInChain = &wayland.chain;
+    } else {
+        return false;
+    }
+#endif
+    g_surface = wgpuInstanceCreateSurface(g_instance, &sd);
+    if (!g_surface) return false;
+    WGPUSurfaceCapabilities caps = WGPU_SURFACE_CAPABILITIES_INIT;
+    if (wgpuSurfaceGetCapabilities(g_surface, g_adapter, &caps) != WGPUStatus_Success || !caps.formatCount) {
+        wgpuSurfaceRelease(g_surface);
+        g_surface = nullptr;
+        return false;
+    }
+    g_surface_format = caps.formats[0];
+    for (std::size_t i = 0; i < caps.formatCount; ++i)
+        if (caps.formats[i] == WGPUTextureFormat_BGRA8Unorm || caps.formats[i] == WGPUTextureFormat_RGBA8Unorm) {
+            g_surface_format = caps.formats[i];
+            break;
+        }
+    g_present_mode = WGPUPresentMode_Fifo;
+    for (const WGPUPresentMode wanted : {WGPUPresentMode_Immediate, WGPUPresentMode_Mailbox})
+        for (std::size_t i = 0; i < caps.presentModeCount; ++i)
+            if (caps.presentModes[i] == wanted) g_present_mode = wanted;
+    // PS2_PRESENT_MODE=fifo, relaxed, mailbox or immediate asks for one mode (when the surface offers it); PS2_FRAME_LATENCY=1..8 sets how many
+    // pictures the swap chain keeps in flight. Both are for experiments (docs/speed.md); the log line below says what is used.
+    if (std::string want = os::env("PS2_PRESENT_MODE"); !want.empty()) {
+        for (char &c : want) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const WGPUPresentMode asked = want == "fifo" ? WGPUPresentMode_Fifo : want == "relaxed" ? WGPUPresentMode_FifoRelaxed : want == "mailbox" ? WGPUPresentMode_Mailbox : want == "immediate" ? WGPUPresentMode_Immediate : WGPUPresentMode_Undefined;
+        bool offered = false;
+        for (std::size_t i = 0; i < caps.presentModeCount; ++i) offered |= caps.presentModes[i] == asked;
+        if (offered) g_present_mode = asked;
+        else std::fprintf(stderr, "[gpu] PS2_PRESENT_MODE=%s is not fifo, relaxed, mailbox or immediate, or this surface does not offer it: ignored\n", want.c_str());
+    }
+    if (const int latency = std::atoi(os::env("PS2_FRAME_LATENCY").c_str()); latency >= 1 && latency <= 8) {
+        g_frame_latency = static_cast<std::uint32_t>(latency);
+    } else if (g_active_backend == "vulkan") {
+        // Triple-buffered Vulkan swapchain prevents AMD/RDNA scanout acquire stalls (wgpu-native defaults to 2)
+        g_frame_latency = 3;
+    }
+    g_default_frame_latency = g_frame_latency;
+    if (g_low_latency_mode.load(std::memory_order_relaxed)) {
+        g_frame_latency = 1u;
+    }
+    {
+        g_supported_present_modes.clear();
+        std::string offers;
+        for (std::size_t i = 0; i < caps.presentModeCount; ++i) {
+            const char *mn = present_mode_name(caps.presentModes[i]);
+            offers += std::string(i ? ", " : "") + mn;
+            if (mn[0] != '?' && std::find(g_supported_present_modes.begin(), g_supported_present_modes.end(), mn) == g_supported_present_modes.end())
+                g_supported_present_modes.push_back(mn);
+        }
+        std::fprintf(stderr, "[gpu] presenting with %s (the surface offers %s), frame latency %s\n", present_mode_name(g_present_mode), offers.c_str(),
+                     g_frame_latency ? std::to_string(g_frame_latency).c_str() : "default");
+    }
+    wgpuSurfaceCapabilitiesFreeMembers(caps);
+    g_surface_width = target.width;
+    g_surface_height = target.height;
+    configure_surface();
+    return init_present_pipelines();
+}
+
+bool attach_external_present(std::uint32_t width,
+                             std::uint32_t height,
+                             const ExternalPresentCallbacks &callbacks,
+                             bool want_depth) {
+    if (g_mode != Mode::primary || !g_device || g_surface || !callbacks.on_present) return false;
+    post::drain();
+    g_surface_format = WGPUTextureFormat_RGBA8Unorm;
+    g_surface_width = std::max(width, 1u);
+    g_surface_height = std::max(height, 1u);
+    if (!g_blit && !init_present_pipelines()) return false;
+    g_ext.active = true;
+    g_ext.want_depth = want_depth;
+    g_ext.cb = callbacks;
+    return true;
+}
+
+void detach_external_present() {
+    if (!g_ext.active) return;
+    post::drain();
+    release_ext_targets();
+    g_ext.color_cpu.clear();
+    g_ext.depth_cpu.clear();
+    g_ext.active = false;
+    g_ext.want_depth = false;
+    g_ext.cb = {};
+}
+
 void resize_surface(std::uint32_t width, std::uint32_t height) {
+    if (g_ext.active) {
+        const std::uint32_t w = std::max(width, 1u), h = std::max(height, 1u);
+        if (w == g_surface_width && h == g_surface_height) return;
+        g_surface_width = w;
+        g_surface_height = h;
+        if (g_ext.cb.on_resize) g_ext.cb.on_resize(g_ext.cb.user, w, h);
+        return;
+    }
     if (!g_surface || (width == g_surface_width && height == g_surface_height)) return;
     g_surface_width = width;
     g_surface_height = height;
     configure_surface();
 }
 
-bool has_surface() { return g_surface != nullptr; }
+bool has_surface() { return g_surface != nullptr || g_ext.active; }
 
 // PS2_PRESENT_LOG=1: once a second, where the window thread spent its time handing pictures to the screen (milliseconds per picture).
 // "acquire" is the wait for the next picture of the swap chain: it is long when the graphics chip is still busy with the earlier ones.
@@ -6924,7 +7032,7 @@ bool resolve_scene_depth(const DisplaySource &src, const ps2::VideoParams &vp) {
     g_scene_depth.next_picture();
     const SceneDepthSource scene = g_scene_depth.take();
     g_depth_copy_slot = SceneDepth::kSlots;
-    if ((vp.ssao <= 0.001f && vp.ssgi <= 0.001f) || ps2::fmv_active() || src.width == 0 || src.height == 0) {
+    if ((vp.ssao <= 0.001f && vp.ssgi <= 0.001f && !(g_ext.active && g_ext.want_depth)) || ps2::fmv_active() || src.width == 0 || src.height == 0) {
         g_scene_depth.forget();
         g_depth_view = {};
         return false;
@@ -6940,7 +7048,7 @@ bool resolve_scene_depth(const DisplaySource &src, const ps2::VideoParams &vp) {
 }
 
 bool present(const DisplaySource &src) {
-    if (!g_surface) return false;
+    if (!g_surface && !g_ext.active) return false;
     static PresentLog log;
     log.on = log.report || ps2::hitch::on() || ps2::hitch::picture_hook_set();  // the stutter log can start and stop during a run
     const double flush0 = log.flush, acquire0 = log.acquire, submit0 = log.submit, present0 = log.present;
@@ -7044,10 +7152,12 @@ bool present(const DisplaySource &src) {
     const std::uint32_t fmv_split_pct = (vp.fmv_split_pos > 0)
         ? static_cast<std::uint32_t>(std::clamp(vp.fmv_split_pos, 5, 95))
         : 0u;
+    const bool bypass_fsr_ssaa = g_ext.active && g_ext.cb.should_bypass_fsr_and_ssaa &&
+                                 g_ext.cb.should_bypass_fsr_and_ssaa(g_ext.cb.user);
     const std::uint32_t eff_fsr = (fmv_enh != 0u)
         ? ((fmv_db_pct & 0x7Fu) | ((fmv_sh_pct & 0x7Fu) << 7u) | (1u << 14u) | ((fmv_split_pct & 0x7Fu) << 15u))
-        : static_cast<std::uint32_t>(std::clamp(vp.fsr_upscale, 0, 2));
-    const float eff_cas = std::clamp(vp.cas_sharpen, 0.0f, 1.0f);
+        : (bypass_fsr_ssaa ? 0u : static_cast<std::uint32_t>(std::clamp(vp.fsr_upscale, 0, 2)));
+    const float eff_cas = (bypass_fsr_ssaa && fmv_enh == 0u) ? 0.0f : std::clamp(vp.cas_sharpen, 0.0f, 1.0f);
     std::uint32_t half_opts = 0u;
     const bool allow_half = !post_bypass && fmv_enh == 0u && !(g_fmv.on && g_fmv.group && g_fmv.pipeline && g_fmv.width > 0 && g_fmv.height > 0);
     g_blit_hw.bloom_pending = false;
@@ -7061,10 +7171,18 @@ bool present(const DisplaySource &src) {
         half_opts |= (1u << 27u);
     }
     g_half_res_postfx_active.store(g_blit_hw.bloom_pending || g_blit_hw.aogi_pending, std::memory_order_relaxed);
+    const bool draw_hd_fmv_ext = g_ext.active && g_fmv.on && g_fmv.group && g_fmv.pipeline && g_fmv.width > 0 && g_fmv.height > 0;
+    const std::uint32_t ext_rw = g_ext.active
+        ? std::min(g_max_texture_2d, std::max(draw_hd_fmv_ext ? g_fmv.width : out_w, 1u))
+        : 0u;
+    const std::uint32_t ext_rh = g_ext.active
+        ? std::min(g_max_texture_2d, std::max(draw_hd_fmv_ext ? g_fmv.height : out_h, 1u))
+        : 0u;
     const std::uint32_t blit[36] = {
         out_w, out_h, current, previous, blend ? 1u : 0u,
-        static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh),
-        (ps2::video_options() & 7u) | (vp.ssaa_downsample ? 8u : 0u) |
+        g_ext.active ? ext_rw : static_cast<std::uint32_t>(vw),
+        g_ext.active ? ext_rh : static_cast<std::uint32_t>(vh),
+        (ps2::video_options() & 7u) | ((vp.ssaa_downsample && !bypass_fsr_ssaa) ? 8u : 0u) |
             (fmv_enh << 4u) | ((fmv_w & 1023u) << 6u) | ((fmv_h & 1023u) << 16u) | half_opts,
         f2u(vp.brightness), f2u(vp.contrast), f2u(vp.saturation), f2u(vp.gamma), f2u(vp.scanlines),
         f2u(vp.ssao), f2u(vp.bloom), f2u(vp.ssgi), f2u(vp.vignette), vp.filmic ? 1u : 0u,
@@ -7085,6 +7203,121 @@ bool present(const DisplaySource &src) {
     g_last_width = src.width;
     g_last_height = src.height;
     if (log.on) log.lap(log.flush);
+    if (g_ext.active) {
+        const bool have_depth = g_ext.want_depth && g_depth_valid && g_depth_w > 0 && g_depth_h > 0 && g_depth != nullptr;
+        if (!ensure_ext_targets(ext_rw, ext_rh, have_depth ? g_depth_w : 0u, have_depth ? g_depth_h : 0u)) {
+            submit();
+            return false;
+        }
+        submit(g_ext.color_view);
+        if (vp.ssao > 0.001f || vp.ssgi > 0.001f || g_ext.want_depth) nfg_hwgs::want_scene_depth();
+        const std::uint64_t row_pitch = (static_cast<std::uint64_t>(ext_rw) * 4u + 255ull) & ~255ull;
+        const std::uint64_t color_map_bytes = row_pitch * ext_rh;
+        const std::uint64_t depth_bytes = have_depth ? (static_cast<std::uint64_t>(g_depth_w) * g_depth_h * 4ull) : 0ull;
+        WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
+        WGPUTexelCopyTextureInfo csrc = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        csrc.texture = g_ext.color_tex;
+        WGPUTexelCopyBufferInfo cdst = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+        cdst.buffer = g_ext.color_readback;
+        cdst.layout.bytesPerRow = static_cast<std::uint32_t>(row_pitch);
+        cdst.layout.rowsPerImage = ext_rh;
+        const WGPUExtent3D cext{ext_rw, ext_rh, 1};
+        wgpuCommandEncoderCopyTextureToBuffer(enc, &csrc, &cdst, &cext);
+        const bool copy_depth = have_depth && g_ext.depth_readback && g_ext.depth_readback_bytes >= depth_bytes;
+        if (copy_depth) {
+            wgpuCommandEncoderCopyBufferToBuffer(enc, g_depth, 0, g_ext.depth_readback, 0, depth_bytes);
+        }
+        WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
+        wgpuQueueSubmit(g_queue, 1, &cmd);
+        wgpuCommandBufferRelease(cmd);
+        wgpuCommandEncoderRelease(enc);
+
+        struct ExtMapState { bool done = false; bool ok = false; };
+        ExtMapState color_map{}, depth_map{!copy_depth, copy_depth};
+        WGPUBufferMapCallbackInfo ccb = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+        ccb.mode = WGPUCallbackMode_AllowProcessEvents;
+        ccb.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void *u, void *) {
+            auto *ms = static_cast<ExtMapState *>(u);
+            ms->ok = (status == WGPUMapAsyncStatus_Success);
+            ms->done = true;
+        };
+        ccb.userdata1 = &color_map;
+        wgpuBufferMapAsync(g_ext.color_readback, WGPUMapMode_Read, 0, color_map_bytes, ccb);
+        if (copy_depth) {
+            WGPUBufferMapCallbackInfo dcb = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+            dcb.mode = WGPUCallbackMode_AllowProcessEvents;
+            dcb.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void *u, void *) {
+                auto *ms = static_cast<ExtMapState *>(u);
+                ms->ok = (status == WGPUMapAsyncStatus_Success);
+                ms->done = true;
+            };
+            dcb.userdata1 = &depth_map;
+            wgpuBufferMapAsync(g_ext.depth_readback, WGPUMapMode_Read, 0, depth_bytes, dcb);
+        }
+        while (!color_map.done || !depth_map.done) pump();
+
+        const void *cmapped = color_map.ok ? wgpuBufferGetConstMappedRange(g_ext.color_readback, 0, color_map_bytes) : nullptr;
+        g_ext.color_cpu.resize(static_cast<std::size_t>(ext_rw) * ext_rh * 4u);
+        if (cmapped) {
+            const std::uint8_t *src_bytes = static_cast<const std::uint8_t *>(cmapped);
+            const std::size_t tight_row = static_cast<std::size_t>(ext_rw) * 4u;
+            if (row_pitch == tight_row) {
+                std::memcpy(g_ext.color_cpu.data(), src_bytes, g_ext.color_cpu.size());
+            } else {
+                for (std::uint32_t y = 0; y < ext_rh; ++y) {
+                    std::memcpy(g_ext.color_cpu.data() + static_cast<std::size_t>(y) * tight_row,
+                                src_bytes + static_cast<std::size_t>(y) * row_pitch, tight_row);
+                }
+            }
+        }
+        if (color_map.ok) wgpuBufferUnmap(g_ext.color_readback);
+
+        const float *depth_ptr = nullptr;
+        if (copy_depth) {
+            const void *dmapped = depth_map.ok ? wgpuBufferGetConstMappedRange(g_ext.depth_readback, 0, depth_bytes) : nullptr;
+            if (dmapped) {
+                g_ext.depth_cpu.resize(static_cast<std::size_t>(g_depth_w) * g_depth_h);
+                std::memcpy(g_ext.depth_cpu.data(), dmapped, depth_bytes);
+                depth_ptr = g_ext.depth_cpu.data();
+            }
+            if (depth_map.ok) wgpuBufferUnmap(g_ext.depth_readback);
+        }
+
+        float win_vx = 0.0f, win_vy = 0.0f, win_vw = sw, win_vh = sh;
+        if (draw_hd_fmv_ext) {
+            const float raw_ar = static_cast<float>(g_fmv.width) / static_cast<float>(g_fmv.height);
+            const float nat_ar = (raw_ar >= 1.05f && raw_ar <= 1.48f) ? (4.0f / 3.0f) : raw_ar;
+            const float fmv_aspect = vp.fmv_keep_43 ? (4.0f / 3.0f) : nat_ar;
+            if ((vp.aspect_mode != 2 || vp.fmv_keep_43) && sh > 0.0f) {
+                win_vw = std::min(sw, sh * fmv_aspect);
+                win_vh = win_vw / fmv_aspect;
+                win_vx = (sw - win_vw) * 0.5f;
+                win_vy = (sh - win_vh) * 0.5f;
+            }
+        } else if ((vp.aspect_mode != 2 || (vp.fmv_keep_43 && ps2::fmv_active())) && sh > 0.0f) {
+            const float aspect = ps2::effective_present_aspect(vp, sw / sh);
+            win_vw = std::min(sw, sh * aspect);
+            win_vh = win_vw / aspect;
+            win_vx = (sw - win_vw) * 0.5f;
+            win_vy = (sh - win_vh) * 0.5f;
+        }
+        ExternalPresentFrame ext_frame{};
+        ext_frame.rgba8_pixels = g_ext.color_cpu.data();
+        ext_frame.render_w = ext_rw;
+        ext_frame.render_h = ext_rh;
+        ext_frame.depth_r32f = depth_ptr;
+        ext_frame.depth_w = depth_ptr ? g_depth_w : 0u;
+        ext_frame.depth_h = depth_ptr ? g_depth_h : 0u;
+        ext_frame.vp_x = static_cast<std::uint32_t>(std::max(0.0f, win_vx));
+        ext_frame.vp_y = static_cast<std::uint32_t>(std::max(0.0f, win_vy));
+        ext_frame.vp_w = static_cast<std::uint32_t>(std::max(1.0f, win_vw));
+        ext_frame.vp_h = static_cast<std::uint32_t>(std::max(1.0f, win_vh));
+        ext_frame.is_fmv = draw_hd_fmv_ext || ps2::fmv_active();
+        if (log.on) log.lap(log.submit);
+        const bool presented = g_ext.cb.on_present(g_ext.cb.user, ext_frame);
+        if (log.on) log.lap(log.present);
+        return presented;
+    }
     static FakeStatus fake;
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     const auto acquire_from = PresentLog::Clock::now();
@@ -7233,6 +7466,10 @@ bool make_overlay_pipeline() {
 }  // namespace
 
 void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t x, std::uint32_t y) {
+    if (g_ext.active) {
+        if (g_ext.cb.on_overlay) g_ext.cb.on_overlay(g_ext.cb.user, rgba, width, height, x, y);
+        return;
+    }
     if (!rgba || !width || !height || !g_surface) {
         g_overlay.on = false;
         return;
@@ -7280,6 +7517,10 @@ void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
 }
 
 void set_toast_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t x, std::uint32_t y) {
+    if (g_ext.active) {
+        if (g_ext.cb.on_toast) g_ext.cb.on_toast(g_ext.cb.user, rgba, width, height, x, y);
+        return;
+    }
     if (!rgba || !width || !height || !g_surface) {
         g_toast.on = false;
         return;
@@ -7466,7 +7707,7 @@ bool make_fmv_pipeline() {
 }  // namespace
 
 void set_fmv_frame(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, float opacity) {
-    if (!rgba || !width || !height || !g_surface || !g_device || !g_scratch || !g_blit_params) {
+    if (!rgba || !width || !height || (!g_surface && !g_ext.active) || !g_device || !g_scratch || !g_blit_params) {
         g_fmv.on = false;
         return;
     }
@@ -7631,6 +7872,10 @@ void apply_photo_mode_transform_rgba(std::vector<std::uint32_t> &rgba, std::uint
 }  // namespace
 
 bool present_again() {
+    if (g_ext.active) {
+        if (!g_have_previous) return false;
+        return g_ext.cb.on_present_again ? g_ext.cb.on_present_again(g_ext.cb.user) : false;
+    }
     if (!g_surface || !g_have_previous) return false;
     post::drain();
     // the same picture as the last present (its fields are still in the scratch buffer: the game draws nothing while it waits), with the

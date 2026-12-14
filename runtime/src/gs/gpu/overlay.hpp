@@ -125,4 +125,36 @@ struct StutterCounters {
 };
 StutterCounters stutter_counters();
 
+struct ExternalPresentFrame {
+    const std::uint8_t *rgba8_pixels = nullptr;
+    std::uint32_t render_w = 0;
+    std::uint32_t render_h = 0;
+    const float *depth_r32f = nullptr;
+    std::uint32_t depth_w = 0;
+    std::uint32_t depth_h = 0;
+    std::uint32_t vp_x = 0;
+    std::uint32_t vp_y = 0;
+    std::uint32_t vp_w = 0;
+    std::uint32_t vp_h = 0;
+    bool is_fmv = false;
+};
+
+struct ExternalPresentCallbacks {
+    void *user = nullptr;
+    bool (*on_present)(void *user, const ExternalPresentFrame &frame) = nullptr;
+    bool (*on_present_again)(void *user) = nullptr;
+    void (*on_resize)(void *user, std::uint32_t w, std::uint32_t h) = nullptr;
+    void (*on_overlay)(void *user, const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h, std::uint32_t x, std::uint32_t y) = nullptr;
+    void (*on_toast)(void *user, const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h, std::uint32_t x, std::uint32_t y) = nullptr;
+    bool (*should_bypass_fsr_and_ssaa)(void *user) = nullptr;
+};
+
+// Attaches an offscreen present handoff (used by the optional D3D12/Streamline presenter)
+// when no WebGPU swapchain surface is attached.
+bool attach_external_present(std::uint32_t width,
+                             std::uint32_t height,
+                             const ExternalPresentCallbacks &callbacks,
+                             bool want_depth = true);
+void detach_external_present();
+
 }  // namespace ps2::gs::gpu

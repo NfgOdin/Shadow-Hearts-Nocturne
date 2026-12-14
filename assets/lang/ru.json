@@ -1498,6 +1498,15 @@
     "launcher.lightbox.close_hint": "(Щёлкните где угодно или нажмите {0}, чтобы закрыть)",
     "launcher.reader.close": "Закрыть",
     "launcher.reader.turn_pad": "{0}: листать страницы",
-    "launcher.reader.turn_keys": "{0} или щелчок по краю: листать страницы"
+    "launcher.reader.turn_keys": "{0} или щелчок по краю: листать страницы",
+    "launcher.settings.rtx_dlss": "NVIDIA DLSS Super Resolution",
+    "launcher.settings.rtx_dlss_tip": "[BETA] Включает NVIDIA Streamline DLSS Super Resolution / DLAA на видеокартах RTX. Автоматически отключает FSR 1.0, SSAA и MSAA.",
+    "launcher.settings.rtx_nis_sharpen": "Резкость NVIDIA NIS",
+    "launcher.settings.rtx_nis_sharpen_tip": "[BETA] Дополнительный проход повышения резкости NVIDIA Image Scaling после масштабирования DLSS.",
+    "launcher.settings.rtx_reflex": "NVIDIA Reflex Низкая задержка",
+    "launcher.settings.rtx_reflex_tip": "[BETA] Включает NVIDIA Reflex и маркеры задержки PCL на GPU RTX для снижения очереди рендера.",
+    "launcher.settings.rtx_frame_gen": "Генерация кадров NVIDIA DLSS",
+    "launcher.settings.rtx_frame_gen_sub": "ИИ-генерация кадров на RTX 40+ (автоотключение без поддержки)",
+    "launcher.settings.rtx_frame_gen_tip": "[BETA] Включает генерацию кадров Streamline DLSS-G на поддерживаемых RTX 40+ GPU (автоотключение без поддержки)."
   }
 }

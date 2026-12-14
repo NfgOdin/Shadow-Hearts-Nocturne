@@ -949,6 +949,19 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
         else if (k == "ssaa_downsample") s.ssaa_downsample = parse_bool(v, false);
         else if (k == "nfg_hwgs") s.nfg_hwgs = parse_bool(v, false);
         else if (k == "nfg_hwgs_msaa") { const int n = std::atoi(vl.c_str()); s.nfg_hwgs_msaa = (n == 4 || n == 2) ? n : 1; }
+        else if (k == "rtx_dlss") {
+            if (vl == "dlaa" || vl == "1") s.rtx_dlss = 1;
+            else if (vl == "quality" || vl == "2") s.rtx_dlss = 2;
+            else if (vl == "balanced" || vl == "3") s.rtx_dlss = 3;
+            else if (vl == "performance" || vl == "perf" || vl == "4") s.rtx_dlss = 4;
+            else if (vl == "ultraperformance" || vl == "ultra" || vl == "5") s.rtx_dlss = 5;
+            else s.rtx_dlss = 0;
+        } else if (k == "rtx_nis_sharpen") s.rtx_nis_sharpen = std::clamp(std::atoi(vl.c_str()), 0, 100);
+        else if (k == "rtx_reflex") {
+            if (vl == "on" || vl == "1") s.rtx_reflex = 1;
+            else if (vl == "boost" || vl == "onboost" || vl == "2") s.rtx_reflex = 2;
+            else s.rtx_reflex = 0;
+        } else if (k == "rtx_frame_gen") s.rtx_frame_gen = parse_bool(v, false);
         else if (k == "hud_anchor") {
             if (vl == "off" || vl == "0") s.hud_anchor = 0;
             else if (vl == "ultrawide" || vl == "1") s.hud_anchor = 1;
@@ -1105,6 +1118,12 @@ bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s
     set("ssaa_downsample", s.ssaa_downsample ? "on" : "off");
     set("nfg_hwgs", s.nfg_hwgs ? "on" : "off");
     set("nfg_hwgs_msaa", std::to_string((s.nfg_hwgs_msaa == 4 || s.nfg_hwgs_msaa == 2) ? s.nfg_hwgs_msaa : 1));
+    static constexpr const char *kDlssWords[6] = {"off", "dlaa", "quality", "balanced", "performance", "ultra_performance"};
+    static constexpr const char *kReflexWords[3] = {"off", "on", "boost"};
+    set("rtx_dlss", kDlssWords[std::clamp(s.rtx_dlss, 0, 5)]);
+    set("rtx_nis_sharpen", std::to_string(std::clamp(s.rtx_nis_sharpen, 0, 100)));
+    set("rtx_reflex", kReflexWords[std::clamp(s.rtx_reflex, 0, 2)]);
+    set("rtx_frame_gen", s.rtx_frame_gen ? "on" : "off");
     set("hud_anchor", s.hud_anchor == 0 ? "off" : (s.hud_anchor == 1 ? "ultrawide" : "all"));
     set("anisotropy", std::to_string(s.anisotropy));
     set("dedither", s.dedither ? "on" : "off");

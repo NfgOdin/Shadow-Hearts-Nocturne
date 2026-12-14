@@ -38,12 +38,13 @@ constexpr Command kMainCmds[kMainEntries] = {
 constexpr const char *kMainKeys[kMainEntries] = {"F1", "Ctrl+Num", "Shift+Num", "", "F4", "F12", "", "", "", "", "", "", ""};
 
 // Settings > Graphics Tab (Beta toggle, Display, Resolution, Widescreen, FMV, 60 FPS, GPU Backend, NFG-HWGS, Arachnophobia, Foliage Sway, HUD, Stutter Log + Back = 31)
-constexpr int kGfxEntries = 31;
+constexpr int kGfxEntries = 35;
 constexpr Command kGfxCmds[kGfxEntries] = {
     Command::experimental_beta,
     Command::gfx_preset, Command::scale_pow2, Command::scale_custom_begin, Command::adaptive_scale, Command::present_mode,
     Command::aspect, Command::true_widescreen, Command::fmv_keep_43, Command::fmv_upscale, Command::fmv_deblock, Command::fmv_sharpness, Command::fmv_split_preview, Command::gameplay_60fps, Command::hud_anchor, Command::arachnophobia, Command::foliage_sway, Command::fullscreen,
     Command::gpu_adapter, Command::gpu_api, Command::gpu_submit, Command::gpu_binning, Command::nfg_hwgs, Command::nfg_hwgs_msaa,
+    Command::rtx_dlss, Command::rtx_nis_sharpen, Command::rtx_reflex, Command::rtx_frame_gen,
     Command::perf_hud, Command::stutter_log, Command::ring_hud, Command::strict_ring, Command::title_perf, Command::reset_graphics, Command::none
 };
 
@@ -136,6 +137,10 @@ bool is_beta_command(Command c) {
     case Command::ssaa_downsample:
     case Command::nfg_hwgs:
     case Command::nfg_hwgs_msaa:
+    case Command::rtx_dlss:
+    case Command::rtx_nis_sharpen:
+    case Command::rtx_reflex:
+    case Command::rtx_frame_gen:
     case Command::stutter_log:
     case Command::scanlines:
     case Command::crt_mask:
@@ -231,7 +236,7 @@ void raw_tab_cmds(SettingsTab t, ConsoleProfile prof, const Command *&arr, int &
 }
 
 int tab_entry_count(SettingsTab t, bool beta_on = true, ConsoleProfile prof = ConsoleProfile::ps2,
-                    bool supports_60fps = true, bool supports_ring_hud = true) {
+                    bool supports_60fps = true, bool supports_ring_hud = true, bool supports_rtx = true) {
     const Command *arr = nullptr;
     int raw_n = 0;
     raw_tab_cmds(t, prof, arr, raw_n);
@@ -240,13 +245,15 @@ int tab_entry_count(SettingsTab t, bool beta_on = true, ConsoleProfile prof = Co
         if (!beta_on && is_beta_command(arr[i])) continue;
         if (!supports_60fps && arr[i] == Command::gameplay_60fps) continue;
         if (!supports_ring_hud && (arr[i] == Command::ring_hud || arr[i] == Command::strict_ring)) continue;
+        if (!supports_rtx && (arr[i] == Command::rtx_dlss || arr[i] == Command::rtx_nis_sharpen ||
+                              arr[i] == Command::rtx_reflex || arr[i] == Command::rtx_frame_gen)) continue;
         ++n;
     }
     return n;
 }
 
 Command tab_cmd_at(SettingsTab t, int idx, bool beta_on = true, ConsoleProfile prof = ConsoleProfile::ps2,
-                   bool supports_60fps = true, bool supports_ring_hud = true) {
+                   bool supports_60fps = true, bool supports_ring_hud = true, bool supports_rtx = true) {
     const Command *arr = nullptr;
     int raw_n = 0;
     raw_tab_cmds(t, prof, arr, raw_n);
@@ -255,6 +262,8 @@ Command tab_cmd_at(SettingsTab t, int idx, bool beta_on = true, ConsoleProfile p
         if (!beta_on && is_beta_command(arr[i])) continue;
         if (!supports_60fps && arr[i] == Command::gameplay_60fps) continue;
         if (!supports_ring_hud && (arr[i] == Command::ring_hud || arr[i] == Command::strict_ring)) continue;
+        if (!supports_rtx && (arr[i] == Command::rtx_dlss || arr[i] == Command::rtx_nis_sharpen ||
+                              arr[i] == Command::rtx_reflex || arr[i] == Command::rtx_frame_gen)) continue;
         if (k++ == idx) return arr[i];
     }
     return Command::none;
@@ -437,7 +446,9 @@ bool is_side_command(Command c) {
     case Command::experimental_beta:
     case Command::gfx_preset: case Command::scale_pow2: case Command::adaptive_scale: case Command::present_mode:
     case Command::look: case Command::sharp_2d: case Command::sharp_3d: case Command::anisotropy:
-    case Command::force_bilinear_3d: case Command::ssaa_downsample: case Command::nfg_hwgs: case Command::nfg_hwgs_msaa: case Command::fmv_keep_43: case Command::arachnophobia: case Command::foliage_sway: case Command::fmv_upscale: case Command::fmv_deblock: case Command::fmv_sharpness: case Command::fmv_split_preview: case Command::gameplay_60fps:
+    case Command::force_bilinear_3d: case Command::ssaa_downsample: case Command::nfg_hwgs: case Command::nfg_hwgs_msaa:
+    case Command::rtx_dlss: case Command::rtx_nis_sharpen: case Command::rtx_reflex: case Command::rtx_frame_gen:
+    case Command::fmv_keep_43: case Command::arachnophobia: case Command::foliage_sway: case Command::fmv_upscale: case Command::fmv_deblock: case Command::fmv_sharpness: case Command::fmv_split_preview: case Command::gameplay_60fps:
     case Command::fsr_upscale: case Command::cas_sharpen: case Command::aa_mode: case Command::lod_bias:
     case Command::aspect: case Command::true_widescreen: case Command::hud_anchor: case Command::brightness:
     case Command::contrast: case Command::saturation: case Command::color_temp: case Command::gamma: case Command::scanlines:
@@ -482,9 +493,9 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
     const ConsoleProfile prof = v.profile;
     const bool is_ps1 = (prof == ConsoleProfile::ps1);
     SettingRowInfo r;
-    const Command row_cmd = tab_cmd_at(tab, i, beta_on, prof, v.supports_60fps, v.supports_ring_hud);
+    const Command row_cmd = tab_cmd_at(tab, i, beta_on, prof, v.supports_60fps, v.supports_ring_hud, v.rtx_available);
     if (tab == SettingsTab::graphics || tab == SettingsTab::postfx || tab == SettingsTab::packs) {
-        if (i == tab_entry_count(tab, beta_on, prof, v.supports_60fps, v.supports_ring_hud) - 1) {
+        if (i == tab_entry_count(tab, beta_on, prof, v.supports_60fps, v.supports_ring_hud, v.rtx_available) - 1) {
             r.label = nocturne::i18n::tr("qm.common.back_main", "Back to Main Menu");
             r.value = "Esc";
             r.help = "Return to the main pause menu.";
@@ -624,6 +635,38 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             r.kind = WidgetKind::selector;
             r.value = (v.nfg_hwgs_msaa == 4) ? "4x MSAA (next start)" : (v.nfg_hwgs_msaa == 2) ? "2x MSAA (next start)" : "1x (next start)";
             r.help = nocturne::i18n::tr("launcher.settings.nfg_hwgs_msaa_tip", "[BETA] Selects multisample anti-aliasing (1x, 2x or 4x MSAA) for the NFG-HWGS hardware GS renderer. 2x is lighter on laptops and integrated GPUs; a GPU without 2x uses 4x (applies on next start).");
+            return r;
+        case Command::rtx_dlss: {
+            static const char *const kDlssNames[] = {"Off", "DLAA", "Quality", "Balanced", "Performance", "Ultra Performance"};
+            const int dm = std::clamp(v.rtx_dlss, 0, 5);
+            r.label = "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_dlss", "NVIDIA DLSS Super Resolution");
+            r.kind = WidgetKind::selector;
+            r.value = (dm > 0 && !v.rtx_active) ? (std::string(kDlssNames[dm]) + " (next start)") : kDlssNames[dm];
+            r.help = nocturne::i18n::tr("launcher.settings.rtx_dlss_tip", "[BETA] Runs NVIDIA Streamline DLSS Super Resolution / DLAA on RTX GPUs. Auto-bypasses FSR 1.0, SSAA, and MSAA when active.");
+            return r;
+        }
+        case Command::rtx_nis_sharpen:
+            r.label = "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_nis_sharpen", "NVIDIA NIS Sharpening");
+            r.kind = WidgetKind::slider;
+            r.slider_ratio = static_cast<float>(std::clamp(v.rtx_nis_sharpen, 0, 100)) / 100.0f;
+            r.value = (v.rtx_nis_sharpen <= 0) ? "Off" : (std::to_string(v.rtx_nis_sharpen) + "%");
+            r.help = nocturne::i18n::tr("launcher.settings.rtx_nis_sharpen_tip", "[BETA] Optional NVIDIA Image Scaling sharpen pass applied after DLSS upscaling.");
+            return r;
+        case Command::rtx_reflex: {
+            static const char *const kReflexNames[] = {"Off", "On", "On + Boost"};
+            const int rm = std::clamp(v.rtx_reflex, 0, 2);
+            r.label = "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_reflex", "NVIDIA Reflex Low Latency");
+            r.kind = WidgetKind::selector;
+            r.value = (rm > 0 && !v.rtx_active) ? (std::string(kReflexNames[rm]) + " (next start)") : kReflexNames[rm];
+            r.help = nocturne::i18n::tr("launcher.settings.rtx_reflex_tip", "[BETA] Enables NVIDIA Reflex and PCL latency markers on RTX GPUs to reduce render queue delay.");
+            return r;
+        }
+        case Command::rtx_frame_gen:
+            r.label = "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_frame_gen", "NVIDIA DLSS Frame Generation");
+            r.kind = WidgetKind::toggle;
+            r.toggle_on = v.rtx_frame_gen;
+            r.value = v.rtx_frame_gen ? (v.rtx_active ? "ON" : "ON (next start)") : "OFF";
+            r.help = nocturne::i18n::tr("launcher.settings.rtx_frame_gen_tip", "[BETA] Enables Streamline DLSS-G frame generation on supported RTX 40+ GPUs (auto-disabled if unsupported).");
             return r;
         case Command::fmv_keep_43:
             r.label = "[BETA] " + nocturne::i18n::tr("launcher.settings.fmv_keep_43", "Keep FMVs in 4:3 Aspect");
@@ -1384,7 +1427,7 @@ int Menu::count(const Values *) const {
     switch (page_) {
     case Page::main: return main_entry_count(beta_on_);
     case Page::settings:
-        return tab_entry_count(tab_, beta_on_, profile_, supports_60fps_, supports_ring_hud_);
+        return tab_entry_count(tab_, beta_on_, profile_, supports_60fps_, supports_ring_hud_, supports_rtx_);
     case Page::keys: return key_rows_ + 2;
     case Page::achievements: return static_cast<int>(ach_filtered_.size()) + 1;  // +1 for Back
     case Page::mods: return (mod_settings_idx_ >= 0) ? (mod_settings_rows_ + 2) : (mod_rows_ + 1);  // +Reset/+Back or +Back
@@ -1771,7 +1814,7 @@ Command Menu::choose() {
             back();
             return Command::none;
         }
-        const Command c = tab_cmd_at(tab_, selected_, beta_on_, profile_, supports_60fps_, supports_ring_hud_);
+        const Command c = tab_cmd_at(tab_, selected_, beta_on_, profile_, supports_60fps_, supports_ring_hud_, supports_rtx_);
         if (c == Command::change_keys) {
             settings_selected_ = selected_;
             page_ = Page::keys;
@@ -1846,7 +1889,7 @@ Command Menu::side() const {
     if (page_ != Page::settings) return Command::none;
     const int n = count();
     if (selected_ >= n - 1) return Command::none;
-    const Command c = tab_cmd_at(tab_, selected_, beta_on_, profile_, supports_60fps_, supports_ring_hud_);
+    const Command c = tab_cmd_at(tab_, selected_, beta_on_, profile_, supports_60fps_, supports_ring_hud_, supports_rtx_);
     return is_side_command(c) ? c : Command::none;
 }
 
@@ -2025,11 +2068,12 @@ bool Menu::wheel_at(int x, int y, Command &out_cmd) {
     if (!hit_row(x, y, now)) return false;
     const int n = count();
     if (now < 0 || now >= n - 1) return false;
-    const Command c = tab_cmd_at(tab_, now, beta_on_, profile_, supports_60fps_, supports_ring_hud_);
+    const Command c = tab_cmd_at(tab_, now, beta_on_, profile_, supports_60fps_, supports_ring_hud_, supports_rtx_);
     switch (c) {
     case Command::scale_pow2:
     case Command::ps1_scale:
     case Command::cas_sharpen:
+    case Command::rtx_nis_sharpen:
     case Command::lod_bias:
     case Command::brightness:
     case Command::contrast:
@@ -2334,7 +2378,7 @@ void Menu::draw_settings(int window_width, int window_height, const Values &valu
         const int idx = top_ + r;
         const bool lit = (idx == selected_);
         SettingRowInfo info = describe_setting_row(tab_, idx, values, typing_scale_, scale_input_);
-        if (is_beta_command(tab_cmd_at(tab_, idx, beta_on_, profile_, supports_60fps_, supports_ring_hud_)) && !info.label.empty() && info.label.rfind("[BETA]", 0) != 0) {
+        if (is_beta_command(tab_cmd_at(tab_, idx, beta_on_, profile_, supports_60fps_, supports_ring_hud_, supports_rtx_)) && !info.label.empty() && info.label.rfind("[BETA]", 0) != 0) {
             info.label = "[BETA] " + info.label;
         }
         if (lit) active_help = info.help;
@@ -3524,6 +3568,7 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
     beta_on_ = values.experimental_beta;
     supports_60fps_ = values.supports_60fps;
     supports_ring_hud_ = values.supports_ring_hud;
+    supports_rtx_ = values.rtx_available;
     if (!beta_on_) {
         if (page_ == Page::mods) {
             page_ = Page::main;

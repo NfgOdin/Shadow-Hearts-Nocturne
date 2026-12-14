@@ -1498,6 +1498,15 @@
     "launcher.lightbox.close_hint": "(Clique em qualquer lugar ou pressione {0} para fechar)",
     "launcher.reader.close": "Fechar",
     "launcher.reader.turn_pad": "{0} para virar a página",
-    "launcher.reader.turn_keys": "{0} ou clique nas bordas para virar a página"
+    "launcher.reader.turn_keys": "{0} ou clique nas bordas para virar a página",
+    "launcher.settings.rtx_dlss": "NVIDIA DLSS Super Resolution",
+    "launcher.settings.rtx_dlss_tip": "[BETA] Executa NVIDIA Streamline DLSS Super Resolution / DLAA em GPUs RTX. Ignora FSR 1.0, SSAA e MSAA automaticamente quando ativo.",
+    "launcher.settings.rtx_nis_sharpen": "Nitidez NVIDIA NIS",
+    "launcher.settings.rtx_nis_sharpen_tip": "[BETA] Passo opcional de nitidez NVIDIA Image Scaling aplicado após o upscaling DLSS.",
+    "launcher.settings.rtx_reflex": "NVIDIA Reflex Baixa Latência",
+    "launcher.settings.rtx_reflex_tip": "[BETA] Ativa NVIDIA Reflex e marcadores PCL em GPUs RTX para reduzir o atraso da fila de renderização.",
+    "launcher.settings.rtx_frame_gen": "NVIDIA DLSS Frame Generation",
+    "launcher.settings.rtx_frame_gen_sub": "Geração de quadros por IA em RTX 40+ (desativada automaticamente se sem suporte)",
+    "launcher.settings.rtx_frame_gen_tip": "[BETA] Ativa Streamline DLSS-G em GPUs RTX 40+ compatíveis (desativado automaticamente se sem suporte)."
   }
 }

@@ -378,6 +378,207 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    // Test 5: Half-res depth, 4:3 pillarboxed viewport, native-res UI/toast overlay & re_present()
+    cfg.dlss_mode = nocturne::rtx::DlssMode::Quality;
+    cfg.vram_budget_mb = 0;
+    cfg.vram_budget_pct = 85u;
+    cfg.nis_sharpen = false;
+    if (!presenter.update_config(cfg, kOutW, kOutH)) {
+        std::fprintf(stderr, "[FAIL] update_config(Test 5) failed\n");
+        sl.shutdown();
+        presenter.shutdown();
+        dev.shutdown();
+        return 1;
+    }
+    constexpr std::uint32_t kPs2W = 640, kPs2H = 448;
+    std::vector<std::uint8_t> ps2_rgba;
+    std::vector<float> full_depth;
+    render_synthetic_scene(kPs2W, kPs2H, 200, 120, 128, false, ps2_rgba, full_depth);
+    std::vector<float> half_depth((kPs2W / 2u) * (kPs2H / 2u), 0.7f);
+
+    nocturne::rtx::RtxFrameSubmitDesc ex{};
+    ex.rgba8_pixels = ps2_rgba.data();
+    ex.render_w = kPs2W;
+    ex.render_h = kPs2H;
+    ex.depth_r32f = half_depth.data();
+    ex.depth_w = kPs2W / 2u;
+    ex.depth_h = kPs2H / 2u;
+    ex.vp_x = 160;
+    ex.vp_y = 0;
+    ex.vp_w = 960;
+    ex.vp_h = 720;
+    ex.force_reset = true;
+
+    std::vector<std::uint32_t> ov_rgba(120 * 80, 0xFF2040E0u);  // straight-alpha ABGR: R=0xE0, G=0x40, B=0x20, A=0xFF
+    std::vector<std::uint32_t> ts_rgba(100 * 40, 0x8000E020u);  // 50% alpha green toast
+    presenter.set_overlay(ov_rgba.data(), 120, 80, 20, 20);      // inside left pillarbox (x=20..140)
+    presenter.set_toast_overlay(ts_rgba.data(), 100, 40, 1140, 20);  // inside right pillarbox (x=1140..1240)
+
+    if (!presenter.submit_frame_ex(ex) || !presenter.re_present(false)) {
+        std::fprintf(stderr, "[FAIL] Test 5 submit_frame_ex / re_present failed\n");
+        sl.shutdown();
+        presenter.shutdown();
+        dev.shutdown();
+        return 1;
+    }
+
+    std::vector<std::uint8_t> pres_rgba;
+    std::uint32_t pw = 0, ph = 0;
+    if (!presenter.readback_present_rgba8(pres_rgba, pw, ph) || pw != kOutW || ph != kOutH) {
+        std::fprintf(stderr, "[FAIL] Test 5 readback_present_rgba8 failed\n");
+        sl.shutdown();
+        presenter.shutdown();
+        dev.shutdown();
+        return 1;
+    }
+    const double pillar_black = region_mean_luma(pres_rgba, pw, 20, 200, 120, 400);
+    const double ov_luma = region_mean_luma(pres_rgba, pw, 40, 40, 100, 80);
+    const double ts_luma = region_mean_luma(pres_rgba, pw, 1160, 25, 1220, 50);
+    const double vp_fg = region_mean_luma(pres_rgba, pw, 160 + 360, 240, 160 + 460, 340);
+    std::printf("[Test 5] Pillar=%.2f | Overlay=%.1f | Toast=%.1f | ViewportFG=%.1f\n",
+                pillar_black, ov_luma, ts_luma, vp_fg);
+    if (pillar_black > 1.0 || ov_luma < 80.0 || ts_luma < 40.0 || vp_fg < 80.0) {
+        std::fprintf(stderr, "[FAIL] Test 5 pillarbox / overlay / viewport composite check failed\n");
+        sl.shutdown();
+        presenter.shutdown();
+        dev.shutdown();
+        return 1;
+    }
+    presenter.set_overlay(nullptr, 0, 0, 0, 0);
+    presenter.set_toast_overlay(nullptr, 0, 0, 0, 0);
+
+    // Test 6A: PS2 2x (1280x896 -> 1920x1080) with Quality requested runs DLSS natively
+    {
+        cfg.dlss_mode = nocturne::rtx::DlssMode::Quality;
+        cfg.nis_sharpen = false;
+        if (!presenter.update_config(cfg, 1920u, 1080u)) {
+            std::fprintf(stderr, "[FAIL] Test 6A update_config failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        std::vector<std::uint8_t> rgba2x;
+        std::vector<float> depth2x;
+        render_synthetic_scene(1280u, 896u, 440, 280, 360, false, rgba2x, depth2x);
+        nocturne::rtx::RtxFrameSubmitDesc d2{};
+        d2.rgba8_pixels = rgba2x.data();
+        d2.render_w = 1280u;
+        d2.render_h = 896u;
+        d2.depth_r32f = depth2x.data();
+        d2.depth_w = 1280u;
+        d2.depth_h = 896u;
+        d2.force_reset = true;
+        if (!presenter.submit_frame_ex(d2)) {
+            std::fprintf(stderr, "[FAIL] Test 6A submit_frame_ex failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        std::vector<std::uint8_t> out2;
+        std::uint32_t w2 = 0, h2 = 0;
+        if (!presenter.readback_present_rgba8(out2, w2, h2)) {
+            std::fprintf(stderr, "[FAIL] Test 6A readback failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        const double l2 = region_mean_luma(out2, w2, 700, 380, 1150, 740);
+        std::printf("[Test 6A] 1280x896->1920x1080 dlss=%d fg_luma=%.1f\n",
+                    presenter.last_stats().dlss_ran ? 1 : 0, l2);
+        if (!presenter.last_stats().dlss_ran || l2 < 60.0) {
+            std::fprintf(stderr, "[FAIL] Test 6A expected DLSS and non-black output\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+    }
+
+    // Test 6B: PS2 1x (640x448 -> 1920x1080) outside NGX bounds degrades safely with bright output
+    {
+        std::vector<std::uint8_t> rgba1x;
+        std::vector<float> depth1x;
+        render_synthetic_scene(640u, 448u, 220, 140, 180, false, rgba1x, depth1x);
+        nocturne::rtx::RtxFrameSubmitDesc d1{};
+        d1.rgba8_pixels = rgba1x.data();
+        d1.render_w = 640u;
+        d1.render_h = 448u;
+        d1.depth_r32f = depth1x.data();
+        d1.depth_w = 640u;
+        d1.depth_h = 448u;
+        d1.force_reset = true;
+        if (!presenter.submit_frame_ex(d1)) {
+            std::fprintf(stderr, "[FAIL] Test 6B submit_frame_ex failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        std::vector<std::uint8_t> out1;
+        std::uint32_t w1 = 0, h1 = 0;
+        if (!presenter.readback_present_rgba8(out1, w1, h1)) {
+            std::fprintf(stderr, "[FAIL] Test 6B readback failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        const double l1 = region_mean_luma(out1, w1, 700, 380, 1150, 740);
+        std::printf("[Test 6B] 640x448->1920x1080 dlss=%d fg_luma=%.1f\n",
+                    presenter.last_stats().dlss_ran ? 1 : 0, l1);
+        if (l1 < 60.0) {
+            std::fprintf(stderr, "[FAIL] Test 6B expected non-black output\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+    }
+
+    // Test 6C: PS2 3x (1920x1344 -> 1920x1080) auto-bypasses DLSS to supersampled downsample
+    {
+        std::vector<std::uint8_t> rgba3x;
+        std::vector<float> depth3x;
+        render_synthetic_scene(1920u, 1344u, 700, 420, 480, false, rgba3x, depth3x);
+        nocturne::rtx::RtxFrameSubmitDesc d3{};
+        d3.rgba8_pixels = rgba3x.data();
+        d3.render_w = 1920u;
+        d3.render_h = 1344u;
+        d3.depth_r32f = depth3x.data();
+        d3.depth_w = 1920u;
+        d3.depth_h = 1344u;
+        d3.force_reset = true;
+        if (!presenter.submit_frame_ex(d3)) {
+            std::fprintf(stderr, "[FAIL] Test 6C submit_frame_ex failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        std::vector<std::uint8_t> out3;
+        std::uint32_t w3 = 0, h3 = 0;
+        if (!presenter.readback_present_rgba8(out3, w3, h3)) {
+            std::fprintf(stderr, "[FAIL] Test 6C readback failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        const double l3 = region_mean_luma(out3, w3, 740, 360, 1140, 680);
+        std::printf("[Test 6C] 1920x1344->1920x1080 dlss=%d fg_luma=%.1f\n",
+                    presenter.last_stats().dlss_ran ? 1 : 0, l3);
+        if (presenter.last_stats().dlss_ran || l3 < 60.0) {
+            std::fprintf(stderr, "[FAIL] Test 6C expected downsample fallback and non-black output\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+    }
+
     // Test 4: Clean Shutdown (sl.shutdown() before destroying D3D12 presenter & device)
     dev.wait_idle();
     sl.shutdown();

@@ -107,6 +107,10 @@ struct Settings {
     bool ssaa_downsample = false;   // [BETA] 4x4 Lanczos-2 anti-ringing super-res downsample filter
     bool nfg_hwgs = false;          // [BETA] Standalone NFG-HWGS hardware PS2 GS rasterizer takeover
     int nfg_hwgs_msaa = 1;          // [BETA] NFG-HWGS MSAA sample count: 1, 2 or 4
+    int rtx_dlss = 0;               // [BETA] 0=Off, 1=DLAA, 2=Quality, 3=Balanced, 4=Performance, 5=UltraPerformance
+    int rtx_nis_sharpen = 0;        // [BETA] 0..100 Streamline NIS sharpen-only after DLSS
+    int rtx_reflex = 0;             // [BETA] 0=Off, 1=On, 2=On+Boost
+    bool rtx_frame_gen = false;     // [BETA] DLSS Frame Generation (RTX 40+, runtime gated)
     bool dedither = true;           // Koudelka 24-bit Smooth De-Dithering (default ON; off = authentic PS1 dither)
     int visual_preset = 0;          // Koudelka preset: 0=Raw PS1, 1=Gothic Noir, 2=Crisp Classic, 3=Vibrant HD
     int cas_sharpen = 0;            // Wave G: AMD CAS Contrast-Adaptive Sharpening (0..100%)

@@ -1498,6 +1498,15 @@
     "launcher.lightbox.close_hint": "(아무 곳이나 클릭하거나 {0} 버튼으로 닫기)",
     "launcher.reader.close": "닫기",
     "launcher.reader.turn_pad": "{0} 페이지 넘기기",
-    "launcher.reader.turn_keys": "{0} 또는 가장자리를 클릭해 페이지 넘기기"
+    "launcher.reader.turn_keys": "{0} 또는 가장자리를 클릭해 페이지 넘기기",
+    "launcher.settings.rtx_dlss": "NVIDIA DLSS Super Resolution",
+    "launcher.settings.rtx_dlss_tip": "[BETA] RTX GPU에서 NVIDIA Streamline DLSS Super Resolution / DLAA를 실행합니다. 활성화 시 FSR 1.0, SSAA, MSAA를 자동으로 우회합니다.",
+    "launcher.settings.rtx_nis_sharpen": "NVIDIA NIS 선명도",
+    "launcher.settings.rtx_nis_sharpen_tip": "[BETA] DLSS 업스케일링 후 적용하는 선택적 NVIDIA Image Scaling 선명도 패스입니다.",
+    "launcher.settings.rtx_reflex": "NVIDIA Reflex 저지연",
+    "launcher.settings.rtx_reflex_tip": "[BETA] RTX GPU에서 NVIDIA Reflex 및 PCL 지연 마커를 활성화해 렌더 대기 지연을 줄입니다.",
+    "launcher.settings.rtx_frame_gen": "NVIDIA DLSS 프레임 생성",
+    "launcher.settings.rtx_frame_gen_sub": "RTX 40+ AI 프레임 생성 (미지원 시 자동 비활성화)",
+    "launcher.settings.rtx_frame_gen_tip": "[BETA] 지원되는 RTX 40+ GPU에서 Streamline DLSS-G 프레임 생성을 활성화합니다 (미지원 시 자동 비활성화)."
   }
 }

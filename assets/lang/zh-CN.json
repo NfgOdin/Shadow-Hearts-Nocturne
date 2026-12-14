@@ -1498,6 +1498,15 @@
     "launcher.lightbox.close_hint": "（点击任意位置或按 {0} 关闭）",
     "launcher.reader.close": "关闭",
     "launcher.reader.turn_pad": "{0} 翻页",
-    "launcher.reader.turn_keys": "{0} 或点击页边翻页"
+    "launcher.reader.turn_keys": "{0} 或点击页边翻页",
+    "launcher.settings.rtx_dlss": "NVIDIA DLSS 超分辨率",
+    "launcher.settings.rtx_dlss_tip": "[BETA] 在 RTX GPU 上运行 NVIDIA Streamline DLSS 超分辨率 / DLAA。启用时会自动绕过 FSR 1.0、SSAA 与 MSAA。",
+    "launcher.settings.rtx_nis_sharpen": "NVIDIA NIS 锐化",
+    "launcher.settings.rtx_nis_sharpen_tip": "[BETA] 在 DLSS 放大后可选应用的 NVIDIA Image Scaling 锐化通道。",
+    "launcher.settings.rtx_reflex": "NVIDIA Reflex 低延迟",
+    "launcher.settings.rtx_reflex_tip": "[BETA] 在 RTX GPU 上启用 NVIDIA Reflex 与 PCL 延迟标记以减少渲染队列延迟。",
+    "launcher.settings.rtx_frame_gen": "NVIDIA DLSS 帧生成",
+    "launcher.settings.rtx_frame_gen_sub": "RTX 40+ AI 帧生成 (不支持时自动禁用)",
+    "launcher.settings.rtx_frame_gen_tip": "[BETA] 在支持的 RTX 40+ GPU 上启用 Streamline DLSS-G 帧生成 (不支持时自动禁用)。"
   }
 }

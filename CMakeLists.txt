@@ -1372,6 +1372,14 @@ if(WIN32 AND NOT EMSCRIPTEN AND NOCTURNE_RTX)
         target_link_libraries(rtx_presenter_test PRIVATE nocturne_rtx)
         target_compile_options(rtx_presenter_test PRIVATE -Wall -Wextra)
     endif()
+
+    foreach(_rtx_tgt nfg_ps2 ps2run ps2padtest)
+        if(TARGET ${_rtx_tgt})
+            target_sources(${_rtx_tgt} PRIVATE host/ps2_rtx_bridge.cpp)
+            target_compile_definitions(${_rtx_tgt} PRIVATE NOCTURNE_RTX=1)
+            target_link_libraries(${_rtx_tgt} PRIVATE nocturne_rtx)
+        endif()
+    endforeach()
 endif()
 
 # Link the build stamp (see nocturne_build_stamp above) into every executable. Libraries and game modules stay out:

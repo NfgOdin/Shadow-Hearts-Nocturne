@@ -60,7 +60,9 @@ enum class Command {
     // [BETA] Koudelka Save Point Hint (host/kdl_save_hint.hpp)
     ps1_save_hint,
     // [BETA] Koudelka Item Descriptions (host/kdl_item_desc.hpp)
-    ps1_item_desc
+    ps1_item_desc,
+    // [BETA] NVIDIA RTX / Streamline (NVIDIA-only branch)
+    rtx_dlss, rtx_nis_sharpen, rtx_reflex, rtx_frame_gen
 };
 
 struct Values {
@@ -98,6 +100,12 @@ struct Values {
     bool ssaa_downsample = false;   // [BETA] Lanczos-2 SSAA super-res downsample
     bool nfg_hwgs = false;          // [BETA] Standalone NFG-HWGS hardware PS2 GS rasterizer takeover (next start)
     int nfg_hwgs_msaa = 1;          // [BETA] NFG-HWGS MSAA sample count: 1, 2 or 4 (next start)
+    int rtx_dlss = 0;               // [BETA] 0=Off, 1=DLAA, 2=Quality, 3=Balanced, 4=Performance, 5=UltraPerformance
+    int rtx_nis_sharpen = 0;        // [BETA] 0..100 Streamline NIS sharpen-only after DLSS
+    int rtx_reflex = 0;             // [BETA] 0=Off, 1=On, 2=On+Boost
+    bool rtx_frame_gen = false;     // [BETA] DLSS Frame Generation (RTX 40+, runtime gated)
+    bool rtx_available = false;     // True when compiled with NOCTURNE_RTX on NVIDIA hardware
+    bool rtx_active = false;        // True when D3D12 + Streamline presenter is running
     int fsr_upscale = 0;           // 0 = Off, 1 = Quality, 2 = Ultra
     int cas_sharpen = 0;           // 0..100
     int aa_mode = 0;               // 0 = Off, 1 = FXAA-Fast, 2 = FXAA-Quality
@@ -381,6 +389,7 @@ private:
     bool beta_on_ = false;
     bool supports_60fps_ = true;
     bool supports_ring_hud_ = true;
+    bool supports_rtx_ = false;
     int selected_ = 0;
     int top_ = 0;
     int main_selected_ = 0;

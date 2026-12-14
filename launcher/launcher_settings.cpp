@@ -181,7 +181,8 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
     const float rx = view.left + cw + col_gap;
 
     const bool fmv_sliders = beta_on && state_.settings.fmv_upscale > 0;
-    const float content_h = (settings_subtab_ == 0) ? (is_ps1 ? (beta_on ? (fmv_sliders ? 638.0f : 538.0f) : 282.0f) : (beta_on ? (fmv_sliders ? 1038.0f : 938.0f) : 640.0f))
+    const float hwgs_msaa_h = (beta_on && !is_ps1 && state_.settings.nfg_hwgs) ? 48.0f : 0.0f;
+    const float content_h = (settings_subtab_ == 0) ? (is_ps1 ? (beta_on ? (fmv_sliders ? 638.0f : 538.0f) : 282.0f) : (beta_on ? ((fmv_sliders ? 1246.0f : 1146.0f) + hwgs_msaa_h) : 640.0f))
                           : (settings_subtab_ == 1) ? (is_ps1 ? 474.0f : 680.0f)
                           : (settings_subtab_ == 2) ? (beta_on ? (is_ps1 ? 494.0f : 448.0f) : 380.0f)
                           : (is_ps1 ? std::max(260.0f, 64.0f + static_cast<float>(version_content_button_count() + 1) * 44.0f) : 440.0f);
@@ -384,7 +385,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
         }
 
         // Right column: strictly PS1 or strictly PS2 GPU panel
-        panel(rx, by, cw, is_ps1 ? (beta_on ? (fmv_sliders ? 614.0f : 514.0f) : 104.0f) : (beta_on ? (fmv_sliders ? 974.0f : 878.0f) : 574.0f),
+        panel(rx, by, cw, is_ps1 ? (beta_on ? (fmv_sliders ? 614.0f : 514.0f) : 104.0f) : (beta_on ? ((fmv_sliders ? 1182.0f : 1086.0f) + hwgs_msaa_h) : 574.0f),
               is_ps1
                   ? nocturne::i18n::tr("launcher.settings.kdl_hdr", "KOUDELKA PS1 GPU REMASTER")
                   : nocturne::i18n::tr("launcher.settings.ps2_hdr", "PS2 GS & PRESENTATION TUNING"));
@@ -677,6 +678,51 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                                         "[BETA] Selects multisample anti-aliasing (1x, 2x or 4x MSAA) for the NFG-HWGS hardware GS renderer. 2x is lighter on laptops and integrated GPUs; a GPU without 2x uses 4x (applies on next start)."));
                     cy += 48.0f;
                 }
+                draw_segmented_row(rt, "set_rtx_dlss", rx + 6, cy, cw - 12,
+                                   "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_dlss", "NVIDIA DLSS Super Resolution"),
+                                   {"Off", "DLAA", "Quality", "Bal", "Perf", "Ultra"},
+                                   std::clamp(state_.settings.rtx_dlss, 0, 5), pal, [this](int idx) {
+                                       state_.settings.rtx_dlss = std::clamp(idx, 0, 5);
+                                       persist_settings();
+                                   });
+                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 50.0f),
+                                 nocturne::i18n::tr("launcher.settings.rtx_dlss_tip",
+                                                    "[BETA] Runs NVIDIA Streamline DLSS Super Resolution / DLAA on RTX GPUs. Auto-bypasses FSR 1.0, SSAA, and MSAA when active."));
+                cy += 56.0f;
+                draw_slider_row(rt, "set_rtx_nis_sharpen", rx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_nis_sharpen", "NVIDIA NIS Sharpening"),
+                                state_.settings.rtx_nis_sharpen <= 0 ? "Off" : (std::to_string(std::clamp(state_.settings.rtx_nis_sharpen, 0, 100)) + "%"),
+                                static_cast<float>(std::clamp(state_.settings.rtx_nis_sharpen, 0, 100)) / 100.0f, pal,
+                                [this](float t) {
+                                    state_.settings.rtx_nis_sharpen = std::clamp(static_cast<int>(t * 20.0f + 0.5f) * 5, 0, 100);
+                                    persist_settings();
+                                });
+                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                 nocturne::i18n::tr("launcher.settings.rtx_nis_sharpen_tip",
+                                                    "[BETA] Optional NVIDIA Image Scaling sharpen pass applied after DLSS upscaling."));
+                cy += 48.0f;
+                draw_segmented_row(rt, "set_rtx_reflex", rx + 6, cy, cw - 12,
+                                   "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_reflex", "NVIDIA Reflex Low Latency"),
+                                   {"Off", "On", "On+Boost"},
+                                   std::clamp(state_.settings.rtx_reflex, 0, 2), pal, [this](int idx) {
+                                       state_.settings.rtx_reflex = std::clamp(idx, 0, 2);
+                                       persist_settings();
+                                   });
+                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 50.0f),
+                                 nocturne::i18n::tr("launcher.settings.rtx_reflex_tip",
+                                                    "[BETA] Enables NVIDIA Reflex and PCL latency markers on RTX GPUs to reduce render queue delay."));
+                cy += 56.0f;
+                draw_toggle_row(rt, "set_rtx_frame_gen", rx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_frame_gen", "NVIDIA DLSS Frame Generation"),
+                                nocturne::i18n::tr("launcher.settings.rtx_frame_gen_sub", "RTX 40+ AI frame generation (auto-disabled if unsupported)"),
+                                state_.settings.rtx_frame_gen, pal, [this](bool v) {
+                                    state_.settings.rtx_frame_gen = v;
+                                    persist_settings();
+                                });
+                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                 nocturne::i18n::tr("launcher.settings.rtx_frame_gen_tip",
+                                                    "[BETA] Enables Streamline DLSS-G frame generation on supported RTX 40+ GPUs (auto-disabled if unsupported)."));
+                cy += 48.0f;
             }
             char lod_buf[24];
             std::snprintf(lod_buf, sizeof(lod_buf), "%+.1f", static_cast<double>(state_.settings.lod_bias) * 0.1);
