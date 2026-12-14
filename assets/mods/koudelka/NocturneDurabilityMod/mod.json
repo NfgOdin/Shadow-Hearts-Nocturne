@@ -1,12 +1,12 @@
 {
   "id": "kdl_nocturne_durability",
   "name": "Nocturne Durability Mod",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "author": "Nocturne",
   "game": "koudelka",
   "coop_safe": true,
   "category": "HUD",
-  "description": "Standalone Koudelka weapon durability HUD (Co-op Safe): displays live current/max durability whenever you highlight a weapon in the Equip, Items, or Battle Weapon menus, plus optional equipped-weapon durability bars and low-durability warnings.",
+  "description": "Standalone Koudelka weapon durability HUD (Co-op Safe): live current/max durability for whichever weapon you highlight in the Equip, Items or Battle Weapon menus, and the party's equipped weapons in the main menu. Outside the menu the equipped gauges fade in for a few seconds when a value changes. Drawn in the game's own parchment menu style.",
   "settings": [
     {
       "key": "show_menu_durability",
@@ -18,9 +18,26 @@
     {
       "key": "show_equipped_hud",
       "label": "Equipped Durability HUD",
-      "description": "Show equipped weapon durability bars for Koudelka, Edward & James during exploration and battle",
+      "description": "Show equipped weapon durability for Koudelka, Edward & James: always in the main menu, and in exploration and battle as set below",
       "type": "bool",
       "default": true
+    },
+    {
+      "key": "equipped_on_change",
+      "label": "Equipped HUD Only On Change",
+      "description": "Outside the menu, fade the equipped gauges in only when a durability value changes, then fade them out. Off keeps them on screen",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "change_seconds",
+      "label": "Show After Change (seconds)",
+      "description": "How long the equipped gauges stay up after a durability change",
+      "type": "int",
+      "default": 3,
+      "min": 1,
+      "max": 10,
+      "step": 1
     },
     {
       "key": "low_durability_warn",

@@ -2,7 +2,7 @@
 #pragma once
 
 // [BETA] Save Point Hint for Koudelka. Some rooms are save points: walking in shows a circled "S" with the spot's
-// name, and while it is up Circle opens a temporary save. The game never says so. With this on, a large prompt sits
+// name, and while it is up the menu button (Circle unless the player changed it in Config) opens a temporary save. The game never says so. With this on, a large prompt sits
 // just above the game's banner for as long as it is up: "Press (button) to make a temporary save", where the button
 // is the icon of the controller in use or a key cap with the player's key.
 //
@@ -15,6 +15,7 @@
 #include "ui_draw.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -24,6 +25,34 @@ inline constexpr std::uint32_t kStateOffset = 0x000AE630u;  // main RAM offset o
 inline constexpr std::uint8_t kBannerUp = 1u;
 inline constexpr std::uint32_t kBannerSizeOffset = 0x000B4DA8u;  // main RAM offset of 0x800B4DA8 (u16)
 inline constexpr std::uint16_t kBannerSize = 0x10u;
+
+// The game's own button setup (Config in the main menu: which face button runs, opens the menu, looks). Four u16, in the
+// order Run/Close, Menu, Look/Open, Unassigned, each the button in the game's own bits: Triangle 0x4000, Circle 0x1000,
+// Cross 0x2000, Square 0x8000. The same table sits at 0x801D94B8 and 0x801FF9A0. Measured 2026-12-14 from slot 1: the
+// default, Menu moved to Square and Menu moved to Triangle, read in Config and again in the field after leaving it; all
+// ten of the maintainer's slots (discs 1 to 4) hold the default in both places. A player who moved Menu saw the hint name
+// Circle while Circle no longer saved (issue #20).
+inline constexpr std::uint32_t kButtonTableOffset = 0x001D94B8u, kButtonTableCopyOffset = 0x001FF9A0u;
+enum class Face { Cross, Circle, Square, Triangle };
+
+// The face button that opens the menu (and the save screen at a save point). Circle when the table can't be read: both
+// copies must agree and hold each of the four buttons once.
+inline Face menu_button(const std::uint8_t *ram, std::size_t size) {
+    if (!ram || size < kButtonTableCopyOffset + 8u) return Face::Circle;
+    const auto u16 = [&](std::uint32_t o) { return static_cast<std::uint16_t>(ram[o] | (ram[o + 1u] << 8)); };
+    std::uint16_t seen = 0;
+    for (std::uint32_t i = 0; i < 4u; ++i) {
+        const std::uint16_t v = u16(kButtonTableOffset + 2u * i);
+        if (v != u16(kButtonTableCopyOffset + 2u * i) || (v != 0x1000u && v != 0x2000u && v != 0x4000u && v != 0x8000u) || (seen & v)) return Face::Circle;
+        seen = static_cast<std::uint16_t>(seen | v);
+    }
+    switch (u16(kButtonTableOffset + 2u)) {
+    case 0x4000u: return Face::Triangle;
+    case 0x2000u: return Face::Cross;
+    case 0x8000u: return Face::Square;
+    default: return Face::Circle;
+    }
+}
 
 enum class Event { None, Show, Hide };
 

@@ -3925,8 +3925,9 @@ int main(int argc, char **argv) {
             }
             // [BETA] Save Point Hint (host/kdl_save_hint.hpp). Every frame, outside the trophy block below (mods and cheats
             // pause trophies). While the game's "S" banner is up, a large prompt names the button that opens the
-            // temporary save: the icon of the controller in use, or a key cap with the player's Circle key. With the
-            // Modern pad layout the game's Circle sits on the controller's bottom button (psx_host_ui.cpp); keys never swap.
+            // temporary save: the game's menu button as set in its own Config (Circle by default), shown as the icon of
+            // the controller in use or a key cap with the player's key for it. With the Modern pad layout the game's
+            // Circle and Cross trade places on the controller (psx_host_ui.cpp); keys never swap.
             {
                 const bool want = cfg.experimental_beta != 0 && vex.kdl_save_hint;
                 if (want) kdl_save_tracker.update(sys.mem.ram);
@@ -3937,14 +3938,24 @@ int main(int argc, char **argv) {
                     namespace pr = nocturne::prompts;
                     namespace glyph = ui_draw::glyph;
                     const pr::Look look = pr::look();
+                    using Face = kdl_save_hint::Face;
+                    const Face menu = kdl_save_hint::menu_button(sys.mem.ram, psx::kRamSize);
                     if (look.kind == pr::Look::Pad) {
-                        const glyph::Button b = vex.kdl_pad_modern ? glyph::Button::A : glyph::Button::B;
+                        glyph::Button b = glyph::Button::B;
+                        switch (menu) {
+                        case Face::Circle: b = vex.kdl_pad_modern ? glyph::Button::A : glyph::Button::B; break;
+                        case Face::Cross: b = vex.kdl_pad_modern ? glyph::Button::B : glyph::Button::A; break;
+                        case Face::Square: b = glyph::Button::X; break;
+                        case Face::Triangle: b = glyph::Button::Y; break;
+                        }
                         const std::string ic = pr::icon(look.family, b);  // Nintendo by position is handled in there
                         np.pad = glyph::at(ic, 0, np.family, np.button);
                     }
-                    const auto &circle_keys = cfg.inputs[keymap::Circle];
-                    if (!np.pad && !circle_keys.empty()) np.key = keymap::input_name(circle_keys.front());
-                    np.word = pr::words("{circle}");
+                    static constexpr int kAction[4] = {keymap::Cross, keymap::Circle, keymap::Square, keymap::Triangle};
+                    static constexpr const char *kWord[4] = {"{cross}", "{circle}", "{square}", "{triangle}"};
+                    const auto &menu_keys = cfg.inputs[kAction[static_cast<int>(menu)]];
+                    if (!np.pad && !menu_keys.empty()) np.key = keymap::input_name(menu_keys.front());
+                    np.word = pr::words(kWord[static_cast<int>(menu)]);
                     np.text = nocturne::i18n::tr("prompts.save_point.hint", "Press {0} to make a temporary save");
                 }
                 if (on != kdl_save_prompt_on || (on && np != kdl_save_prompt)) {

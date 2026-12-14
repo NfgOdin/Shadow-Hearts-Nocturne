@@ -246,6 +246,36 @@ int main(int argc, char **argv) {
         check(ok, "save point hint follows the game's banner, not the main menu");
     }
 
+    // The game's menu button from its Config table (Run/Close, Menu, Look/Open, Unassigned; Triangle 0x4000, Circle 0x1000,
+    // Cross 0x2000, Square 0x8000), kept twice; anything that isn't a clean, matching table reads as Circle.
+    {
+        using Face = kdl_save_hint::Face;
+        std::vector<std::uint8_t> ram(0x200000u, 0u);
+        const auto put = [&](std::uint32_t at, std::initializer_list<std::uint16_t> v) {
+            std::uint32_t o = at;
+            for (std::uint16_t x : v) ram[o++] = static_cast<std::uint8_t>(x), ram[o++] = static_cast<std::uint8_t>(x >> 8);
+        };
+        const auto both = [&](std::initializer_list<std::uint16_t> v) {
+            put(kdl_save_hint::kButtonTableOffset, v);
+            put(kdl_save_hint::kButtonTableCopyOffset, v);
+        };
+        bool ok = kdl_save_hint::menu_button(ram.data(), ram.size()) == Face::Circle;  // all zero
+        both({0x4000, 0x1000, 0x2000, 0x8000});  // default
+        ok = ok && kdl_save_hint::menu_button(ram.data(), ram.size()) == Face::Circle;
+        both({0x4000, 0x8000, 0x2000, 0x1000});  // Menu on Square, as measured
+        ok = ok && kdl_save_hint::menu_button(ram.data(), ram.size()) == Face::Square;
+        both({0x1000, 0x4000, 0x2000, 0x8000});  // Menu on Triangle, as measured
+        ok = ok && kdl_save_hint::menu_button(ram.data(), ram.size()) == Face::Triangle;
+        both({0x4000, 0x2000, 0x1000, 0x8000});
+        ok = ok && kdl_save_hint::menu_button(ram.data(), ram.size()) == Face::Cross;
+        put(kdl_save_hint::kButtonTableCopyOffset, {0x4000, 0x1000, 0x2000, 0x8000});  // the copies disagree
+        ok = ok && kdl_save_hint::menu_button(ram.data(), ram.size()) == Face::Circle;
+        both({0x4000, 0x4000, 0x2000, 0x8000});  // a button twice
+        ok = ok && kdl_save_hint::menu_button(ram.data(), ram.size()) == Face::Circle;
+        ok = ok && kdl_save_hint::menu_button(nullptr, 0) == Face::Circle;
+        check(ok, "save point hint names the menu button set in the game's Config");
+    }
+
     // Save Point Hint prompt: draws something for a key cap and for each pad family; with a folder it is also saved as
     // save_prompt_<n>.ppm on a dark grey picture, to look at.
     {
@@ -311,6 +341,37 @@ int main(int argc, char **argv) {
         check(wide.h == 2 * 14 && narrow.w <= 76 && narrow.h == 4 * 14, "item description: rewraps to a narrow column");
         check(kdl_item_desc::parse(rec.data(), 0x30u).empty() && kdl_item_desc::parse(nullptr, 0u).empty(),
               "item description: short or missing data gives nothing");
+
+        // Which TX4 record a picture index reads: the index itself up to 114, then lined up with TX8's last record
+        // (230 and 136 records on the NTSC-U disc: the Mask, 135, reads record 229). A fake disc puts the made-up
+        // record only at the one TX4 record that should be read.
+        {
+            struct FakeCd {
+                const std::vector<std::uint8_t> *rec;
+                std::uint32_t tx4_records, tx8_records, want;  // `want`: the 1-based TX4 record holding `rec`
+                int active_disc() const { return 0; }
+                bool find_file(int, const char *name, std::uint32_t &lba, std::uint32_t &size) const {
+                    const bool tx4 = std::strcmp(name, kdl_item_desc::kPictureFile) == 0;
+                    lba = tx4 ? 1000u : 50000u;
+                    size = (tx4 ? tx4_records : tx8_records) * 9u * 2048u;
+                    return true;
+                }
+                bool read_sector_user2048(int, std::uint32_t lba, std::uint8_t *out) const {
+                    const std::uint32_t first = 1000u + (want - 1u) * 9u;
+                    std::memset(out, 0, 2048);
+                    if (lba >= first && lba < first + 9u) {
+                        const std::size_t off = static_cast<std::size_t>(lba - first) * 2048u;
+                        if (off < rec->size()) std::memcpy(out, rec->data() + off, std::min<std::size_t>(2048u, rec->size() - off));
+                    }
+                    return true;
+                }
+            };
+            const auto reads = [&](int picture, std::uint32_t want) {
+                return !kdl_item_desc::read(FakeCd{&rec, 230u, 136u, want}, picture).empty();
+            };
+            check(reads(8, 8u) && reads(114, 114u) && reads(135, 229u) && reads(115, 209u) && reads(136, 230u) && !reads(135, 135u),
+                  "item description: key items read the record lined up with the picture file's end");
+        }
 
         // The highlighted item, from a made-up RAM: the item list controller, its label and the bag record.
         std::vector<std::uint8_t> ram(0x00200000u, 0u);
