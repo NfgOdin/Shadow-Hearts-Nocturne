@@ -1291,6 +1291,32 @@ if(NOT EMSCRIPTEN AND EXISTS "${CMAKE_SOURCE_DIR}/tools/nfg_texconv.cpp")
     target_compile_options(nfg_texconv PRIVATE -Wall -Wextra)
 endif()
 
+# AI Player bridge: a native plugin (API v2) for tools/ai_player. The build lays it out as an installed mod under
+# build/ai_player_game/mods/NFG-AIPlayer/, which the test loads and `python -m ai_player install` copies from.
+if(WIN32 AND NOT EMSCRIPTEN AND EXISTS "${CMAKE_SOURCE_DIR}/tools/ai_player/bridge/ai_bridge.cpp")
+    set(NOCTURNE_AI_MOD_DIR "${CMAKE_BINARY_DIR}/ai_player_game/mods/NFG-AIPlayer")
+    add_library(nocturne_ai_bridge SHARED tools/ai_player/bridge/ai_bridge.cpp)
+    target_compile_options(nocturne_ai_bridge PRIVATE -Wall -Wextra)
+    target_link_libraries(nocturne_ai_bridge PRIVATE ws2_32)
+    set_target_properties(nocturne_ai_bridge PROPERTIES PREFIX "" OUTPUT_NAME ai_bridge
+        RUNTIME_OUTPUT_DIRECTORY "${NOCTURNE_AI_MOD_DIR}/plugins"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${NOCTURNE_AI_MOD_DIR}/plugins")
+    configure_file(tools/ai_player/mod/mod.json "${NOCTURNE_AI_MOD_DIR}/mod.json" COPYONLY)
+    if(NOCTURNE_HAS_TESTS)
+        # Loads the real plugin through the mod engine and talks to it over the socket: ninja nocturne_ai_bridge_test
+        add_executable(nocturne_ai_bridge_test EXCLUDE_FROM_ALL tests/ai_bridge_test.cpp host/mod_engine.cpp host/mod_runtime.cpp)
+        target_include_directories(nocturne_ai_bridge_test PRIVATE host)
+        target_compile_options(nocturne_ai_bridge_test PRIVATE -Wall -Wextra)
+        target_compile_definitions(nocturne_ai_bridge_test PRIVATE NOCTURNE_AI_GAME_DIR="${CMAKE_BINARY_DIR}/ai_player_game")
+        target_link_libraries(nocturne_ai_bridge_test PRIVATE ws2_32 winmm)
+        if(TARGET nocturne_lua54)
+            target_link_libraries(nocturne_ai_bridge_test PRIVATE nocturne_lua54)
+        endif()
+        add_dependencies(nocturne_ai_bridge_test nocturne_ai_bridge)
+        add_test(NAME nocturne_ai_bridge_test COMMAND nocturne_ai_bridge_test)
+    endif()
+endif()
+
 # NFG TurnSync: Disc-free Turn-Authority Co-op unit & loopback UDP integration test: ninja nfg_coop_test
 if(NOT EMSCRIPTEN AND NOCTURNE_HAS_TESTS)
     add_executable(nfg_coop_test EXCLUDE_FROM_ALL

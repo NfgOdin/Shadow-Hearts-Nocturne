@@ -12,6 +12,7 @@
 !/tools/nfg_coop_relay/
 !/tools/nfg_texconv.cpp
 !/tools/mod_studio/
+!/tools/ai_player/
 /build/
 
 *.ppm
