@@ -104,6 +104,12 @@ cbuffer DxrParams : register(b0) {
     float g_roughness_bias;
     float g_tan_half_fov;
     float g_aspect;
+    float g_light_x;
+    float g_light_y;
+    float g_light_z;
+    float g_sky_r;
+    float g_sky_g;
+    float g_sky_b;
 };
 
 RaytracingAccelerationStructure g_tlas        : register(t0);
@@ -206,7 +212,8 @@ void main(uint3 dtid : SV_DispatchThreadID) {
 
     bool do_shadows = (g_rt_flags & 1u) != 0u;
     bool do_refl    = (g_rt_flags & 2u) != 0u;
-    float3 L = normalize(float3(0.42f, 0.80f, -0.43f));
+    float3 L = normalize(float3(g_light_x, g_light_y, g_light_z));
+    float3 sky_hi = float3(g_sky_r, g_sky_g, g_sky_b);
     float3 V = -ray_dir;
     float nov = saturate(dot(N, V));
 
@@ -220,9 +227,34 @@ void main(uint3 dtid : SV_DispatchThreadID) {
         return;
     }
 
+    bool is_synth = (tri_flags & 1u) != 0u;
+    uint mat_class = (tri_flags >> 1u) & 3u;
+    float matte_mask = 0.0f;
+    float metal_hint = 0.0f;
+    if (!is_synth) {
+        float cr = raster_srgb.r, cg = raster_srgb.g, cb = raster_srgb.b;
+        float cmax = max(cr, max(cg, cb));
+        float cmin = min(cr, min(cg, cb));
+        float sat = (cmax - cmin) / max(cmax, 1e-4f);
+        float is_foliage = smoothstep(0.06f, 0.18f, cg - max(cr, cb)) * smoothstep(0.15f, 0.40f, sat);
+        float is_skin = smoothstep(0.06f, 0.16f, cr - cg) * smoothstep(0.03f, 0.12f, cg - cb) *
+                        smoothstep(0.22f, 0.55f, cr) * (1.0f - smoothstep(0.55f, 0.80f, sat));
+        matte_mask = max(is_foliage, is_skin);
+        metal_hint = (mat_class == 3u)
+            ? 0.75f
+            : (smoothstep(0.38f, 0.78f, cmax) * (1.0f - smoothstep(0.12f, 0.30f, sat)) * ((mat_class == 2u) ? 0.0f : 0.45f));
+        roughness = max(roughness, lerp(roughness, 0.84f, matte_mask));
+        if (mat_class == 1u) {
+            roughness = lerp(roughness, min(roughness, 0.34f), 0.35f * (1.0f - matte_mask));
+        } else if (mat_class == 3u) {
+            roughness = min(roughness, 0.32f);
+        }
+        roughness = clamp(roughness, 0.04f, 0.99f);
+    }
+
     float3 hit_pos = ray_dir * t_hit;
     float3 bias_pos = hit_pos + N * max(0.002f, t_hit * 0.0015f);
-    float3 N_shade = ((tri_flags & 1u) != 0u) ? N : normalize(lerp(N, depth_normal_view(dtid.xy), 0.45f));
+    float3 N_shade = is_synth ? N : normalize(lerp(N, depth_normal_view(dtid.xy), 0.45f));
     float3 ps2_bias = hit_pos + N * max(0.03f, t_hit * 0.008f) + L * max(0.015f, t_hit * 0.004f);
 
     float n1 = ign_hash(dtid.xy, g_frame_index);
@@ -232,7 +264,7 @@ void main(uint3 dtid : SV_DispatchThreadID) {
 
     float shadow_vis = 1.0f;
     if (do_shadows) {
-        if ((tri_flags & 1u) != 0u) {
+        if (is_synth) {
             float a1 = n1 * 6.2831853f;
             float r1 = sqrt(n2) * 0.045f;
             float3 shadow_dir = normalize(L + (Nt * cos(a1) + Nb * sin(a1)) * r1);
@@ -265,21 +297,29 @@ void main(uint3 dtid : SV_DispatchThreadID) {
                 RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> q_sh;
                 q_sh.TraceRayInline(g_tlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER, 0xFFu, sray);
                 while (q_sh.Proceed()) {}
-                float vis = (q_sh.CommittedStatus() == COMMITTED_TRIANGLE_HIT) ? 0.0f : 1.0f;
-                shadow_vis = lerp(1.0f, vis, nl_fade);
+                if (q_sh.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+                    float t_block = q_sh.CommittedRayT();
+                    float penumbra = saturate(1.0f - (t_block - 1.5f) / 14.0f);
+                    float vis = lerp(0.55f, 0.0f, penumbra);
+                    shadow_vis = lerp(1.0f, vis, nl_fade);
+                }
             }
         }
     }
 
     float3 refl_col = float3(0.0f, 0.0f, 0.0f);
     float spec_hit_dist = 100.0f;
-    float3 f0 = float3(0.04f, 0.04f, 0.04f);
+    float3 f0 = is_synth
+        ? float3(0.04f, 0.04f, 0.04f)
+        : lerp(float3(0.04f, 0.04f, 0.04f), max(raster_lin, float3(0.20f, 0.20f, 0.20f)), metal_hint * 0.55f);
     float3 spec_alb = env_brdf_approx2(f0, roughness * roughness, nov);
-    float ps2_refl_w = do_refl ? saturate((1.0f - roughness) * 0.55f) : 0.0f;
+    float mat_refl_scale = (mat_class == 1u) ? 0.72f : ((mat_class == 3u) ? 0.80f : ((mat_class == 2u) ? 0.22f : 0.48f));
+    mat_refl_scale *= (1.0f - 0.75f * matte_mask);
+    float ps2_refl_w = do_refl ? saturate((1.0f - roughness) * mat_refl_scale) : 0.0f;
     float ps2_spec_strength = max(spec_alb.r, max(spec_alb.g, spec_alb.b)) * ps2_refl_w;
 
     if (do_refl) {
-        if ((tri_flags & 1u) != 0u) {
+        if (is_synth) {
             float3 R0 = reflect(ray_dir, N);
             float3 Rt, Rb;
             build_basis(R0, Rt, Rb);
@@ -349,26 +389,30 @@ void main(uint3 dtid : SV_DispatchThreadID) {
                     }
                 } else {
                     float sky_t = saturate(refl_dir.y * 0.5f + 0.5f);
-                    refl_col = lerp(float3(0.04f, 0.05f, 0.07f), float3(0.12f, 0.15f, 0.22f), sky_t);
+                    refl_col = lerp(sky_hi * 0.35f, sky_hi, sky_t);
                 }
             } else {
                 float sky_t = saturate(R0.y * 0.5f + 0.5f);
-                refl_col = lerp(float3(0.04f, 0.05f, 0.07f), float3(0.12f, 0.15f, 0.22f), sky_t);
+                refl_col = lerp(sky_hi * 0.35f, sky_hi, sky_t);
             }
+            refl_col = min(refl_col, float3(1.5f, 1.5f, 1.5f));
         }
     }
 
     float3 out_hdr;
-    if ((tri_flags & 1u) != 0u) {
+    if (is_synth) {
         float ndl = saturate(dot(N, L));
         float hemi = 0.5f + 0.5f * N.y;
         float3 ambient = base_albedo * lerp(float3(0.08f, 0.07f, 0.10f), float3(0.20f, 0.22f, 0.28f), hemi);
         float3 direct = base_albedo * (ndl * 1.15f * lerp(0.10f, 1.0f, shadow_vis));
         out_hdr = ambient + direct + refl_col * spec_alb * (do_refl ? (1.15f - roughness * 0.7f) : 0.0f);
     } else {
-        float shadow_mod = do_shadows ? lerp(0.70f, 1.0f, shadow_vis) : 1.0f;
-        float refl_w = do_refl ? saturate((1.0f - roughness) * 0.55f) : 0.0f;
-        out_hdr = raster_lin * shadow_mod + refl_col * spec_alb * refl_w;
+        float lum = dot(raster_lin, float3(0.2126f, 0.7152f, 0.0722f));
+        float emissive = smoothstep(0.45f, 0.85f, lum);
+        float eff_vis = lerp(shadow_vis, 1.0f, emissive * 0.92f);
+        float3 sh_floor = clamp(float3(0.62f, 0.62f, 0.62f) + (sky_hi - float3(0.12f, 0.12f, 0.12f)) * 0.55f, 0.52f, 0.78f);
+        float3 shadow_rgb = do_shadows ? lerp(sh_floor, float3(1.0f, 1.0f, 1.0f), eff_vis) : float3(1.0f, 1.0f, 1.0f);
+        out_hdr = raster_lin * shadow_rgb + refl_col * spec_alb * ps2_refl_w;
     }
 
     g_rt_color_hdr[dtid.xy]    = float4(max(out_hdr, 0.0f), 1.0f);
@@ -398,6 +442,12 @@ cbuffer HalfTraceParams : register(b0) {
     float g_roughness_bias;
     float g_tan_half_fov;
     float g_aspect;
+    float g_light_x;
+    float g_light_y;
+    float g_light_z;
+    float g_sky_r;
+    float g_sky_g;
+    float g_sky_b;
 };
 
 RaytracingAccelerationStructure g_tlas        : register(t0);
@@ -451,6 +501,7 @@ void main(uint3 dtid : SV_DispatchThreadID) {
     float t_hit = 100.0f;
     float3 N = depth_normal_view(full_px);
     float roughness = clamp(0.45f + g_roughness_bias, 0.04f, 0.99f);
+    uint tri_flags = 0u;
 
     if (g_tri_count > 0u) {
         RayDesc prim_ray;
@@ -470,6 +521,7 @@ void main(uint3 dtid : SV_DispatchThreadID) {
             N = normalize(attr.normal);
             if (dot(N, -ray_dir) < 0.0f) N = -N;
             roughness = clamp(attr.roughness + g_roughness_bias, 0.04f, 0.99f);
+            tri_flags = attr.flags;
         }
     }
 
@@ -480,9 +532,28 @@ void main(uint3 dtid : SV_DispatchThreadID) {
         return;
     }
 
+    float3 raster_srgb = g_curr_color.Load(int3(full_px, 0)).rgb;
+    uint mat_class = (tri_flags >> 1u) & 3u;
+    float cr = raster_srgb.r, cg = raster_srgb.g, cb = raster_srgb.b;
+    float cmax = max(cr, max(cg, cb));
+    float cmin = min(cr, min(cg, cb));
+    float sat = (cmax - cmin) / max(cmax, 1e-4f);
+    float is_foliage = smoothstep(0.06f, 0.18f, cg - max(cr, cb)) * smoothstep(0.15f, 0.40f, sat);
+    float is_skin = smoothstep(0.06f, 0.16f, cr - cg) * smoothstep(0.03f, 0.12f, cg - cb) *
+                    smoothstep(0.22f, 0.55f, cr) * (1.0f - smoothstep(0.55f, 0.80f, sat));
+    float matte_mask = max(is_foliage, is_skin);
+    roughness = max(roughness, lerp(roughness, 0.84f, matte_mask));
+    if (mat_class == 1u) {
+        roughness = lerp(roughness, min(roughness, 0.34f), 0.35f * (1.0f - matte_mask));
+    } else if (mat_class == 3u) {
+        roughness = min(roughness, 0.32f);
+    }
+    roughness = clamp(roughness, 0.04f, 0.99f);
+
     bool do_shadows = (g_rt_flags & 1u) != 0u;
     bool do_refl    = (g_rt_flags & 2u) != 0u;
-    float3 L = normalize(float3(0.42f, 0.80f, -0.43f));
+    float3 L = normalize(float3(g_light_x, g_light_y, g_light_z));
+    float3 sky_hi = float3(g_sky_r, g_sky_g, g_sky_b);
     float3 N_shade = normalize(lerp(N, depth_normal_view(full_px), 0.45f));
     float3 hit_pos = ray_dir * t_hit;
     float3 ps2_bias = hit_pos + N * max(0.03f, t_hit * 0.008f) + L * max(0.015f, t_hit * 0.004f);
@@ -502,15 +573,20 @@ void main(uint3 dtid : SV_DispatchThreadID) {
             RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> q_sh;
             q_sh.TraceRayInline(g_tlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER, 0xFFu, sray);
             while (q_sh.Proceed()) {}
-            float vis = (q_sh.CommittedStatus() == COMMITTED_TRIANGLE_HIT) ? 0.0f : 1.0f;
-            shadow_vis = lerp(1.0f, vis, nl_fade);
+            if (q_sh.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+                float t_block = q_sh.CommittedRayT();
+                float penumbra = saturate(1.0f - (t_block - 1.5f) / 14.0f);
+                float vis = lerp(0.55f, 0.0f, penumbra);
+                shadow_vis = lerp(1.0f, vis, nl_fade);
+            }
         }
     }
-    float shadow_mod = do_shadows ? lerp(0.70f, 1.0f, shadow_vis) : 1.0f;
 
     float3 refl_col = float3(0.0f, 0.0f, 0.0f);
     float spec_hit_dist = 100.0f;
-    float refl_w = do_refl ? saturate((1.0f - roughness) * 0.55f) : 0.0f;
+    float mat_refl_scale = (mat_class == 1u) ? 0.72f : ((mat_class == 3u) ? 0.80f : ((mat_class == 2u) ? 0.22f : 0.48f));
+    mat_refl_scale *= (1.0f - 0.75f * matte_mask);
+    float refl_w = do_refl ? saturate((1.0f - roughness) * mat_refl_scale) : 0.0f;
 
     if (do_refl) {
         float3 R0 = reflect(ray_dir, N_shade);
@@ -555,15 +631,16 @@ void main(uint3 dtid : SV_DispatchThreadID) {
                 }
             } else {
                 float sky_t = saturate(refl_dir.y * 0.5f + 0.5f);
-                refl_col = lerp(float3(0.04f, 0.05f, 0.07f), float3(0.12f, 0.15f, 0.22f), sky_t);
+                refl_col = lerp(sky_hi * 0.35f, sky_hi, sky_t);
             }
         } else {
             float sky_t = saturate(R0.y * 0.5f + 0.5f);
-            refl_col = lerp(float3(0.04f, 0.05f, 0.07f), float3(0.12f, 0.15f, 0.22f), sky_t);
+            refl_col = lerp(sky_hi * 0.35f, sky_hi, sky_t);
         }
+        refl_col = min(refl_col, float3(1.5f, 1.5f, 1.5f));
     }
 
-    g_half_illum[dtid.xy]      = float4(refl_col * refl_w, shadow_mod);
+    g_half_illum[dtid.xy]      = float4(refl_col * refl_w, do_shadows ? shadow_vis : 1.0f);
     g_half_norm_rough[dtid.xy] = float4(N_shade, roughness);
     g_half_hit_dist[dtid.xy]   = spec_hit_dist;
 }
@@ -577,6 +654,9 @@ cbuffer HalfUpParams : register(b0) {
     uint  g_half_h;
     float g_tan_half_fov;
     float g_aspect;
+    float g_sky_r;
+    float g_sky_g;
+    float g_sky_b;
 };
 
 Texture2D<float4>   g_curr_color      : register(t0);
@@ -613,7 +693,8 @@ float3 env_brdf_approx2(float3 f0, float alpha, float nov) {
 void main(uint3 dtid : SV_DispatchThreadID) {
     if (dtid.x >= g_full_w || dtid.y >= g_full_h) return;
 
-    float3 raster_lin = srgb_to_linear(g_curr_color.Load(int3(dtid.xy, 0)).rgb);
+    float3 raster_srgb = g_curr_color.Load(int3(dtid.xy, 0)).rgb;
+    float3 raster_lin = srgb_to_linear(raster_srgb);
     float dc = g_curr_depth.Load(int3(dtid.xy, 0));
 
     float2 h_coord = ((float2(dtid.xy) + 0.5f) * float2(g_half_w, g_half_h)) / float2(g_full_w, g_full_h) - 0.5f;
@@ -654,8 +735,20 @@ void main(uint3 dtid : SV_DispatchThreadID) {
     float ndc_y = 1.0f - ((float(dtid.y) + 0.5f) / float(g_full_h)) * 2.0f;
     float3 V = -normalize(float3(ndc_x * g_tan_half_fov * g_aspect, ndc_y * g_tan_half_fov, 1.0f));
     float nov = saturate(dot(N_shade, V));
-    float3 spec_alb = env_brdf_approx2(float3(0.04f, 0.04f, 0.04f), roughness * roughness, nov);
-    float3 out_hdr = raster_lin * illum.a + illum.rgb * spec_alb;
+    float cmax = max(raster_srgb.r, max(raster_srgb.g, raster_srgb.b));
+    float cmin = min(raster_srgb.r, min(raster_srgb.g, raster_srgb.b));
+    float sat = (cmax - cmin) / max(cmax, 1e-4f);
+    float metal_up = smoothstep(0.36f, 0.18f, roughness) * smoothstep(0.35f, 0.72f, cmax) *
+                     (1.0f - smoothstep(0.14f, 0.32f, sat));
+    float3 f0 = lerp(float3(0.04f, 0.04f, 0.04f), max(raster_lin, float3(0.20f, 0.20f, 0.20f)), metal_up * 0.55f);
+    float3 spec_alb = env_brdf_approx2(f0, roughness * roughness, nov);
+    float lum = dot(raster_lin, float3(0.2126f, 0.7152f, 0.0722f));
+    float emissive = smoothstep(0.45f, 0.85f, lum);
+    float eff_vis = lerp(saturate(illum.a), 1.0f, emissive * 0.92f);
+    float3 sky_hi = float3(g_sky_r, g_sky_g, g_sky_b);
+    float3 sh_floor = clamp(float3(0.62f, 0.62f, 0.62f) + (sky_hi - float3(0.12f, 0.12f, 0.12f)) * 0.55f, 0.52f, 0.78f);
+    float3 shadow_rgb = lerp(sh_floor, float3(1.0f, 1.0f, 1.0f), eff_vis);
+    float3 out_hdr = raster_lin * shadow_rgb + illum.rgb * spec_alb;
 
     g_rt_color_hdr[dtid.xy]    = float4(max(out_hdr, 0.0f), 1.0f);
     g_diffuse_albedo[dtid.xy]  = float4(raster_lin, 1.0f);
@@ -755,12 +848,12 @@ struct DxrScene::Impl {
     }
 
     bool init_pipeline(const RtxDevice &dev) {
-        if (!build_compute_pso(dev, kDxrInlineRaytraceShader, "nocturne_dxr_rt.hlsl", 8, 4, 5, root_sig, pso)) {
+        if (!build_compute_pso(dev, kDxrInlineRaytraceShader, "nocturne_dxr_rt.hlsl", 14, 4, 5, root_sig, pso)) {
             return false;
         }
-        if (!build_compute_pso(dev, kDxrHalfTraceShader, "nocturne_dxr_half_trace.hlsl", 10, 4, 3,
+        if (!build_compute_pso(dev, kDxrHalfTraceShader, "nocturne_dxr_half_trace.hlsl", 16, 4, 3,
                                half_trace_rs, half_trace_pso) ||
-            !build_compute_pso(dev, kDxrHalfUpsampleShader, "nocturne_dxr_half_up.hlsl", 6, 5, 5,
+            !build_compute_pso(dev, kDxrHalfUpsampleShader, "nocturne_dxr_half_up.hlsl", 9, 5, 5,
                                half_up_rs, half_up_pso)) {
             half_trace_pso.Reset();
             half_trace_rs.Reset();
@@ -1174,6 +1267,21 @@ bool DxrScene::build_and_trace(ID3D12GraphicsCommandList4 *cmd_list, const DxrTr
         ? desc.aspect
         : (static_cast<float>(desc.render_w) / static_cast<float>(desc.render_h));
     const std::uint32_t rt_flags = (desc.rt_shadows ? 1u : 0u) | (desc.rt_reflections ? 2u : 0u);
+    float lx = desc.light_dir[0], ly = desc.light_dir[1], lz = desc.light_dir[2];
+    const float llen = std::sqrt(lx * lx + ly * ly + lz * lz);
+    if (llen > 1e-4f) {
+        lx /= llen;
+        ly /= llen;
+        lz /= llen;
+    } else {
+        const float def_len = std::sqrt(0.42f * 0.42f + 0.80f * 0.80f + 0.43f * 0.43f);
+        lx = 0.42f / def_len;
+        ly = 0.80f / def_len;
+        lz = -0.43f / def_len;
+    }
+    const float sky_r = std::clamp(desc.sky_tint[0], 0.02f, 0.35f);
+    const float sky_g = std::clamp(desc.sky_tint[1], 0.02f, 0.35f);
+    const float sky_b = std::clamp(desc.sky_tint[2], 0.02f, 0.35f);
 
     const std::uint32_t hw = std::max(1u, (desc.render_w + 1u) / 2u);
     const std::uint32_t hh = std::max(1u, (desc.render_h + 1u) / 2u);
@@ -1181,14 +1289,15 @@ bool DxrScene::build_and_trace(ID3D12GraphicsCommandList4 *cmd_list, const DxrTr
                           desc.half_uav_gpu_ptr && desc.half_upsample_srv_gpu_ptr &&
                           impl_->ensure_half_targets(hw, hh, desc.half_uav_cpu_ptr, desc.half_srv_cpu_ptr, desc.desc_stride);
     if (run_half) {
-        const std::uint32_t ht_consts[10] = {
+        const std::uint32_t ht_consts[16] = {
             hw, hh, desc.render_w, desc.render_h, count,
             desc.frame_index, rt_flags, f2u(desc.roughness_bias),
             f2u(tan_half_fov), f2u(aspect),
+            f2u(lx), f2u(ly), f2u(lz), f2u(sky_r), f2u(sky_g), f2u(sky_b),
         };
         cmd_list->SetComputeRootSignature(impl_->half_trace_rs.Get());
         cmd_list->SetPipelineState(impl_->half_trace_pso.Get());
-        cmd_list->SetComputeRoot32BitConstants(0, 10, ht_consts, 0);
+        cmd_list->SetComputeRoot32BitConstants(0, 16, ht_consts, 0);
         cmd_list->SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE{desc.srv_table_gpu_ptr});
         cmd_list->SetComputeRootDescriptorTable(2, D3D12_GPU_DESCRIPTOR_HANDLE{desc.half_uav_gpu_ptr});
         cmd_list->Dispatch((hw + 7u) / 8u, (hh + 7u) / 8u, 1u);
@@ -1205,12 +1314,13 @@ bool DxrScene::build_and_trace(ID3D12GraphicsCommandList4 *cmd_list, const DxrTr
                                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
         cmd_list->ResourceBarrier(3, half_srv);
 
-        const std::uint32_t up_consts[6] = {
+        const std::uint32_t up_consts[9] = {
             desc.render_w, desc.render_h, hw, hh, f2u(tan_half_fov), f2u(aspect),
+            f2u(sky_r), f2u(sky_g), f2u(sky_b),
         };
         cmd_list->SetComputeRootSignature(impl_->half_up_rs.Get());
         cmd_list->SetPipelineState(impl_->half_up_pso.Get());
-        cmd_list->SetComputeRoot32BitConstants(0, 6, up_consts, 0);
+        cmd_list->SetComputeRoot32BitConstants(0, 9, up_consts, 0);
         cmd_list->SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE{desc.half_upsample_srv_gpu_ptr});
         cmd_list->SetComputeRootDescriptorTable(2, D3D12_GPU_DESCRIPTOR_HANDLE{desc.uav_table_gpu_ptr});
         cmd_list->Dispatch((desc.render_w + 7u) / 8u, (desc.render_h + 7u) / 8u, 1u);
@@ -1227,7 +1337,7 @@ bool DxrScene::build_and_trace(ID3D12GraphicsCommandList4 *cmd_list, const DxrTr
                                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
         cmd_list->ResourceBarrier(3, half_uav);
     } else {
-        const std::uint32_t consts[8] = {
+        const std::uint32_t consts[14] = {
             desc.render_w,
             desc.render_h,
             count,
@@ -1236,11 +1346,17 @@ bool DxrScene::build_and_trace(ID3D12GraphicsCommandList4 *cmd_list, const DxrTr
             f2u(desc.roughness_bias),
             f2u(tan_half_fov),
             f2u(aspect),
+            f2u(lx),
+            f2u(ly),
+            f2u(lz),
+            f2u(sky_r),
+            f2u(sky_g),
+            f2u(sky_b),
         };
 
         cmd_list->SetComputeRootSignature(impl_->root_sig.Get());
         cmd_list->SetPipelineState(impl_->pso.Get());
-        cmd_list->SetComputeRoot32BitConstants(0, 8, consts, 0);
+        cmd_list->SetComputeRoot32BitConstants(0, 14, consts, 0);
         cmd_list->SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE{desc.srv_table_gpu_ptr});
         cmd_list->SetComputeRootDescriptorTable(2, D3D12_GPU_DESCRIPTOR_HANDLE{desc.uav_table_gpu_ptr});
         cmd_list->Dispatch((desc.render_w + 7u) / 8u, (desc.render_h + 7u) / 8u, 1u);

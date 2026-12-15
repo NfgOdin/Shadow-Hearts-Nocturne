@@ -125,6 +125,8 @@ struct ExternalPresentState {
         std::uint64_t picture = 0;
         std::uint64_t scene_id = 0;
         float aspect = 16.0f / 9.0f;
+        float light_dir[3] = {0.42f, 0.80f, -0.43f};
+        float sky_tint[3] = {0.12f, 0.15f, 0.22f};
         std::vector<ExternalPresentTriangle> tris;
     };
     static constexpr std::uint32_t kRtSlots = 3;
@@ -134,6 +136,13 @@ struct ExternalPresentState {
     std::uint32_t rt_pending_fbp = 0;
     bool rt_pending_valid = false;
     float rt_aspect = 16.0f / 9.0f;
+    double rt_light_sum[3] = {0.0, 0.0, 0.0};
+    double rt_light_w = 0.0;
+    double rt_sky_sum[3] = {0.0, 0.0, 0.0};
+    double rt_sky_w = 0.0;
+    float rt_smooth_light[3] = {0.42f, 0.80f, -0.43f};
+    float rt_smooth_sky[3] = {0.12f, 0.15f, 0.22f};
+    bool rt_smooth_valid = false;
     std::uint64_t rt_picture = 0;
     std::uint64_t rt_next_scene_id = 1;
     bool has_presented = false;
@@ -161,6 +170,11 @@ struct ExternalPresentState {
     void clear_rt_cache() {
         rt_pending.clear();
         rt_pending_valid = false;
+        rt_light_sum[0] = rt_light_sum[1] = rt_light_sum[2] = 0.0;
+        rt_light_w = 0.0;
+        rt_sky_sum[0] = rt_sky_sum[1] = rt_sky_sum[2] = 0.0;
+        rt_sky_w = 0.0;
+        rt_smooth_valid = false;
         for (auto &s : rt_slots) {
             s.used = false;
             s.fbp = 0;
@@ -174,6 +188,10 @@ struct ExternalPresentState {
         if (!rt_pending_valid || rt_pending.empty()) {
             rt_pending.clear();
             rt_pending_valid = false;
+            rt_light_sum[0] = rt_light_sum[1] = rt_light_sum[2] = 0.0;
+            rt_light_w = 0.0;
+            rt_sky_sum[0] = rt_sky_sum[1] = rt_sky_sum[2] = 0.0;
+            rt_sky_w = 0.0;
             return;
         }
         std::uint32_t at = kRtSlots;
@@ -191,6 +209,62 @@ struct ExternalPresentState {
                 }
             }
         }
+        float target_light[3] = {0.42f, 0.80f, -0.43f};
+        {
+            const float px = 0.42f, py = 0.80f, pz = -0.43f;
+            float lx = px * 0.45f, ly = py * 0.45f, lz = pz * 0.45f;
+            if (rt_light_w > 1.0) {
+                const double slen = std::sqrt(rt_light_sum[0] * rt_light_sum[0] +
+                                              rt_light_sum[1] * rt_light_sum[1] +
+                                              rt_light_sum[2] * rt_light_sum[2]);
+                if (slen > 1e-4) {
+                    const float inv = static_cast<float>(0.55 / slen);
+                    lx += static_cast<float>(rt_light_sum[0]) * inv;
+                    ly += static_cast<float>(rt_light_sum[1]) * inv;
+                    lz += static_cast<float>(rt_light_sum[2]) * inv;
+                }
+            }
+            ly = std::max(ly, 0.45f);
+            lz = std::min(lz, -0.10f);
+            const float lnorm = std::sqrt(lx * lx + ly * ly + lz * lz);
+            if (lnorm > 1e-4f) {
+                target_light[0] = lx / lnorm;
+                target_light[1] = ly / lnorm;
+                target_light[2] = lz / lnorm;
+            }
+        }
+        float target_sky[3] = {0.11f, 0.13f, 0.18f};
+        if (rt_sky_w > 1.0) {
+            const double inv_w = 1.0 / rt_sky_w;
+            for (int c = 0; c < 3; ++c) {
+                const float avg = static_cast<float>(rt_sky_sum[c] * inv_w);
+                target_sky[c] = std::clamp(target_sky[c] * 0.50f + (avg * 0.28f) * 0.50f, 0.04f, 0.24f);
+            }
+        }
+        const float dot_prev = rt_smooth_light[0] * target_light[0] +
+                               rt_smooth_light[1] * target_light[1] +
+                               rt_smooth_light[2] * target_light[2];
+        if (!rt_smooth_valid || dot_prev < 0.70f) {
+            for (int c = 0; c < 3; ++c) {
+                rt_smooth_light[c] = target_light[c];
+                rt_smooth_sky[c] = target_sky[c];
+            }
+            rt_smooth_valid = true;
+        } else {
+            float sx = rt_smooth_light[0] * 0.88f + target_light[0] * 0.12f;
+            float sy = rt_smooth_light[1] * 0.88f + target_light[1] * 0.12f;
+            float sz = rt_smooth_light[2] * 0.88f + target_light[2] * 0.12f;
+            const float snorm = std::sqrt(sx * sx + sy * sy + sz * sz);
+            if (snorm > 1e-4f) {
+                rt_smooth_light[0] = sx / snorm;
+                rt_smooth_light[1] = sy / snorm;
+                rt_smooth_light[2] = sz / snorm;
+            }
+            for (int c = 0; c < 3; ++c) {
+                rt_smooth_sky[c] = rt_smooth_sky[c] * 0.88f + target_sky[c] * 0.12f;
+            }
+        }
+
         RtSlot &dst = rt_slots[at];
         dst.tris.swap(rt_pending);
         dst.used = true;
@@ -198,8 +272,16 @@ struct ExternalPresentState {
         dst.picture = rt_picture;
         dst.scene_id = rt_next_scene_id++;
         dst.aspect = rt_aspect;
+        for (int c = 0; c < 3; ++c) {
+            dst.light_dir[c] = rt_smooth_light[c];
+            dst.sky_tint[c] = rt_smooth_sky[c];
+        }
         rt_pending.clear();
         rt_pending_valid = false;
+        rt_light_sum[0] = rt_light_sum[1] = rt_light_sum[2] = 0.0;
+        rt_light_w = 0.0;
+        rt_sky_sum[0] = rt_sky_sum[1] = rt_sky_sum[2] = 0.0;
+        rt_sky_w = 0.0;
     }
 
     std::uint32_t find_rt_slot(std::uint32_t shown_fbp) const noexcept {
@@ -2802,17 +2884,98 @@ void flush_batch() {
                 fill_v(2, tri.v2);
 
                 float cr = 0.0f, cg = 0.0f, cb_col = 0.0f;
+                float vert_y[3] = {};
                 for (int c = 0; c < 3; ++c) {
                     const std::uint32_t col = rec[12 + c];
-                    cr += static_cast<float>(col & 0xFFu) * (1.0f / 255.0f);
-                    cg += static_cast<float>((col >> 8u) & 0xFFu) * (1.0f / 255.0f);
-                    cb_col += static_cast<float>((col >> 16u) & 0xFFu) * (1.0f / 255.0f);
+                    const float r = static_cast<float>(col & 0xFFu) * (1.0f / 255.0f);
+                    const float g = static_cast<float>((col >> 8u) & 0xFFu) * (1.0f / 255.0f);
+                    const float bcol = static_cast<float>((col >> 16u) & 0xFFu) * (1.0f / 255.0f);
+                    cr += r;
+                    cg += g;
+                    cb_col += bcol;
+                    vert_y[c] = 0.2126f * r + 0.7152f * g + 0.0722f * bcol;
                 }
-                tri.albedo[0] = std::clamp(cr * (1.0f / 3.0f), 0.02f, 1.0f);
-                tri.albedo[1] = std::clamp(cg * (1.0f / 3.0f), 0.02f, 1.0f);
-                tri.albedo[2] = std::clamp(cb_col * (1.0f / 3.0f), 0.02f, 1.0f);
-                tri.roughness = 0.62f;
-                tri.flags = 0u;
+                const float ar = std::clamp(cr * (1.0f / 3.0f), 0.02f, 1.0f);
+                const float ag = std::clamp(cg * (1.0f / 3.0f), 0.02f, 1.0f);
+                const float ab_col = std::clamp(cb_col * (1.0f / 3.0f), 0.02f, 1.0f);
+                tri.albedo[0] = ar;
+                tri.albedo[1] = ag;
+                tri.albedo[2] = ab_col;
+
+                const float e1x = tri.v1[0] - tri.v0[0];
+                const float e1y = tri.v1[1] - tri.v0[1];
+                const float e1z = tri.v1[2] - tri.v0[2];
+                const float e2x = tri.v2[0] - tri.v0[0];
+                const float e2y = tri.v2[1] - tri.v0[1];
+                const float e2z = tri.v2[2] - tri.v0[2];
+                float nx = e1y * e2z - e1z * e2y;
+                float ny = e1z * e2x - e1x * e2z;
+                float nz = e1x * e2y - e1y * e2x;
+                const float nlen = std::sqrt(nx * nx + ny * ny + nz * nz);
+                const bool valid_normal = (nlen > 1e-6f);
+                if (valid_normal) {
+                    const float inv_n = 1.0f / nlen;
+                    nx *= inv_n;
+                    ny *= inv_n;
+                    nz *= inv_n;
+                    const float cx = (tri.v0[0] + tri.v1[0] + tri.v2[0]) * (1.0f / 3.0f);
+                    const float cy = (tri.v0[1] + tri.v1[1] + tri.v2[1]) * (1.0f / 3.0f);
+                    const float cz = (tri.v0[2] + tri.v1[2] + tri.v2[2]) * (1.0f / 3.0f);
+                    if (nx * cx + ny * cy + nz * cz > 0.0f) {
+                        nx = -nx;
+                        ny = -ny;
+                        nz = -nz;
+                    }
+                } else {
+                    nx = 0.0f;
+                    ny = 0.0f;
+                    nz = -1.0f;
+                }
+
+                const float y_mean = (vert_y[0] + vert_y[1] + vert_y[2]) * (1.0f / 3.0f);
+                const float y_min = std::min({vert_y[0], vert_y[1], vert_y[2]});
+                const float y_max = std::max({vert_y[0], vert_y[1], vert_y[2]});
+                const float y_span = y_max - y_min;
+                const float cmax = std::max({ar, ag, ab_col});
+                const float cmin = std::min({ar, ag, ab_col});
+                const float sat = (cmax - cmin) / std::max(cmax, 1e-4f);
+                const bool gouraud = (st_flags & 1u) != 0u;
+                const bool textured = (st_flags & 2u) != 0u;
+
+                std::uint32_t mat_class = 0u;
+                float rough = 0.62f;
+                if (valid_normal && ny > 0.78f && area2 >= 24.0f) {
+                    mat_class = 1u;
+                    rough = std::clamp(0.42f - y_mean * 0.10f, 0.26f, 0.44f);
+                } else if (gouraud && y_span > 0.22f && y_mean > 0.42f && sat < 0.28f) {
+                    mat_class = 3u;
+                    rough = std::clamp(0.32f - y_span * 0.20f, 0.18f, 0.34f);
+                } else if (!textured || area2 < 45.0f || (ag > ar * 1.18f && ag > ab_col * 1.12f)) {
+                    mat_class = 2u;
+                    rough = 0.80f;
+                } else {
+                    mat_class = 0u;
+                    rough = std::clamp(0.64f - y_mean * 0.08f, 0.50f, 0.68f);
+                }
+                tri.roughness = rough;
+                tri.flags = (mat_class << 1u);
+
+                const double w = static_cast<double>(std::clamp(area2 * 0.002f, 0.05f, 4.0f) * (0.25f + y_mean));
+                if (valid_normal && ny > -0.25f) {
+                    const double lw = w * static_cast<double>(y_mean) * static_cast<double>(y_mean);
+                    g_ext.rt_light_sum[0] += static_cast<double>(nx) * lw;
+                    g_ext.rt_light_sum[1] += static_cast<double>(ny) * lw;
+                    g_ext.rt_light_sum[2] += static_cast<double>(nz) * lw;
+                    g_ext.rt_light_w += lw;
+                }
+                const float screen_y_mean = (sy[0] + sy[1] + sy[2]) * (1.0f / 3.0f);
+                if (screen_y_mean < disp_y + disp_h * 0.58f || (valid_normal && ny > 0.35f)) {
+                    g_ext.rt_sky_sum[0] += static_cast<double>(ar) * w;
+                    g_ext.rt_sky_sum[1] += static_cast<double>(ag) * w;
+                    g_ext.rt_sky_sum[2] += static_cast<double>(ab_col) * w;
+                    g_ext.rt_sky_w += w;
+                }
+
                 g_ext.rt_pending_fbp = b.fbp;
                 g_ext.rt_pending_valid = true;
                 g_ext.rt_pending.push_back(tri);
@@ -7537,6 +7700,10 @@ bool present(const DisplaySource &src) {
                 ext_frame.rt_triangle_count = static_cast<std::uint32_t>(g_ext.rt_slots[rt_slot].tris.size());
                 ext_frame.rt_aspect = g_ext.rt_slots[rt_slot].aspect;
                 ext_frame.rt_scene_id = g_ext.rt_slots[rt_slot].scene_id;
+                for (int c = 0; c < 3; ++c) {
+                    ext_frame.rt_light_dir[c] = g_ext.rt_slots[rt_slot].light_dir[c];
+                    ext_frame.rt_sky_tint[c] = g_ext.rt_slots[rt_slot].sky_tint[c];
+                }
             } else {
                 ext_frame.rt_triangles = nullptr;
                 ext_frame.rt_triangle_count = 0;

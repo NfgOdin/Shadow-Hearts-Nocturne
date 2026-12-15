@@ -832,6 +832,149 @@ int main(int argc, char **argv) {
             return 1;
         }
 
+        // Test 7B: PS2 hybrid custom light_dir shadow shift + bright emissive shadow protection
+        {
+            std::vector<nfg::rtx::DxrTriangle> lit_tris = ps2_tris;
+            for (auto &t : lit_tris) {
+                t.flags = 0u;
+                t.roughness = 0.62f;
+            }
+            std::vector<std::uint8_t> em_rgb(static_cast<std::size_t>(rt_w) * rt_h * 4u, 0u);
+            std::vector<float> em_depth(static_cast<std::size_t>(rt_w) * rt_h, 0.5f);
+            const std::uint32_t em_x0 = (720u * rt_w) / 1920u;
+            const std::uint32_t em_x1 = (785u * rt_w) / 1920u;
+            const std::uint32_t em_y0 = (835u * rt_h) / 1080u;
+            const std::uint32_t em_y1 = (895u * rt_h) / 1080u;
+            for (std::uint32_t y = 0; y < rt_h; ++y) {
+                for (std::uint32_t x = 0; x < rt_w; ++x) {
+                    const std::size_t idx = (static_cast<std::size_t>(y) * rt_w + x) * 4u;
+                    const std::uint8_t v = (x >= em_x0 && x < em_x1 && y >= em_y0 && y < em_y1) ? 248u : 135u;
+                    em_rgb[idx + 0] = v;
+                    em_rgb[idx + 1] = v;
+                    em_rgb[idx + 2] = v;
+                    em_rgb[idx + 3] = 255u;
+                }
+            }
+            auto run_light_case = [&](float lx, float ly, float lz, std::uint64_t sid,
+                                      std::vector<std::uint8_t> &out_img, std::uint32_t &ow, std::uint32_t &oh) -> bool {
+                for (int i = 0; i < 2; ++i) {
+                    nfg::rtx::RtxFrameSubmitDesc dl{};
+                    dl.rgba8_pixels = em_rgb.data();
+                    dl.render_w = rt_w;
+                    dl.render_h = rt_h;
+                    dl.depth_r32f = em_depth.data();
+                    dl.depth_w = rt_w;
+                    dl.depth_h = rt_h;
+                    dl.rt_triangles = lit_tris.data();
+                    dl.rt_triangle_count = static_cast<std::uint32_t>(lit_tris.size());
+                    dl.rt_aspect = 16.0f / 9.0f;
+                    dl.rt_scene_id = sid;
+                    dl.rt_light_dir[0] = lx;
+                    dl.rt_light_dir[1] = ly;
+                    dl.rt_light_dir[2] = lz;
+                    dl.force_reset = (i == 0);
+                    if (!presenter.submit_frame_ex(dl)) return false;
+                }
+                return presenter.readback_present_rgba8(out_img, ow, oh);
+            };
+
+            std::vector<std::uint8_t> out_r, out_l;
+            std::uint32_t wr = 0, hr = 0, wl = 0, hl = 0;
+            if (!run_light_case(0.42f, 0.80f, -0.43f, 44u, out_r, wr, hr) ||
+                !run_light_case(-0.55f, 0.78f, -0.30f, 44u, out_l, wl, hl)) {
+                std::fprintf(stderr, "[FAIL] Test 7B light_dir submit/readback failed\n");
+                sl.shutdown();
+                presenter.shutdown();
+                dev.shutdown();
+                return 1;
+            }
+            const double sh_gray = region_mean_luma(out_r, wr, 835, 845, 900, 885);
+            const double lit_gray = region_mean_luma(out_r, wr, 420, 845, 500, 885);
+            const double sh_emissive = region_mean_luma(out_r, wr, 735, 850, 770, 880);
+            const double flipped_gray = region_mean_luma(out_l, wl, 835, 845, 900, 885);
+            std::printf("[Test 7B] PS2 hybrid light_dir & emissive: sh_gray=%.1f lit_gray=%.1f flipped=%.1f emissive=%.1f\n",
+                        sh_gray, lit_gray, flipped_gray, sh_emissive);
+            if (!(lit_gray > sh_gray + 8.0) || !(flipped_gray > sh_gray + 8.0) || sh_emissive < 210.0) {
+                std::fprintf(stderr, "[FAIL] Test 7B PS2 light_dir / emissive protection check failed\n");
+                sl.shutdown();
+                presenter.shutdown();
+                dev.shutdown();
+                return 1;
+            }
+        }
+
+        // Test 7C: PS2 material class separation (Floor glossy vs MatteOrganic foliage/cloth)
+        {
+            std::vector<std::uint8_t> mat_rgb(static_cast<std::size_t>(rt_w) * rt_h * 4u, 0u);
+            std::vector<float> flat_mat_z(static_cast<std::size_t>(rt_w) * rt_h, 0.5f);
+            const std::uint32_t split_y = (rt_h * 45u) / 100u;
+            for (std::uint32_t y = 0; y < rt_h; ++y) {
+                const bool upper = (y < split_y);
+                for (std::uint32_t x = 0; x < rt_w; ++x) {
+                    const std::size_t p = static_cast<std::size_t>(y) * rt_w + x;
+                    mat_rgb[p * 4u + 0u] = upper ? 75u : 40u;
+                    mat_rgb[p * 4u + 1u] = upper ? 250u : 40u;
+                    mat_rgb[p * 4u + 2u] = upper ? 95u : 40u;
+                    mat_rgb[p * 4u + 3u] = 255u;
+                }
+            }
+            auto run_mat_case = [&](std::uint32_t floor_flags, float floor_rough, std::uint64_t sid,
+                                    std::vector<std::uint8_t> &out_img, std::uint32_t &ow, std::uint32_t &oh) -> bool {
+                std::vector<nfg::rtx::DxrTriangle> mtris;
+                auto push_mquad = [&](const float a[3], const float b[3], const float c[3], const float d[3],
+                                      float ar, float ag, float ab, float rough, std::uint32_t flags) {
+                    mtris.push_back({{a[0], a[1], a[2]}, {b[0], b[1], b[2]}, {c[0], c[1], c[2]}, {ar, ag, ab}, rough, flags});
+                    mtris.push_back({{a[0], a[1], a[2]}, {c[0], c[1], c[2]}, {d[0], d[1], d[2]}, {ar, ag, ab}, rough, flags});
+                };
+                const float fa[3] = {-4.0f, -1.5f, 3.0f}, fb[3] = {4.0f, -1.5f, 3.0f},
+                            fc[3] = {4.0f, -1.5f, 9.0f},  fd[3] = {-4.0f, -1.5f, 9.0f};
+                push_mquad(fa, fb, fc, fd, 0.40f, 0.40f, 0.42f, floor_rough, floor_flags);
+                // Bright green overhead/forward canopy so Floor R0 picks up clear reflection vs MatteOrganic.
+                const float ca[3] = {-4.0f, 1.8f, 2.5f}, cb[3] = {4.0f, 1.8f, 2.5f},
+                            cc[3] = {4.0f,  1.8f, 9.0f}, cd[3] = {-4.0f, 1.8f, 9.0f};
+                push_mquad(ca, cb, cc, cd, 0.15f, 0.92f, 0.25f, 0.35f, 0u);
+
+                for (int i = 0; i < 2; ++i) {
+                    nfg::rtx::RtxFrameSubmitDesc dm{};
+                    dm.rgba8_pixels = mat_rgb.data();
+                    dm.render_w = rt_w;
+                    dm.render_h = rt_h;
+                    dm.depth_r32f = flat_mat_z.data();
+                    dm.depth_w = rt_w;
+                    dm.depth_h = rt_h;
+                    dm.rt_triangles = mtris.data();
+                    dm.rt_triangle_count = static_cast<std::uint32_t>(mtris.size());
+                    dm.rt_aspect = 16.0f / 9.0f;
+                    dm.rt_scene_id = sid;
+                    dm.force_reset = (i == 0);
+                    if (!presenter.submit_frame_ex(dm)) return false;
+                }
+                return presenter.readback_present_rgba8(out_img, ow, oh);
+            };
+
+            std::vector<std::uint8_t> out_floor, out_matte;
+            std::uint32_t wf = 0, hf = 0, wm = 0, hm = 0;
+            if (!run_mat_case((1u << 1u), 0.24f, 45u, out_floor, wf, hf) ||
+                !run_mat_case((2u << 1u), 0.82f, 46u, out_matte, wm, hm)) {
+                std::fprintf(stderr, "[FAIL] Test 7C material class submit/readback failed\n");
+                sl.shutdown();
+                presenter.shutdown();
+                dev.shutdown();
+                return 1;
+            }
+            const double floor_luma = region_mean_luma(out_floor, wf, 660, 820, 1260, 920);
+            const double matte_luma = region_mean_luma(out_matte, wm, 660, 820, 1260, 920);
+            std::printf("[Test 7C] PS2 material reflection separation: floor_luma=%.1f matte_luma=%.1f\n",
+                        floor_luma, matte_luma);
+            if (!(floor_luma > matte_luma + 3.0)) {
+                std::fprintf(stderr, "[FAIL] Test 7C Floor vs MatteOrganic reflection separation failed\n");
+                sl.shutdown();
+                presenter.shutdown();
+                dev.shutdown();
+                return 1;
+            }
+        }
+
         // Verify clean mode transition back from DLSS-RR -> DLSS SR -> Off before slShutdown
         cfg.rt_shadows = false;
         cfg.rt_reflections = false;

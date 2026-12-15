@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace nfg::rtx {
@@ -1625,6 +1626,25 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
             const char *v = std::getenv("PS2_RTX_DXR_FULLRES");
             return v != nullptr && v[0] == '1';
         }();
+        struct LightOverride {
+            bool active = false;
+            float dir[3] = {0.42f, 0.80f, -0.43f};
+        };
+        static const LightOverride light_override = []() {
+            LightOverride o{};
+            const char *v = std::getenv("PS2_RTX_LIGHT_DIR");
+            float x = 0.0f, y = 0.0f, z = 0.0f;
+            if (v && std::sscanf(v, "%f,%f,%f", &x, &y, &z) == 3) {
+                const float len = std::sqrt(x * x + y * y + z * z);
+                if (len > 1e-4f) {
+                    o.active = true;
+                    o.dir[0] = x / len;
+                    o.dir[1] = y / len;
+                    o.dir[2] = z / len;
+                }
+            }
+            return o;
+        }();
         DxrTraceDesc trace{};
         trace.triangles = desc.rt_triangles;
         trace.triangle_count = desc.rt_triangle_count;
@@ -1640,6 +1660,27 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
         trace.half_res = !force_fullres_dxr && render_w >= 800u && render_h >= 600u &&
                          desc.rt_triangles != nullptr && desc.rt_triangle_count > 0u &&
                          (desc.rt_triangles[0].flags & 1u) == 0u;
+        if (light_override.active) {
+            trace.light_dir[0] = light_override.dir[0];
+            trace.light_dir[1] = light_override.dir[1];
+            trace.light_dir[2] = light_override.dir[2];
+        } else {
+            const float lx = desc.rt_light_dir[0], ly = desc.rt_light_dir[1], lz = desc.rt_light_dir[2];
+            const float len = std::sqrt(lx * lx + ly * ly + lz * lz);
+            if (len > 1e-4f) {
+                trace.light_dir[0] = lx / len;
+                trace.light_dir[1] = ly / len;
+                trace.light_dir[2] = lz / len;
+            } else {
+                const float def_len = std::sqrt(0.42f * 0.42f + 0.80f * 0.80f + 0.43f * 0.43f);
+                trace.light_dir[0] = 0.42f / def_len;
+                trace.light_dir[1] = 0.80f / def_len;
+                trace.light_dir[2] = -0.43f / def_len;
+            }
+        }
+        for (int i = 0; i < 3; ++i) {
+            trace.sky_tint[i] = std::clamp(desc.rt_sky_tint[i], 0.02f, 0.35f);
+        }
         trace.srv_t0_cpu_ptr = impl_->cpu_slot(25).ptr;
         trace.srv_t1_cpu_ptr = impl_->cpu_slot(26).ptr;
         trace.srv_table_gpu_ptr = impl_->gpu_slot(25).ptr;

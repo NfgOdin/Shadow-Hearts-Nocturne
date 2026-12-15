@@ -16,7 +16,9 @@ struct DxrTriangle {
     float v2[3];
     float albedo[3];
     float roughness;
-    std::uint32_t flags;  // bit 0: 1 = direct RT shading (synthetic), 0 = PS2 hybrid modulation
+    // bit 0: 1 = direct RT shading (synthetic), 0 = PS2 hybrid modulation
+    // bits 1..2 (PS2 hybrid): 0 = Default, 1 = Floor, 2 = MatteOrganic, 3 = MetallicSpec
+    std::uint32_t flags;
 };
 
 struct DxrTraceDesc {
@@ -32,6 +34,8 @@ struct DxrTraceDesc {
     std::uint64_t scene_id = 0;      // non-zero monotonic id; matching last built scene skips BLAS/TLAS rebuild
     std::uint32_t frame_slot = 0;    // 0 or 1 for double-buffered upload heaps
     bool half_res = false;           // trace PS2 hybrid rays at half-res + bilateral upsample
+    float light_dir[3] = {0.42f, 0.80f, -0.43f};
+    float sky_tint[3] = {0.12f, 0.15f, 0.22f};
 
     // CPU handles on the caller's shader-visible descriptor heap for t0 (TLAS) and t1 (TriAttribs SRV).
     std::size_t srv_t0_cpu_ptr = 0;

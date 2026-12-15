@@ -31,6 +31,8 @@ struct RtxFrameSubmitDesc {
     std::uint32_t rt_triangle_count = 0;
     float rt_aspect = 0.0f;
     std::uint64_t rt_scene_id = 0;
+    float rt_light_dir[3] = {0.42f, 0.80f, -0.43f};
+    float rt_sky_tint[3] = {0.12f, 0.15f, 0.22f};
     bool force_reset = false;
     bool present_vsync = false;
 };

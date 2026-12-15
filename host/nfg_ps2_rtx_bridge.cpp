@@ -144,6 +144,10 @@ bool on_ext_present(void *, const ps2::gs::gpu::ExternalPresentFrame &frame) {
     desc.rt_triangle_count = frame.rt_triangle_count;
     desc.rt_aspect = frame.rt_aspect;
     desc.rt_scene_id = frame.rt_scene_id;
+    for (int i = 0; i < 3; ++i) {
+        desc.rt_light_dir[i] = frame.rt_light_dir[i];
+        desc.rt_sky_tint[i] = frame.rt_sky_tint[i];
+    }
     desc.vp_x = frame.vp_x;
     desc.vp_y = frame.vp_y;
     desc.vp_w = frame.vp_w;
