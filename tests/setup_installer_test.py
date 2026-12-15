@@ -305,7 +305,28 @@ def main() -> int:
         open(os.path.join(bin_d, "SDL2.dll"), "wb").write(b"MZ")
         ui.ensure_sdl2(td3)
 
-    print("PASS: setup_installer_test (all 12 installer/updater/relaunch/studio/SDL2 checks passed)")
+    # 13. Dev-channel engine builds fetch wgpu-native and never stage a CPU-only nfg_ps2 (portable.ps1 has no wgpu)
+    with tempfile.TemporaryDirectory() as td4:
+        calls: list[list[str]] = []
+        with mock.patch.object(ui, "run_spinner_cmd", side_effect=lambda cmd, *a, **k: calls.append(cmd)), \
+             mock.patch.object(ui.subprocess, "run"), mock.patch.object(ui.shutil, "which", return_value="x"):
+            ui.ensure_local_build_toolchain(td4, need_wgpu=False)
+            assert not calls, calls
+            ui.ensure_local_build_toolchain(td4, need_wgpu=True)
+            assert len(calls) == 1 and calls[0][-1].endswith("fetch_wgpu.sh"), calls
+            lib = ui.wgpu_lib_path(td4)
+            os.makedirs(os.path.dirname(lib), exist_ok=True)
+            open(lib, "wb").close()
+            ui.ensure_local_build_toolchain(td4, need_wgpu=True)
+            assert len(calls) == 1, calls
+        ui.check_engine_has_gpu("build nfg_ps2.exe: ... libwgpu_native.a", td4)
+        try:
+            ui.check_engine_has_gpu("build nfg_ps2.exe: link ps2runtime", td4)
+            raise AssertionError("an engine configured without wgpu-native must be refused")
+        except RuntimeError as exc:
+            assert "wgpu-native" in str(exc), exc
+
+    print("PASS: setup_installer_test (all 13 installer/updater/relaunch/studio/SDL2/wgpu checks passed)")
     return 0
 
 

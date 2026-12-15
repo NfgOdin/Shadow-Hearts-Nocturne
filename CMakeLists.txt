@@ -352,6 +352,9 @@ if(NOT EMSCRIPTEN AND NOCTURNE_HAS_TESTS)
 endif()
 
 set(PS2_WGPU_DIR "${CMAKE_SOURCE_DIR}/third_party/wgpu-native" CACHE PATH "wgpu-native release folder")
+if(NOT EMSCRIPTEN AND NOT EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
+    message(WARNING "wgpu-native not found in ${PS2_WGPU_DIR}: the PS2 runner is built without a GPU renderer (software only, no Hardware GS). Run scripts/fetch_wgpu.sh first.")
+endif()
 if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
     set(PS2_GS_WGSL "${CMAKE_BINARY_DIR}/gs_wgsl.cpp")
     add_custom_command(OUTPUT "${PS2_GS_WGSL}"
