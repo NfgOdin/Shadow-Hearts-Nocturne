@@ -26,6 +26,7 @@ struct HudStats {
     bool frame_gen_supported = false;
     bool frame_gen_requested = false;
     bool dxr_active = false;
+    bool dxr_half_res = false;
     bool rt_shadows_on = false;
     bool rt_reflections_on = false;
     bool dlss_rr_active = false;

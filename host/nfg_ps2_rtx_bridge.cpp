@@ -458,6 +458,7 @@ HudStats hud_stats() {
     out.frame_gen_supported = sl.dlss_g;
     out.frame_gen_requested = g_settings.frame_gen;
     out.dxr_active = st.dxr_active;
+    out.dxr_half_res = st.dxr_half_res;
     out.rt_shadows_on = cfg.rt_shadows;
     out.rt_reflections_on = cfg.rt_reflections;
     out.dlss_rr_active = st.dlss_rr_ran && !st.vram_capped;
@@ -508,12 +509,14 @@ std::string format_diagnostic_line() {
     if (!hs.active) return {};
     char buf[512];
     std::snprintf(buf, sizeof buf,
-                  "NFG-RTX (Streamline): %s | DLSS %s [%s, Req %s] (%ux%u -> %ux%u) | NGX %ux%u..%ux%u | DXR %s (%u tris, Shdw %s, Refl %s) | DLSS-RR %s | Depth %s (%ux%u) | Cuts %llu (dL %.3f) | NIS %s (%d%%) | Reflex %s | FG %s | VRAM %llu/%llu MB (Cap %llu) | %.2f ms (Up %.2f / GPU %.2f)",
+                  "NFG-RTX (Streamline): %s | DLSS %s [%s, Req %s] (%ux%u -> %ux%u) | NGX %ux%u..%ux%u | DXR %s%s (%u tris, Shdw %s, Refl %s) | DLSS-RR %s | Depth %s (%ux%u) | Cuts %llu (dL %.3f) | NIS %s (%d%%) | Reflex %s | FG %s | VRAM %llu/%llu MB (Cap %llu) | %.2f ms (Up %.2f / GPU %.2f)",
                   g_dev.capabilities().adapter_name.c_str(),
                   hs.dlss_effective_label, hs.dlss_status, hs.dlss_requested_label,
                   hs.render_w, hs.render_h, hs.output_w, hs.output_h,
                   hs.ngx_min_w, hs.ngx_min_h, hs.ngx_max_w, hs.ngx_max_h,
-                  hs.dxr_status, hs.dxr_triangles,
+                  hs.dxr_status,
+                  (hs.dxr_active && hs.dxr_triangles > 0u) ? (hs.dxr_half_res ? " Half-Res" : " Full-Res") : "",
+                  hs.dxr_triangles,
                   hs.rt_shadows_on ? "On" : "Off",
                   hs.rt_reflections_on ? "On" : "Off",
                   hs.dlss_rr_status,

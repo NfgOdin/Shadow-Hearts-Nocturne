@@ -64,8 +64,13 @@ public:
     DlssRenderSize recommended_render_size_for(std::uint32_t target_w, std::uint32_t target_h) const;
 
     // Straight-alpha RGBA8 overlays composited at native window resolution after DLSS/NIS.
-    void set_overlay(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h, std::uint32_t x, std::uint32_t y);
-    void set_toast_overlay(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h, std::uint32_t x, std::uint32_t y);
+    // `dst_w == 0` / `dst_h == 0` keeps 1:1 sizing at (`w`, `h`).
+    void set_overlay(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h,
+                     std::uint32_t x = 0, std::uint32_t y = 0,
+                     std::uint32_t dst_w = 0, std::uint32_t dst_h = 0);
+    void set_toast_overlay(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h,
+                           std::uint32_t x = 0, std::uint32_t y = 0,
+                           std::uint32_t dst_w = 0, std::uint32_t dst_h = 0);
 
     // Submit one render-resolution RGBA8 + optional R32F depth frame.
     // If `depth_r32f` is nullptr, uploads a flat 0.5f depth plane.

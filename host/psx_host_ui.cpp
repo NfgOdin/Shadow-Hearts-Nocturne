@@ -2,6 +2,7 @@
 // NFG PS1 Host UI, Save-State Thumbnails, Debug HUD & Input Helpers (extracted from host/psx_main.cpp)
 
 #include "psx_host_ui.hpp"
+#include "nfg_psx_rtx_bridge.hpp"
 #include "win_perf.hpp"
 #include "button_prompts.hpp"
 #include "i18n.hpp"
@@ -535,6 +536,58 @@ debug_hud::Snapshot build_psx_debug_hud_snapshot(
         snap.right_sections.push_back(std::move(sec));
     }
 
+    if (const auto rtx = nfg::psx_rtx::hud_stats(); rtx.active) {
+        debug_hud::Section sec;
+        sec.title = "NFG-RTX (Streamline) [BETA]";
+        char buf[160];
+        if (rtx.dlss_active) {
+            std::snprintf(buf, sizeof(buf), "%s (%s)  |  Req: %s",
+                          rtx.dlss_effective_label, rtx.dlss_status, rtx.dlss_requested_label);
+        } else {
+            std::snprintf(buf, sizeof(buf), "%s  |  Req: %s",
+                          rtx.dlss_status, rtx.dlss_requested_label);
+        }
+        const debug_hud::Tone dlss_tone = rtx.dlss_active ? debug_hud::Tone::Good
+            : (rtx.vram_fallback || std::strcmp(rtx.dlss_requested_label, "Off") != 0 ? debug_hud::Tone::Warn : debug_hud::Tone::Muted);
+        sec.rows.push_back({"DLSS SR", buf, dlss_tone});
+
+        if (rtx.ngx_max_w > 0) {
+            std::snprintf(buf, sizeof(buf), "%ux%u -> %ux%u  |  NGX %ux%u..%ux%u",
+                          rtx.render_w, rtx.render_h, rtx.output_w, rtx.output_h,
+                          rtx.ngx_min_w, rtx.ngx_min_h, rtx.ngx_max_w, rtx.ngx_max_h);
+        } else {
+            std::snprintf(buf, sizeof(buf), "%ux%u -> %ux%u  |  Win %ux%u",
+                          rtx.render_w, rtx.render_h, rtx.output_w, rtx.output_h,
+                          rtx.window_w, rtx.window_h);
+        }
+        sec.rows.push_back({"Scale / NGX", buf, debug_hud::Tone::Normal});
+
+        std::snprintf(buf, sizeof(buf), "Optical-Flow  |  Cuts %llu  |  dL %.3f",
+                      static_cast<unsigned long long>(rtx.cut_reset_count),
+                      rtx.mean_luma_delta);
+        sec.rows.push_back({"MVs / Cuts", buf, rtx.cut_reset_now ? debug_hud::Tone::Warn : debug_hud::Tone::Accent});
+
+        std::snprintf(buf, sizeof(buf), "NIS %s (%d%%)  |  Reflex %s",
+                      rtx.nis_active ? "On" : "Off", rtx.nis_sharpness_pct,
+                      rtx.reflex_label);
+        sec.rows.push_back({"NIS / Reflex", buf, debug_hud::Tone::Normal});
+
+        const char *fg_lbl = rtx.frame_gen_active ? "ON"
+            : (!rtx.frame_gen_supported ? "Unsupported (RTX 40+)"
+               : (rtx.frame_gen_requested ? "Pending (not wired)" : "Off"));
+        const char *dxr_lbl = (rtx.dxr_tier == 11) ? "DXR 1.1" : (rtx.dxr_tier == 10 ? "DXR 1.0" : "No DXR");
+        std::snprintf(buf, sizeof(buf), "FG: %s  |  %s", fg_lbl, dxr_lbl);
+        sec.rows.push_back({"Frame Gen / DXR", buf, rtx.frame_gen_active ? debug_hud::Tone::Good : debug_hud::Tone::Muted});
+
+        std::snprintf(buf, sizeof(buf), "%llu/%llu MB (Cap %llu)  |  %.2f ms (Up %.2f / GPU %.2f)",
+                      static_cast<unsigned long long>(rtx.vram_usage_mb),
+                      static_cast<unsigned long long>(rtx.vram_budget_mb),
+                      static_cast<unsigned long long>(rtx.vram_cap_mb),
+                      rtx.present_ms, rtx.upload_ms, rtx.gpu_exec_ms);
+        sec.rows.push_back({"VRAM / Time", buf, rtx.vram_fallback ? debug_hud::Tone::Warn : debug_hud::Tone::Accent});
+        snap.right_sections.push_back(std::move(sec));
+    }
+
     // ---- RIGHT 2: SESSION, MODS & CO-OP ----
     {
         debug_hud::Section sec;
@@ -603,6 +656,19 @@ void draw_hud_and_toast(ui_draw::Surface &surf, bool show_hud, double fps, bool 
         } else {
             std::snprintf(hud, sizeof(hud), "%.1f FPS (%.2f ms)  •  DISC %d/4  •  %dx  •  %s",
                           fps, fps > 0.1 ? (1000.0 / fps) : 0.0, active_disc, scale, binfo.compact_tag.c_str());
+        }
+        if (const auto rtx = nfg::psx_rtx::hud_stats(); rtx.active) {
+            char rtxbuf[96];
+            if (rtx.dlss_active) {
+                std::snprintf(rtxbuf, sizeof(rtxbuf), "  |  NFG-RTX DLSS %s%s",
+                              rtx.dlss_label,
+                              rtx.reflex_active ? " +Reflex" : "");
+            } else if (rtx.vram_fallback) {
+                std::snprintf(rtxbuf, sizeof(rtxbuf), "  |  NFG-RTX [VRAM CAP]");
+            } else {
+                std::snprintf(rtxbuf, sizeof(rtxbuf), "  |  NFG-RTX (%s)", rtx.dlss_status);
+            }
+            std::strncat(hud, rtxbuf, sizeof(hud) - std::strlen(hud) - 1);
         }
         const std::uint32_t pill_bdr = binfo.mismatch ? rgba(235, 86, 86, 235)
                                      : (turbo || binfo.is_dev ? rgba(235, 185, 85, 235) : rgba(165, 130, 80, 190));

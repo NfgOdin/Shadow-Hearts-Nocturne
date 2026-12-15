@@ -87,6 +87,28 @@ Texture2D<float4>   g_overlay : register(t1);
 Texture2D<float4>   g_toast   : register(t2);
 RWTexture2D<float4> g_present : register(u0);
 
+float4 sample_overlay_layer(Texture2D<float4> tex, uint2 local_xy, uint dst_w, uint dst_h) {
+    uint tw = 0, th = 0;
+    tex.GetDimensions(tw, th);
+    if (tw == 0u || th == 0u) return float4(0.0f, 0.0f, 0.0f, 0.0f);
+    if (tw == dst_w && th == dst_h) {
+        return tex.Load(int3(int(local_xy.x), int(local_xy.y), 0));
+    }
+    float u = ((float(local_xy.x) + 0.5f) / float(max(dst_w, 1u))) * float(tw) - 0.5f;
+    float v = ((float(local_xy.y) + 0.5f) / float(max(dst_h, 1u))) * float(th) - 0.5f;
+    int x0 = clamp(int(floor(u)), 0, int(tw) - 1);
+    int y0 = clamp(int(floor(v)), 0, int(th) - 1);
+    int x1 = min(x0 + 1, int(tw) - 1);
+    int y1 = min(y0 + 1, int(th) - 1);
+    float fx = saturate(u - float(x0));
+    float fy = saturate(v - float(y0));
+    float4 c00 = tex.Load(int3(x0, y0, 0));
+    float4 c10 = tex.Load(int3(x1, y0, 0));
+    float4 c01 = tex.Load(int3(x0, y1, 0));
+    float4 c11 = tex.Load(int3(x1, y1, 0));
+    return lerp(lerp(c00, c10, fx), lerp(c01, c11, fx), fy);
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 dtid : SV_DispatchThreadID) {
     if (dtid.x >= win_w || dtid.y >= win_h) return;
@@ -102,14 +124,14 @@ void main(uint3 dtid : SV_DispatchThreadID) {
     if (ov_on != 0u &&
         dtid.x >= ov_x && dtid.x < ov_x + ov_w &&
         dtid.y >= ov_y && dtid.y < ov_y + ov_h) {
-        float4 ov = g_overlay.Load(int3(int(dtid.x - ov_x), int(dtid.y - ov_y), 0));
+        float4 ov = sample_overlay_layer(g_overlay, uint2(dtid.x - ov_x, dtid.y - ov_y), ov_w, ov_h);
         col = lerp(col, ov.rgb, ov.a);
     }
 
     if (ts_on != 0u &&
         dtid.x >= ts_x && dtid.x < ts_x + ts_w &&
         dtid.y >= ts_y && dtid.y < ts_y + ts_h) {
-        float4 ts = g_toast.Load(int3(int(dtid.x - ts_x), int(dtid.y - ts_y), 0));
+        float4 ts = sample_overlay_layer(g_toast, uint2(dtid.x - ts_x, dtid.y - ts_y), ts_w, ts_h);
         col = lerp(col, ts.rgb, ts.a);
     }
 
@@ -258,6 +280,8 @@ struct OverlayLayer {
     std::uint32_t y = 0;
     std::uint32_t w = 0;
     std::uint32_t h = 0;
+    std::uint32_t dst_w = 0;
+    std::uint32_t dst_h = 0;
     std::vector<std::uint32_t> pixels;
 
     ComPtr<ID3D12Resource> tex;
@@ -906,8 +930,8 @@ struct RtxPresenter::Impl {
         const std::uint32_t params[16] = {
             window_w, window_h,
             vp_x, vp_y, output_w, output_h,
-            (overlay.active && overlay.tex) ? 1u : 0u, overlay.x, overlay.y, overlay.w, overlay.h,
-            (toast.active && toast.tex) ? 1u : 0u, toast.x, toast.y, toast.w, toast.h,
+            (overlay.active && overlay.tex) ? 1u : 0u, overlay.x, overlay.y, overlay.dst_w, overlay.dst_h,
+            (toast.active && toast.tex) ? 1u : 0u, toast.x, toast.y, toast.dst_w, toast.dst_h,
         };
         cl->SetComputeRoot32BitConstants(0, 16, params, 0);
         cl->SetComputeRootDescriptorTable(1, gpu_slot(game_srv_slot));
@@ -1265,12 +1289,16 @@ DlssRenderSize RtxPresenter::recommended_render_size_for(std::uint32_t target_w,
     return res;
 }
 
-void RtxPresenter::set_overlay(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h, std::uint32_t x, std::uint32_t y) {
+void RtxPresenter::set_overlay(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h,
+                               std::uint32_t x, std::uint32_t y,
+                               std::uint32_t dst_w, std::uint32_t dst_h) {
     if (!impl_) return;
     if (!rgba || w == 0 || h == 0) {
         impl_->overlay.active = false;
         impl_->overlay.w = 0;
         impl_->overlay.h = 0;
+        impl_->overlay.dst_w = 0;
+        impl_->overlay.dst_h = 0;
         impl_->overlay.pixels.clear();
         impl_->overlay.dirty = false;
         return;
@@ -1280,16 +1308,22 @@ void RtxPresenter::set_overlay(const std::uint32_t *rgba, std::uint32_t w, std::
     impl_->overlay.y = y;
     impl_->overlay.w = w;
     impl_->overlay.h = h;
+    impl_->overlay.dst_w = (dst_w > 0u) ? dst_w : w;
+    impl_->overlay.dst_h = (dst_h > 0u) ? dst_h : h;
     impl_->overlay.pixels.assign(rgba, rgba + static_cast<std::size_t>(w) * h);
     impl_->overlay.dirty = true;
 }
 
-void RtxPresenter::set_toast_overlay(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h, std::uint32_t x, std::uint32_t y) {
+void RtxPresenter::set_toast_overlay(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h,
+                                     std::uint32_t x, std::uint32_t y,
+                                     std::uint32_t dst_w, std::uint32_t dst_h) {
     if (!impl_) return;
     if (!rgba || w == 0 || h == 0) {
         impl_->toast.active = false;
         impl_->toast.w = 0;
         impl_->toast.h = 0;
+        impl_->toast.dst_w = 0;
+        impl_->toast.dst_h = 0;
         impl_->toast.pixels.clear();
         impl_->toast.dirty = false;
         return;
@@ -1299,6 +1333,8 @@ void RtxPresenter::set_toast_overlay(const std::uint32_t *rgba, std::uint32_t w,
     impl_->toast.y = y;
     impl_->toast.w = w;
     impl_->toast.h = h;
+    impl_->toast.dst_w = (dst_w > 0u) ? dst_w : w;
+    impl_->toast.dst_h = (dst_h > 0u) ? dst_h : h;
     impl_->toast.pixels.assign(rgba, rgba + static_cast<std::size_t>(w) * h);
     impl_->toast.dirty = true;
 }
@@ -1522,6 +1558,7 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
     bool dlss_ran = false;
     bool dlss_rr_ran = false;
     bool dxr_ran = false;
+    bool dxr_used_half_res = false;
     bool nis_ran = false;
     bool color_hist_copied = false;
     std::uint32_t dxr_tris_used = 0;
@@ -1582,6 +1619,7 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
 
         if (impl_->dxr_scene.build_and_trace(cl, trace)) {
             dxr_ran = true;
+            dxr_used_half_res = trace.half_res;
             dxr_tris_used = impl_->dxr_scene.last_triangle_count();
         }
     }
@@ -1986,6 +2024,7 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
     impl_->stats.cut_reset = cut_reset;
     impl_->stats.vram_capped = vram_capped;
     impl_->stats.dxr_active = dxr_ran;
+    impl_->stats.dxr_half_res = dxr_ran && dxr_used_half_res;
     impl_->stats.dlss_rr_ran = dlss_rr_ran;
     impl_->stats.dxr_triangles = dxr_tris_used;
     impl_->stats.requested_dlss = impl_->cfg.dlss_mode;
@@ -2144,8 +2183,8 @@ bool RtxPresenter::update_config(const RtxConfig &, std::uint32_t, std::uint32_t
 bool RtxPresenter::resize_window(std::uint32_t, std::uint32_t) { return false; }
 DlssRenderSize RtxPresenter::recommended_render_size() const { return {}; }
 DlssRenderSize RtxPresenter::recommended_render_size_for(std::uint32_t, std::uint32_t) const { return {}; }
-void RtxPresenter::set_overlay(const std::uint32_t *, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {}
-void RtxPresenter::set_toast_overlay(const std::uint32_t *, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {}
+void RtxPresenter::set_overlay(const std::uint32_t *, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {}
+void RtxPresenter::set_toast_overlay(const std::uint32_t *, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {}
 bool RtxPresenter::submit_frame(const std::uint8_t *, const float *, std::uint32_t, std::uint32_t, bool, bool) { return false; }
 bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &) { return false; }
 bool RtxPresenter::re_present(bool) { return false; }

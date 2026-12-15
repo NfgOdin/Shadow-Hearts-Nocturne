@@ -84,12 +84,13 @@ constexpr Command kCtlCmds[kCtlEntries] = {
 };
 
 // PS1 (Koudelka) Settings Tabs — aligned 1:1 with PS2 tab structure & shared ordering
-constexpr int kPs1GfxEntries = 21;
+constexpr int kPs1GfxEntries = 25;
 constexpr Command kPs1GfxCmds[kPs1GfxEntries] = {
     Command::experimental_beta,
     Command::ps1_renderer, Command::ps1_scale, Command::ps1_vsync,
     Command::aspect, Command::fmv_upscale, Command::fmv_deblock, Command::fmv_sharpness, Command::fmv_split_preview, Command::fullscreen,
     Command::ps1_pgxp, Command::ps1_seam_fill, Command::ps1_bg_upscale, Command::ps1_gpu_thread, Command::ps1_cpu_clock, Command::ps1_hdr_mode, Command::ps1_hdr_peak, Command::ps1_hdr_paper,
+    Command::rtx_dlss, Command::rtx_nis_sharpen, Command::rtx_reflex, Command::rtx_frame_gen,
     Command::perf_hud, Command::reset_graphics, Command::none
 };
 

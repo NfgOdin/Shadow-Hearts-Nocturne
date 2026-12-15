@@ -39,6 +39,7 @@
 #include "win_perf.hpp"
 
 #include "psx_host_ui.hpp"
+#include "nfg_psx_rtx_bridge.hpp"
 #include "psx_photo_freecam.hpp"
 #include "psx_disc_prompt.hpp"
 #include "button_prompts_sdl.hpp"
@@ -494,6 +495,53 @@ int main(int argc, char **argv) {
     if (cli_filter_3d >= 0) vex.filter_3d = cli_filter_3d;
     const int init_scale = (cli_scale > 0) ? cli_scale : vex.scale;
     vex.scale = init_scale;
+
+    int env_rtx_dlss = -1;
+    if (const char *ed = std::getenv("PSX_RTX_DLSS"); ed && *ed) {
+        std::string lv = ed;
+        for (char &ch : lv) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (lv == "dlaa" || lv == "1") env_rtx_dlss = 1;
+        else if (lv == "quality" || lv == "2") env_rtx_dlss = 2;
+        else if (lv == "balanced" || lv == "3") env_rtx_dlss = 3;
+        else if (lv == "performance" || lv == "perf" || lv == "4") env_rtx_dlss = 4;
+        else if (lv == "ultraperformance" || lv == "ultra" || lv == "5") env_rtx_dlss = 5;
+        else if (lv == "off" || lv == "0") env_rtx_dlss = 0;
+        else env_rtx_dlss = 2;
+    }
+    int env_rtx_nis = -1;
+    if (const char *en = std::getenv("PSX_RTX_NIS"); en && *en) {
+        env_rtx_nis = std::clamp(std::atoi(en), 0, 100);
+    }
+    int env_rtx_reflex = -1;
+    if (const char *er = std::getenv("PSX_RTX_REFLEX"); er && *er) {
+        std::string lv = er;
+        for (char &ch : lv) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (lv == "on" || lv == "1" || lv == "true") env_rtx_reflex = 1;
+        else if (lv == "boost" || lv == "onboost" || lv == "2") env_rtx_reflex = 2;
+        else env_rtx_reflex = 0;
+    }
+    int env_rtx_fg = -1;
+    if (const char *ef = std::getenv("PSX_RTX_FRAME_GEN"); ef && *ef) {
+        std::string lv = ef;
+        for (char &ch : lv) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        env_rtx_fg = (lv == "1" || lv == "on" || lv == "yes" || lv == "true") ? 1 : 0;
+    }
+    auto eff_rtx_dlss = [&]() -> int {
+        if (env_rtx_dlss >= 0) return env_rtx_dlss;
+        return (cfg.experimental_beta != 0) ? std::clamp(cfg.rtx_dlss, 0, 5) : 0;
+    };
+    auto eff_rtx_nis = [&]() -> int {
+        if (env_rtx_nis >= 0) return env_rtx_nis;
+        return (cfg.experimental_beta != 0 || env_rtx_dlss > 0) ? std::clamp(cfg.rtx_nis_sharpen, 0, 100) : 0;
+    };
+    auto eff_rtx_reflex = [&]() -> int {
+        if (env_rtx_reflex >= 0) return env_rtx_reflex;
+        return (cfg.experimental_beta != 0) ? std::clamp(cfg.rtx_reflex, 0, 2) : 0;
+    };
+    auto eff_rtx_fg = [&]() -> bool {
+        if (env_rtx_fg >= 0) return env_rtx_fg != 0;
+        return (cfg.experimental_beta != 0) && (cfg.rtx_frame_gen != 0);
+    };
 
     // Persist a lightweight session log in games/koudelka/logs/last_run.log for the Launcher Bug Reporter
     if (!headless) {
@@ -1088,6 +1136,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    bool psx_rtx_active = false;
     bool direct_d3d11 = false;
 #ifdef _WIN32
     {
@@ -1096,15 +1145,48 @@ int main(int argc, char **argv) {
         if (SDL_GetWindowWMInfo(window, &wmi) && wmi.subsystem == SDL_SYSWM_WINDOWS) {
             int init_w = 960, init_h = 720;
             SDL_GetWindowSizeInPixels(window, &init_w, &init_h);
-            direct_d3d11 = gpu.init_direct_present(wmi.info.win.window, std::max(1, init_w), std::max(1, init_h));
-            if (direct_d3d11) {
-                std::fprintf(stderr, "[koudelka] D3D11 DXGI Flip-Model direct present active (zero CPU readback)\n");
+            const bool want_rtx = nfg::psx_rtx::compiled_with_rtx() &&
+                                  (eff_rtx_dlss() > 0 || eff_rtx_nis() > 0 || eff_rtx_reflex() > 0 || eff_rtx_fg() ||
+                                   std::getenv("NFG_RTX_HEADLESS") != nullptr ||
+                                   std::getenv("NOCTURNE_RTX_HEADLESS") != nullptr);
+            if (want_rtx) {
+                nfg::psx_rtx::Settings rs{};
+                rs.dlss_mode = eff_rtx_dlss();
+                rs.nis_sharpen = eff_rtx_nis();
+                rs.reflex_mode = eff_rtx_reflex();
+                rs.frame_gen = eff_rtx_fg();
+                rs.vsync = vex.vsync;
+                psx_rtx_active = nfg::psx_rtx::init(
+                    wmi.info.win.window,
+                    static_cast<std::uint32_t>(std::max(1, init_w)),
+                    static_cast<std::uint32_t>(std::max(1, init_h)),
+                    rs);
+            }
+            if (!psx_rtx_active) {
+                direct_d3d11 = gpu.init_direct_present(wmi.info.win.window, std::max(1, init_w), std::max(1, init_h));
+                if (direct_d3d11) {
+                    std::fprintf(stderr, "[koudelka] D3D11 DXGI Flip-Model direct present active (zero CPU readback)\n");
+                }
             }
         }
     }
 #endif
+    if (psx_rtx_active && eff_rtx_dlss() > 0) {
+        gpu.fsr_upscale = false;
+    }
+    auto apply_psx_rtx_live = [&]() {
+        if (!psx_rtx_active) return;
+        nfg::psx_rtx::Settings rs{};
+        rs.dlss_mode = eff_rtx_dlss();
+        rs.nis_sharpen = eff_rtx_nis();
+        rs.reflex_mode = eff_rtx_reflex();
+        rs.frame_gen = eff_rtx_fg();
+        rs.vsync = vex.vsync;
+        nfg::psx_rtx::apply_live_settings(rs);
+        gpu.fsr_upscale = (eff_rtx_dlss() > 0) ? false : (cfg.fsr_upscale != 0);
+    };
     SDL_Renderer *renderer = nullptr;
-    if (!direct_d3d11) {
+    if (!psx_rtx_active && !direct_d3d11) {
         renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
         if (!renderer) {
             renderer = SDL_CreateRenderer(window, -1, 0);
@@ -1508,7 +1590,7 @@ int main(int argc, char **argv) {
         gpu.set_disable_dithering(cfg.dedither != 0);
         gpu.visual_preset = std::clamp(cfg.visual_preset, 0, 4);
         gpu.cas_sharpening = (cfg.cas_sharpen != 0);
-        gpu.fsr_upscale = (cfg.fsr_upscale != 0);
+        gpu.fsr_upscale = (psx_rtx_active && eff_rtx_dlss() > 0) ? false : (cfg.fsr_upscale != 0);
         gpu.vsync = vex.vsync;
         gpu.hdr_mode = beta_on ? std::clamp(vex.hdr_mode, 0, 2) : 0;
         gpu.hdr_peak_nits = psx::hdr::peak_setting(vex.hdr_peak_nits);
@@ -1535,6 +1617,7 @@ int main(int argc, char **argv) {
         spu.bgm_gain = std::clamp(cfg.bgm_volume, 0, 100) / 100.0f;
         spu.sfx_gain = std::clamp(cfg.sfx_volume, 0, 100) / 100.0f;
         refresh_kdl_fmv_overrides();
+        apply_psx_rtx_live();
         invalidate_slot_preview();
         show_toast("Reloaded keys.ini");
     };
@@ -1648,6 +1731,7 @@ int main(int argc, char **argv) {
         kdl_cheat_boot_done = false;
         kdl_cheat_engine.load(game_dir, /*is_ps1=*/true, cfg.active_cheats, now_beta && !coop_session.active());
         refresh_kdl_fmv_overrides();
+        apply_psx_rtx_live();
     };
 
     auto step_menu_item = [&](int tab, int row, int dir) {
@@ -2094,6 +2178,13 @@ int main(int argc, char **argv) {
                     ? (std::to_string(kdl_cheat_engine.active_cheat_count()) + " active (" + kdl_cheat_engine.active_summary() + ")")
                     : "None";
                 snap.audio_status = cfg.audio_stretch ? "Stretch ON" : "Stretch OFF";
+                if (psx_rtx_active) {
+                    snap.api_and_sync += " + NFG-RTX (D3D12 Streamline)";
+                    if (const std::string rtx_diag = nfg::psx_rtx::format_diagnostic_line(); !rtx_diag.empty()) {
+                        snap.extra_graphics = rtx_diag;
+                        snap.gpu_diagnostics_md = "- " + rtx_diag;
+                    }
+                }
                 int sw = 0, sh = 0;
                 std::vector<std::uint32_t> clean;
                 gpu.present_rgba8888(clean, sw, sh);
@@ -2256,6 +2347,12 @@ int main(int argc, char **argv) {
             }
         }
         v.perf_hud = debug_hud::clamp_mode(cfg.perf_hud);
+        v.rtx_available = nfg::psx_rtx::compiled_with_rtx() && nfg::psx_rtx::hardware_available();
+        v.rtx_active = nfg::psx_rtx::is_active();
+        v.rtx_dlss = std::clamp(cfg.rtx_dlss, 0, 5);
+        v.rtx_nis_sharpen = std::clamp(cfg.rtx_nis_sharpen, 0, 100);
+        v.rtx_reflex = std::clamp(cfg.rtx_reflex, 0, 2);
+        v.rtx_frame_gen = (cfg.rtx_frame_gen != 0);
         v.ps1_visual_preset = std::clamp(gpu.visual_preset, 0, 4);
         v.ps1_dedither = gpu.disable_dithering;
         v.fsr_upscale = gpu.fsr_upscale ? 1 : 0;
@@ -2659,6 +2756,7 @@ int main(int argc, char **argv) {
             gpu.vsync = vex.vsync;
             keys_text = keymap::with_setting(keys_text, "present_mode", vex.vsync ? "fifo" : "immediate");
             persist_keys();
+            apply_psx_rtx_live();
             break;
         case C::sharp_2d:
             cfg.sharp_2d = (cfg.sharp_2d <= 0) ? 1 : 0;
@@ -2725,6 +2823,44 @@ int main(int argc, char **argv) {
             keys_text = keymap::with_setting(keys_text, "perf_hud", debug_hud::mode_config_value(cfg.perf_hud));
             persist_keys();
             break;
+        case C::rtx_dlss: {
+            static const char *const kWords[] = {"off", "dlaa", "quality", "balanced", "performance", "ultra_performance"};
+            static const char *const kLabels[] = {"Off", "DLAA", "Quality", "Balanced", "Performance", "Ultra Performance"};
+            cfg.rtx_dlss = (cfg.rtx_dlss + dir % 6 + 6) % 6;
+            keys_text = keymap::with_setting(keys_text, "rtx_dlss", kWords[cfg.rtx_dlss]);
+            persist_keys();
+            apply_psx_rtx_live();
+            show_toast(std::string("[BETA] NVIDIA DLSS: ") + kLabels[cfg.rtx_dlss] + (psx_rtx_active ? "" : " (next start)"));
+            break;
+        }
+        case C::rtx_nis_sharpen: {
+            cfg.rtx_nis_sharpen = std::clamp(cfg.rtx_nis_sharpen + dir * 5, 0, 100);
+            keys_text = keymap::with_setting(keys_text, "rtx_nis_sharpen", std::to_string(cfg.rtx_nis_sharpen));
+            persist_keys();
+            apply_psx_rtx_live();
+            show_toast(std::string("[BETA] NVIDIA NIS Sharpening: ") +
+                       (cfg.rtx_nis_sharpen <= 0 ? "Off" : (std::to_string(cfg.rtx_nis_sharpen) + "%")));
+            break;
+        }
+        case C::rtx_reflex: {
+            static const char *const kWords[] = {"off", "on", "boost"};
+            static const char *const kLabels[] = {"Off", "On", "On + Boost"};
+            cfg.rtx_reflex = (cfg.rtx_reflex + dir % 3 + 3) % 3;
+            keys_text = keymap::with_setting(keys_text, "rtx_reflex", kWords[cfg.rtx_reflex]);
+            persist_keys();
+            apply_psx_rtx_live();
+            show_toast(std::string("[BETA] NVIDIA Reflex: ") + kLabels[cfg.rtx_reflex] + (psx_rtx_active ? "" : " (next start)"));
+            break;
+        }
+        case C::rtx_frame_gen: {
+            cfg.rtx_frame_gen = (cfg.rtx_frame_gen != 0) ? 0 : 1;
+            keys_text = keymap::with_setting(keys_text, "rtx_frame_gen", cfg.rtx_frame_gen ? "on" : "off");
+            persist_keys();
+            apply_psx_rtx_live();
+            show_toast(std::string("[BETA] NVIDIA Frame Generation: ") +
+                       (cfg.rtx_frame_gen ? (psx_rtx_active ? "ON" : "ON (next start)") : "OFF"));
+            break;
+        }
         case C::reset_graphics: {
             qm.reset_position();
             cfg.menu_pos_x = -1;
@@ -2733,6 +2869,7 @@ int main(int argc, char **argv) {
             keys_text = keymap::with_setting(keys_text, "menu_pos_y", "-1");
             const bool prev_low_lat = (cfg.experimental_beta != 0 && cfg.low_latency != 0);
             cfg.experimental_beta = 0;
+            cfg.rtx_dlss = 0; cfg.rtx_nis_sharpen = 0; cfg.rtx_reflex = 0; cfg.rtx_frame_gen = 0;
             cfg.turbo_loads = 0;
             cfg.low_latency = 0;
             cfg.button_icons = static_cast<int>(nocturne::prompts::Mode::Auto);
@@ -2758,6 +2895,10 @@ int main(int argc, char **argv) {
             gpu.fsr_upscale = false; gpu.cas_sharpening = false; gpu.fxaa = false;
             apply_kdl_beta_runtime(prev_low_lat);
             keys_text = keymap::with_setting(keys_text, "experimental_beta", "off");
+            keys_text = keymap::with_setting(keys_text, "rtx_dlss", "off");
+            keys_text = keymap::with_setting(keys_text, "rtx_nis_sharpen", "0");
+            keys_text = keymap::with_setting(keys_text, "rtx_reflex", "off");
+            keys_text = keymap::with_setting(keys_text, "rtx_frame_gen", "off");
             keys_text = keymap::with_setting(keys_text, "turbo_loads", "off");
             keys_text = keymap::with_setting(keys_text, "low_latency", "off");
             keys_text = keymap::with_setting(keys_text, "button_icons", "auto");
@@ -2802,6 +2943,11 @@ int main(int argc, char **argv) {
             persist_keys();
             break;
         case C::fsr_upscale:
+            if (psx_rtx_active && eff_rtx_dlss() > 0) {
+                gpu.fsr_upscale = false;
+                show_toast("FSR 1.0 is bypassed while NVIDIA DLSS is active");
+                break;
+            }
             gpu.fsr_upscale = !gpu.fsr_upscale;
             keys_text = keymap::with_setting(keys_text, "fsr_upscale", gpu.fsr_upscale ? "1" : "0");
             persist_keys();
@@ -3019,6 +3165,14 @@ int main(int argc, char **argv) {
                     next_frame_deadline = steady_seconds();
                 }
                 reload_keys_if_modified();
+            } else if (ev.type == SDL_WINDOWEVENT &&
+                       (ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || ev.window.event == SDL_WINDOWEVENT_RESIZED) &&
+                       psx_rtx_active) {
+                int rw = 0, rh = 0;
+                SDL_GetWindowSizeInPixels(window, &rw, &rh);
+                if (rw > 0 && rh > 0) {
+                    nfg::psx_rtx::resize(static_cast<std::uint32_t>(rw), static_cast<std::uint32_t>(rh));
+                }
             } else if (ev.type == SDL_CONTROLLERDEVICEADDED && !controller) {
                 controller = SDL_GameControllerOpen(ev.cdevice.which);
             } else if (ev.type == SDL_CONTROLLERDEVICEREMOVED && controller) {
@@ -4143,7 +4297,7 @@ int main(int argc, char **argv) {
             hd_fmv_frame = fmvplayer::poll_frame_by_name(cur_str.active && gpu.is_24bit && !gpu.display_disabled,
                                                            cur_str.iso_path, cur_str.disc_num, cur_str.elapsed_sec);
         }
-        if (!skip_blit && gpu.direct_present_active()) {
+        if (!skip_blit && (gpu.direct_present_active() || psx_rtx_active)) {
             int win_w = 0, win_h = 0;
             SDL_GetWindowSizeInPixels(window, &win_w, &win_h);
             SDL_Rect dst = {0, 0, win_w, win_h};
@@ -4322,16 +4476,52 @@ int main(int argc, char **argv) {
             } else {
                 full_ui_cache.force_dirty = true;
             }
-            gpu.present_direct(dst.x, dst.y, dst.w, dst.h, win_w, win_h,
-                               cfg.sharp_2d <= 0,
-                               static_cast<float>(cfg.brightness) * 0.01f,
-                               static_cast<float>(cfg.contrast) * 0.01f,
-                               static_cast<float>(cfg.scanlines) * 0.01f,
-                               ui_ptr, ui_w, ui_h, ui_dst_h, ui_dirty,
-                               hd_fmv_frame ? hd_fmv_frame->rgba.data() : nullptr,
-                               hd_fmv_frame ? static_cast<int>(hd_fmv_frame->width) : 0,
-                               hd_fmv_frame ? static_cast<int>(hd_fmv_frame->height) : 0,
-                               cfg.experimental_beta != 0 && cfg.low_latency != 0);
+            if (psx_rtx_active) {
+                const bool has_hd_fmv = (hd_fmv_frame && !hd_fmv_frame->rgba.empty() &&
+                                         hd_fmv_frame->width > 0 && hd_fmv_frame->height > 0);
+                const std::uint32_t *src_rgba = nullptr;
+                if (has_hd_fmv) {
+                    src_rgba = hd_fmv_frame->rgba.data();
+                    fw = static_cast<int>(hd_fmv_frame->width);
+                    fh = static_cast<int>(hd_fmv_frame->height);
+                } else {
+                    gpu.present_rgba8888(frame_rgba, fw, fh);
+                    if (fw > 0 && fh > 0 && !frame_rgba.empty()) {
+                        apply_post_fx(frame_rgba, fw, fh, cfg);
+                        src_rgba = frame_rgba.data();
+                    }
+                }
+                nfg::psx_rtx::resize(static_cast<std::uint32_t>(std::max(1, win_w)),
+                                     static_cast<std::uint32_t>(std::max(1, win_h)));
+                nfg::psx_rtx::set_overlay(ui_ptr,
+                                          static_cast<std::uint32_t>(std::max(0, ui_w)),
+                                          static_cast<std::uint32_t>(std::max(0, ui_h)),
+                                          0u, 0u,
+                                          static_cast<std::uint32_t>(std::max(0, win_w)),
+                                          static_cast<std::uint32_t>(std::max(0, ui_dst_h)),
+                                          ui_dirty);
+                if (src_rgba && fw > 0 && fh > 0) {
+                    nfg::psx_rtx::present(src_rgba,
+                                          static_cast<std::uint32_t>(fw),
+                                          static_cast<std::uint32_t>(fh),
+                                          static_cast<std::uint32_t>(std::max(0, dst.x)),
+                                          static_cast<std::uint32_t>(std::max(0, dst.y)),
+                                          static_cast<std::uint32_t>(std::max(0, dst.w)),
+                                          static_cast<std::uint32_t>(std::max(0, dst.h)),
+                                          gpu.is_24bit || has_hd_fmv);
+                }
+            } else {
+                gpu.present_direct(dst.x, dst.y, dst.w, dst.h, win_w, win_h,
+                                   cfg.sharp_2d <= 0,
+                                   static_cast<float>(cfg.brightness) * 0.01f,
+                                   static_cast<float>(cfg.contrast) * 0.01f,
+                                   static_cast<float>(cfg.scanlines) * 0.01f,
+                                   ui_ptr, ui_w, ui_h, ui_dst_h, ui_dirty,
+                                   hd_fmv_frame ? hd_fmv_frame->rgba.data() : nullptr,
+                                   hd_fmv_frame ? static_cast<int>(hd_fmv_frame->width) : 0,
+                                   hd_fmv_frame ? static_cast<int>(hd_fmv_frame->height) : 0,
+                                   cfg.experimental_beta != 0 && cfg.low_latency != 0);
+            }
         } else {
             const bool has_hd_fmv = (hd_fmv_frame && !hd_fmv_frame->rgba.empty() &&
                                      hd_fmv_frame->width > 0 && hd_fmv_frame->height > 0);
@@ -4660,6 +4850,7 @@ int main(int argc, char **argv) {
     if (tex) SDL_DestroyTexture(tex);
     if (controller) SDL_GameControllerClose(controller);
     if (audio_dev != 0) SDL_CloseAudioDevice(audio_dev);
+    if (psx_rtx_active) nfg::psx_rtx::shutdown();
     if (renderer) SDL_DestroyRenderer(renderer);
     if (window) SDL_DestroyWindow(window);
     SDL_Quit();

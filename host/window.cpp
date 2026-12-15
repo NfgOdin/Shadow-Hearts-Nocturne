@@ -2172,8 +2172,11 @@ debug_hud::Snapshot build_ps2_debug_hud_snapshot(int win_w, int win_h) {
         std::snprintf(buf, sizeof(buf), "FG: %s  |  %s", fg_lbl, dxr_lbl);
         sec.rows.push_back({"Frame Gen / DXR", buf, rtx.frame_gen_active ? debug_hud::Tone::Good : debug_hud::Tone::Muted});
 
-        std::snprintf(buf, sizeof(buf), "%s (%u tris)  |  Shdw %s  |  Refl %s  |  RR %s",
-                      rtx.dxr_status, rtx.dxr_triangles,
+        const char *dxr_mode = (rtx.dxr_active && rtx.dxr_triangles > 0)
+            ? (rtx.dxr_half_res ? " Half-Res" : " Full-Res")
+            : "";
+        std::snprintf(buf, sizeof(buf), "%s%s (%u tris)  |  Shdw %s  |  Refl %s  |  RR %s",
+                      rtx.dxr_status, dxr_mode, rtx.dxr_triangles,
                       rtx.rt_shadows_on ? "On" : "Off",
                       rtx.rt_reflections_on ? "On" : "Off",
                       rtx.dlss_rr_status);

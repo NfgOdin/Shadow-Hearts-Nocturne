@@ -820,10 +820,11 @@ int main(int argc, char **argv) {
             return 1;
         }
         const double half_fg_luma = region_mean_luma(out_half, hw_out, 700, 380, 1150, 740);
-        std::printf("[Test 7] Half-res PS2 hybrid DXR + DLSS-RR: dxr=%d tris=%u dlss_rr=%d fg_luma=%.1f submit_ms=%.2f\n",
-                    st_half.dxr_active ? 1 : 0, st_half.dxr_triangles,
+        std::printf("[Test 7] Half-res PS2 hybrid DXR + DLSS-RR: dxr=%d half=%d tris=%u dlss_rr=%d fg_luma=%.1f submit_ms=%.2f\n",
+                    st_half.dxr_active ? 1 : 0, st_half.dxr_half_res ? 1 : 0, st_half.dxr_triangles,
                     st_half.dlss_rr_ran ? 1 : 0, half_fg_luma, st_half.gpu_exec_ms);
-        if (!st_half.dxr_active || st_half.dxr_triangles != 6u || !st_half.dlss_rr_ran || half_fg_luma < 40.0) {
+        if (!st_half.dxr_active || !st_half.dxr_half_res || st_half.dxr_triangles != 6u ||
+            !st_half.dlss_rr_ran || half_fg_luma < 40.0) {
             std::fprintf(stderr, "[FAIL] Test 7 half-res PS2 hybrid DXR check failed\n");
             sl.shutdown();
             presenter.shutdown();
@@ -865,6 +866,59 @@ int main(int argc, char **argv) {
     } else {
         std::printf("[Test 7] Skipped (dxr_tier=%d, dlss_rr=%d)\n",
                     dev.capabilities().dxr_tier, sl.status().dlss_rr ? 1 : 0);
+    }
+
+    // Test 8: Scaled overlay compositing (320x180 stretched to 1280x720)
+    {
+        if (!presenter.update_config(cfg, 1280u, 720u)) {
+            std::fprintf(stderr, "[FAIL] Test 8 update_config 1280x720 failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        std::vector<std::uint8_t> base_rgba;
+        std::vector<float> base_depth;
+        render_synthetic_scene(960u, 540u, 320, 200, 240, false, base_rgba, base_depth);
+        std::vector<std::uint32_t> ov(320u * 180u, 0xFF00FF00u);  // opaque pure green (R=0,G=255,B=0,A=255)
+        presenter.set_overlay(ov.data(), 320u, 180u, 0u, 0u, 1280u, 720u);
+        nfg::rtx::RtxFrameSubmitDesc d8{};
+        d8.rgba8_pixels = base_rgba.data();
+        d8.render_w = 960u;
+        d8.render_h = 540u;
+        d8.depth_r32f = base_depth.data();
+        d8.depth_w = 960u;
+        d8.depth_h = 540u;
+        d8.force_reset = true;
+        if (!presenter.submit_frame_ex(d8)) {
+            std::fprintf(stderr, "[FAIL] Test 8 submit_frame_ex failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        std::vector<std::uint8_t> out8;
+        std::uint32_t w8 = 0, h8 = 0;
+        if (!presenter.readback_present_rgba8(out8, w8, h8) || w8 != 1280u || h8 != 720u) {
+            std::fprintf(stderr, "[FAIL] Test 8 readback_present_rgba8 failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        const std::size_t px_off = (static_cast<std::size_t>(540u) * w8 + 960u) * 4u;
+        const int r = out8[px_off + 0];
+        const int g = out8[px_off + 1];
+        const int b = out8[px_off + 2];
+        std::printf("[Test 8] Scaled overlay 320x180->1280x720 px(960,540)=(%d,%d,%d)\n", r, g, b);
+        if (g < 220 || r > 25 || b > 25) {
+            std::fprintf(stderr, "[FAIL] Test 8 expected stretched green overlay at (960,540), got (%d,%d,%d)\n", r, g, b);
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        presenter.set_overlay(nullptr, 0u, 0u, 0u, 0u, 0u, 0u);
     }
 
     // Test 4: Clean Shutdown (sl.shutdown() before destroying D3D12 presenter & device)

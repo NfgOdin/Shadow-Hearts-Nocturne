@@ -89,6 +89,7 @@ struct RtxFrameStats {
     bool cut_reset = false;
     bool vram_capped = false;
     bool dxr_active = false;
+    bool dxr_half_res = false;
     bool dlss_rr_ran = false;
     std::uint32_t dxr_triangles = 0;
     DlssMode requested_dlss = DlssMode::Off;
