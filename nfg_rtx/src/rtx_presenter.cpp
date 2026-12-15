@@ -1532,6 +1532,8 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
         trace.rt_shadows = impl_->cfg.rt_shadows;
         trace.rt_reflections = impl_->cfg.rt_reflections;
         trace.roughness_bias = impl_->cfg.rt_roughness_bias;
+        trace.aspect = desc.rt_aspect;
+        trace.scene_id = desc.rt_scene_id;
         trace.srv_t0_cpu_ptr = impl_->cpu_slot(25).ptr;
         trace.srv_t1_cpu_ptr = impl_->cpu_slot(26).ptr;
         trace.srv_table_gpu_ptr = impl_->gpu_slot(25).ptr;

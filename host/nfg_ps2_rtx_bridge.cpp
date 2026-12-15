@@ -96,14 +96,14 @@ std::string find_dir_with_file(const char *filename, const std::vector<const cha
     wchar_t exe_buf[MAX_PATH] = {};
     if (GetModuleFileNameW(nullptr, exe_buf, MAX_PATH) > 0) {
         std::filesystem::path p = std::filesystem::path(exe_buf).parent_path();
-        for (int i = 0; i < 4 && !p.empty(); ++i) {
+        for (int i = 0; i < 6 && !p.empty(); ++i) {
             roots.push_back(p);
             p = p.parent_path();
         }
     }
 #endif
     std::filesystem::path cwd = std::filesystem::current_path(ec);
-    for (int i = 0; i < 4 && !cwd.empty(); ++i) {
+    for (int i = 0; i < 6 && !cwd.empty(); ++i) {
         roots.push_back(cwd);
         cwd = cwd.parent_path();
     }
@@ -141,6 +141,8 @@ bool on_ext_present(void *, const ps2::gs::gpu::ExternalPresentFrame &frame) {
                   "DxrTriangle and ExternalPresentTriangle layouts must match");
     desc.rt_triangles = reinterpret_cast<const nfg::rtx::DxrTriangle *>(frame.rt_triangles);
     desc.rt_triangle_count = frame.rt_triangle_count;
+    desc.rt_aspect = frame.rt_aspect;
+    desc.rt_scene_id = frame.rt_scene_id;
     desc.vp_x = frame.vp_x;
     desc.vp_y = frame.vp_y;
     desc.vp_w = frame.vp_w;
@@ -294,7 +296,8 @@ bool init(void *hwnd, std::uint32_t width, std::uint32_t height, const Settings 
     g_sum_upload_ms = 0.0;
     g_sum_gpu_ms = 0.0;
 
-    const std::string sl_dir = find_dir_with_file("sl.interposer.dll", {"", "streamline", "third_party/nvidia/streamline/bin"});
+    const std::string sl_dir = find_dir_with_file(
+        "sl.interposer.dll", {"", "streamline", "third_party/nvidia/streamline/bin/x64", "third_party/nvidia/streamline/bin"});
     const std::string dxc_dir = find_dir_with_file("dxcompiler.dll", {"", "dxc", "third_party/dxc"});
 
     if (!g_sl.init(sl_dir, sl_log)) {

@@ -58,6 +58,31 @@ sl::float4x4 identity_4x4() {
     return m;
 }
 
+sl::float4x4 perspective_lh_4x4(float tan_half_fov, float aspect, float zn, float zf) {
+    const float y_scale = 1.0f / std::max(tan_half_fov, 1e-4f);
+    const float x_scale = y_scale / std::max(aspect, 1e-4f);
+    const float q = zf / std::max(zf - zn, 1e-4f);
+    sl::float4x4 m{};
+    m.row[0] = sl::float4(x_scale, 0.0f, 0.0f, 0.0f);
+    m.row[1] = sl::float4(0.0f, y_scale, 0.0f, 0.0f);
+    m.row[2] = sl::float4(0.0f, 0.0f, q, 1.0f);
+    m.row[3] = sl::float4(0.0f, 0.0f, -zn * q, 0.0f);
+    return m;
+}
+
+sl::float4x4 inv_perspective_lh_4x4(float tan_half_fov, float aspect, float zn, float zf) {
+    const float y_scale = 1.0f / std::max(tan_half_fov, 1e-4f);
+    const float x_scale = y_scale / std::max(aspect, 1e-4f);
+    const float q = zf / std::max(zf - zn, 1e-4f);
+    const float inv_neg_zn_q = -1.0f / (zn * q);
+    sl::float4x4 m{};
+    m.row[0] = sl::float4(1.0f / x_scale, 0.0f, 0.0f, 0.0f);
+    m.row[1] = sl::float4(0.0f, 1.0f / y_scale, 0.0f, 0.0f);
+    m.row[2] = sl::float4(0.0f, 0.0f, 0.0f, inv_neg_zn_q);
+    m.row[3] = sl::float4(0.0f, 0.0f, 1.0f, 1.0f / zn);
+    return m;
+}
+
 sl::DLSSMode to_sl_dlss_mode(DlssMode mode) {
     switch (mode) {
         case DlssMode::Off:              return sl::DLSSMode::eOff;
@@ -665,9 +690,15 @@ bool StreamlineHost::evaluate_dlss_rr(ID3D12GraphicsCommandList *cmd_list,
     auto *token = static_cast<sl::FrameToken *>(frame_token);
     sl::ViewportHandle viewport(viewport_id);
 
+    constexpr float kTanHalfFov = 0.41421356f;
+    constexpr float kCamNear = 0.5f;
+    constexpr float kCamFar = 50.0f;
+    const float rr_aspect = (desc.output_h > 0)
+        ? (static_cast<float>(desc.output_w) / static_cast<float>(desc.output_h))
+        : (16.0f / 9.0f);
     sl::Constants consts{};
-    consts.cameraViewToClip = identity_4x4();
-    consts.clipToCameraView = identity_4x4();
+    consts.cameraViewToClip = perspective_lh_4x4(kTanHalfFov, rr_aspect, kCamNear, kCamFar);
+    consts.clipToCameraView = inv_perspective_lh_4x4(kTanHalfFov, rr_aspect, kCamNear, kCamFar);
     consts.clipToPrevClip = identity_4x4();
     consts.prevClipToClip = identity_4x4();
     consts.jitterOffset = sl::float2(desc.jitter_x, desc.jitter_y);
@@ -678,10 +709,10 @@ bool StreamlineHost::evaluate_dlss_rr(ID3D12GraphicsCommandList *cmd_list,
     consts.cameraUp = sl::float3(0.0f, 1.0f, 0.0f);
     consts.cameraRight = sl::float3(1.0f, 0.0f, 0.0f);
     consts.cameraFwd = sl::float3(0.0f, 0.0f, 1.0f);
-    consts.cameraNear = 0.1f;
-    consts.cameraFar = 1000.0f;
+    consts.cameraNear = kCamNear;
+    consts.cameraFar = kCamFar;
     consts.cameraFOV = 0.785398f;
-    consts.cameraAspectRatio = static_cast<float>(desc.render_w) / static_cast<float>(desc.render_h);
+    consts.cameraAspectRatio = rr_aspect;
     consts.depthInverted = desc.depth_inverted ? sl::Boolean::eTrue : sl::Boolean::eFalse;
     consts.cameraMotionIncluded = sl::Boolean::eTrue;
     consts.motionVectors3D = sl::Boolean::eFalse;

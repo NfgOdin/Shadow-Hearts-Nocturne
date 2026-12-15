@@ -733,6 +733,48 @@ int main(int argc, char **argv) {
             return 1;
         }
 
+        // Verify held-refresh stability & BVH cache reuse across 2 consecutive frames with the same scene_id
+        for (int hold = 0; hold < 2; ++hold) {
+            nfg::rtx::RtxFrameSubmitDesc d_hold{};
+            d_hold.rgba8_pixels = blank_rgb.data();
+            d_hold.render_w = rt_w;
+            d_hold.render_h = rt_h;
+            d_hold.depth_r32f = flat_z.data();
+            d_hold.depth_w = rt_w;
+            d_hold.depth_h = rt_h;
+            d_hold.rt_triangles = scene_tris.data();
+            d_hold.rt_triangle_count = static_cast<std::uint32_t>(scene_tris.size());
+            d_hold.rt_aspect = 16.0f / 9.0f;
+            d_hold.rt_scene_id = 42u;
+            d_hold.force_reset = false;
+            if (!presenter.submit_frame_ex(d_hold)) {
+                std::fprintf(stderr, "[FAIL] Test 7 held-refresh submit failed at %d\n", hold);
+                sl.shutdown();
+                presenter.shutdown();
+                dev.shutdown();
+                return 1;
+            }
+        }
+        const auto st_hold = presenter.last_stats();
+        std::vector<std::uint8_t> out_hold;
+        std::uint32_t wh = 0, hh = 0;
+        if (!presenter.readback_present_rgba8(out_hold, wh, hh)) {
+            std::fprintf(stderr, "[FAIL] Test 7 held-refresh readback failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        const double lit_hold = region_mean_luma(out_hold, wh, 440, 840, 520, 890);
+        if (!st_hold.dxr_active || st_hold.dxr_triangles != 6u || std::fabs(lit_hold - lit_luma) > 5.0) {
+            std::fprintf(stderr, "[FAIL] Test 7 BVH reuse / held-refresh stability failed (lit_hold=%.1f lit_luma=%.1f)\n",
+                         lit_hold, lit_luma);
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+
         // Verify clean mode transition back from DLSS-RR -> DLSS SR -> Off before slShutdown
         cfg.rt_shadows = false;
         cfg.rt_reflections = false;

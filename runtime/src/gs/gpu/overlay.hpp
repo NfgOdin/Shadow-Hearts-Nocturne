@@ -144,6 +144,8 @@ struct ExternalPresentFrame {
     std::uint32_t depth_h = 0;
     const ExternalPresentTriangle *rt_triangles = nullptr;
     std::uint32_t rt_triangle_count = 0;
+    float rt_aspect = 0.0f;          // frustum aspect used when projecting rt_triangles (0 -> render_w/render_h)
+    std::uint64_t rt_scene_id = 0;   // monotonic scene revision; unchanged on held refreshes to skip BVH rebuild
     std::uint32_t vp_x = 0;
     std::uint32_t vp_y = 0;
     std::uint32_t vp_w = 0;

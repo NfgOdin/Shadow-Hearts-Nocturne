@@ -29,6 +29,8 @@ struct RtxFrameSubmitDesc {
     // Optional per-frame 3D triangles (view space) for DXR 1.1 shadows/reflections + DLSS-RR.
     const DxrTriangle *rt_triangles = nullptr;
     std::uint32_t rt_triangle_count = 0;
+    float rt_aspect = 0.0f;
+    std::uint64_t rt_scene_id = 0;
     bool force_reset = false;
     bool present_vsync = false;
 };

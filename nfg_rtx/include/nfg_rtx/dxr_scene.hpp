@@ -28,6 +28,8 @@ struct DxrTraceDesc {
     bool rt_shadows = true;
     bool rt_reflections = true;
     float roughness_bias = 0.0f;
+    float aspect = 0.0f;             // frustum aspect matching triangle projection (0 -> render_w/render_h)
+    std::uint64_t scene_id = 0;      // non-zero monotonic id; matching last built scene skips BLAS/TLAS rebuild
 
     // CPU handles on the caller's shader-visible descriptor heap for t0 (TLAS) and t1 (TriAttribs SRV).
     std::size_t srv_t0_cpu_ptr = 0;
