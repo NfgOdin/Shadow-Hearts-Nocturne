@@ -132,6 +132,8 @@ struct Settings {
     bool kdl_save_hint = false;     // [BETA] Koudelka: name the save button while a save point banner is up
     bool kdl_item_desc = false;     // [BETA] Koudelka: highlighted item's description next to the item list
     bool kdl_quick_map = false;     // [BETA] Koudelka: an R3 tap while walking opens the game's map
+    bool kdl_equip_swap = false;    // [BETA] Koudelka: Equip takes an item another character has on
+    bool kdl_examine_hint = false;  // [BETA] Koudelka: prompt while a Look/Open press would examine something
     int filter_3d = 2;              // 0 = Nearest (stock), 1 = Bilinear, 2 = Sharp-3D (default)
     // Wave G: Expert Engine & GPU Controls (persisted in keys.ini & exported to PS2_* env vars)
     int vram_budget = 0;            // 0 = Auto, 512, 1024, 2048, 4096 MB

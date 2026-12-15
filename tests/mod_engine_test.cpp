@@ -381,6 +381,7 @@ void test_all_bundled_mods_load_in_lua54() {
     const std::vector<std::filesystem::path> scripts = {
         "assets/mods/koudelka/NemetonLantern/scripts/nemeton_lantern.lua",
         "assets/mods/koudelka/NocturneDurabilityMod/scripts/nocturne_durability.lua",
+        "assets/mods/koudelka/NocturneDurabilityMod/scripts/nocturne_mastery.lua",
     };
     std::error_code ec;
     int checked = 0;
@@ -403,7 +404,7 @@ void test_all_bundled_mods_load_in_lua54() {
         check(ok, msg.c_str());
         ++checked;
     }
-    check(checked == 2 || checked == 0, "All bundled catalog Lua mods smoke-tested when run from repo root");
+    check(checked == 3 || checked == 0, "All bundled catalog Lua mods smoke-tested when run from repo root");
 }
 
 void test_cheat_engine_ps2_and_ps1() {

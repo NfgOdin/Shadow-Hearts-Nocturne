@@ -94,38 +94,43 @@ struct Prompt {
     bool operator!=(const Prompt &o) const { return !(*this == o); }
 };
 
-// Draw the prompt centred at the bottom of a UI surface that covers the window, under the game's own banner (its text
-// sits at about 86% of the picture's height and ends near 89%).
-inline void draw_prompt(ui_draw::Surface &s, const Prompt &p) {
+// Draw the prompt with its middle at (`cx`, `cy`) on a UI surface that covers the window; `cx` < 0 centres it and
+// `cy` < 0 puts it at the bottom. When the band would be wider than `max_w` the type gets smaller (not below 12 px).
+inline void draw_prompt_at(ui_draw::Surface &s, const Prompt &p, int cx, int cy, int max_w) {
     namespace glyph = ui_draw::glyph;
     using ui_draw::FontStyle;
     if (s.width <= 0 || s.height <= 0) return;
-    const int px = std::clamp(s.height * 40 / 1000, 14, 64);  // about 29 px on a 720 line UI
+    int px = std::clamp(s.height * 40 / 1000, 14, 64);  // about 29 px on a 720 line UI
     const std::size_t at = p.text.find("{0}");
     const std::string before = at == std::string::npos ? p.text + " " : p.text.substr(0, at);
     const std::string after = at == std::string::npos ? std::string() : p.text.substr(at + 3);
 
     // The button: a pad icon, or a white key cap with the key (or the PlayStation name) on it.
     const std::string cap = !p.key.empty() ? p.key : p.word;
-    const int cap_px = std::max(12, px * 4 / 5);
-    const int cap_h = glyph::icon_h(px);
-    int btn_w = 0;
-    if (p.pad) {
-        btn_w = glyph::advance(p.family, p.button, px);
-    } else {
-        const ui_draw::TextMetrics m = ui_draw::measure_text(FontStyle::Sans, cap_px, true, cap);
-        btn_w = std::max(cap_h, m.width + cap_h * 2 / 3);
+    int cap_px = 0, cap_h = 0, btn_w = 0, gap = 0, w_before = 0, w_after = 0, total = 0, pad_x = 0;
+    for (;;) {
+        cap_px = std::max(12, px * 4 / 5);
+        cap_h = glyph::icon_h(px);
+        if (p.pad) {
+            btn_w = glyph::advance(p.family, p.button, px);
+        } else {
+            const ui_draw::TextMetrics m = ui_draw::measure_text(FontStyle::Sans, cap_px, true, cap);
+            btn_w = std::max(cap_h, m.width + cap_h * 2 / 3);
+        }
+        gap = std::max(6, px / 3);
+        w_before = ui_draw::measure_text(FontStyle::Sans, px, true, before).width;
+        w_after = ui_draw::measure_text(FontStyle::Sans, px, true, after).width;
+        total = w_before + gap + btn_w + gap + w_after;
+        pad_x = px;
+        if (total + pad_x * 2 <= max_w || px <= 12) break;
+        --px;
     }
-    const int gap = std::max(6, px / 3);
-    const int w_before = ui_draw::measure_text(FontStyle::Sans, px, true, before).width;
-    const int w_after = ui_draw::measure_text(FontStyle::Sans, px, true, after).width;
-    const int total = w_before + gap + btn_w + gap + w_after;
     const int text_h = ui_draw::measure_text(FontStyle::Sans, px, true, "Ag").height;
     const int row_h = std::max(cap_h, text_h);
-    // A soft dark band behind it so it reads in bright rooms, its bottom edge just above the bottom of the screen.
-    const int pad_x = px, pad_y = px / 3;
-    const int cy = s.height - std::max(4, s.height * 12 / 1000) - pad_y - row_h / 2;
-    int x = (s.width - total) / 2;
+    // A soft dark band behind it so it reads in bright rooms.
+    const int pad_y = px / 3;
+    if (cy < 0) cy = s.height - std::max(4, s.height * 12 / 1000) - pad_y - row_h / 2;  // just above the bottom
+    int x = cx < 0 ? (s.width - total) / 2 : cx - total / 2;
     s.fill_rounded_rect(x - pad_x, cy - row_h / 2 - pad_y, total + pad_x * 2, row_h + pad_y * 2,
                         static_cast<float>(row_h / 2 + pad_y), ui_draw::rgba(8, 6, 12, 150));
 
@@ -146,5 +151,9 @@ inline void draw_prompt(ui_draw::Surface &s, const Prompt &p) {
     x += btn_w + gap;
     ui_draw::draw_text(s, x, cy - text_h / 2, FontStyle::Sans, px, true, after, white);
 }
+
+// Draw the prompt centred at the bottom of a UI surface that covers the window, under the game's own banner (its text
+// sits at about 86% of the picture's height and ends near 89%).
+inline void draw_prompt(ui_draw::Surface &s, const Prompt &p) { draw_prompt_at(s, p, -1, -1, 1 << 30); }
 
 }  // namespace kdl_save_hint

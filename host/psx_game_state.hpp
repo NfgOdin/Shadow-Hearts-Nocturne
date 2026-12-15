@@ -96,21 +96,32 @@ inline PartySnapshot inspect_ram(const std::uint8_t *ram) {
         return snap;
     }
 
-    // Fixed global game-manager pointer at 0x800B4100 -> party actor pointers at [root-0x54, -0x50, -0x4C]
-    const std::uint32_t root = detail::rd32(ram, 0x800B4100u);
-    if (root < 0x80010100u || root >= 0x801FF000u) return snap;
-
     static constexpr const char *kNames[3] = {"Koudelka", "Edward", "James"};
     static constexpr std::uint32_t kPtrOffsets[3] = {0x54u, 0x50u, 0x4Cu};
 
+    // The party table hangs off the GameManager: *(0x800AF470) + 0xB0 points at a table whose +4/+8/+0xC are the
+    // Koudelka, Edward and James actors. The older root at 0x800B4100 (actors at root-0x54/-0x50/-0x4C) is only a
+    // fallback: on all ten of the player's disc 4 saves (2026-12-14) it held 0x801FEF20 with junk in those slots.
+    const std::uint32_t gm = detail::rd32(ram, 0x800AF470u);
+    const std::uint32_t table = detail::in_ram(gm, 0xB4u) ? detail::rd32(ram, gm + 0xB0u) : 0u;
+    const std::uint32_t root = detail::rd32(ram, 0x800B4100u);
+    const bool root_ok = root >= 0x80010100u && root < 0x801FF000u;
+    const auto actor_ok = [&](std::uint32_t p, int i) {
+        return detail::in_ram(p, 0x500u) && detail::match_ascii(ram, p + 0x146u, kNames[i]) &&
+               detail::rd8(ram, p + 0x4BCu) == static_cast<std::uint8_t>(i);
+    };
+
     bool koudelka_ok = false;
     for (int i = 0; i < 3; ++i) {
-        const std::uint32_t s1 = detail::rd32(ram, root - kPtrOffsets[i]);
-        if (!detail::in_ram(s1, 0x500u)) continue;
-        if (!detail::match_ascii(ram, s1 + 0x146u, kNames[i])) continue;
-        if (detail::rd8(ram, s1 + 0x4BCu) != static_cast<std::uint8_t>(i)) continue;
+        const std::uint32_t slot_va = table + 4u + static_cast<std::uint32_t>(i) * 4u;
+        std::uint32_t s1 = detail::in_ram(table, 0x10u) ? detail::rd32(ram, slot_va) : 0u;
+        if (!actor_ok(s1, i)) s1 = root_ok ? detail::rd32(ram, root - kPtrOffsets[i]) : 0u;
+        if (!actor_ok(s1, i)) continue;
 
-        const std::uint32_t lv = detail::rd32(ram, s1 + 0x2D8u);
+        // Level is the u8 at +0x477: 41/39/39 there matched the in-game menu on the player's slot_7, and no other
+        // byte in the first 0x800 of the three actors did. +0x2D8 read 1 for all three, so it isn't the level.
+        const std::uint32_t lv = detail::rd8(ram, s1 + 0x477u);
+        // Not checked: +0x2DC is still read as EXP, but it held 6/20/17 on those disc 4 saves, which looks too small.
         const std::uint32_t xp = detail::rd32(ram, s1 + 0x2DCu);
         const std::uint16_t hp_c = detail::rd16(ram, s1 + 0x410u);
         const std::uint16_t hp_m = detail::rd16(ram, s1 + 0x412u);

@@ -967,6 +967,11 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                 nocturne::i18n::tr("launcher.settings.kdl_save_hint_sub", "Names the save button while the circled S is up"),
                                 state_.settings.kdl_save_hint, pal, [this](bool v) { state_.settings.kdl_save_hint = v; persist_settings(); });
                 cy += 46.0f;
+                draw_toggle_row(rt, "set_kdl_examine_hint", lx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_examine_hint", "Examine Hint"),
+                                nocturne::i18n::tr("launcher.settings.kdl_examine_hint_sub", "Shows a prompt when Look/Open would examine something"),
+                                state_.settings.kdl_examine_hint, pal, [this](bool v) { state_.settings.kdl_examine_hint = v; persist_settings(); });
+                cy += 46.0f;
                 draw_toggle_row(rt, "set_kdl_item_desc", lx + 6, cy, cw - 12,
                                 "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_item_desc", "Item Descriptions"),
                                 nocturne::i18n::tr("launcher.settings.kdl_item_desc_sub", "Describes the highlighted item next to the item list"),
@@ -976,6 +981,11 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                 "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_quick_map", "Quick Map (tap R3)"),
                                 nocturne::i18n::tr("launcher.settings.kdl_quick_map_sub", "Tap R3 while walking to open the map, tap again to go back"),
                                 state_.settings.kdl_quick_map, pal, [this](bool v) { state_.settings.kdl_quick_map = v; persist_settings(); });
+                cy += 46.0f;
+                draw_toggle_row(rt, "set_kdl_equip_swap", lx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_equip_swap", "Take From Party"),
+                                nocturne::i18n::tr("launcher.settings.kdl_equip_swap_sub", "In Equip, pick a greyed item another character has on to move it over"),
+                                state_.settings.kdl_equip_swap, pal, [this](bool v) { state_.settings.kdl_equip_swap = v; persist_settings(); });
                 cy += 46.0f;
             }
             std::vector<std::string> icon_modes;

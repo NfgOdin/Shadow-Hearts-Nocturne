@@ -62,7 +62,11 @@ enum class Command {
     // [BETA] Koudelka Item Descriptions (host/kdl_item_desc.hpp)
     ps1_item_desc,
     // [BETA] Koudelka Quick Map (host/kdl_quick_map.hpp)
-    ps1_quick_map
+    ps1_quick_map,
+    // [BETA] Koudelka Take From Party (host/kdl_equip_swap.hpp)
+    ps1_equip_swap,
+    // [BETA] Koudelka Examine Hint (host/kdl_examine_hint.hpp)
+    ps1_examine_hint
 };
 
 struct Values {
@@ -245,6 +249,8 @@ struct Values {
     bool ps1_save_hint = false;
     bool ps1_item_desc = false;
     bool ps1_quick_map = false;
+    bool ps1_equip_swap = false;
+    bool ps1_examine_hint = false;
 };
 
 struct Picture {

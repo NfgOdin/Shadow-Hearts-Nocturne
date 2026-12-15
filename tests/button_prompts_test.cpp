@@ -7,6 +7,8 @@
 
 #include "button_prompts.hpp"
 #include "kdl_item_desc.hpp"
+#include "kdl_equip_swap.hpp"
+#include "kdl_examine_hint.hpp"
 #include "kdl_quick_map.hpp"
 #include "kdl_save_hint.hpp"
 #include "quickmenu.hpp"
@@ -515,6 +517,177 @@ int main(int argc, char **argv) {
         bool t1 = tap.update(true, 0.0) || !tap.update(false, 0.1);
         bool t2 = tap.update(true, 1.0) || tap.update(false, 1.8);
         check(!t1 && !t2, "quick map: a short R3 tap toggles, holding it (Fast Forward) does not");
+    }
+
+    // Take From Party (host/kdl_equip_swap.hpp): a made-up Equip screen laid out as measured, and a small stand-in for
+    // the game that answers the macro's presses the way the menus do (close, R1, cursor moves, confirm equips).
+    {
+        namespace es = kdl_equip_swap;
+        namespace qm = kdl_quick_map;
+        std::vector<std::uint8_t> ram(0x00200000u, 0u);
+        auto w32 = [&](std::uint32_t va, std::uint32_t v) { std::memcpy(&ram[va & 0x001FFFFFu], &v, 4); };
+        auto r32 = [&](std::uint32_t va) { std::uint32_t v; std::memcpy(&v, &ram[va & 0x001FFFFFu], 4); return v; };
+        auto w16 = [&](std::uint32_t o, std::uint16_t v) { std::memcpy(&ram[o], &v, 2); };
+        const std::uint16_t layout[4] = {0x4000u, 0x1000u, 0x2000u, 0x8000u};
+        for (int i = 0; i < 4; ++i) { w16(0x001D94B8u + 2u * i, layout[i]); w16(0x001FF9A0u + 2u * i, layout[i]); }
+        auto put_label = [&](std::uint32_t va, const std::string &t) {  // 2-byte icon, then 2 bytes a character
+            std::memset(&ram[va & 0x001FFFFFu], 0, 0x40);
+            for (std::size_t k = 0; k < t.size(); ++k) {
+                ram[(va & 0x001FFFFFu) + 2u + 2u * k] = static_cast<std::uint8_t>(0x40u + (t[k] & 0x0F));
+                ram[(va & 0x001FFFFFu) + 3u + 2u * k] = static_cast<std::uint8_t>(0x40u + (static_cast<unsigned char>(t[k]) >> 4));
+            }
+        };
+        // Bag: weapons Rifle (nobody), Mace (James), Evil_Horn (Koudelka); a potion between them; one armour per person.
+        const std::uint32_t bag = 0x801D9000u;
+        w32(es::kBagPointer, bag);
+        struct Rec { const char *name; std::uint8_t kind, owner; };
+        std::vector<Rec> recs = {{"Rifle", 1, 0}, {"Potion", 4, 0}, {"Mace", 1, 3}, {"Evil_Horn", 1, 1},
+                                 {"Earth Frock", 2, 1}, {"Water L_Mail", 2, 2}, {"Air L_Mail", 2, 3}};
+        auto rec_at = [&](std::size_t i) { return (bag + es::kBagFirst + static_cast<std::uint32_t>(i) * es::kBagStride) & 0x001FFFFFu; };
+        for (std::size_t i = 0; i < recs.size(); ++i) {
+            const std::uint32_t r = rec_at(i);
+            ram[r] = recs[i].kind == 1 || recs[i].kind == 4 ? 3u : 0u;
+            ram[r + 4u] = recs[i].kind;
+            ram[r + 5u] = recs[i].kind == 1 ? 0u : 2u;
+            ram[r + 6u] = recs[i].owner;
+            std::memcpy(&ram[r + 0x0Au], recs[i].name, std::strlen(recs[i].name));
+        }
+        auto owner = [&](const char *n) { for (std::size_t i = 0; i < recs.size(); ++i) if (!std::strcmp(recs[i].name, n)) return ram[rec_at(i) + 6u]; return std::uint8_t{0xFF}; };
+        auto set_owner = [&](std::size_t i, std::uint8_t o) { ram[rec_at(i) + 6u] = o; };
+
+        const std::uint32_t ov = 0x801AD5C8u, ol = 0x801FE000u, li = 0x801ADBFCu, ll = 0x801FE100u;
+        w32(ov + 0x1Cu, ov + 0x28u); w32(ov + 0x24u, ov + 0x28u); w32(ov + 0x28u, ol); w32(ov + 0x30u, es::kOverviewTag);
+        w32(li + 0x1Cu, li + 0x28u); w32(li + 0x24u, li + 0x28u); w32(li + 0x28u, ll); w32(li + 0x30u, es::kListTag); w32(li + 0x08u, 1u);
+        for (std::uint32_t i = 0; i < 4u; ++i) { w32(ol + 4u * i, 0x801B0000u + i * 0x40u); w32(0x801B0010u + i * 0x40u, 0x801BD000u + i * 0x40u); }
+        std::uint8_t &state = ram[es::kStateOffset];
+        std::uint8_t &who = ram[es::kCharacterOffset];
+        auto worn = [&](int ch, int kind) -> std::string {
+            for (const auto &r : recs) if (r.kind == kind && owner(r.name) == ch + 1) return r.name;
+            return kind == 1 ? "Bare-Handed" : "None";
+        };
+        int list_kind = 0;
+        std::vector<std::size_t> list_recs;  // bag index per list row; the last row is None
+        auto draw_overview = [&]() {
+            for (int i = 0; i < 4; ++i) put_label(0x801BD000u + i * 0x40u, i < 2 ? worn(who, i + 1) : "None");
+        };
+        auto draw_list = [&]() {
+            list_recs.clear();
+            for (std::size_t i = 0; i < recs.size(); ++i) if (recs[i].kind == list_kind) list_recs.push_back(i);
+            for (std::size_t r = 0; r <= list_recs.size(); ++r) {
+                const std::uint32_t e = 0x801B1000u + static_cast<std::uint32_t>(r) * 0x40u;
+                w32(ll + 4u * static_cast<std::uint32_t>(r), e);
+                w32(e + 0x10u, 0x801BE000u + static_cast<std::uint32_t>(r) * 0x40u);
+                const bool none = r == list_recs.size();
+                w32(e, none ? 0u : (ram[rec_at(list_recs[r]) + 6u] != 0u ? 1u : 0u));
+                put_label(0x801BE000u + static_cast<std::uint32_t>(r) * 0x40u, none ? (list_kind == 1 ? "Bare-Handed" : "None") : recs[list_recs[r]].name);
+            }
+        };
+        // One frame of the game: react to fresh presses.
+        std::uint16_t held = 0;
+        auto game = [&](std::uint16_t p) {
+            const std::uint16_t fresh = p & ~held;
+            held = p;
+            if (state == es::kList) {
+                const std::uint32_t n = static_cast<std::uint32_t>(list_recs.size()) + 1u, c = r32(li + 0x20u);
+                if (fresh & qm::kPadTriangle) state = es::kOverview;
+                else if (fresh & qm::kPadDown) w32(li + 0x20u, (c + 1u) % n);
+                else if (fresh & qm::kPadUp) w32(li + 0x20u, (c + n - 1u) % n);
+                else if ((fresh & qm::kPadCross) && r32(r32(ll + 4u * c)) == 0u) {
+                    for (std::size_t i = 0; i < recs.size(); ++i)
+                        if (recs[i].kind == list_kind && ram[rec_at(i) + 6u] == who + 1) set_owner(i, 0);
+                    if (c < list_recs.size()) set_owner(list_recs[c], static_cast<std::uint8_t>(who + 1));
+                    state = es::kOverview;
+                    draw_overview();
+                }
+            } else if (state == es::kOverview) {
+                const std::uint32_t c = r32(ov + 0x20u);
+                if (fresh & es::kPadR1) { who = static_cast<std::uint8_t>((who + 1) % 3); draw_overview(); }
+                else if (fresh & qm::kPadDown) w32(ov + 0x20u, (c + 1u) % 4u);
+                else if (fresh & qm::kPadUp) w32(ov + 0x20u, (c + 3u) % 4u);
+                else if (fresh & qm::kPadCross) { list_kind = c == 0 ? 1 : c == 1 ? 2 : 3; w32(li + 0x20u, 0u); state = es::kList; draw_list(); }
+            }
+        };
+        auto run = [&](es::Macro &m, bool press, int max_frames) {
+            std::uint16_t p = m.update(ram.data(), ram.size(), press);
+            for (int f = 0; f < max_frames && m.busy(); ++f) { game(p); p = m.update(ram.data(), ram.size(), false); }
+            game(p);
+        };
+
+        // Koudelka's weapon list, cursor on the Mace James has on.
+        who = 0; state = es::kList; w32(ov + 0x20u, 0u); list_kind = 1; draw_overview(); draw_list(); w32(li + 0x20u, 1u);
+        es::Finder fd;
+        const es::Screen sc = fd.read(ram.data(), ram.size());
+        check(sc.character == 0 && sc.slot == 0 && sc.cursor == 1 && sc.rows.size() == 4 && sc.rows[1].label == "Mace" &&
+                  sc.rows[1].disabled && sc.rows.back().label == "Bare-Handed" && es::taken_by_other(ram.data(), ram.size(), sc) == 3,
+              "take from party: reads the Equip list and sees James has the Mace on");
+        w32(li + 0x20u, 2u);
+        check(es::taken_by_other(ram.data(), ram.size(), fd.read(ram.data(), ram.size())) == 0,
+              "take from party: her own Evil Horn is greyed too but is not someone else's");
+        w32(li + 0x20u, 0u);
+        check(es::taken_by_other(ram.data(), ram.size(), fd.read(ram.data(), ram.size())) == 0, "take from party: a free Rifle is not");
+        w32(li + 0x20u, 1u);
+        es::Macro m;
+        check(m.update(ram.data(), ram.size(), false) == 0u && !m.busy(), "take from party: nothing without a confirm press");
+        run(m, true, 4000);
+        check(!m.busy() && m.take_done() && m.item() == "Mace" && m.from() == 2 && owner("Mace") == 1 && owner("Evil_Horn") == 0 &&
+                  who == 0 && state == es::kOverview && r32(ov + 0x20u) == 0u,
+              "take from party: James ends Bare-Handed, Koudelka has the Mace, back on her overview");
+
+        // Armour from Edward, starting on James's page: the macro walks R1 round to Edward and back.
+        who = 2; state = es::kList; w32(ov + 0x20u, 1u); list_kind = 2; draw_overview(); draw_list(); w32(li + 0x20u, 1u);  // Water L_Mail
+        es::Macro m2;
+        run(m2, true, 4000);
+        check(m2.take_done() && owner("Water L_Mail") == 3 && owner("Air L_Mail") == 0 && who == 2,
+              "take from party: armour from Edward onto James, cycling characters with R1");
+
+        // A list that never closes (something else has the screen): the macro gives up and lets go.
+        who = 0; state = es::kList; w32(ov + 0x20u, 1u); list_kind = 2; draw_overview(); draw_list(); w32(li + 0x20u, 1u);
+        es::Macro m3;
+        m3.update(ram.data(), ram.size(), true);
+        for (int i = 0; i < es::Macro::kGiveUp + 2 && m3.busy(); ++i) m3.update(ram.data(), ram.size(), false);
+        check(!m3.busy() && !m3.take_done() && owner("Water L_Mail") == 3, "take from party: gives up when the game does not answer");
+    }
+
+    // Examine Hint (host/kdl_examine_hint.hpp): a made-up room laid out as measured. One floor triangle tagged area 4
+    // and a room script list whose Look/Open entry for area 4 allows directions 3 to 5, like the slot 3 door.
+    {
+        namespace ex = kdl_examine_hint;
+        std::vector<std::uint8_t> ram(0x00200000u, 0u);
+        auto w32 = [&](std::uint32_t va, std::uint32_t v) { std::memcpy(&ram[va & 0x001FFFFFu], &v, 4); };
+        auto w16 = [&](std::uint32_t va, std::int16_t v) { std::memcpy(&ram[va & 0x001FFFFFu], &v, 2); };
+        const std::uint32_t gm = 0x80100000u, script = 0x80101000u, player = 0x80102000u, model = 0x80103000u;
+        const std::uint32_t field = 0x80104000u, floor = 0x80105000u, vt = 0x80106000u, entry = 0x80107000u, other = 0x80107100u;
+        w32(ex::kGameManagerPtr, gm); w32(ex::kOverlayWord, 4u);
+        w32(gm + 0x378u, 1u); w32(gm + 0x370u, 1u); w32(gm + 0x328u, script);
+        w32(script + 0xC0u, player); w32(player + 0x1B8u, model);
+        w32(model + 0x34u, 0u); w32(model + 0x38u, 0u); w32(model + 0x3Cu, 3300u);
+        w32(ex::kFieldPtr, field); w32(field + 0x498u, floor);
+        w32(floor + 8u, vt); w32(vt + 0x3Cu, ex::kTriangleTest); w16(vt + 0x38u, -8);  // as in the game: the triangle data starts at the node
+        w16(floor + 14u, 1); w16(floor + 0x16u, -40); w32(floor + 0x44u, 0x00400004u);  // normals all 0: inside
+        // List: an unrelated walk-in entry first, then the Look/Open entry; head +4 is the last node.
+        w32(script + 0xA8u, other); w32(other + 4u, entry); w32(other, entry); w32(entry, other);
+        w32(other + 0x10u, 4u); w32(other + 0x14u, 5u); w32(other + 0x18u, 0xFFFFFFFFu); w32(other + 0x1Cu, 0xFFu);
+        w32(entry + 0x10u, 4u); w32(entry + 0x14u, 7u); w32(entry + 0x18u, 0xFFFFFFFFu); w32(entry + 0x1Cu, 0x38u); w32(entry + 0x20u, 2u);
+        w16(model + 0x2Eu, 2048);  // facing the door: direction 4
+        check(ex::area_at(ram.data(), ram.size(), 0, 0, 3300) == 4, "examine hint: the floor triangle gives area 4");
+        check(ex::examinable(ram.data(), ram.size()), "examine hint: on, facing the door");
+        w16(model + 0x2Eu, 0);  // direction 0, not in 0x38
+        check(!ex::examinable(ram.data(), ram.size()), "examine hint: off, facing away (the game ignores that press)");
+        w16(model + 0x2Eu, 2048);
+        ram[ex::kScreenState & 0x1FFFFFu] = 1u;
+        check(!ex::examinable(ram.data(), ram.size()), "examine hint: off while a menu or the save banner is up");
+        ram[ex::kScreenState & 0x1FFFFFu] = 0u;
+        w32(script + 0x1A4u, 2u);
+        check(!ex::examinable(ram.data(), ram.size()), "examine hint: off while a press is being acted on");
+        w32(script + 0x1A4u, 0u);
+        w32(entry + 0x18u, 10u);  // the entry now needs room state 10; the room is in state 0
+        check(!ex::examinable(ram.data(), ram.size()), "examine hint: off when the entry wants another room state");
+        w32(script + 0x150u, 10u);
+        check(ex::examinable(ram.data(), ram.size()), "examine hint: on once the room is in that state");
+        w16(floor + 44u, 1); w16(floor + 24u, 0);  // first edge now rejects points with z > 0
+        check(!ex::examinable(ram.data(), ram.size()) && ex::area_at(ram.data(), ram.size(), 0, 0, 3300) == 0,
+              "examine hint: off when standing outside the triangle");
+        check(!ex::examinable(nullptr, 0) && !ex::examinable(ram.data(), 0x1000u), "examine hint: safe on missing or short RAM");
     }
 
     std::printf("%s\n", g_failed ? "FAILED" : "all button prompt checks passed");

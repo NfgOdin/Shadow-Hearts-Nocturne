@@ -13,6 +13,8 @@
 #include "npc_duel_prompt.hpp"
 #include "kdl_item_desc.hpp"
 #include "kdl_save_hint.hpp"
+#include "kdl_equip_swap.hpp"
+#include "kdl_examine_hint.hpp"
 #include "kdl_quick_map.hpp"
 #include "coop_overlay.hpp"
 #include "coop_session.hpp"
@@ -901,6 +903,7 @@ int main(int argc, char **argv) {
         };
 
         kdl_save_hint::Tracker headless_save_hint;  // logs the save point banner (host/kdl_save_hint.hpp)
+        bool headless_examine = false;  // logs the Examine Hint (host/kdl_examine_hint.hpp)
         kdl_item_desc::Finder headless_item_finder;  // logs the highlighted item's description (host/kdl_item_desc.hpp)
         kdl_item_desc::Selection headless_item_sel;
         // Quick Map (host/kdl_quick_map.hpp): a scripted R3 tap drives it; time is the emulated 60 Hz clock.
@@ -910,6 +913,11 @@ int main(int argc, char **argv) {
         kdl_quick_map::Tap headless_map_tap;
         kdl_quick_map::Macro headless_map;
         kdl_quick_map::Macro::Step headless_map_step = kdl_quick_map::Macro::Step::Idle;
+        // Take From Party (host/kdl_equip_swap.hpp): a scripted confirm press on a greyed item drives it.
+        static_assert(kdl_equip_swap::kPadR1 == psx::kPadR1);
+        kdl_equip_swap::Macro headless_swap;
+        kdl_equip_swap::Macro::Step headless_swap_step = kdl_equip_swap::Macro::Step::Idle;
+        std::uint16_t headless_prev_pressed = 0;
         const double t0 = steady_seconds();
         const int target_frames = (max_frames > 0) ? max_frames : 60;
         gpu_link.set_threaded((cli_gpu_thread == 1) || (cfg.experimental_beta != 0 && vex.gpu_thread));
@@ -926,6 +934,21 @@ int main(int argc, char **argv) {
                     std::fprintf(stderr, "[kdl-quick-map] f=%d step %d state %u\n", f, static_cast<int>(headless_map_step),
                                  sys.mem.ram[kdl_quick_map::kStateOffset]);
                 }
+            }
+            {
+                const std::uint16_t confirm = kdl_quick_map::pad_bit(
+                    kdl_save_hint::config_button(sys.mem.ram, psx::kRamSize, 2, kdl_save_hint::Face::Cross));
+                const bool fresh = (pressed & confirm) != 0 && (headless_prev_pressed & confirm) == 0;
+                headless_prev_pressed = pressed;
+                const std::uint16_t sw = headless_swap.update(sys.mem.ram, psx::kRamSize, fresh);
+                if (headless_swap.busy() || sw) pressed = sw;
+                if (headless_swap.step() != headless_swap_step) {
+                    headless_swap_step = headless_swap.step();
+                    std::fprintf(stderr, "[kdl-equip-swap] f=%d step %d state %u character %u\n", f, static_cast<int>(headless_swap_step),
+                                 sys.mem.ram[kdl_equip_swap::kStateOffset], sys.mem.ram[kdl_equip_swap::kCharacterOffset]);
+                }
+                if (headless_swap.take_done())
+                    std::fprintf(stderr, "[kdl-equip-swap] f=%d took %s from %d\n", f, headless_swap.item().c_str(), headless_swap.from());
             }
             sys.hw.pads[0].buttons = static_cast<std::uint16_t>(~pressed);
             if (kdl_mod_engine.active_mod_count() > 0) {
@@ -946,6 +969,10 @@ int main(int argc, char **argv) {
             if (!ram_watch.empty()) report_ram_watch(f + 1, f == 0);
             if (const kdl_save_hint::Event sh = headless_save_hint.update(sys.mem.ram); sh != kdl_save_hint::Event::None) {
                 std::fprintf(stderr, "[kdl-save-hint] f=%d banner %s\n", f + 1, sh == kdl_save_hint::Event::Show ? "up" : "gone");
+            }
+            if (const bool ex = kdl_examine_hint::examinable(sys.mem.ram, psx::kRamSize); ex != headless_examine) {
+                headless_examine = ex;
+                std::fprintf(stderr, "[kdl-examine-hint] f=%d %s\n", f + 1, ex ? "on" : "off");
             }
             if (const kdl_item_desc::Selection is = headless_item_finder.update(sys.mem.ram, psx::kRamSize); is != headless_item_sel) {
                 headless_item_sel = is;
@@ -1239,6 +1266,8 @@ int main(int argc, char **argv) {
         bool toast_active = false;
         std::string toast_msg;
         bool save_prompt = false;
+        bool swap_prompt = false;
+        bool examine_prompt = false;
         int item_desc = 0;  // (where << 16) | picture of the item description drawn, 0 = none
         double last_draw_t = -1.0;
         bool force_dirty = true;
@@ -1305,11 +1334,20 @@ int main(int argc, char **argv) {
     int kdl_item_text_disc = 0;  // and the disc it was read from
     bool kdl_item_desc_on = false;
     bool kdl_save_prompt_on = false;
+    kdl_save_hint::Prompt kdl_examine_prompt;  // [BETA] Examine Hint (host/kdl_examine_hint.hpp)
+    bool kdl_examine_prompt_on = false;
     // [BETA] Quick Map (host/kdl_quick_map.hpp): an R3 tap while walking opens the game's map, another closes it.
     kdl_quick_map::Tap kdl_map_tap;
     kdl_quick_map::Macro kdl_map;
     bool kdl_map_tap_pending = false;
     bool kdl_map_pressed = false;  // the macro pressed something last step, so the next step starts from the player's pad
+    // [BETA] Take From Party (host/kdl_equip_swap.hpp): in Equip, confirm on another character's item takes it.
+    kdl_equip_swap::Macro kdl_take;
+    kdl_equip_swap::Finder kdl_take_finder;  // for the hint; the macro keeps its own
+    bool kdl_take_pressed = false;
+    bool kdl_take_confirm_down = false;
+    kdl_save_hint::Prompt kdl_take_prompt;
+    bool kdl_take_prompt_on = false;
 
     // RetroAchievements' list for Koudelka and its popups (casual only, [BETA], off in co-op). The link is made on the
     // first frame; rules: .agents/rules/retroachievements-compliance.md.
@@ -1437,6 +1475,31 @@ int main(int argc, char **argv) {
         toast_msg = msg;
         toast_until = steady_seconds() + 2.8;
         full_ui_cache.force_dirty = true;
+    };
+    // A prompt's button for the game's face button `f`: the icon of the controller in use, or a key cap with the
+    // player's key for it, or its PlayStation name. With the Modern pad layout the game's Circle and Cross trade places
+    // on the controller (psx_host_ui.cpp); keys never swap.
+    auto kdl_prompt_button = [&](kdl_save_hint::Face f, kdl_save_hint::Prompt &np) {
+        namespace pr = nocturne::prompts;
+        namespace glyph = ui_draw::glyph;
+        const pr::Look look = pr::look();
+        using Face = kdl_save_hint::Face;
+        if (look.kind == pr::Look::Pad) {
+            glyph::Button b = glyph::Button::B;
+            switch (f) {
+            case Face::Circle: b = vex.kdl_pad_modern ? glyph::Button::A : glyph::Button::B; break;
+            case Face::Cross: b = vex.kdl_pad_modern ? glyph::Button::B : glyph::Button::A; break;
+            case Face::Square: b = glyph::Button::X; break;
+            case Face::Triangle: b = glyph::Button::Y; break;
+            }
+            const std::string ic = pr::icon(look.family, b);  // Nintendo by position is handled in there
+            np.pad = glyph::at(ic, 0, np.family, np.button);
+        }
+        static constexpr int kAction[4] = {keymap::Cross, keymap::Circle, keymap::Square, keymap::Triangle};
+        static constexpr const char *kWord[4] = {"{cross}", "{circle}", "{square}", "{triangle}"};
+        const auto &keys = cfg.inputs[kAction[static_cast<int>(f)]];
+        if (!np.pad && !keys.empty()) np.key = keymap::input_name(keys.front());
+        np.word = pr::words(kWord[static_cast<int>(f)]);
     };
     if (aot_dll_mismatch) {
         toast_msg = "game.dll out of date: running SLOW interpreter. Run the Updater to rebuild Koudelka.";
@@ -2312,8 +2375,10 @@ int main(int argc, char **argv) {
         v.low_latency = (cfg.low_latency != 0);
         v.ps1_pad_modern = vex.kdl_pad_modern;
         v.ps1_save_hint = (cfg.experimental_beta != 0) && vex.kdl_save_hint;
+        v.ps1_examine_hint = (cfg.experimental_beta != 0) && vex.kdl_examine_hint;
         v.ps1_item_desc = (cfg.experimental_beta != 0) && vex.kdl_item_desc;
         v.ps1_quick_map = (cfg.experimental_beta != 0) && vex.kdl_quick_map;
+        v.ps1_equip_swap = (cfg.experimental_beta != 0) && vex.kdl_equip_swap;
         v.coop_active = coop_session.active();
         v.coop_is_host = coop_session.is_host();
         v.coop_room_code = coop::format_room_code_pretty(coop_session.room_code());
@@ -2623,12 +2688,28 @@ int main(int argc, char **argv) {
                                                        : nocturne::i18n::tr("qm.toast.save_hint_off", "Save Point Hint: OFF")));
             break;
         }
+        case C::ps1_examine_hint: {
+            vex.kdl_examine_hint = !vex.kdl_examine_hint;
+            keys_text = keymap::with_setting(keys_text, "kdl_examine_hint", vex.kdl_examine_hint ? "on" : "off");
+            persist_keys();
+            show_toast("[BETA] " + (vex.kdl_examine_hint ? nocturne::i18n::tr("qm.toast.examine_hint_on", "Examine Hint: ON")
+                                                          : nocturne::i18n::tr("qm.toast.examine_hint_off", "Examine Hint: OFF")));
+            break;
+        }
         case C::ps1_item_desc: {
             vex.kdl_item_desc = !vex.kdl_item_desc;  // the item menu watch follows it from the next frame
             keys_text = keymap::with_setting(keys_text, "kdl_item_desc", vex.kdl_item_desc ? "on" : "off");
             persist_keys();
             show_toast("[BETA] " + (vex.kdl_item_desc ? nocturne::i18n::tr("qm.toast.item_desc_on", "Item Descriptions: ON")
                                                        : nocturne::i18n::tr("qm.toast.item_desc_off", "Item Descriptions: OFF")));
+            break;
+        }
+        case C::ps1_equip_swap: {
+            vex.kdl_equip_swap = !vex.kdl_equip_swap;
+            keys_text = keymap::with_setting(keys_text, "kdl_equip_swap", vex.kdl_equip_swap ? "on" : "off");
+            persist_keys();
+            show_toast("[BETA] " + (vex.kdl_equip_swap ? nocturne::i18n::tr("qm.toast.equip_swap_on", "Take From Party: ON")
+                                                        : nocturne::i18n::tr("qm.toast.equip_swap_off", "Take From Party: OFF")));
             break;
         }
         case C::ps1_quick_map: {
@@ -3813,6 +3894,20 @@ int main(int argc, char **argv) {
                     kdl_map_tap_pending = false;
                     if (qm || kdl_map_pressed) sys.hw.pads[0].buttons = static_cast<std::uint16_t>(player_pad.buttons & ~qm);
                     kdl_map_pressed = qm != 0u;
+                    // Take From Party: a fresh confirm on a greyed item starts it; while it runs, only its presses go in.
+                    if (cfg.experimental_beta != 0 && vex.kdl_equip_swap) {
+                        const std::uint16_t cb = kdl_quick_map::pad_bit(
+                            kdl_save_hint::config_button(sys.mem.ram, psx::kRamSize, 2, kdl_save_hint::Face::Cross));
+                        const bool down = (player_pad.buttons & cb) == 0u;  // pad bits are active low
+                        const bool fresh = s == 0 && down && !kdl_take_confirm_down;
+                        if (s == 0) kdl_take_confirm_down = down;
+                        const std::uint16_t sw = kdl_take.update(sys.mem.ram, psx::kRamSize, fresh);
+                        if (kdl_take.busy() || sw || kdl_take_pressed)
+                            sys.hw.pads[0].buttons = kdl_take.busy() || sw ? static_cast<std::uint16_t>(~sw) : player_pad.buttons;
+                        kdl_take_pressed = kdl_take.busy() || sw != 0u;
+                    } else if (kdl_take.busy()) {
+                        kdl_take.reset();
+                    }
                 }
                 suppress_catchup_audio = did_coop_catchup && (s + 1 < steps);
                 if (s > 0 && coop_session.active()) {
@@ -3984,33 +4079,59 @@ int main(int argc, char **argv) {
                 const bool on = want && kdl_save_tracker.banner_up();
                 kdl_save_hint::Prompt np;
                 if (on) {
-                    namespace pr = nocturne::prompts;
-                    namespace glyph = ui_draw::glyph;
-                    const pr::Look look = pr::look();
-                    using Face = kdl_save_hint::Face;
-                    const Face menu = kdl_save_hint::menu_button(sys.mem.ram, psx::kRamSize);
-                    if (look.kind == pr::Look::Pad) {
-                        glyph::Button b = glyph::Button::B;
-                        switch (menu) {
-                        case Face::Circle: b = vex.kdl_pad_modern ? glyph::Button::A : glyph::Button::B; break;
-                        case Face::Cross: b = vex.kdl_pad_modern ? glyph::Button::B : glyph::Button::A; break;
-                        case Face::Square: b = glyph::Button::X; break;
-                        case Face::Triangle: b = glyph::Button::Y; break;
-                        }
-                        const std::string ic = pr::icon(look.family, b);  // Nintendo by position is handled in there
-                        np.pad = glyph::at(ic, 0, np.family, np.button);
-                    }
-                    static constexpr int kAction[4] = {keymap::Cross, keymap::Circle, keymap::Square, keymap::Triangle};
-                    static constexpr const char *kWord[4] = {"{cross}", "{circle}", "{square}", "{triangle}"};
-                    const auto &menu_keys = cfg.inputs[kAction[static_cast<int>(menu)]];
-                    if (!np.pad && !menu_keys.empty()) np.key = keymap::input_name(menu_keys.front());
-                    np.word = pr::words(kWord[static_cast<int>(menu)]);
+                    kdl_prompt_button(kdl_save_hint::menu_button(sys.mem.ram, psx::kRamSize), np);
                     np.text = nocturne::i18n::tr("prompts.save_point.hint", "Press {0} to make a temporary save");
                 }
                 if (on != kdl_save_prompt_on || (on && np != kdl_save_prompt)) {
                     kdl_save_prompt_on = on;
                     kdl_save_prompt = std::move(np);
                     full_ui_cache.force_dirty = true;
+                }
+            }
+            // [BETA] Examine Hint (host/kdl_examine_hint.hpp). While a press of the game's Look/Open button where the
+            // player stands, facing the way they face, would reach the room script, a prompt sits in the lower right.
+            {
+                const bool on = cfg.experimental_beta != 0 && vex.kdl_examine_hint && !coop_session.active() &&
+                                kdl_examine_hint::examinable(sys.mem.ram, psx::kRamSize);
+                kdl_save_hint::Prompt np;
+                if (on) {
+                    kdl_prompt_button(kdl_save_hint::config_button(sys.mem.ram, psx::kRamSize, 2, kdl_save_hint::Face::Cross), np);
+                    np.text = nocturne::i18n::tr("prompts.examine.hint", "{0} Examine");
+                }
+                if (on != kdl_examine_prompt_on || (on && np != kdl_examine_prompt)) {
+                    kdl_examine_prompt_on = on;
+                    kdl_examine_prompt = std::move(np);
+                    full_ui_cache.force_dirty = true;
+                }
+            }
+            // [BETA] Take From Party (host/kdl_equip_swap.hpp). While the Equip list's cursor is on an item another
+            // character has on, a prompt beside the list names them and the button that takes it.
+            {
+                const bool want = cfg.experimental_beta != 0 && vex.kdl_equip_swap && !coop_session.active() && !kdl_take.busy();
+                kdl_save_hint::Prompt np;
+                int who = 0;
+                if (want) who = kdl_equip_swap::taken_by_other(sys.mem.ram, psx::kRamSize, kdl_take_finder.read(sys.mem.ram, psx::kRamSize));
+                else kdl_take_finder.reset();
+                if (who > 0) {
+                    static constexpr const char *kName[3] = {"Koudelka", "Edward", "James"};
+                    kdl_prompt_button(kdl_save_hint::config_button(sys.mem.ram, psx::kRamSize, 2, kdl_save_hint::Face::Cross), np);
+                    np.text = nocturne::i18n::tr("prompts.equip_swap.hint", "{0} Take from {1}");
+                    if (const std::size_t at = np.text.find("{1}"); at != std::string::npos) np.text.replace(at, 3, kName[who - 1]);
+                }
+                if ((who > 0) != kdl_take_prompt_on || (who > 0 && np != kdl_take_prompt)) {
+                    kdl_take_prompt_on = who > 0;
+                    kdl_take_prompt = std::move(np);
+                    full_ui_cache.force_dirty = true;
+                }
+                if (kdl_take.take_done()) {
+                    static constexpr const char *kName[3] = {"Koudelka", "Edward", "James"};
+                    std::string item = kdl_take.item();
+                    for (char &c : item) if (c == '_') c = ' ';
+                    std::string msg = nocturne::i18n::tr("qm.toast.equip_swap_done", "Took {0} from {1}");
+                    if (const std::size_t at = msg.find("{0}"); at != std::string::npos) msg.replace(at, 3, item);
+                    if (const std::size_t at = msg.find("{1}"); at != std::string::npos && kdl_take.from() >= 0 && kdl_take.from() < 3)
+                        msg.replace(at, 3, kName[kdl_take.from()]);
+                    show_toast(msg);
                 }
             }
             // [BETA] Item Descriptions (host/kdl_item_desc.hpp). While an item list has the focus, the highlighted
@@ -4233,9 +4354,11 @@ int main(int argc, char **argv) {
             const bool show_debug_full = !photo_mode && (cfg.perf_hud == 2);
             const bool toast_active = !toast_msg.empty() && now < toast_until;
             const bool show_save_prompt = kdl_save_prompt_on && !menu_open && !photo_mode;
+            const bool show_swap_prompt = kdl_take_prompt_on && !menu_open && !photo_mode;
+            const bool show_examine_prompt = kdl_examine_prompt_on && !menu_open && !photo_mode;
             const int show_item_desc = (kdl_item_desc_on && !menu_open && !photo_mode)
                 ? (static_cast<int>(kdl_item_sel.where) << 16) | kdl_item_sel.picture : 0;
-            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov || show_debug_full || show_save_prompt ||
+            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov || show_debug_full || show_save_prompt || show_swap_prompt || show_examine_prompt ||
                                       show_item_desc != 0;
             const bool need_hud_strip = !need_full_ui && ((!photo_mode && (cfg.perf_hud == 1 || turbo_active)) || toast_active);
 
@@ -4292,6 +4415,8 @@ int main(int argc, char **argv) {
                                    full_ui_cache.show_debug_full != show_debug_full ||
                                    full_ui_cache.toast_active != toast_active ||
                                    full_ui_cache.save_prompt != show_save_prompt ||
+                                   full_ui_cache.swap_prompt != show_swap_prompt ||
+                                   full_ui_cache.examine_prompt != show_examine_prompt ||
                                    full_ui_cache.item_desc != show_item_desc ||
                                    (toast_active && full_ui_cache.toast_msg != toast_msg);
                 if (!need_redraw && show_coop_ov &&
@@ -4334,6 +4459,16 @@ int main(int argc, char **argv) {
                     }
                     if (trophy_toast) kdl_draw_toast(ui_surf);
                     if (show_save_prompt) kdl_save_hint::draw_prompt(ui_surf, kdl_save_prompt);
+                    if (show_examine_prompt && win_w > 0 && win_h > 0) {
+                        // Lower right corner of the picture: middle at game x 272, y 220, at most 88 game px wide.
+                        const int gx = dst.x * uw / win_w, gy = dst.y * uh / win_h, gw = dst.w * uw / win_w, gh = dst.h * uh / win_h;
+                        kdl_save_hint::draw_prompt_at(ui_surf, kdl_examine_prompt, gx + gw * 272 / 320, gy + gh * 220 / 240, gw * 88 / 320);
+                    }
+                    if (show_swap_prompt && win_w > 0 && win_h > 0) {
+                        // In the empty space right of the Equip list: game x 236 to 316, middle at y 200.
+                        const int gx = dst.x * uw / win_w, gy = dst.y * uh / win_h, gw = dst.w * uw / win_w, gh = dst.h * uh / win_h;
+                        kdl_save_hint::draw_prompt_at(ui_surf, kdl_take_prompt, gx + gw * 276 / 320, gy + gh * 200 / 240, gw * 84 / 320);
+                    }
                     if (show_item_desc != 0 && win_w > 0 && win_h > 0) {
                         // The game picture's place on the UI surface (the UI covers the whole window).
                         kdl_item_desc::draw(ui_surf, kdl_item_text, kdl_item_sel.where, dst.x * uw / win_w, dst.y * uh / win_h,
@@ -4369,6 +4504,8 @@ int main(int argc, char **argv) {
                     full_ui_cache.show_debug_full = show_debug_full;
                     full_ui_cache.toast_active = toast_active;
                     full_ui_cache.save_prompt = show_save_prompt;
+                    full_ui_cache.swap_prompt = show_swap_prompt;
+                    full_ui_cache.examine_prompt = show_examine_prompt;
                     full_ui_cache.item_desc = show_item_desc;
                     full_ui_cache.toast_msg = toast_active ? toast_msg : std::string();
                     full_ui_cache.last_draw_t = now;
@@ -4451,9 +4588,11 @@ int main(int argc, char **argv) {
             const bool show_debug_full = !photo_mode && (cfg.perf_hud == 2);
             const bool toast_active = !toast_msg.empty() && now < toast_until;
             const bool show_save_prompt = kdl_save_prompt_on && !menu_open && !photo_mode;
+            const bool show_swap_prompt = kdl_take_prompt_on && !menu_open && !photo_mode;
+            const bool show_examine_prompt = kdl_examine_prompt_on && !menu_open && !photo_mode;
             const int show_item_desc = (kdl_item_desc_on && !menu_open && !photo_mode)
                 ? (static_cast<int>(kdl_item_sel.where) << 16) | kdl_item_sel.picture : 0;
-            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov || show_debug_full || show_save_prompt ||
+            const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov || show_debug_full || show_save_prompt || show_swap_prompt || show_examine_prompt ||
                                       show_item_desc != 0;
             const bool need_hud_strip = !need_full_ui && ((!photo_mode && (cfg.perf_hud == 1 || turbo_active)) || toast_active);
             if (need_hud_strip && win_w > 0 && win_h > 0) {
@@ -4518,6 +4657,8 @@ int main(int argc, char **argv) {
                                    full_ui_cache.show_debug_full != show_debug_full ||
                                    full_ui_cache.toast_active != toast_active ||
                                    full_ui_cache.save_prompt != show_save_prompt ||
+                                   full_ui_cache.swap_prompt != show_swap_prompt ||
+                                   full_ui_cache.examine_prompt != show_examine_prompt ||
                                    full_ui_cache.item_desc != show_item_desc ||
                                    (toast_active && full_ui_cache.toast_msg != toast_msg);
                 if (!need_redraw && show_coop_ov &&
@@ -4561,6 +4702,16 @@ int main(int argc, char **argv) {
                     }
                     if (trophy_toast) kdl_draw_toast(ui_surf);
                     if (show_save_prompt) kdl_save_hint::draw_prompt(ui_surf, kdl_save_prompt);
+                    if (show_examine_prompt && win_w > 0 && win_h > 0) {
+                        // Lower right corner of the picture: middle at game x 272, y 220, at most 88 game px wide.
+                        const int gx = dst.x * uw / win_w, gy = dst.y * uh / win_h, gw = dst.w * uw / win_w, gh = dst.h * uh / win_h;
+                        kdl_save_hint::draw_prompt_at(ui_surf, kdl_examine_prompt, gx + gw * 272 / 320, gy + gh * 220 / 240, gw * 88 / 320);
+                    }
+                    if (show_swap_prompt && win_w > 0 && win_h > 0) {
+                        // In the empty space right of the Equip list: game x 236 to 316, middle at y 200.
+                        const int gx = dst.x * uw / win_w, gy = dst.y * uh / win_h, gw = dst.w * uw / win_w, gh = dst.h * uh / win_h;
+                        kdl_save_hint::draw_prompt_at(ui_surf, kdl_take_prompt, gx + gw * 276 / 320, gy + gh * 200 / 240, gw * 84 / 320);
+                    }
                     if (show_item_desc != 0 && win_w > 0 && win_h > 0) {
                         // The game picture's place on the UI surface (the UI covers the whole window).
                         kdl_item_desc::draw(ui_surf, kdl_item_text, kdl_item_sel.where, dst.x * uw / win_w, dst.y * uh / win_h,
@@ -4600,6 +4751,8 @@ int main(int argc, char **argv) {
                     full_ui_cache.show_debug_full = show_debug_full;
                     full_ui_cache.toast_active = toast_active;
                     full_ui_cache.save_prompt = show_save_prompt;
+                    full_ui_cache.swap_prompt = show_swap_prompt;
+                    full_ui_cache.examine_prompt = show_examine_prompt;
                     full_ui_cache.item_desc = show_item_desc;
                     full_ui_cache.toast_msg = toast_active ? toast_msg : std::string();
                     full_ui_cache.last_draw_t = now;

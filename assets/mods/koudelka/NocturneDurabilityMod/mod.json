@@ -1,12 +1,12 @@
 {
   "id": "kdl_nocturne_durability",
   "name": "Nocturne Durability Mod",
-  "version": "1.1.0",
+  "version": "1.2.1",
   "author": "Nocturne",
   "game": "koudelka",
   "coop_safe": true,
   "category": "HUD",
-  "description": "Standalone Koudelka weapon durability HUD (Co-op Safe): live current/max durability for whichever weapon you highlight in the Equip, Items or Battle Weapon menus, and the party's equipped weapons in the main menu. Outside the menu the equipped gauges fade in for a few seconds when a value changes. Drawn in the game's own parchment menu style.",
+  "description": "Standalone Koudelka weapon durability and mastery HUD (Co-op Safe): live current/max durability for whichever weapon you highlight in the Equip, Items or Battle Weapon menus, and in the main menu the party's equipped weapons plus each character's weapon skill and spell levels with progress to the next level. Elsewhere the gauges fade in for a few seconds when a value changes. Drawn in the game's own parchment menu style.",
   "settings": [
     {
       "key": "show_menu_durability",
@@ -32,12 +32,26 @@
     {
       "key": "change_seconds",
       "label": "Show After Change (seconds)",
-      "description": "How long the equipped gauges stay up after a durability change",
+      "description": "How long the gauges stay up after a durability or mastery change",
       "type": "int",
       "default": 3,
       "min": 1,
       "max": 10,
       "step": 1
+    },
+    {
+      "key": "show_mastery_menu",
+      "label": "Mastery in Main Menu",
+      "description": "Show each character's equipped weapon skill and their five most used spells, with progress to the next level, while the main menu is open",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "show_mastery_gain",
+      "label": "Mastery Gains",
+      "description": "Fade in a gauge for a few seconds when a weapon skill or spell gains experience",
+      "type": "bool",
+      "default": true
     },
     {
       "key": "low_durability_warn",
@@ -52,7 +66,7 @@
     {
       "key": "toggle_key",
       "label": "Toggle Hotkey",
-      "description": "In-game key to show/hide Nocturne Durability Mod overlays",
+      "description": "In-game key to show/hide the durability and mastery gauges",
       "type": "hotkey",
       "default": "8"
     }

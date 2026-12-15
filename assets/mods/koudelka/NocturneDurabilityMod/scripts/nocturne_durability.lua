@@ -1,5 +1,5 @@
 -- ============================================================================
--- Nocturne Durability Mod v1.1.0: Koudelka (PS1) weapon durability
+-- Nocturne Durability Mod v1.2.1: Koudelka (PS1) weapon durability
 -- Co-op Safe (client-side, read-only HUD and callouts)
 --   - Live durability for whichever weapon is highlighted in Equip,
 --     Items -> Weapon and Battle -> Action -> Weapon.
@@ -18,7 +18,9 @@ local INK = "#3A2414"
 local INK_SOFT = "#5C3A20"
 local BAR_BG = "#6A4428"
 
-local OVL_MENU = 4   -- 0x800B6DF0: 4 = main menu or level up, 5 = field or battle
+-- 0x800B6DF0 is 4 for the field and its menus, 5 for battle. The main menu's top level also has the menu state
+-- byte at 0x800AE630 on 1 and the screen word at 0x800AC720 on 9 (2 walking, 3 under the save point banner).
+local OVL_FIELD = 4
 
 local FPS = 60
 local FADE_IN = 0.25
@@ -74,7 +76,7 @@ function on_boot()
 end
 
 function on_game_ready()
-    log("Nocturne Durability Mod v1.1.0 ready (Co-op Safe)")
+    log("Nocturne Durability Mod v1.2.1 ready (Co-op Safe)")
 end
 
 function on_battle_start()
@@ -93,7 +95,7 @@ function on_frame()
     if not hud_visible or not is_in_game() then return end
     local f = frame()
     local ovl = floor(read_u32(0x000B6DF0))
-    local in_menu = (ovl == OVL_MENU)
+    local in_menu = (ovl == OVL_FIELD) and read_u8(0x000AE630) == 1 and floor(read_u32(0x000AC720)) == 9
 
     local drew_menu_card = false
     if get_setting("show_menu_durability", 1) ~= 0 then
@@ -172,7 +174,8 @@ function on_frame()
     local panel_w = 220
     local panel_h = 30 + (#items * 22)
     local px = 960 - panel_w - 18
-    local py = 88
+    -- In the main menu it sits under the command list; elsewhere at the top right.
+    local py = in_menu and 440 or 88
     panel(px, py, panel_w, panel_h, a)
     draw_text(px + 12, py + 8, "EQUIPPED DURABILITY", 10, INK_SOFT, floor(255 * a))
     local y = py + 26

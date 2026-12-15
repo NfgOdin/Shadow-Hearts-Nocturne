@@ -42,17 +42,18 @@
       "id": "kdl_nocturne_durability",
       "folder": "NocturneDurabilityMod",
       "name": "Nocturne Durability Mod",
-      "version": "1.1.0",
+      "version": "1.2.1",
       "author": "Nocturne",
       "game": "koudelka",
       "install_scope": "game",
       "coop_safe": true,
       "category": "HUD",
-      "description": "Standalone Koudelka weapon durability HUD (Co-op Safe): live current/max durability for the weapon you highlight in the menus, the party's equipped weapons in the main menu, and equipped gauges that fade in for a few seconds when a value changes. Drawn in the game's parchment menu style.",
+      "description": "Standalone Koudelka weapon durability and mastery HUD (Co-op Safe): live durability for the weapon you highlight in the menus, and in the main menu the party's equipped weapons, weapon skill and spell levels. Gauges fade in for a few seconds when a value changes. Drawn in the game's parchment menu style.",
       "repo_path": "assets/mods/koudelka/NocturneDurabilityMod",
       "files": [
         "mod.json",
-        "scripts/nocturne_durability.lua"
+        "scripts/nocturne_durability.lua",
+        "scripts/nocturne_mastery.lua"
       ]
     },
     {

@@ -853,7 +853,9 @@ std::string tooltip_for_control_id(const std::string &id) {
     else if (id == "set_kdl_cas") fallback = "AMD Contrast Adaptive Sharpening to bring out surface detail without halo artifacts.";
     else if (id == "set_kdl_fxaa") fallback = "Post-process FXAA anti-aliasing to smooth jagged polygon edges on Koudelka 3D models.";
     else if (id == "set_kdl_save_hint") fallback = "[BETA] When the circled S shows up in a Koudelka save room, a message names the button that opens the temporary save: your controller's icon, or your key.";
+    else if (id == "set_kdl_examine_hint") fallback = "[BETA] While you walk around in Koudelka, a prompt shows in the lower right corner when pressing Look/Open where you stand, facing the way you face, would examine something or open a door. It names your controller's button, or your key.";
     else if (id == "set_kdl_item_desc") fallback = "[BETA] In Koudelka's item menu, the highlighted item's description shows next to the list, in the field and in battle. It is read from your disc, so it stays in English.";
+    else if (id == "set_kdl_equip_swap") fallback = "[BETA] In Koudelka's Equip screen, confirm on a greyed item another character has on and it moves over. They are left with None (Bare-Handed for a weapon) and the game recalculates both. It works the menus for you, so it takes about two seconds.";
     else if (id == "set_kdl_quick_map") fallback = "[BETA] Tap R3 while walking in Koudelka to open the map; tap again to go back. It works the menu for you, so the map is up after about two seconds. Holding R3 still fast-forwards.";
     else if (id == "set_kdl_pad_modern") fallback = "[BETA] Swaps A/Cross (Confirm) and B/Circle (Cancel) on Koudelka controllers.";
     else if (id == "set_hud_anchor") fallback = "Keeps 2D menus, battle HUD, and the Judgment Ring centered in a clean 4:3/16:9 safe zone on widescreen/ultrawide displays.";
