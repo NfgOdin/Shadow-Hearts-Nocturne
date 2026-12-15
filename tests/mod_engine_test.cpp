@@ -409,6 +409,68 @@ void test_all_bundled_mods_load_in_lua54() {
     check(checked == 3 || checked == 0, "All bundled catalog Lua mods smoke-tested when run from repo root");
 }
 
+// Nocturne Mastery (issue #20): the main menu panel says how many more uses reach the next level.
+void test_kdl_mastery_uses() {
+    const std::filesystem::path rel = "assets/mods/koudelka/NocturneDurabilityMod/scripts/nocturne_mastery.lua";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(rel, ec)) return;  // run from the repo root only
+    std::ifstream ifs(rel);
+    std::ostringstream oss;
+    oss << ifs.rdbuf();
+
+    std::vector<std::uint8_t> ram(0x00200000u, 0x00u);
+    auto w32 = [&](std::uint32_t va, std::uint32_t v) { std::memcpy(ram.data() + (va & 0x1FFFFFu), &v, 4); };
+    auto w16 = [&](std::uint32_t va, std::uint16_t v) { std::memcpy(ram.data() + (va & 0x1FFFFFu), &v, 2); };
+    const std::uint32_t root = 0x800B6000u, actor = 0x801D0FB8u, gm = 0x80120000u, tbl = 0x80121000u;
+    w32(0x800B59A0u, root); w32(root - 0x44u, actor);  // is_in_game
+    w32(0x800AF470u, gm); w32(gm + 0xB0u, tbl); w32(tbl + 4u, actor);
+    std::memcpy(ram.data() + ((actor + 0x146u) & 0x1FFFFFu), "Koudelka", 8);
+    w16(actor + 0x576u, 0xEEEEu); w16(actor + 0x596u, 0xFFFFu);
+    w32(0x800B4DD0u, 0x801D92CCu);   // an empty bag: bare hands, weapon class 0
+    w16(actor + 0x560u, 160u);        // four bare-handed hits
+    w16(actor + 0x578u, 90u);         // Heal used three times
+    w32(0x800B6DF0u, 4u); ram[0x000AE630u] = 1u; w32(0x800AC720u, 9u);  // the main menu's top level
+
+    mod_engine::detail::LuaScript sc;
+    check(sc.load_source("nocturne_mastery", "nocturne_mastery.lua", oss.str()), "mastery: script loads");
+    std::vector<mod_engine::CanvasCmd> cmds;
+    mod_engine::detail::ScriptHostCtx ctx{};
+    ctx.ram = ram.data();
+    ctx.ram_size = ram.size();
+    ctx.canvas_cmds = &cmds;
+    sc.call_hook("on_boot", ctx);
+    auto bar_texts = [&](std::uint64_t frame) {
+        cmds.clear();
+        ctx.frame_index = frame;
+        sc.call_hook("on_frame", ctx);
+        std::vector<std::string> out;
+        for (const auto &c : cmds)
+            if (c.kind == mod_engine::CanvasCmd::Kind::Bar) out.push_back(c.text);
+        return out;
+    };
+    auto has = [](const std::vector<std::string> &v, const std::string &s) {
+        for (const auto &x : v) if (x == s) return true;
+        return false;
+    };
+    auto t = bar_texts(10);
+    check(has(t, "LV 1   22 more"), "mastery: 160 weapon points is 22 more attacks to level 2 (40 each, 1024 a level)");
+    check(has(t, "LV 1   32 more"), "mastery: 90 Heal points is 32 more casts (30 each)");
+
+    w16(actor + 0x578u, 1100u);  // a level up: 76 into level 2
+    t = bar_texts(20);
+    check(has(t, "LV 2   32 more"), "mastery: counts restart on the new level");
+
+    w16(actor + 0x57Au, 0u);       // Fortify STR, never used
+    t = bar_texts(30);
+    w16(actor + 0x57Au, 100u);     // one cast seen in play gave 100, not the guide's 80
+    t = bar_texts(40);
+    check(has(t, "LV 1   10 more"), "mastery: a gain seen in play replaces the guide value");
+
+    sc.settings_store["mastery_points"] = 1.0;
+    t = bar_texts(50);
+    check(has(t, "LV 1   160") && has(t, "LV 2   76"), "mastery: Mastery as Points shows the raw points");
+}
+
 void test_cheat_engine_ps2_and_ps1() {
     std::error_code ec;
     const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "nocturne_cheat_engine_test";
@@ -616,6 +678,7 @@ int main() {
     test_pnach_priority_and_shared_coop_safety();
     test_4game_semantic_apis();
     test_all_bundled_mods_load_in_lua54();
+    test_kdl_mastery_uses();
     test_cheat_engine_ps2_and_ps1();
     if (g_fails == 0) {
         std::printf("ALL MOD ENGINE TESTS PASSED!\n");
