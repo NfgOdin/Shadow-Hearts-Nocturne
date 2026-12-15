@@ -49,6 +49,7 @@ double g_sum_present_ms = 0.0;
 double g_sum_upload_ms = 0.0;
 double g_sum_gpu_ms = 0.0;
 std::uint64_t g_frame_counter = 0;
+std::uint64_t g_fast_re_presents = 0;
 
 bool g_last_ov_active = false;
 std::uint32_t g_last_ov_w = 0;
@@ -157,6 +158,7 @@ bool init(void *hwnd, std::uint32_t width, std::uint32_t height, const Settings 
     const bool sl_log = (std::getenv("NFG_RTX_SL_LOG") != nullptr) || (std::getenv("NOCTURNE_RTX_SL_LOG") != nullptr);
     const bool headless = (std::getenv("NFG_RTX_HEADLESS") != nullptr) || (std::getenv("NOCTURNE_RTX_HEADLESS") != nullptr);
     g_frame_counter = 0;
+    g_fast_re_presents = 0;
     g_last_fmv = false;
     g_last_present_ms = 0.0;
     g_last_upload_ms = 0.0;
@@ -236,8 +238,9 @@ void shutdown() {
         const auto &st = g_presenter.last_stats();
         const double n = static_cast<double>(g_frame_counter);
         std::fprintf(stderr,
-                     "[nfg-rtx-psx] session summary: frames=%llu avg present=%.2f ms (Up %.2f / GPU %.2f) | last: DLSS=%s (%ux%u->%ux%u) VRAM=%llu/%llu MB\n",
+                     "[nfg-rtx-psx] session summary: frames=%llu fast_hold=%llu avg present=%.2f ms (Up %.2f / GPU %.2f) | last: DLSS=%s (%ux%u->%ux%u) VRAM=%llu/%llu MB\n",
                      static_cast<unsigned long long>(g_frame_counter),
+                     static_cast<unsigned long long>(g_fast_re_presents),
                      g_sum_present_ms / n, g_sum_upload_ms / n, g_sum_gpu_ms / n,
                      st.dlss_status ? st.dlss_status : "Off",
                      st.render_w, st.render_h, st.output_w, st.output_h,
@@ -348,6 +351,34 @@ bool present(const std::uint32_t *rgba,
     g_last_present_ms = (g_last_present_ms <= 0.0) ? ms : (g_last_present_ms * 0.85 + ms * 0.15);
     g_last_upload_ms = (g_last_upload_ms <= 0.0) ? st.upload_ms : (g_last_upload_ms * 0.85 + st.upload_ms * 0.15);
     g_last_gpu_ms = (g_last_gpu_ms <= 0.0) ? st.gpu_exec_ms : (g_last_gpu_ms * 0.85 + st.gpu_exec_ms * 0.15);
+    return ok;
+}
+
+bool needs_full_redraw() noexcept {
+    if (!g_active.load(std::memory_order_acquire)) return true;
+    std::lock_guard<std::mutex> lock(g_rtx_mu);
+    return !g_active.load(std::memory_order_relaxed) || !g_presenter.is_initialized() || g_presenter.needs_full_redraw();
+}
+
+bool re_present() {
+    if (!g_active.load(std::memory_order_acquire)) return false;
+    const auto t0 = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(g_rtx_mu);
+    if (!g_active.load(std::memory_order_relaxed) || !g_presenter.is_initialized() || g_presenter.needs_full_redraw()) {
+        return false;
+    }
+    const bool ok = g_presenter.re_present(g_settings.vsync);
+    if (ok) {
+        const auto t1 = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        ++g_frame_counter;
+        ++g_fast_re_presents;
+        g_sum_present_ms += ms;
+        g_sum_gpu_ms += ms;
+        g_last_present_ms = (g_last_present_ms <= 0.0) ? ms : (g_last_present_ms * 0.85 + ms * 0.15);
+        g_last_upload_ms *= 0.85;
+        g_last_gpu_ms = (g_last_gpu_ms <= 0.0) ? ms : (g_last_gpu_ms * 0.85 + ms * 0.15);
+    }
     return ok;
 }
 

@@ -699,7 +699,11 @@ void main(uint3 dtid : SV_DispatchThreadID) {
 
     float2 h_coord = ((float2(dtid.xy) + 0.5f) * float2(g_half_w, g_half_h)) / float2(g_full_w, g_full_h) - 0.5f;
     int2 h0 = clamp(int2(floor(h_coord)), int2(0, 0), int2(int(g_half_w) - 1, int(g_half_h) - 1));
+    int2 h_near = clamp(int2(round(h_coord)), int2(0, 0), int2(int(g_half_w) - 1, int(g_half_h) - 1));
     float2 f = saturate(h_coord - float2(h0));
+
+    float4 nr_center = g_half_norm_rough.Load(int3(h_near, 0));
+    float3 n_ref = normalize(length(nr_center.xyz) > 1e-4f ? nr_center.xyz : float3(0.0f, 0.0f, -1.0f));
 
     float4 sum_illum = float4(0.0f, 0.0f, 0.0f, 0.0f);
     float4 sum_nr    = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -715,17 +719,19 @@ void main(uint3 dtid : SV_DispatchThreadID) {
                             int2(0, 0), int2(int(g_full_w) - 1, int(g_full_h) - 1));
             float dj = g_curr_depth.Load(int3(dp, 0));
             float bil = ((ox == 0) ? (1.0f - f.x) : f.x) * ((oy == 0) ? (1.0f - f.y) : f.y);
-            float w = max(bil, 1e-4f) * exp(-abs(dj - dc) * 40.0f);
+            float4 nr_tap = g_half_norm_rough.Load(int3(hp, 0));
+            float3 n_tap = normalize(length(nr_tap.xyz) > 1e-4f ? nr_tap.xyz : n_ref);
+            float nd = saturate(dot(n_ref, n_tap));
+            float w = max(bil, 1e-4f) * exp(-abs(dj - dc) * 40.0f) * pow(nd * 0.85f + 0.15f, 3.0f);
             sum_illum += g_half_illum.Load(int3(hp, 0)) * w;
-            sum_nr    += g_half_norm_rough.Load(int3(hp, 0)) * w;
+            sum_nr    += nr_tap * w;
             sum_hit   += g_half_hit_dist.Load(int3(hp, 0)) * w;
             sum_w     += w;
         }
     }
 
-    int2 h_near = clamp(int2(round(h_coord)), int2(0, 0), int2(int(g_half_w) - 1, int(g_half_h) - 1));
     float4 illum = (sum_w > 1e-5f) ? (sum_illum / sum_w) : g_half_illum.Load(int3(h_near, 0));
-    float4 nr    = (sum_w > 1e-5f) ? (sum_nr / sum_w) : g_half_norm_rough.Load(int3(h_near, 0));
+    float4 nr    = (sum_w > 1e-5f) ? (sum_nr / sum_w) : nr_center;
     float  sdist = (sum_w > 1e-5f) ? (sum_hit / sum_w) : g_half_hit_dist.Load(int3(h_near, 0));
 
     float3 N_shade = normalize(length(nr.xyz) > 1e-4f ? nr.xyz : float3(0.0f, 0.0f, -1.0f));
@@ -778,6 +784,9 @@ struct DxrScene::Impl {
     ComPtr<ID3D12Resource> vb_upload[kFrameSlots];
     ComPtr<ID3D12Resource> attribs_upload[kFrameSlots];
     ComPtr<ID3D12Resource> instance_upload[kFrameSlots];
+    DxrVertexPos *vb_ptr[kFrameSlots] = {};
+    DxrTriAttribGpu *attribs_ptr[kFrameSlots] = {};
+    D3D12_RAYTRACING_INSTANCE_DESC *inst_ptr[kFrameSlots] = {};
     ComPtr<ID3D12Resource> vb_default;
     ComPtr<ID3D12Resource> attribs_default;
     ComPtr<ID3D12Resource> blas_result;
@@ -918,9 +927,24 @@ struct DxrScene::Impl {
         return true;
     }
 
+    void unmap_uploads() {
+        for (std::uint32_t s = 0; s < kFrameSlots; ++s) {
+            if (instance_upload[s] && inst_ptr[s]) instance_upload[s]->Unmap(0, nullptr);
+            if (attribs_upload[s] && attribs_ptr[s]) attribs_upload[s]->Unmap(0, nullptr);
+            if (vb_upload[s] && vb_ptr[s]) vb_upload[s]->Unmap(0, nullptr);
+            inst_ptr[s] = nullptr;
+            attribs_ptr[s] = nullptr;
+            vb_ptr[s] = nullptr;
+            instance_upload[s].Reset();
+            attribs_upload[s].Reset();
+            vb_upload[s].Reset();
+        }
+    }
+
     bool ensure_capacity(std::uint32_t needed_tris) {
         const std::uint32_t target = std::clamp(needed_tris, 4096u, kMaxTriangles);
-        if (capacity_tris >= target && blas_result && tlas_result && scratch) {
+        if (capacity_tris >= target && blas_result && tlas_result && scratch &&
+            vb_ptr[0] && vb_ptr[1] && attribs_ptr[0] && attribs_ptr[1] && inst_ptr[0] && inst_ptr[1]) {
             return true;
         }
         std::uint32_t alloc_tris = std::max(4096u, capacity_tris ? capacity_tris : 4096u);
@@ -932,11 +956,7 @@ struct DxrScene::Impl {
         scratch.Reset();
         tlas_result.Reset();
         blas_result.Reset();
-        for (std::uint32_t s = 0; s < kFrameSlots; ++s) {
-            instance_upload[s].Reset();
-            attribs_upload[s].Reset();
-            vb_upload[s].Reset();
-        }
+        unmap_uploads();
         attribs_default.Reset();
         vb_default.Reset();
         capacity_tris = 0;
@@ -947,15 +967,26 @@ struct DxrScene::Impl {
         const std::uint64_t vb_bytes = static_cast<std::uint64_t>(alloc_tris) * 3ull * sizeof(DxrVertexPos);
         const std::uint64_t attr_bytes = static_cast<std::uint64_t>(alloc_tris) * sizeof(DxrTriAttribGpu);
         const std::uint64_t inst_bytes = align_up(sizeof(D3D12_RAYTRACING_INSTANCE_DESC), 256ull);
+        D3D12_RANGE zero_r{0, 0};
         for (std::uint32_t s = 0; s < kFrameSlots; ++s) {
+            void *vp = nullptr;
+            void *ap = nullptr;
+            void *ip = nullptr;
             if (!create_dxr_buffer(dev, vb_bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE,
                                    D3D12_RESOURCE_STATE_GENERIC_READ, vb_upload[s]) ||
                 !create_dxr_buffer(dev, attr_bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE,
                                    D3D12_RESOURCE_STATE_GENERIC_READ, attribs_upload[s]) ||
                 !create_dxr_buffer(dev, inst_bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE,
-                                   D3D12_RESOURCE_STATE_GENERIC_READ, instance_upload[s])) {
+                                   D3D12_RESOURCE_STATE_GENERIC_READ, instance_upload[s]) ||
+                FAILED(vb_upload[s]->Map(0, &zero_r, &vp)) ||
+                FAILED(attribs_upload[s]->Map(0, &zero_r, &ap)) ||
+                FAILED(instance_upload[s]->Map(0, &zero_r, &ip))) {
+                unmap_uploads();
                 return false;
             }
+            vb_ptr[s] = static_cast<DxrVertexPos *>(vp);
+            attribs_ptr[s] = static_cast<DxrTriAttribGpu *>(ap);
+            inst_ptr[s] = static_cast<D3D12_RAYTRACING_INSTANCE_DESC *>(ip);
         }
         if (!create_dxr_buffer(dev, vb_bytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_NONE,
                                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, vb_default) ||
@@ -1023,11 +1054,7 @@ struct DxrScene::Impl {
         scratch.Reset();
         tlas_result.Reset();
         blas_result.Reset();
-        for (std::uint32_t s = 0; s < kFrameSlots; ++s) {
-            instance_upload[s].Reset();
-            attribs_upload[s].Reset();
-            vb_upload[s].Reset();
-        }
+        unmap_uploads();
         attribs_default.Reset();
         vb_default.Reset();
         half_up_pso.Reset();
@@ -1097,17 +1124,10 @@ bool DxrScene::build_and_trace(ID3D12GraphicsCommandList4 *cmd_list, const DxrTr
         }
 
         const std::uint32_t build_tris = std::max(1u, count);
+        if (!impl_->vb_ptr[slot] || !impl_->attribs_ptr[slot] || !impl_->inst_ptr[slot]) return false;
         {
-            void *vb_ptr = nullptr;
-            void *attr_ptr = nullptr;
-            D3D12_RANGE zero_r{0, 0};
-            if (FAILED(impl_->vb_upload[slot]->Map(0, &zero_r, &vb_ptr)) ||
-                FAILED(impl_->attribs_upload[slot]->Map(0, &zero_r, &attr_ptr))) {
-                if (vb_ptr) impl_->vb_upload[slot]->Unmap(0, nullptr);
-                return false;
-            }
-            auto *v_out = static_cast<DxrVertexPos *>(vb_ptr);
-            auto *a_out = static_cast<DxrTriAttribGpu *>(attr_ptr);
+            DxrVertexPos *v_out = impl_->vb_ptr[slot];
+            DxrTriAttribGpu *a_out = impl_->attribs_ptr[slot];
             if (count == 0u) {
                 v_out[0] = {0.0f, 0.0f, -100.0f};
                 v_out[1] = {0.0f, 0.0f, -100.0f};
@@ -1148,15 +1168,10 @@ bool DxrScene::build_and_trace(ID3D12GraphicsCommandList4 *cmd_list, const DxrTr
                     };
                 }
             }
-            impl_->vb_upload[slot]->Unmap(0, nullptr);
-            impl_->attribs_upload[slot]->Unmap(0, nullptr);
         }
 
         {
-            void *inst_ptr = nullptr;
-            D3D12_RANGE zero_r{0, 0};
-            if (FAILED(impl_->instance_upload[slot]->Map(0, &zero_r, &inst_ptr))) return false;
-            auto *inst = static_cast<D3D12_RAYTRACING_INSTANCE_DESC *>(inst_ptr);
+            D3D12_RAYTRACING_INSTANCE_DESC *inst = impl_->inst_ptr[slot];
             std::memset(inst, 0, sizeof(*inst));
             inst->Transform[0][0] = 1.0f;
             inst->Transform[1][1] = 1.0f;
@@ -1166,7 +1181,6 @@ bool DxrScene::build_and_trace(ID3D12GraphicsCommandList4 *cmd_list, const DxrTr
             inst->InstanceContributionToHitGroupIndex = 0;
             inst->Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE;
             inst->AccelerationStructure = impl_->blas_result->GetGPUVirtualAddress();
-            impl_->instance_upload[slot]->Unmap(0, nullptr);
         }
 
         D3D12_RESOURCE_BARRIER to_copy[2] = {};

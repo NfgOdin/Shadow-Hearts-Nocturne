@@ -1136,6 +1136,108 @@ int main(int argc, char **argv) {
         }
     }
 
+    // Test 10: Temporal MV bypass when DLSS/RR/FG are Off, and clean cut_reset upon re-enabling
+    {
+        cfg.dlss_mode = nfg::rtx::DlssMode::Off;
+        cfg.nis_sharpen = true;
+        cfg.nis_sharpness = 0.25f;
+        cfg.frame_gen = false;
+        cfg.rt_shadows = false;
+        cfg.rt_reflections = false;
+        cfg.ray_reconstruction = false;
+        if (!presenter.update_config(cfg, 1280u, 720u)) {
+            std::fprintf(stderr, "[FAIL] Test 10 update_config (NIS-only) failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        std::vector<std::uint8_t> t10_rgba;
+        std::vector<float> t10_depth;
+        render_synthetic_scene(1280u, 720u, 420, 260, 220, false, t10_rgba, t10_depth);
+        for (int f = 0; f < 2; ++f) {
+            nfg::rtx::RtxFrameSubmitDesc d10{};
+            d10.rgba8_pixels = t10_rgba.data();
+            d10.render_w = 1280u;
+            d10.render_h = 720u;
+            d10.depth_r32f = t10_depth.data();
+            d10.depth_w = 1280u;
+            d10.depth_h = 720u;
+            d10.force_reset = (f == 0);
+            if (!presenter.submit_frame_ex(d10)) {
+                std::fprintf(stderr, "[FAIL] Test 10 submit_frame_ex (NIS-only) failed at %d\n", f);
+                sl.shutdown();
+                presenter.shutdown();
+                dev.shutdown();
+                return 1;
+            }
+        }
+        const auto st10_off = presenter.last_stats();
+        std::vector<std::uint8_t> out10_off;
+        std::uint32_t w10 = 0, h10 = 0;
+        if (!presenter.readback_present_rgba8(out10_off, w10, h10)) {
+            std::fprintf(stderr, "[FAIL] Test 10 readback (NIS-only) failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        const double luma_off = region_mean_luma(out10_off, w10, 460, 300, 600, 440);
+        std::printf("[Test 10A] Temporal bypassed (NIS-only): dlss=%d nis=%d fg_luma=%.1f\n",
+                    st10_off.dlss_ran ? 1 : 0, st10_off.nis_ran ? 1 : 0, luma_off);
+        if (st10_off.dlss_ran || !st10_off.nis_ran || luma_off <= 80.0) {
+            std::fprintf(stderr, "[FAIL] Test 10A NIS-only temporal bypass check failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+
+        cfg.dlss_mode = nfg::rtx::DlssMode::Quality;
+        cfg.nis_sharpen = false;
+        if (!presenter.update_config(cfg, 1280u, 720u)) {
+            std::fprintf(stderr, "[FAIL] Test 10B update_config (DLSS Quality) failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        nfg::rtx::RtxFrameSubmitDesc d10_on{};
+        d10_on.rgba8_pixels = t10_rgba.data();
+        d10_on.render_w = 1280u;
+        d10_on.render_h = 720u;
+        d10_on.depth_r32f = t10_depth.data();
+        d10_on.depth_w = 1280u;
+        d10_on.depth_h = 720u;
+        d10_on.force_reset = false;
+        if (!presenter.submit_frame_ex(d10_on)) {
+            std::fprintf(stderr, "[FAIL] Test 10B submit_frame_ex (re-enabled DLSS) failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        const auto st10_on = presenter.last_stats();
+        std::vector<std::uint8_t> out10_on;
+        if (!presenter.readback_present_rgba8(out10_on, w10, h10)) {
+            std::fprintf(stderr, "[FAIL] Test 10B readback (re-enabled DLSS) failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        const double luma_on = region_mean_luma(out10_on, w10, 460, 300, 600, 440);
+        std::printf("[Test 10B] Temporal re-enabled: cut_reset=%d dlss=%d fg_luma=%.1f\n",
+                    st10_on.cut_reset ? 1 : 0, st10_on.dlss_ran ? 1 : 0, luma_on);
+        if (!st10_on.cut_reset || !st10_on.dlss_ran || luma_on <= 80.0) {
+            std::fprintf(stderr, "[FAIL] Test 10B cut_reset / DLSS re-enable check failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+    }
+
     // Test 4: Clean Shutdown (sl.shutdown() before destroying D3D12 presenter & device)
     dev.wait_idle();
     sl.shutdown();

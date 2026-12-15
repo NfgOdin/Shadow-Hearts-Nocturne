@@ -81,6 +81,8 @@ bool present(const std::uint32_t *rgba,
              std::uint32_t vp_w,
              std::uint32_t vp_h,
              bool is_fmv);
+bool needs_full_redraw() noexcept;
+bool re_present();
 HudStats hud_stats();
 std::string format_diagnostic_line();
 
@@ -95,6 +97,8 @@ inline bool is_active() noexcept { return false; }
 inline void resize(std::uint32_t, std::uint32_t) {}
 inline void set_overlay(const std::uint32_t *, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, bool) {}
 inline bool present(const std::uint32_t *, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, bool) { return false; }
+inline bool needs_full_redraw() noexcept { return true; }
+inline bool re_present() { return false; }
 inline HudStats hud_stats() { return {}; }
 inline std::string format_diagnostic_line() { return {}; }
 

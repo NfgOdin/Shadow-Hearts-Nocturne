@@ -328,6 +328,8 @@ struct RtxPresenter::Impl {
     std::uint32_t dlss_g_ww = 0;
     std::uint32_t dlss_g_wh = 0;
     bool has_prev_frame = false;
+    std::uint32_t vram_poll_countdown = 0u;
+    bool last_vram_capped = false;
 
     static ReflexMode effective_reflex_mode(const RtxConfig &c, const StreamlineHost *sl) noexcept {
         if (c.frame_gen && sl && sl->status().dlss_g && c.reflex_mode == ReflexMode::Off) {
@@ -391,12 +393,15 @@ struct RtxPresenter::Impl {
     ComPtr<ID3D12Resource> prev_depth;
     ComPtr<ID3D12Resource> raw_depth_tex;
     ComPtr<ID3D12Resource> raw_depth_upload[kFrameSlots];
+    std::uint8_t *raw_depth_upload_ptr[kFrameSlots] = {};
     std::uint32_t raw_depth_w = 0;
     std::uint32_t raw_depth_h = 0;
     std::uint32_t raw_depth_pitch = 0;
     ComPtr<ID3D12Resource> mvec_tex;
     ComPtr<ID3D12Resource> color_upload[kFrameSlots];
     ComPtr<ID3D12Resource> depth_upload[kFrameSlots];
+    std::uint8_t *color_upload_ptr[kFrameSlots] = {};
+    std::uint8_t *depth_upload_ptr[kFrameSlots] = {};
     std::uint32_t upload_pitch = 0;
 
     // Lazy DXR + DLSS-RR render-res G-buffer & noisy HDR color (allocated only when RT/RR active)
@@ -433,6 +438,7 @@ struct RtxPresenter::Impl {
     // Optional windowed swapchain
     ComPtr<IDXGISwapChain3> swapchain;
     ComPtr<ID3D12Resource> backbuffers[kBackbufferCount];
+    bool allow_tearing = false;
 
     D3D12_CPU_DESCRIPTOR_HANDLE cpu_slot(std::uint32_t idx) const {
         D3D12_CPU_DESCRIPTOR_HANDLE h = srv_uav_heap->GetCPUDescriptorHandleForHeapStart();
@@ -674,6 +680,7 @@ struct RtxPresenter::Impl {
         make_uav(gbuf_spec_hit.Get(), DXGI_FORMAT_R16_FLOAT, 24);
         dxr_rw = w;
         dxr_rh = h;
+        vram_poll_countdown = 0u;
         return true;
     }
 
@@ -692,14 +699,24 @@ struct RtxPresenter::Impl {
     void release_render_resources() {
         wait_fence();
         release_dxr_render_resources();
-        for (auto &u : raw_depth_upload) u.Reset();
+        for (std::uint32_t s = 0; s < kFrameSlots; ++s) {
+            if (raw_depth_upload[s] && raw_depth_upload_ptr[s]) raw_depth_upload[s]->Unmap(0, nullptr);
+            raw_depth_upload_ptr[s] = nullptr;
+            raw_depth_upload[s].Reset();
+        }
         raw_depth_tex.Reset();
         raw_depth_w = 0;
         raw_depth_h = 0;
         raw_depth_pitch = 0;
         mvec_readback.Reset();
-        for (auto &u : depth_upload) u.Reset();
-        for (auto &u : color_upload) u.Reset();
+        for (std::uint32_t s = 0; s < kFrameSlots; ++s) {
+            if (depth_upload[s] && depth_upload_ptr[s]) depth_upload[s]->Unmap(0, nullptr);
+            depth_upload_ptr[s] = nullptr;
+            depth_upload[s].Reset();
+            if (color_upload[s] && color_upload_ptr[s]) color_upload[s]->Unmap(0, nullptr);
+            color_upload_ptr[s] = nullptr;
+            color_upload[s].Reset();
+        }
         mvec_tex.Reset();
         prev_depth.Reset();
         curr_depth.Reset();
@@ -782,6 +799,7 @@ struct RtxPresenter::Impl {
         output_w = w;
         output_h = h;
         sl_options_dirty = true;
+        vram_poll_countdown = 0u;
         return true;
     }
 
@@ -813,11 +831,19 @@ struct RtxPresenter::Impl {
 
         upload_pitch = align_pitch(w * 4u);
         const std::uint64_t up_bytes = static_cast<std::uint64_t>(upload_pitch) * h;
+        D3D12_RANGE zero_r{0, 0};
         for (std::uint32_t s = 0; s < kFrameSlots; ++s) {
+            void *c_ptr = nullptr;
+            void *d_ptr = nullptr;
             if (!create_buffer(dev, up_bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, color_upload[s]) ||
-                !create_buffer(dev, up_bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, depth_upload[s])) {
+                !create_buffer(dev, up_bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, depth_upload[s]) ||
+                FAILED(color_upload[s]->Map(0, &zero_r, &c_ptr)) ||
+                FAILED(depth_upload[s]->Map(0, &zero_r, &d_ptr))) {
+                release_render_resources();
                 return false;
             }
+            color_upload_ptr[s] = static_cast<std::uint8_t *>(c_ptr);
+            depth_upload_ptr[s] = static_cast<std::uint8_t *>(d_ptr);
         }
 
         mvec_rb_pitch = align_pitch(w * 4u);
@@ -842,6 +868,7 @@ struct RtxPresenter::Impl {
 
         render_w = w;
         render_h = h;
+        vram_poll_countdown = 0u;
         return true;
     }
 
@@ -849,7 +876,11 @@ struct RtxPresenter::Impl {
         if (w == 0 || h == 0) return false;
         if (raw_depth_tex && raw_depth_w == w && raw_depth_h == h) return true;
         wait_fence();
-        for (auto &u : raw_depth_upload) u.Reset();
+        for (std::uint32_t s = 0; s < kFrameSlots; ++s) {
+            if (raw_depth_upload[s] && raw_depth_upload_ptr[s]) raw_depth_upload[s]->Unmap(0, nullptr);
+            raw_depth_upload_ptr[s] = nullptr;
+            raw_depth_upload[s].Reset();
+        }
         raw_depth_tex.Reset();
         auto *dev = device->d3d12_device();
         if (!create_tex2d(dev, w, h, DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_NONE,
@@ -857,12 +888,21 @@ struct RtxPresenter::Impl {
             return false;
         }
         raw_depth_pitch = align_pitch(w * 4u);
+        D3D12_RANGE zero_r{0, 0};
         for (std::uint32_t s = 0; s < kFrameSlots; ++s) {
+            void *r_ptr = nullptr;
             if (!create_buffer(dev, static_cast<std::uint64_t>(raw_depth_pitch) * h,
-                               D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, raw_depth_upload[s])) {
+                               D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, raw_depth_upload[s]) ||
+                FAILED(raw_depth_upload[s]->Map(0, &zero_r, &r_ptr))) {
+                for (std::uint32_t k = 0; k < kFrameSlots; ++k) {
+                    if (raw_depth_upload[k] && raw_depth_upload_ptr[k]) raw_depth_upload[k]->Unmap(0, nullptr);
+                    raw_depth_upload_ptr[k] = nullptr;
+                    raw_depth_upload[k].Reset();
+                }
                 raw_depth_tex.Reset();
                 return false;
             }
+            raw_depth_upload_ptr[s] = static_cast<std::uint8_t *>(r_ptr);
         }
         make_srv(raw_depth_tex.Get(), DXGI_FORMAT_R32_FLOAT, 14);
         raw_depth_w = w;
@@ -997,6 +1037,15 @@ struct RtxPresenter::Impl {
         HWND hwnd = static_cast<HWND>(hwnd_ptr);
         if (!hwnd || !device->dxgi_factory() || !device->direct_queue()) return true;
 
+        BOOL tearing_ok = FALSE;
+        ComPtr<IDXGIFactory5> f5;
+        if (SUCCEEDED(device->dxgi_factory()->QueryInterface(IID_PPV_ARGS(&f5))) && f5) {
+            if (FAILED(f5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing_ok, sizeof(tearing_ok)))) {
+                tearing_ok = FALSE;
+            }
+        }
+        allow_tearing = (tearing_ok != FALSE);
+
         IDXGIFactory2 *factory = device->dxgi_factory();
         if (streamline && streamline->is_initialized()) {
             void *proxy = factory;
@@ -1013,7 +1062,7 @@ struct RtxPresenter::Impl {
         sc_desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
         sc_desc.BufferCount = kBackbufferCount;
         sc_desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-        sc_desc.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+        sc_desc.Flags = allow_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u;
 
         ComPtr<IDXGISwapChain1> sc1;
         HRESULT hr = factory->CreateSwapChainForHwnd(device->direct_queue(), hwnd, &sc_desc, nullptr, nullptr, &sc1);
@@ -1022,6 +1071,7 @@ struct RtxPresenter::Impl {
                          static_cast<unsigned long>(hr));
             return false;
         }
+        device->dxgi_factory()->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
         if (FAILED(sc1.As(&swapchain))) {
             return false;
         }
@@ -1101,6 +1151,9 @@ struct RtxPresenter::Impl {
         dummy_overlay_tex.Reset();
         for (auto &bb : backbuffers) bb.Reset();
         swapchain.Reset();
+        allow_tearing = false;
+        vram_poll_countdown = 0u;
+        last_vram_capped = false;
         dxr_scene.shutdown();
         mv_pass.shutdown();
         hdr_ldr_pso.Reset();
@@ -1269,17 +1322,23 @@ bool RtxPresenter::update_config(const RtxConfig &cfg, std::uint32_t window_w, s
         impl_->disable_dlss_g(false);
         impl_->wait_fence();
         for (auto &bb : impl_->backbuffers) bb.Reset();
-        if (SUCCEEDED(impl_->swapchain->ResizeBuffers(kBackbufferCount, window_w, window_h,
-                                                      DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING))) {
+        const UINT sc_flags = impl_->allow_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u;
+        const HRESULT rhr = impl_->swapchain->ResizeBuffers(
+            kBackbufferCount, window_w, window_h, DXGI_FORMAT_R8G8B8A8_UNORM, sc_flags);
+        if (SUCCEEDED(rhr)) {
             for (UINT i = 0; i < kBackbufferCount; ++i) {
                 impl_->swapchain->GetBuffer(i, IID_PPV_ARGS(&impl_->backbuffers[i]));
             }
+        } else {
+            std::fprintf(stderr, "[RtxPresenter] ResizeBuffers %ux%u (update_config) failed (HRESULT 0x%08lX)\n",
+                         window_w, window_h, static_cast<unsigned long>(rhr));
         }
     }
     if (impl_->streamline && impl_->streamline->is_initialized() && impl_->streamline->status().reflex) {
         impl_->streamline->set_reflex_options(Impl::effective_reflex_mode(cfg, impl_->streamline), 0);
     }
     impl_->sl_options_dirty = true;
+    impl_->vram_poll_countdown = 0u;
     return true;
 }
 
@@ -1291,8 +1350,12 @@ bool RtxPresenter::resize_window(std::uint32_t window_w, std::uint32_t window_h)
     if (!impl_->ensure_window_resources(window_w, window_h)) return false;
     if (impl_->swapchain) {
         for (auto &bb : impl_->backbuffers) bb.Reset();
-        if (FAILED(impl_->swapchain->ResizeBuffers(kBackbufferCount, window_w, window_h,
-                                                   DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING))) {
+        const UINT sc_flags = impl_->allow_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u;
+        const HRESULT rhr = impl_->swapchain->ResizeBuffers(
+            kBackbufferCount, window_w, window_h, DXGI_FORMAT_R8G8B8A8_UNORM, sc_flags);
+        if (FAILED(rhr)) {
+            std::fprintf(stderr, "[RtxPresenter] ResizeBuffers %ux%u failed (HRESULT 0x%08lX)\n",
+                         window_w, window_h, static_cast<unsigned long>(rhr));
             return false;
         }
         for (UINT i = 0; i < kBackbufferCount; ++i) {
@@ -1413,13 +1476,26 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
     const std::uint32_t fi = impl_->frame_slot;
     impl_->wait_for_value(impl_->slot_fence[fi]);
 
-    impl_->device->refresh_vram_stats();
+    if (impl_->vram_poll_countdown == 0u || impl_->cfg.vram_budget_mb > 0u || impl_->last_vram_capped) {
+        impl_->device->refresh_vram_stats();
+        impl_->vram_poll_countdown = 15u;
+    } else {
+        --impl_->vram_poll_countdown;
+    }
     const auto &caps = impl_->device->capabilities();
     const std::uint32_t cap_pct = (impl_->cfg.vram_budget_pct > 0u) ? impl_->cfg.vram_budget_pct : 85u;
     const std::uint64_t effective_budget_mb = (impl_->cfg.vram_budget_mb > 0u)
                                                 ? impl_->cfg.vram_budget_mb
                                                 : (caps.vram_budget_mb * cap_pct) / 100ull;
     const bool vram_capped = (effective_budget_mb > 0u) && (caps.vram_usage_mb >= effective_budget_mb);
+    impl_->last_vram_capped = vram_capped;
+
+    const bool sl_ready = impl_->streamline && impl_->streamline->is_initialized();
+    const bool need_temporal =
+        !vram_capped && impl_->cfg.enabled && sl_ready &&
+        ((impl_->cfg.dlss_mode != DlssMode::Off && render_w <= impl_->output_w && render_h <= impl_->output_h &&
+          (impl_->streamline->status().dlss_sr || impl_->streamline->status().dlss_rr)) ||
+         (impl_->cfg.frame_gen && impl_->swapchain && impl_->streamline->status().dlss_g));
 
     const auto t_up0 = std::chrono::steady_clock::now();
     float mean_delta = 0.0f;
@@ -1427,10 +1503,12 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
     const std::uint32_t src_color_pitch =
         (desc.rgba8_row_pitch >= tight_color_row) ? desc.rgba8_row_pitch : tight_color_row;
     const bool size_changed = (impl_->prev_render_w != render_w || impl_->prev_render_h != render_h);
-    const bool cut_reset = desc.force_reset || !impl_->has_prev_frame || size_changed ||
-                           MotionVectorPass::compute_cut_reset_strided(
-                               desc.rgba8_pixels, src_color_pitch, render_w, render_h,
-                               impl_->prev_luma_thumb, &mean_delta);
+    const bool cut_reset = need_temporal
+        ? (desc.force_reset || !impl_->has_prev_frame || size_changed ||
+           MotionVectorPass::compute_cut_reset_strided(
+               desc.rgba8_pixels, src_color_pitch, render_w, render_h,
+               impl_->prev_luma_thumb, &mean_delta))
+        : false;
     if (cut_reset) ++impl_->total_cut_resets;
 
     const bool has_real_depth = (desc.depth_r32f != nullptr && desc.depth_w > 0 && desc.depth_h > 0);
@@ -1449,11 +1527,9 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
         return false;
     }
 
+    if (!impl_->color_upload_ptr[fi]) return false;
     {
-        void *mapped = nullptr;
-        D3D12_RANGE zero_range{0, 0};
-        if (FAILED(impl_->color_upload[fi]->Map(0, &zero_range, &mapped))) return false;
-        auto *dst = static_cast<std::uint8_t *>(mapped);
+        auto *dst = impl_->color_upload_ptr[fi];
         if (src_color_pitch == impl_->upload_pitch) {
             std::memcpy(dst, desc.rgba8_pixels, static_cast<std::size_t>(render_h) * src_color_pitch);
         } else {
@@ -1463,14 +1539,11 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
                             tight_color_row);
             }
         }
-        impl_->color_upload[fi]->Unmap(0, nullptr);
     }
 
     if (depth_same_size) {
-        void *mapped = nullptr;
-        D3D12_RANGE zero_range{0, 0};
-        if (FAILED(impl_->depth_upload[fi]->Map(0, &zero_range, &mapped))) return false;
-        auto *dst = static_cast<std::uint8_t *>(mapped);
+        if (!impl_->depth_upload_ptr[fi]) return false;
+        auto *dst = impl_->depth_upload_ptr[fi];
         const auto *src = reinterpret_cast<const std::uint8_t *>(desc.depth_r32f);
         const std::uint32_t row_bytes = render_w * 4u;
         for (std::uint32_t y = 0; y < render_h; ++y) {
@@ -1478,13 +1551,9 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
                         src + static_cast<std::size_t>(y) * row_bytes,
                         row_bytes);
         }
-        impl_->depth_upload[fi]->Unmap(0, nullptr);
     } else if (depth_needs_resample) {
-        if (!impl_->ensure_raw_depth_resources(in_depth_w, in_depth_h)) return false;
-        void *mapped = nullptr;
-        D3D12_RANGE zero_range{0, 0};
-        if (FAILED(impl_->raw_depth_upload[fi]->Map(0, &zero_range, &mapped))) return false;
-        auto *dst = static_cast<std::uint8_t *>(mapped);
+        if (!impl_->ensure_raw_depth_resources(in_depth_w, in_depth_h) || !impl_->raw_depth_upload_ptr[fi]) return false;
+        auto *dst = impl_->raw_depth_upload_ptr[fi];
         const auto *src = reinterpret_cast<const std::uint8_t *>(desc.depth_r32f);
         const std::uint32_t row_bytes = in_depth_w * 4u;
         if (impl_->raw_depth_pitch == row_bytes) {
@@ -1496,7 +1565,6 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
                             row_bytes);
             }
         }
-        impl_->raw_depth_upload[fi]->Unmap(0, nullptr);
     }
 
     const auto t_up1 = std::chrono::steady_clock::now();
@@ -1570,17 +1638,19 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
         cl->ResourceBarrier(2, to_srv);
     }
 
-    impl_->mv_pass.record(cl,
-                          impl_->gpu_slot(0).ptr,
-                          impl_->gpu_slot(4).ptr,
-                          render_w,
-                          render_h,
-                          8,
-                          cut_reset);
-    D3D12_RESOURCE_BARRIER uav_mv{};
-    uav_mv.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-    uav_mv.UAV.pResource = impl_->mvec_tex.Get();
-    cl->ResourceBarrier(1, &uav_mv);
+    if (need_temporal) {
+        impl_->mv_pass.record(cl,
+                              impl_->gpu_slot(0).ptr,
+                              impl_->gpu_slot(4).ptr,
+                              render_w,
+                              render_h,
+                              8,
+                              cut_reset);
+        D3D12_RESOURCE_BARRIER uav_mv{};
+        uav_mv.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        uav_mv.UAV.pResource = impl_->mvec_tex.Get();
+        cl->ResourceBarrier(1, &uav_mv);
+    }
 
     const std::uint64_t next_frame_idx = impl_->stats.frame_index + 1u;
     void *frame_token = nullptr;
@@ -1826,22 +1896,30 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
     }
 
     if (dxr_ran && !dlss_rr_ran) {
-        // Save clean raster color to prev_color before writing tone-mapped RT output into curr_color
-        // so optical-flow motion vectors stay stable across frames.
-        D3D12_RESOURCE_BARRIER cp_hist[2] = {
-            make_barrier(impl_->curr_color.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE),
-            make_barrier(impl_->prev_color.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
-        };
-        cl->ResourceBarrier(2, cp_hist);
-        cl->CopyResource(impl_->prev_color.Get(), impl_->curr_color.Get());
-        color_hist_copied = true;
+        if (need_temporal) {
+            // Save clean raster color to prev_color before writing tone-mapped RT output into curr_color
+            // so optical-flow motion vectors stay stable across frames.
+            D3D12_RESOURCE_BARRIER cp_hist[2] = {
+                make_barrier(impl_->curr_color.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                make_barrier(impl_->prev_color.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
+            };
+            cl->ResourceBarrier(2, cp_hist);
+            cl->CopyResource(impl_->prev_color.Get(), impl_->curr_color.Get());
+            color_hist_copied = true;
 
-        D3D12_RESOURCE_BARRIER prep_ldr[3] = {
-            make_barrier(impl_->prev_color.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
-            make_barrier(impl_->curr_color.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
-            make_barrier(impl_->rt_color_hdr.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
-        };
-        cl->ResourceBarrier(3, prep_ldr);
+            D3D12_RESOURCE_BARRIER prep_ldr[3] = {
+                make_barrier(impl_->prev_color.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                make_barrier(impl_->curr_color.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+                make_barrier(impl_->rt_color_hdr.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+            };
+            cl->ResourceBarrier(3, prep_ldr);
+        } else {
+            D3D12_RESOURCE_BARRIER prep_ldr[2] = {
+                make_barrier(impl_->curr_color.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+                make_barrier(impl_->rt_color_hdr.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+            };
+            cl->ResourceBarrier(2, prep_ldr);
+        }
 
         cl->SetComputeRootSignature(impl_->hdr_ldr_rs.Get());
         cl->SetPipelineState(impl_->hdr_ldr_pso.Get());
@@ -2049,7 +2127,13 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
         impl_->streamline->tag_dlss_g_frame(cl, frame_token, kViewportId, fg_tags);
     }
 
-    if (color_hist_copied) {
+    if (!need_temporal) {
+        D3D12_RESOURCE_BARRIER reset_cd[2] = {
+            make_barrier(impl_->curr_color.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
+            make_barrier(impl_->curr_depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
+        };
+        cl->ResourceBarrier(2, reset_cd);
+    } else if (color_hist_copied) {
         D3D12_RESOURCE_BARRIER hist_in[2] = {
             make_barrier(impl_->curr_depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE),
             make_barrier(impl_->prev_depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
@@ -2091,7 +2175,8 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
 
     if (impl_->swapchain) {
         if (impl_->streamline && frame_token) impl_->streamline->mark_pcl(PclMarkerKind::PresentStart, frame_token);
-        impl_->swapchain->Present(desc.present_vsync ? 1u : 0u, desc.present_vsync ? 0u : DXGI_PRESENT_ALLOW_TEARING);
+        const UINT p_flags = (!desc.present_vsync && impl_->allow_tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0u;
+        impl_->swapchain->Present(desc.present_vsync ? 1u : 0u, p_flags);
         if (impl_->streamline && frame_token) impl_->streamline->mark_pcl(PclMarkerKind::PresentEnd, frame_token);
     }
 
@@ -2116,7 +2201,7 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
     const auto t_gpu1 = std::chrono::steady_clock::now();
     const double gpu_exec_ms = std::chrono::duration<double, std::milli>(t_gpu1 - t_gpu0).count();
 
-    impl_->has_prev_frame = true;
+    impl_->has_prev_frame = need_temporal;
     impl_->prev_render_w = render_w;
     impl_->prev_render_h = render_h;
 
@@ -2230,7 +2315,8 @@ bool RtxPresenter::re_present(bool present_vsync) {
         impl_->disable_dlss_g(true);
     }
     if (impl_->swapchain) {
-        impl_->swapchain->Present(present_vsync ? 1u : 0u, present_vsync ? 0u : DXGI_PRESENT_ALLOW_TEARING);
+        const UINT p_flags = (!present_vsync && impl_->allow_tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0u;
+        impl_->swapchain->Present(present_vsync ? 1u : 0u, p_flags);
     }
     const std::uint64_t sig = ++impl_->fence_val;
     if (SUCCEEDED(impl_->device->direct_queue()->Signal(impl_->fence.Get(), sig))) {

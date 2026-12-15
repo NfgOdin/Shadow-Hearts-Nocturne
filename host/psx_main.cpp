@@ -4678,20 +4678,20 @@ int main(int argc, char **argv) {
                 full_ui_cache.force_dirty = true;
             }
             if (psx_rtx_active) {
+                static bool has_rtx_frame = false;
+                static std::uint64_t last_rtx_frame = 0;
+                static bool last_rtx_fmv = false;
+                static int last_rtx_dst_x = 0, last_rtx_dst_y = 0, last_rtx_dst_w = 0, last_rtx_dst_h = 0;
+                static std::uint64_t last_rtx_postfx_key = ~0ull;
+
                 const bool has_hd_fmv = (hd_fmv_frame && !hd_fmv_frame->rgba.empty() &&
                                          hd_fmv_frame->width > 0 && hd_fmv_frame->height > 0);
-                const std::uint32_t *src_rgba = nullptr;
-                if (has_hd_fmv) {
-                    src_rgba = hd_fmv_frame->rgba.data();
-                    fw = static_cast<int>(hd_fmv_frame->width);
-                    fh = static_cast<int>(hd_fmv_frame->height);
-                } else {
-                    gpu.present_rgba8888(frame_rgba, fw, fh);
-                    if (fw > 0 && fh > 0 && !frame_rgba.empty()) {
-                        apply_post_fx(frame_rgba, fw, fh, cfg);
-                        src_rgba = frame_rgba.data();
-                    }
-                }
+                const std::uint64_t postfx_key =
+                    static_cast<std::uint64_t>(static_cast<std::uint16_t>(cfg.brightness)) |
+                    (static_cast<std::uint64_t>(static_cast<std::uint16_t>(cfg.contrast)) << 16) |
+                    (static_cast<std::uint64_t>(static_cast<std::uint16_t>(cfg.scanlines)) << 32) |
+                    (static_cast<std::uint64_t>(static_cast<std::uint16_t>(gpu.scale)) << 48);
+
                 nfg::psx_rtx::resize(static_cast<std::uint32_t>(std::max(1, win_w)),
                                      static_cast<std::uint32_t>(std::max(1, win_h)));
                 nfg::psx_rtx::set_overlay(ui_ptr,
@@ -4701,15 +4701,50 @@ int main(int argc, char **argv) {
                                           static_cast<std::uint32_t>(std::max(0, win_w)),
                                           static_cast<std::uint32_t>(std::max(0, ui_dst_h)),
                                           ui_dirty);
-                if (src_rgba && fw > 0 && fh > 0) {
-                    nfg::psx_rtx::present(src_rgba,
-                                          static_cast<std::uint32_t>(fw),
-                                          static_cast<std::uint32_t>(fh),
-                                          static_cast<std::uint32_t>(std::max(0, dst.x)),
-                                          static_cast<std::uint32_t>(std::max(0, dst.y)),
-                                          static_cast<std::uint32_t>(std::max(0, dst.w)),
-                                          static_cast<std::uint32_t>(std::max(0, dst.h)),
-                                          gpu.is_24bit || has_hd_fmv);
+
+                bool fast_ok = false;
+                if (has_rtx_frame && menu_open && !has_hd_fmv && !last_rtx_fmv && !gpu.is_24bit &&
+                    kdl_total_frames == last_rtx_frame &&
+                    dst.x == last_rtx_dst_x && dst.y == last_rtx_dst_y &&
+                    dst.w == last_rtx_dst_w && dst.h == last_rtx_dst_h &&
+                    postfx_key == last_rtx_postfx_key &&
+                    !nfg::psx_rtx::needs_full_redraw()) {
+                    fast_ok = nfg::psx_rtx::re_present();
+                }
+
+                if (!fast_ok) {
+                    const std::uint32_t *src_rgba = nullptr;
+                    if (has_hd_fmv) {
+                        src_rgba = hd_fmv_frame->rgba.data();
+                        fw = static_cast<int>(hd_fmv_frame->width);
+                        fh = static_cast<int>(hd_fmv_frame->height);
+                    } else {
+                        gpu.present_rgba8888(frame_rgba, fw, fh);
+                        if (fw > 0 && fh > 0 && !frame_rgba.empty()) {
+                            apply_post_fx(frame_rgba, fw, fh, cfg);
+                            src_rgba = frame_rgba.data();
+                        }
+                    }
+                    if (src_rgba && fw > 0 && fh > 0) {
+                        const bool is_fmv = (gpu.is_24bit || has_hd_fmv);
+                        if (nfg::psx_rtx::present(src_rgba,
+                                                  static_cast<std::uint32_t>(fw),
+                                                  static_cast<std::uint32_t>(fh),
+                                                  static_cast<std::uint32_t>(std::max(0, dst.x)),
+                                                  static_cast<std::uint32_t>(std::max(0, dst.y)),
+                                                  static_cast<std::uint32_t>(std::max(0, dst.w)),
+                                                  static_cast<std::uint32_t>(std::max(0, dst.h)),
+                                                  is_fmv)) {
+                            has_rtx_frame = true;
+                            last_rtx_frame = kdl_total_frames;
+                            last_rtx_fmv = is_fmv;
+                            last_rtx_dst_x = dst.x;
+                            last_rtx_dst_y = dst.y;
+                            last_rtx_dst_w = dst.w;
+                            last_rtx_dst_h = dst.h;
+                            last_rtx_postfx_key = postfx_key;
+                        }
+                    }
                 }
             } else {
                 gpu.present_direct(dst.x, dst.y, dst.w, dst.h, win_w, win_h,
