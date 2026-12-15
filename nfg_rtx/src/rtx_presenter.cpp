@@ -28,7 +28,8 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 constexpr std::uint32_t kViewportId = 0;
-constexpr std::uint32_t kBackbufferCount = 2;
+constexpr std::uint32_t kBackbufferCount = 3;
+constexpr std::uint32_t kFrameSlots = 2;
 
 constexpr const char *kBilinearBlitShader = R"HLSL(
 cbuffer BlitParams : register(b0) {
@@ -260,13 +261,13 @@ struct OverlayLayer {
     std::vector<std::uint32_t> pixels;
 
     ComPtr<ID3D12Resource> tex;
-    ComPtr<ID3D12Resource> upload;
+    ComPtr<ID3D12Resource> upload[2];
     std::uint32_t tex_w = 0;
     std::uint32_t tex_h = 0;
     std::uint32_t pitch = 0;
 
     void reset_gpu() {
-        upload.Reset();
+        for (auto &u : upload) u.Reset();
         tex.Reset();
         tex_w = 0;
         tex_h = 0;
@@ -302,11 +303,13 @@ struct RtxPresenter::Impl {
     std::uint32_t prev_render_h = 0;
     std::vector<float> prev_luma_thumb;
 
-    ComPtr<ID3D12CommandAllocator> cmd_alloc;
+    ComPtr<ID3D12CommandAllocator> cmd_alloc[kFrameSlots];
     ComPtr<ID3D12GraphicsCommandList4> cmd_list;
     ComPtr<ID3D12Fence> fence;
     HANDLE fence_event = nullptr;
     std::uint64_t fence_val = 0;
+    std::uint64_t slot_fence[kFrameSlots] = {0, 0};
+    std::uint32_t frame_slot = 0;
 
     ComPtr<ID3D12DescriptorHeap> srv_uav_heap;
     std::uint32_t desc_stride = 0;
@@ -337,13 +340,13 @@ struct RtxPresenter::Impl {
     ComPtr<ID3D12Resource> curr_depth;
     ComPtr<ID3D12Resource> prev_depth;
     ComPtr<ID3D12Resource> raw_depth_tex;
-    ComPtr<ID3D12Resource> raw_depth_upload;
+    ComPtr<ID3D12Resource> raw_depth_upload[kFrameSlots];
     std::uint32_t raw_depth_w = 0;
     std::uint32_t raw_depth_h = 0;
     std::uint32_t raw_depth_pitch = 0;
     ComPtr<ID3D12Resource> mvec_tex;
-    ComPtr<ID3D12Resource> color_upload;
-    ComPtr<ID3D12Resource> depth_upload;
+    ComPtr<ID3D12Resource> color_upload[kFrameSlots];
+    ComPtr<ID3D12Resource> depth_upload[kFrameSlots];
     std::uint32_t upload_pitch = 0;
 
     // Lazy DXR + DLSS-RR render-res G-buffer & noisy HDR color (allocated only when RT/RR active)
@@ -409,14 +412,20 @@ struct RtxPresenter::Impl {
         device->d3d12_device()->CreateUnorderedAccessView(res, nullptr, &uav_d, cpu_slot(slot));
     }
 
+    void wait_for_value(std::uint64_t v) const {
+        if (!fence || !fence_event || v == 0u) return;
+        if (fence->GetCompletedValue() < v) {
+            fence->SetEventOnCompletion(v, fence_event);
+            WaitForSingleObject(fence_event, 5000);
+        }
+    }
+
     void wait_fence() {
         if (!device || !device->direct_queue() || !fence || !fence_event) return;
         const std::uint64_t v = ++fence_val;
         if (SUCCEEDED(device->direct_queue()->Signal(fence.Get(), v))) {
-            if (fence->GetCompletedValue() < v) {
-                fence->SetEventOnCompletion(v, fence_event);
-                WaitForSingleObject(fence_event, 5000);
-            }
+            wait_for_value(v);
+            for (auto &sf : slot_fence) sf = 0u;
         }
     }
 
@@ -631,15 +640,16 @@ struct RtxPresenter::Impl {
     }
 
     void release_render_resources() {
+        wait_fence();
         release_dxr_render_resources();
-        raw_depth_upload.Reset();
+        for (auto &u : raw_depth_upload) u.Reset();
         raw_depth_tex.Reset();
         raw_depth_w = 0;
         raw_depth_h = 0;
         raw_depth_pitch = 0;
         mvec_readback.Reset();
-        depth_upload.Reset();
-        color_upload.Reset();
+        for (auto &u : depth_upload) u.Reset();
+        for (auto &u : color_upload) u.Reset();
         mvec_tex.Reset();
         prev_depth.Reset();
         curr_depth.Reset();
@@ -753,9 +763,11 @@ struct RtxPresenter::Impl {
 
         upload_pitch = align_pitch(w * 4u);
         const std::uint64_t up_bytes = static_cast<std::uint64_t>(upload_pitch) * h;
-        if (!create_buffer(dev, up_bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, color_upload) ||
-            !create_buffer(dev, up_bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, depth_upload)) {
-            return false;
+        for (std::uint32_t s = 0; s < kFrameSlots; ++s) {
+            if (!create_buffer(dev, up_bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, color_upload[s]) ||
+                !create_buffer(dev, up_bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, depth_upload[s])) {
+                return false;
+            }
         }
 
         mvec_rb_pitch = align_pitch(w * 4u);
@@ -775,6 +787,8 @@ struct RtxPresenter::Impl {
         make_uav(curr_color.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, 17);
         make_srv(curr_color.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, 27);
         make_srv(curr_depth.Get(), DXGI_FORMAT_R32_FLOAT, 28);
+        make_srv(curr_color.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, 33);
+        make_srv(curr_depth.Get(), DXGI_FORMAT_R32_FLOAT, 34);
 
         render_w = w;
         render_h = h;
@@ -785,7 +799,7 @@ struct RtxPresenter::Impl {
         if (w == 0 || h == 0) return false;
         if (raw_depth_tex && raw_depth_w == w && raw_depth_h == h) return true;
         wait_fence();
-        raw_depth_upload.Reset();
+        for (auto &u : raw_depth_upload) u.Reset();
         raw_depth_tex.Reset();
         auto *dev = device->d3d12_device();
         if (!create_tex2d(dev, w, h, DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_NONE,
@@ -793,10 +807,12 @@ struct RtxPresenter::Impl {
             return false;
         }
         raw_depth_pitch = align_pitch(w * 4u);
-        if (!create_buffer(dev, static_cast<std::uint64_t>(raw_depth_pitch) * h,
-                           D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, raw_depth_upload)) {
-            raw_depth_tex.Reset();
-            return false;
+        for (std::uint32_t s = 0; s < kFrameSlots; ++s) {
+            if (!create_buffer(dev, static_cast<std::uint64_t>(raw_depth_pitch) * h,
+                               D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, raw_depth_upload[s])) {
+                raw_depth_tex.Reset();
+                return false;
+            }
         }
         make_srv(raw_depth_tex.Get(), DXGI_FORMAT_R32_FLOAT, 14);
         raw_depth_w = w;
@@ -804,11 +820,8 @@ struct RtxPresenter::Impl {
         return true;
     }
 
-    void upload_overlay_layer(ID3D12GraphicsCommandList *cl, OverlayLayer &layer, std::uint32_t srv_slot) {
+    void upload_overlay_layer(ID3D12GraphicsCommandList *cl, OverlayLayer &layer, std::uint32_t srv_slot, std::uint32_t fi) {
         if (!layer.active || layer.w == 0 || layer.h == 0 || layer.pixels.empty()) {
-            if (layer.tex) {
-                make_srv(dummy_overlay_tex.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, srv_slot);
-            }
             layer.dirty = false;
             return;
         }
@@ -818,7 +831,8 @@ struct RtxPresenter::Impl {
 
         auto *dev = device->d3d12_device();
         if (!layer.tex || layer.tex_w != layer.w || layer.tex_h != layer.h) {
-            layer.upload.Reset();
+            wait_fence();
+            for (auto &u : layer.upload) u.Reset();
             layer.tex.Reset();
             if (!create_tex2d(dev, layer.w, layer.h, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_NONE,
                               D3D12_RESOURCE_STATE_COPY_DEST, layer.tex)) {
@@ -826,11 +840,14 @@ struct RtxPresenter::Impl {
                 return;
             }
             layer.pitch = align_pitch(layer.w * 4u);
-            if (!create_buffer(dev, static_cast<std::uint64_t>(layer.pitch) * layer.h,
-                               D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, layer.upload)) {
-                layer.tex.Reset();
-                make_srv(dummy_overlay_tex.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, srv_slot);
-                return;
+            for (std::uint32_t s = 0; s < kFrameSlots; ++s) {
+                if (!create_buffer(dev, static_cast<std::uint64_t>(layer.pitch) * layer.h,
+                                   D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, layer.upload[s])) {
+                    for (auto &u : layer.upload) u.Reset();
+                    layer.tex.Reset();
+                    make_srv(dummy_overlay_tex.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, srv_slot);
+                    return;
+                }
             }
             layer.tex_w = layer.w;
             layer.tex_h = layer.h;
@@ -843,7 +860,7 @@ struct RtxPresenter::Impl {
 
         void *mapped = nullptr;
         D3D12_RANGE zero_r{0, 0};
-        if (SUCCEEDED(layer.upload->Map(0, &zero_r, &mapped))) {
+        if (SUCCEEDED(layer.upload[fi]->Map(0, &zero_r, &mapped))) {
             auto *dst = static_cast<std::uint8_t *>(mapped);
             const std::uint32_t row_bytes = layer.w * 4u;
             const auto *src = reinterpret_cast<const std::uint8_t *>(layer.pixels.data());
@@ -852,14 +869,14 @@ struct RtxPresenter::Impl {
                             src + static_cast<std::size_t>(y) * row_bytes,
                             row_bytes);
             }
-            layer.upload->Unmap(0, nullptr);
+            layer.upload[fi]->Unmap(0, nullptr);
         }
 
         D3D12_TEXTURE_COPY_LOCATION dst_loc{};
         dst_loc.pResource = layer.tex.Get();
         dst_loc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
         D3D12_TEXTURE_COPY_LOCATION src_loc{};
-        src_loc.pResource = layer.upload.Get();
+        src_loc.pResource = layer.upload[fi].Get();
         src_loc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
         src_loc.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_UNORM, layer.w, layer.h, 1, layer.pitch};
         cl->CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, nullptr);
@@ -872,9 +889,10 @@ struct RtxPresenter::Impl {
 
     void record_composite_and_swapchain(ID3D12GraphicsCommandList *cl,
                                         ID3D12Resource *game_tex,
-                                        std::uint32_t game_srv_slot) {
-        upload_overlay_layer(cl, overlay, 11);
-        upload_overlay_layer(cl, toast, 12);
+                                        std::uint32_t game_srv_slot,
+                                        std::uint32_t fi) {
+        upload_overlay_layer(cl, overlay, 11, fi);
+        upload_overlay_layer(cl, toast, 12, fi);
 
         D3D12_RESOURCE_BARRIER to_srv = make_barrier(
             game_tex, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -973,7 +991,9 @@ struct RtxPresenter::Impl {
                            std::uint32_t &out_h) {
         if (!initialized || !tex || !rb_buf || w == 0 || h == 0) return false;
 
-        if (FAILED(cmd_alloc->Reset()) || FAILED(cmd_list->Reset(cmd_alloc.Get(), nullptr))) {
+        wait_fence();
+        const std::uint32_t fi = frame_slot;
+        if (FAILED(cmd_alloc[fi]->Reset()) || FAILED(cmd_list->Reset(cmd_alloc[fi].Get(), nullptr))) {
             return false;
         }
         auto *cl = cmd_list.Get();
@@ -1019,6 +1039,7 @@ struct RtxPresenter::Impl {
     }
 
     void release_all() {
+        wait_fence();
         release_render_resources();
         release_output_resources();
         release_window_resources();
@@ -1044,7 +1065,9 @@ struct RtxPresenter::Impl {
         }
         fence.Reset();
         cmd_list.Reset();
-        cmd_alloc.Reset();
+        for (auto &ca : cmd_alloc) ca.Reset();
+        for (auto &sf : slot_fence) sf = 0u;
+        frame_slot = 0;
         prev_luma_thumb.clear();
         device = nullptr;
         streamline = nullptr;
@@ -1081,11 +1104,13 @@ bool RtxPresenter::init(RtxDevice *device,
     impl_->vp_y = 0;
 
     auto *dev = device->d3d12_device();
-    if (FAILED(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&impl_->cmd_alloc)))) {
-        shutdown();
-        return false;
+    for (std::uint32_t s = 0; s < kFrameSlots; ++s) {
+        if (FAILED(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&impl_->cmd_alloc[s])))) {
+            shutdown();
+            return false;
+        }
     }
-    if (FAILED(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, impl_->cmd_alloc.Get(),
+    if (FAILED(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, impl_->cmd_alloc[0].Get(),
                                       nullptr, IID_PPV_ARGS(&impl_->cmd_list)))) {
         shutdown();
         return false;
@@ -1104,7 +1129,7 @@ bool RtxPresenter::init(RtxDevice *device,
 
     D3D12_DESCRIPTOR_HEAP_DESC heap_d{};
     heap_d.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    heap_d.NumDescriptors = 32;
+    heap_d.NumDescriptors = 48;
     heap_d.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     if (FAILED(dev->CreateDescriptorHeap(&heap_d, IID_PPV_ARGS(&impl_->srv_uav_heap)))) {
         shutdown();
@@ -1315,6 +1340,9 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
         return false;
     }
 
+    const std::uint32_t fi = impl_->frame_slot;
+    impl_->wait_for_value(impl_->slot_fence[fi]);
+
     impl_->device->refresh_vram_stats();
     const auto &caps = impl_->device->capabilities();
     const std::uint32_t cap_pct = (impl_->cfg.vram_budget_pct > 0u) ? impl_->cfg.vram_budget_pct : 85u;
@@ -1354,7 +1382,7 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
     {
         void *mapped = nullptr;
         D3D12_RANGE zero_range{0, 0};
-        if (FAILED(impl_->color_upload->Map(0, &zero_range, &mapped))) return false;
+        if (FAILED(impl_->color_upload[fi]->Map(0, &zero_range, &mapped))) return false;
         auto *dst = static_cast<std::uint8_t *>(mapped);
         if (src_color_pitch == impl_->upload_pitch) {
             std::memcpy(dst, desc.rgba8_pixels, static_cast<std::size_t>(render_h) * src_color_pitch);
@@ -1365,13 +1393,13 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
                             tight_color_row);
             }
         }
-        impl_->color_upload->Unmap(0, nullptr);
+        impl_->color_upload[fi]->Unmap(0, nullptr);
     }
 
     if (depth_same_size) {
         void *mapped = nullptr;
         D3D12_RANGE zero_range{0, 0};
-        if (FAILED(impl_->depth_upload->Map(0, &zero_range, &mapped))) return false;
+        if (FAILED(impl_->depth_upload[fi]->Map(0, &zero_range, &mapped))) return false;
         auto *dst = static_cast<std::uint8_t *>(mapped);
         const auto *src = reinterpret_cast<const std::uint8_t *>(desc.depth_r32f);
         const std::uint32_t row_bytes = render_w * 4u;
@@ -1380,12 +1408,12 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
                         src + static_cast<std::size_t>(y) * row_bytes,
                         row_bytes);
         }
-        impl_->depth_upload->Unmap(0, nullptr);
+        impl_->depth_upload[fi]->Unmap(0, nullptr);
     } else if (depth_needs_resample) {
         if (!impl_->ensure_raw_depth_resources(in_depth_w, in_depth_h)) return false;
         void *mapped = nullptr;
         D3D12_RANGE zero_range{0, 0};
-        if (FAILED(impl_->raw_depth_upload->Map(0, &zero_range, &mapped))) return false;
+        if (FAILED(impl_->raw_depth_upload[fi]->Map(0, &zero_range, &mapped))) return false;
         auto *dst = static_cast<std::uint8_t *>(mapped);
         const auto *src = reinterpret_cast<const std::uint8_t *>(desc.depth_r32f);
         const std::uint32_t row_bytes = in_depth_w * 4u;
@@ -1398,13 +1426,13 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
                             row_bytes);
             }
         }
-        impl_->raw_depth_upload->Unmap(0, nullptr);
+        impl_->raw_depth_upload[fi]->Unmap(0, nullptr);
     }
 
     const auto t_up1 = std::chrono::steady_clock::now();
     const double upload_ms = std::chrono::duration<double, std::milli>(t_up1 - t_up0).count();
 
-    if (FAILED(impl_->cmd_alloc->Reset()) || FAILED(impl_->cmd_list->Reset(impl_->cmd_alloc.Get(), nullptr))) {
+    if (FAILED(impl_->cmd_alloc[fi]->Reset()) || FAILED(impl_->cmd_list->Reset(impl_->cmd_alloc[fi].Get(), nullptr))) {
         return false;
     }
 
@@ -1422,14 +1450,14 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
         src_loc.PlacedFootprint.Footprint = {fmt, w, h, 1, pitch};
         cl->CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, nullptr);
     };
-    copy_upload_dims(impl_->curr_color.Get(), impl_->color_upload.Get(), DXGI_FORMAT_R8G8B8A8_UNORM,
+    copy_upload_dims(impl_->curr_color.Get(), impl_->color_upload[fi].Get(), DXGI_FORMAT_R8G8B8A8_UNORM,
                      render_w, render_h, impl_->upload_pitch);
 
     ID3D12DescriptorHeap *heaps[] = {impl_->srv_uav_heap.Get()};
     cl->SetDescriptorHeaps(1, heaps);
 
     if (depth_same_size) {
-        copy_upload_dims(impl_->curr_depth.Get(), impl_->depth_upload.Get(), DXGI_FORMAT_R32_FLOAT,
+        copy_upload_dims(impl_->curr_depth.Get(), impl_->depth_upload[fi].Get(), DXGI_FORMAT_R32_FLOAT,
                          render_w, render_h, impl_->upload_pitch);
         D3D12_RESOURCE_BARRIER to_srv[2] = {
             make_barrier(impl_->curr_color.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
@@ -1441,7 +1469,7 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
             D3D12_RESOURCE_BARRIER raw_cp = make_barrier(
                 impl_->raw_depth_tex.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
             cl->ResourceBarrier(1, &raw_cp);
-            copy_upload_dims(impl_->raw_depth_tex.Get(), impl_->raw_depth_upload.Get(), DXGI_FORMAT_R32_FLOAT,
+            copy_upload_dims(impl_->raw_depth_tex.Get(), impl_->raw_depth_upload[fi].Get(), DXGI_FORMAT_R32_FLOAT,
                              in_depth_w, in_depth_h, impl_->raw_depth_pitch);
             D3D12_RESOURCE_BARRIER raw_srv = make_barrier(
                 impl_->raw_depth_tex.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -1523,6 +1551,10 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
     bool using_dlss_rr_path = false;
 
     if (want_dxr_pass && impl_->rt_color_hdr) {
+        static const bool force_fullres_dxr = []() {
+            const char *v = std::getenv("PS2_RTX_DXR_FULLRES");
+            return v != nullptr && v[0] == '1';
+        }();
         DxrTraceDesc trace{};
         trace.triangles = desc.rt_triangles;
         trace.triangle_count = desc.rt_triangle_count;
@@ -1534,10 +1566,19 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
         trace.roughness_bias = impl_->cfg.rt_roughness_bias;
         trace.aspect = desc.rt_aspect;
         trace.scene_id = desc.rt_scene_id;
+        trace.frame_slot = fi;
+        trace.half_res = !force_fullres_dxr && render_w >= 800u && render_h >= 600u &&
+                         desc.rt_triangles != nullptr && desc.rt_triangle_count > 0u &&
+                         (desc.rt_triangles[0].flags & 1u) == 0u;
         trace.srv_t0_cpu_ptr = impl_->cpu_slot(25).ptr;
         trace.srv_t1_cpu_ptr = impl_->cpu_slot(26).ptr;
         trace.srv_table_gpu_ptr = impl_->gpu_slot(25).ptr;
         trace.uav_table_gpu_ptr = impl_->gpu_slot(20).ptr;
+        trace.half_uav_cpu_ptr = impl_->cpu_slot(30).ptr;
+        trace.half_uav_gpu_ptr = impl_->gpu_slot(30).ptr;
+        trace.half_srv_cpu_ptr = impl_->cpu_slot(35).ptr;
+        trace.half_upsample_srv_gpu_ptr = impl_->gpu_slot(33).ptr;
+        trace.desc_stride = impl_->desc_stride;
 
         if (impl_->dxr_scene.build_and_trace(cl, trace)) {
             dxr_ran = true;
@@ -1836,7 +1877,7 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
     impl_->last_output_tex = active_out;
     impl_->last_output_srv_slot = active_srv_slot;
 
-    impl_->record_composite_and_swapchain(cl, active_out, active_srv_slot);
+    impl_->record_composite_and_swapchain(cl, active_out, active_srv_slot, fi);
 
     if (color_hist_copied) {
         D3D12_RESOURCE_BARRIER hist_in[2] = {
@@ -1884,7 +1925,11 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
         if (impl_->streamline && frame_token) impl_->streamline->mark_pcl(PclMarkerKind::PresentEnd, frame_token);
     }
 
-    impl_->wait_fence();
+    const std::uint64_t sig = ++impl_->fence_val;
+    if (SUCCEEDED(impl_->device->direct_queue()->Signal(impl_->fence.Get(), sig))) {
+        impl_->slot_fence[fi] = sig;
+    }
+    impl_->frame_slot = (fi + 1u) % kFrameSlots;
     if (impl_->streamline && frame_token) {
         impl_->streamline->mark_pcl(PclMarkerKind::SimEnd, frame_token);
     }
@@ -1970,11 +2015,13 @@ bool RtxPresenter::re_present(bool present_vsync) {
     if (!impl_ || !impl_->initialized || !impl_->last_output_tex || !impl_->present_tex) {
         return false;
     }
-    if (FAILED(impl_->cmd_alloc->Reset()) || FAILED(impl_->cmd_list->Reset(impl_->cmd_alloc.Get(), nullptr))) {
+    const std::uint32_t fi = impl_->frame_slot;
+    impl_->wait_for_value(impl_->slot_fence[fi]);
+    if (FAILED(impl_->cmd_alloc[fi]->Reset()) || FAILED(impl_->cmd_list->Reset(impl_->cmd_alloc[fi].Get(), nullptr))) {
         return false;
     }
     auto *cl = impl_->cmd_list.Get();
-    impl_->record_composite_and_swapchain(cl, impl_->last_output_tex, impl_->last_output_srv_slot);
+    impl_->record_composite_and_swapchain(cl, impl_->last_output_tex, impl_->last_output_srv_slot, fi);
     if (FAILED(cl->Close())) return false;
 
     ID3D12CommandList *lists[] = {cl};
@@ -1982,7 +2029,11 @@ bool RtxPresenter::re_present(bool present_vsync) {
     if (impl_->swapchain) {
         impl_->swapchain->Present(present_vsync ? 1u : 0u, present_vsync ? 0u : DXGI_PRESENT_ALLOW_TEARING);
     }
-    impl_->wait_fence();
+    const std::uint64_t sig = ++impl_->fence_val;
+    if (SUCCEEDED(impl_->device->direct_queue()->Signal(impl_->fence.Get(), sig))) {
+        impl_->slot_fence[fi] = sig;
+    }
+    impl_->frame_slot = (fi + 1u) % kFrameSlots;
     return true;
 }
 
@@ -2012,7 +2063,9 @@ bool RtxPresenter::readback_motion_vectors(std::vector<float> &out_xy_pairs,
         return false;
     }
 
-    if (FAILED(impl_->cmd_alloc->Reset()) || FAILED(impl_->cmd_list->Reset(impl_->cmd_alloc.Get(), nullptr))) {
+    impl_->wait_fence();
+    const std::uint32_t fi = impl_->frame_slot;
+    if (FAILED(impl_->cmd_alloc[fi]->Reset()) || FAILED(impl_->cmd_list->Reset(impl_->cmd_alloc[fi].Get(), nullptr))) {
         return false;
     }
     auto *cl = impl_->cmd_list.Get();

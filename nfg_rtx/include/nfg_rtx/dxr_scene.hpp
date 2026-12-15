@@ -30,6 +30,8 @@ struct DxrTraceDesc {
     float roughness_bias = 0.0f;
     float aspect = 0.0f;             // frustum aspect matching triangle projection (0 -> render_w/render_h)
     std::uint64_t scene_id = 0;      // non-zero monotonic id; matching last built scene skips BLAS/TLAS rebuild
+    std::uint32_t frame_slot = 0;    // 0 or 1 for double-buffered upload heaps
+    bool half_res = false;           // trace PS2 hybrid rays at half-res + bilateral upsample
 
     // CPU handles on the caller's shader-visible descriptor heap for t0 (TLAS) and t1 (TriAttribs SRV).
     std::size_t srv_t0_cpu_ptr = 0;
@@ -38,6 +40,16 @@ struct DxrTraceDesc {
     std::uint64_t srv_table_gpu_ptr = 0;
     // GPU base pointer for contiguous UAVs: u0=rt_color_hdr, u1=diffuse_albedo, u2=specular_albedo, u3=normal_roughness, u4=spec_hit_dist.
     std::uint64_t uav_table_gpu_ptr = 0;
+
+    // Optional descriptor handles for half-res DXR intermediate textures (used when half_res == true):
+    // CPU/GPU base for 3 contiguous UAVs (u0=half_illum, u1=half_norm_rough, u2=half_hit_dist).
+    std::size_t half_uav_cpu_ptr = 0;
+    std::uint64_t half_uav_gpu_ptr = 0;
+    // CPU base for 3 contiguous SRVs (t2=half_illum, t3=half_norm_rough, t4=half_hit_dist);
+    // caller places t0=curr_color and t1=curr_depth right before them at half_upsample_srv_gpu_ptr.
+    std::size_t half_srv_cpu_ptr = 0;
+    std::uint64_t half_upsample_srv_gpu_ptr = 0;
+    std::uint32_t desc_stride = 0;
 };
 
 // Native DXR 1.1 dynamic BLAS/TLAS builder + SM 6.5 inline RayQuery pass.

@@ -777,6 +777,60 @@ int main(int argc, char **argv) {
             return 1;
         }
 
+        // Verify half-res PS2 hybrid DXR trace + bilateral upsample path (flags = 0, >= 800x600)
+        std::vector<nfg::rtx::DxrTriangle> ps2_tris;
+        for (const auto &t : scene_tris) {
+            nfg::rtx::DxrTriangle pt = t;
+            pt.flags = 0u;
+            pt.roughness = 0.25f;
+            ps2_tris.push_back(pt);
+        }
+        std::vector<std::uint8_t> ps2_rgb;
+        std::vector<float> ps2_depth;
+        render_synthetic_scene(rt_w, rt_h, rt_w / 2u, rt_h / 2u, rt_h / 3u, false, ps2_rgb, ps2_depth);
+        for (int hf = 0; hf < 2; ++hf) {
+            nfg::rtx::RtxFrameSubmitDesc d_half{};
+            d_half.rgba8_pixels = ps2_rgb.data();
+            d_half.render_w = rt_w;
+            d_half.render_h = rt_h;
+            d_half.depth_r32f = ps2_depth.data();
+            d_half.depth_w = rt_w;
+            d_half.depth_h = rt_h;
+            d_half.rt_triangles = ps2_tris.data();
+            d_half.rt_triangle_count = static_cast<std::uint32_t>(ps2_tris.size());
+            d_half.rt_aspect = 16.0f / 9.0f;
+            d_half.rt_scene_id = 43u;
+            d_half.force_reset = (hf == 0);
+            if (!presenter.submit_frame_ex(d_half)) {
+                std::fprintf(stderr, "[FAIL] Test 7 half-res DXR submit failed at %d\n", hf);
+                sl.shutdown();
+                presenter.shutdown();
+                dev.shutdown();
+                return 1;
+            }
+        }
+        const auto st_half = presenter.last_stats();
+        std::vector<std::uint8_t> out_half;
+        std::uint32_t hw_out = 0, hh_out = 0;
+        if (!presenter.readback_present_rgba8(out_half, hw_out, hh_out)) {
+            std::fprintf(stderr, "[FAIL] Test 7 half-res DXR readback failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        const double half_fg_luma = region_mean_luma(out_half, hw_out, 700, 380, 1150, 740);
+        std::printf("[Test 7] Half-res PS2 hybrid DXR + DLSS-RR: dxr=%d tris=%u dlss_rr=%d fg_luma=%.1f submit_ms=%.2f\n",
+                    st_half.dxr_active ? 1 : 0, st_half.dxr_triangles,
+                    st_half.dlss_rr_ran ? 1 : 0, half_fg_luma, st_half.gpu_exec_ms);
+        if (!st_half.dxr_active || st_half.dxr_triangles != 6u || !st_half.dlss_rr_ran || half_fg_luma < 40.0) {
+            std::fprintf(stderr, "[FAIL] Test 7 half-res PS2 hybrid DXR check failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+
         // Verify clean mode transition back from DLSS-RR -> DLSS SR -> Off before slShutdown
         cfg.rt_shadows = false;
         cfg.rt_reflections = false;
