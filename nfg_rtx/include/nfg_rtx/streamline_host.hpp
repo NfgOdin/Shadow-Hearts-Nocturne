@@ -1,6 +1,7 @@
+// Written by NFG.
 #pragma once
 
-#include "nocturne_rtx/rtx_config.hpp"
+#include "nfg_rtx/rtx_config.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -12,7 +13,7 @@ struct ID3D12Resource;
 struct IDXGIFactory;
 struct IDXGISwapChain;
 
-namespace nocturne::rtx {
+namespace nfg::rtx {
 
 struct StreamlineFeatureStatus {
     bool sdk_initialized = false;
@@ -120,4 +121,4 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-}  // namespace nocturne::rtx
+}  // namespace nfg::rtx

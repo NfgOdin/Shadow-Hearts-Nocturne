@@ -1,4 +1,5 @@
-#include "nocturne_rtx/rtx_presenter.hpp"
+// Written by NFG.
+#include "nfg_rtx/rtx_presenter.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -94,15 +95,15 @@ int main(int argc, char **argv) {
         else if (a == "--sl-log") sl_log = true;
     }
 
-    std::printf("=== Nocturne RTX Presenter & Streamline Synthetic Test ===\n");
+    std::printf("=== NFG-RTX Presenter & Streamline Synthetic Test ===\n");
 
-    nocturne::rtx::StreamlineHost sl;
+    nfg::rtx::StreamlineHost sl;
     if (!sl.init(sl_dir, sl_log)) {
         std::fprintf(stderr, "[FAIL] StreamlineHost::init failed: %s\n", sl.status().last_error.c_str());
         return 1;
     }
 
-    nocturne::rtx::RtxDevice dev;
+    nfg::rtx::RtxDevice dev;
     if (!dev.init(false, dxc_dir)) {
         std::fprintf(stderr, "[FAIL] RtxDevice::init failed: %s\n", dev.capabilities().last_error.c_str());
         sl.shutdown();
@@ -133,14 +134,14 @@ int main(int argc, char **argv) {
     constexpr std::uint32_t kOutW = 1280;
     constexpr std::uint32_t kOutH = 720;
 
-    nocturne::rtx::RtxConfig cfg{};
+    nfg::rtx::RtxConfig cfg{};
     cfg.enabled = true;
-    cfg.dlss_mode = nocturne::rtx::DlssMode::Quality;
-    cfg.reflex_mode = nocturne::rtx::ReflexMode::OnBoost;
+    cfg.dlss_mode = nfg::rtx::DlssMode::Quality;
+    cfg.reflex_mode = nfg::rtx::ReflexMode::OnBoost;
     cfg.nis_sharpen = false;
     cfg.vram_budget_pct = 85u;
 
-    nocturne::rtx::RtxPresenter presenter;
+    nfg::rtx::RtxPresenter presenter;
     if (!presenter.init(&dev, &sl, cfg, kOutW, kOutH, nullptr)) {
         std::fprintf(stderr, "[FAIL] RtxPresenter::init failed\n");
         sl.shutdown();
@@ -299,10 +300,10 @@ int main(int argc, char **argv) {
     }
 
     // Test 2: DLAA + NIS Sharpen-Only + Reflex OnBoost
-    cfg.dlss_mode = nocturne::rtx::DlssMode::Dlaa;
+    cfg.dlss_mode = nfg::rtx::DlssMode::Dlaa;
     cfg.nis_sharpen = true;
     cfg.nis_sharpness = 0.35f;
-    cfg.reflex_mode = nocturne::rtx::ReflexMode::OnBoost;
+    cfg.reflex_mode = nfg::rtx::ReflexMode::OnBoost;
     if (!presenter.update_config(cfg, kOutW, kOutH)) {
         std::fprintf(stderr, "[FAIL] update_config(DLAA+NIS) failed\n");
         presenter.shutdown();
@@ -342,7 +343,7 @@ int main(int argc, char **argv) {
     }
 
     // Test 3: VRAM Cap Guardrail + Bilinear Fallback
-    cfg.dlss_mode = nocturne::rtx::DlssMode::Quality;
+    cfg.dlss_mode = nfg::rtx::DlssMode::Quality;
     cfg.vram_budget_mb = 1;  // Force cap trigger
     if (!presenter.update_config(cfg, kOutW, kOutH)) {
         std::fprintf(stderr, "[FAIL] update_config(VRAM cap) failed\n");
@@ -379,7 +380,7 @@ int main(int argc, char **argv) {
     }
 
     // Test 5: Half-res depth, 4:3 pillarboxed viewport, native-res UI/toast overlay & re_present()
-    cfg.dlss_mode = nocturne::rtx::DlssMode::Quality;
+    cfg.dlss_mode = nfg::rtx::DlssMode::Quality;
     cfg.vram_budget_mb = 0;
     cfg.vram_budget_pct = 85u;
     cfg.nis_sharpen = false;
@@ -396,7 +397,7 @@ int main(int argc, char **argv) {
     render_synthetic_scene(kPs2W, kPs2H, 200, 120, 128, false, ps2_rgba, full_depth);
     std::vector<float> half_depth((kPs2W / 2u) * (kPs2H / 2u), 0.7f);
 
-    nocturne::rtx::RtxFrameSubmitDesc ex{};
+    nfg::rtx::RtxFrameSubmitDesc ex{};
     ex.rgba8_pixels = ps2_rgba.data();
     ex.render_w = kPs2W;
     ex.render_h = kPs2H;
@@ -449,7 +450,7 @@ int main(int argc, char **argv) {
 
     // Test 6A: PS2 2x (1280x896 -> 1920x1080) with Quality requested runs DLSS natively
     {
-        cfg.dlss_mode = nocturne::rtx::DlssMode::Quality;
+        cfg.dlss_mode = nfg::rtx::DlssMode::Quality;
         cfg.nis_sharpen = false;
         if (!presenter.update_config(cfg, 1920u, 1080u)) {
             std::fprintf(stderr, "[FAIL] Test 6A update_config failed\n");
@@ -461,7 +462,7 @@ int main(int argc, char **argv) {
         std::vector<std::uint8_t> rgba2x;
         std::vector<float> depth2x;
         render_synthetic_scene(1280u, 896u, 440, 280, 360, false, rgba2x, depth2x);
-        nocturne::rtx::RtxFrameSubmitDesc d2{};
+        nfg::rtx::RtxFrameSubmitDesc d2{};
         d2.rgba8_pixels = rgba2x.data();
         d2.render_w = 1280u;
         d2.render_h = 896u;
@@ -502,7 +503,7 @@ int main(int argc, char **argv) {
         std::vector<std::uint8_t> rgba1x;
         std::vector<float> depth1x;
         render_synthetic_scene(640u, 448u, 220, 140, 180, false, rgba1x, depth1x);
-        nocturne::rtx::RtxFrameSubmitDesc d1{};
+        nfg::rtx::RtxFrameSubmitDesc d1{};
         d1.rgba8_pixels = rgba1x.data();
         d1.render_w = 640u;
         d1.render_h = 448u;
@@ -543,7 +544,7 @@ int main(int argc, char **argv) {
         std::vector<std::uint8_t> rgba3x;
         std::vector<float> depth3x;
         render_synthetic_scene(1920u, 1344u, 700, 420, 480, false, rgba3x, depth3x);
-        nocturne::rtx::RtxFrameSubmitDesc d3{};
+        nfg::rtx::RtxFrameSubmitDesc d3{};
         d3.rgba8_pixels = rgba3x.data();
         d3.render_w = 1920u;
         d3.render_h = 1344u;

@@ -1,15 +1,16 @@
+// Written by NFG.
 #pragma once
 
-#include "nocturne_rtx/motion_vectors.hpp"
-#include "nocturne_rtx/rtx_config.hpp"
-#include "nocturne_rtx/rtx_device.hpp"
-#include "nocturne_rtx/streamline_host.hpp"
+#include "nfg_rtx/motion_vectors.hpp"
+#include "nfg_rtx/rtx_config.hpp"
+#include "nfg_rtx/rtx_device.hpp"
+#include "nfg_rtx/streamline_host.hpp"
 
 #include <cstdint>
 #include <memory>
 #include <vector>
 
-namespace nocturne::rtx {
+namespace nfg::rtx {
 
 struct RtxFrameSubmitDesc {
     const std::uint8_t *rgba8_pixels = nullptr;
@@ -91,4 +92,4 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-}  // namespace nocturne::rtx
+}  // namespace nfg::rtx

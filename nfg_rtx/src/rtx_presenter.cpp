@@ -1,4 +1,5 @@
-#include "nocturne_rtx/rtx_presenter.hpp"
+// Written by NFG.
+#include "nfg_rtx/rtx_presenter.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -18,7 +19,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace nocturne::rtx {
+namespace nfg::rtx {
 
 #ifdef _WIN32
 namespace {
@@ -1511,4 +1512,4 @@ const RtxConfig &RtxPresenter::config() const noexcept { return impl_->cfg; }
 
 #endif
 
-}  // namespace nocturne::rtx
+}  // namespace nfg::rtx

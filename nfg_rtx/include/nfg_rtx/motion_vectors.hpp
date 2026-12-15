@@ -1,6 +1,7 @@
+// Written by NFG.
 #pragma once
 
-#include "nocturne_rtx/rtx_device.hpp"
+#include "nfg_rtx/rtx_device.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -8,7 +9,7 @@
 struct ID3D12DescriptorHeap;
 struct ID3D12GraphicsCommandList;
 
-namespace nocturne::rtx {
+namespace nfg::rtx {
 
 // Optical-flow + depth-aware HLSL SM 6.5 motion vector generator for games without native
 // camera/vertex motion vectors. Produces R16G16_FLOAT pixel-space (prev - curr) vectors.
@@ -50,4 +51,4 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-}  // namespace nocturne::rtx
+}  // namespace nfg::rtx

@@ -104,7 +104,7 @@ struct Values {
     int rtx_nis_sharpen = 0;        // [BETA] 0..100 Streamline NIS sharpen-only after DLSS
     int rtx_reflex = 0;             // [BETA] 0=Off, 1=On, 2=On+Boost
     bool rtx_frame_gen = false;     // [BETA] DLSS Frame Generation (RTX 40+, runtime gated)
-    bool rtx_available = false;     // True when compiled with NOCTURNE_RTX on NVIDIA hardware
+    bool rtx_available = false;     // True when compiled with NFG_RTX on NVIDIA hardware
     bool rtx_active = false;        // True when D3D12 + Streamline presenter is running
     int fsr_upscale = 0;           // 0 = Off, 1 = Quality, 2 = Ultra
     int cas_sharpen = 0;           // 0..100

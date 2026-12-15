@@ -1,5 +1,6 @@
-#include "nocturne_rtx/rtx_device.hpp"
-#include "nocturne_rtx/streamline_host.hpp"
+// Written by NFG.
+#include "nfg_rtx/rtx_device.hpp"
+#include "nfg_rtx/streamline_host.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -53,20 +54,20 @@ int main(int argc, char **argv) {
         else if (a == "--sl-log") sl_log = true;
     }
 
-    std::printf("=== Nocturne RTX Hardware & SDK Probe ===\n");
+    std::printf("=== NFG-RTX Hardware & SDK Probe ===\n");
 
-    nocturne::rtx::StreamlineHost sl;
+    nfg::rtx::StreamlineHost sl;
     const bool sl_ok = sl.init(sl_dir, sl_log);
     std::printf("[Streamline] init: %s", sl_ok ? "OK" : "NOT LOADED");
     if (!sl.status().interposer_path.empty()) {
         std::printf(" (%s)", sl.status().interposer_path.c_str());
     }
     if (!sl_ok && !sl.status().last_error.empty()) {
-        std::printf(" — %s", sl.status().last_error.c_str());
+        std::printf(": %s", sl.status().last_error.c_str());
     }
     std::printf("\n");
 
-    nocturne::rtx::RtxDevice dev;
+    nfg::rtx::RtxDevice dev;
     if (!dev.init(false, dxc_dir)) {
         std::fprintf(stderr, "[RtxDevice] FAILED: %s\n", dev.capabilities().last_error.c_str());
         return 1;

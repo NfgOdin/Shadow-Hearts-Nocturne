@@ -1,4 +1,5 @@
-#include "nocturne_rtx/rtx_device.hpp"
+// Written by NFG.
+#include "nfg_rtx/rtx_device.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -17,7 +18,7 @@
 #include <cstring>
 #include <filesystem>
 
-namespace nocturne::rtx {
+namespace nfg::rtx {
 
 #ifdef _WIN32
 namespace {
@@ -445,4 +446,4 @@ ID3D12CommandQueue *RtxDevice::direct_queue() const noexcept { return nullptr; }
 ID3D12CommandQueue *RtxDevice::compute_queue() const noexcept { return nullptr; }
 #endif
 
-}  // namespace nocturne::rtx
+}  // namespace nfg::rtx

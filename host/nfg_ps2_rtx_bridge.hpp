@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <string>
 
-namespace nocturne::ps2_rtx {
+namespace nfg::ps2_rtx {
 
 struct Settings {
     int dlss_mode = 0;      // 0=Off, 1=DLAA, 2=Quality, 3=Balanced, 4=Performance, 5=UltraPerformance
@@ -33,7 +33,7 @@ struct HudStats {
     double present_ms = 0.0;
 };
 
-#ifdef NOCTURNE_RTX
+#ifdef NFG_RTX
 
 bool compiled_with_rtx() noexcept;
 bool hardware_available();
@@ -57,4 +57,4 @@ inline std::string format_diagnostic_line() { return {}; }
 
 #endif
 
-}  // namespace nocturne::ps2_rtx
+}  // namespace nfg::ps2_rtx

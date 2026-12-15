@@ -1,4 +1,5 @@
-#include "nocturne_rtx/motion_vectors.hpp"
+// Written by NFG.
+#include "nfg_rtx/motion_vectors.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -16,7 +17,7 @@
 #include <cmath>
 #include <cstdio>
 
-namespace nocturne::rtx {
+namespace nfg::rtx {
 
 #ifdef _WIN32
 namespace {
@@ -314,4 +315,4 @@ bool MotionVectorPass::compute_cut_reset(const std::uint8_t *curr_rgba,
     return mean_delta > threshold;
 }
 
-}  // namespace nocturne::rtx
+}  // namespace nfg::rtx

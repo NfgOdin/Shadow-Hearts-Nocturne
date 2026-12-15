@@ -1342,42 +1342,42 @@ if(NOT EMSCRIPTEN AND NOCTURNE_HAS_TESTS)
     endif()
 endif()
 
-# Native D3D12 + DXR 1.1 + NVIDIA Streamline / NRD / RTXDI subsystem (NVIDIA-only R&D branch)
-option(NOCTURNE_RTX "Build native D3D12 + NVIDIA RTX / Streamline / DXR subsystem" ON)
-if(WIN32 AND NOT EMSCRIPTEN AND NOCTURNE_RTX)
-    add_library(nocturne_rtx STATIC
-        rtx/src/rtx_device.cpp
-        rtx/src/streamline_host.cpp
-        rtx/src/motion_vectors.cpp
-        rtx/src/rtx_presenter.cpp)
-    target_include_directories(nocturne_rtx PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/rtx/include")
-    target_compile_options(nocturne_rtx PRIVATE -Wall -Wextra)
-    target_link_libraries(nocturne_rtx PUBLIC d3d12 dxgi dxguid)
+# NFG-RTX: Native D3D12 + DXR 1.1 + NVIDIA Streamline / NRD / RTXDI subsystem (NVIDIA-only branch)
+option(NFG_RTX "Build NFG-RTX native D3D12 + NVIDIA Streamline / DXR subsystem" ON)
+if(WIN32 AND NOT EMSCRIPTEN AND NFG_RTX)
+    add_library(nfg_rtx STATIC
+        nfg_rtx/src/rtx_device.cpp
+        nfg_rtx/src/streamline_host.cpp
+        nfg_rtx/src/motion_vectors.cpp
+        nfg_rtx/src/rtx_presenter.cpp)
+    target_include_directories(nfg_rtx PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/nfg_rtx/include")
+    target_compile_options(nfg_rtx PRIVATE -Wall -Wextra)
+    target_link_libraries(nfg_rtx PUBLIC d3d12 dxgi dxguid)
 
-    set(NOCTURNE_NVIDIA_DIR "${CMAKE_SOURCE_DIR}/third_party/nvidia" CACHE PATH "Folder containing NVIDIA Streamline/NRD/RTXDI SDKs")
-    if(EXISTS "${NOCTURNE_NVIDIA_DIR}/streamline/include/sl.h")
-        target_include_directories(nocturne_rtx PRIVATE "${NOCTURNE_NVIDIA_DIR}/streamline/include")
-        target_compile_definitions(nocturne_rtx PRIVATE NOCTURNE_HAS_STREAMLINE_HEADERS=1)
-        message(STATUS "Nocturne RTX: NVIDIA Streamline headers enabled (${NOCTURNE_NVIDIA_DIR}/streamline/include)")
+    set(NFG_NVIDIA_DIR "${CMAKE_SOURCE_DIR}/third_party/nvidia" CACHE PATH "Folder containing NVIDIA Streamline/NRD/RTXDI SDKs")
+    if(EXISTS "${NFG_NVIDIA_DIR}/streamline/include/sl.h")
+        target_include_directories(nfg_rtx PRIVATE "${NFG_NVIDIA_DIR}/streamline/include")
+        target_compile_definitions(nfg_rtx PRIVATE NFG_HAS_STREAMLINE_HEADERS=1)
+        message(STATUS "NFG-RTX: NVIDIA Streamline headers enabled (${NFG_NVIDIA_DIR}/streamline/include)")
     else()
-        message(STATUS "Nocturne RTX: Streamline headers not found yet (run scripts/fetch_nvidia_sdks.py)")
+        message(STATUS "NFG-RTX: Streamline headers not found yet (run scripts/fetch_nvidia_sdks.py)")
     endif()
 
     if(NOCTURNE_HAS_TESTS)
-        add_executable(rtx_probe_test EXCLUDE_FROM_ALL tests/rtx_probe_test.cpp)
-        target_link_libraries(rtx_probe_test PRIVATE nocturne_rtx)
-        target_compile_options(rtx_probe_test PRIVATE -Wall -Wextra)
+        add_executable(nfg_rtx_probe_test EXCLUDE_FROM_ALL tests/nfg_rtx_probe_test.cpp)
+        target_link_libraries(nfg_rtx_probe_test PRIVATE nfg_rtx)
+        target_compile_options(nfg_rtx_probe_test PRIVATE -Wall -Wextra)
 
-        add_executable(rtx_presenter_test EXCLUDE_FROM_ALL tests/rtx_presenter_test.cpp)
-        target_link_libraries(rtx_presenter_test PRIVATE nocturne_rtx)
-        target_compile_options(rtx_presenter_test PRIVATE -Wall -Wextra)
+        add_executable(nfg_rtx_presenter_test EXCLUDE_FROM_ALL tests/nfg_rtx_presenter_test.cpp)
+        target_link_libraries(nfg_rtx_presenter_test PRIVATE nfg_rtx)
+        target_compile_options(nfg_rtx_presenter_test PRIVATE -Wall -Wextra)
     endif()
 
     foreach(_rtx_tgt nfg_ps2 ps2run ps2padtest)
         if(TARGET ${_rtx_tgt})
-            target_sources(${_rtx_tgt} PRIVATE host/ps2_rtx_bridge.cpp)
-            target_compile_definitions(${_rtx_tgt} PRIVATE NOCTURNE_RTX=1)
-            target_link_libraries(${_rtx_tgt} PRIVATE nocturne_rtx)
+            target_sources(${_rtx_tgt} PRIVATE host/nfg_ps2_rtx_bridge.cpp)
+            target_compile_definitions(${_rtx_tgt} PRIVATE NFG_RTX=1)
+            target_link_libraries(${_rtx_tgt} PRIVATE nfg_rtx)
         endif()
     endforeach()
 endif()

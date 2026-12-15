@@ -1,9 +1,10 @@
+// Written by NFG.
 #pragma once
 
 #include <cstdint>
 #include <string>
 
-namespace nocturne::rtx {
+namespace nfg::rtx {
 
 enum class DlssMode : int {
     Off = 0,
@@ -108,4 +109,4 @@ inline const char *reflex_mode_name(ReflexMode m) noexcept {
     return "Unknown";
 }
 
-}  // namespace nocturne::rtx
+}  // namespace nfg::rtx

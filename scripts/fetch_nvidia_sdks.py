@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Written by NFG.
 """
 Bootstrap official NVIDIA RTX SDKs into third_party/nvidia/ (gitignored).
 
@@ -69,7 +70,7 @@ SDKS = [
 
 
 def download_with_progress(url: str, dest: Path, label: str) -> None:
-    req = urllib.request.Request(url, headers={"User-Agent": "NocturneRTX-SDK-Bootstrap/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "NFG-RTX-SDK-Bootstrap/1.0"})
     with urllib.request.urlopen(req, timeout=120) as resp:
         total = int(resp.headers.get("Content-Length") or 0)
         done = 0
@@ -165,7 +166,7 @@ def main() -> int:
     args = parser.parse_args()
 
     selected = [s for s in SDKS if not args.only or s["id"] in args.only]
-    print(f"Nocturne RTX SDK Bootstrap -> {NVIDIA_DIR}")
+    print(f"NFG-RTX SDK Bootstrap -> {NVIDIA_DIR}")
     for i, sdk in enumerate(selected, 1):
         install_sdk(sdk, i, len(selected), args.force)
     print("All requested NVIDIA RTX SDKs are ready.")

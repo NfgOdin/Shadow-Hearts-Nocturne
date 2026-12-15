@@ -1,10 +1,10 @@
 // Written by NFG.
-#include "ps2_rtx_bridge.hpp"
+#include "nfg_ps2_rtx_bridge.hpp"
 
-#include "nocturne_rtx/rtx_config.hpp"
-#include "nocturne_rtx/rtx_device.hpp"
-#include "nocturne_rtx/rtx_presenter.hpp"
-#include "nocturne_rtx/streamline_host.hpp"
+#include "nfg_rtx/rtx_config.hpp"
+#include "nfg_rtx/rtx_device.hpp"
+#include "nfg_rtx/rtx_presenter.hpp"
+#include "nfg_rtx/streamline_host.hpp"
 #include "../runtime/src/gs/gpu/overlay.hpp"
 #include "screenshot.hpp"
 
@@ -30,16 +30,16 @@
 #include <string>
 #include <vector>
 
-namespace nocturne::ps2_rtx {
+namespace nfg::ps2_rtx {
 namespace {
 
 std::mutex g_rtx_mu;
 std::atomic<bool> g_active{false};
 std::atomic<bool> g_bypass_fsr_ssaa{false};
 
-nocturne::rtx::StreamlineHost g_sl;
-nocturne::rtx::RtxDevice g_dev;
-nocturne::rtx::RtxPresenter g_presenter;
+nfg::rtx::StreamlineHost g_sl;
+nfg::rtx::RtxDevice g_dev;
+nfg::rtx::RtxPresenter g_presenter;
 
 Settings g_settings{};
 std::uint32_t g_win_w = 1280;
@@ -50,30 +50,30 @@ std::uint64_t g_frame_counter = 0;
 bool g_dump_done = false;
 std::string g_dump_png_path;
 
-nocturne::rtx::DlssMode to_dlss_mode(int mode) noexcept {
+nfg::rtx::DlssMode to_dlss_mode(int mode) noexcept {
     switch (std::clamp(mode, 0, 5)) {
-        case 1: return nocturne::rtx::DlssMode::Dlaa;
-        case 2: return nocturne::rtx::DlssMode::Quality;
-        case 3: return nocturne::rtx::DlssMode::Balanced;
-        case 4: return nocturne::rtx::DlssMode::Performance;
-        case 5: return nocturne::rtx::DlssMode::UltraPerformance;
-        default: return nocturne::rtx::DlssMode::Off;
+        case 1: return nfg::rtx::DlssMode::Dlaa;
+        case 2: return nfg::rtx::DlssMode::Quality;
+        case 3: return nfg::rtx::DlssMode::Balanced;
+        case 4: return nfg::rtx::DlssMode::Performance;
+        case 5: return nfg::rtx::DlssMode::UltraPerformance;
+        default: return nfg::rtx::DlssMode::Off;
     }
 }
 
-nocturne::rtx::ReflexMode to_reflex_mode(int mode) noexcept {
+nfg::rtx::ReflexMode to_reflex_mode(int mode) noexcept {
     switch (std::clamp(mode, 0, 2)) {
-        case 1: return nocturne::rtx::ReflexMode::On;
-        case 2: return nocturne::rtx::ReflexMode::OnBoost;
-        default: return nocturne::rtx::ReflexMode::Off;
+        case 1: return nfg::rtx::ReflexMode::On;
+        case 2: return nfg::rtx::ReflexMode::OnBoost;
+        default: return nfg::rtx::ReflexMode::Off;
     }
 }
 
-nocturne::rtx::RtxConfig build_rtx_config(const Settings &s, const nocturne::rtx::StreamlineFeatureStatus &st) {
-    nocturne::rtx::RtxConfig cfg{};
+nfg::rtx::RtxConfig build_rtx_config(const Settings &s, const nfg::rtx::StreamlineFeatureStatus &st) {
+    nfg::rtx::RtxConfig cfg{};
     cfg.enabled = true;
-    cfg.dlss_mode = st.dlss_sr ? to_dlss_mode(s.dlss_mode) : nocturne::rtx::DlssMode::Off;
-    cfg.reflex_mode = st.reflex ? to_reflex_mode(s.reflex_mode) : nocturne::rtx::ReflexMode::Off;
+    cfg.dlss_mode = st.dlss_sr ? to_dlss_mode(s.dlss_mode) : nfg::rtx::DlssMode::Off;
+    cfg.reflex_mode = st.reflex ? to_reflex_mode(s.reflex_mode) : nfg::rtx::ReflexMode::Off;
     cfg.frame_gen = st.dlss_g && s.frame_gen;
     cfg.ray_reconstruction = false;
     cfg.nis_sharpen = st.nis && s.nis_sharpen > 0;
@@ -122,7 +122,7 @@ bool on_ext_present(void *, const ps2::gs::gpu::ExternalPresentFrame &frame) {
     const bool mode_cut = (frame.is_fmv != g_last_fmv);
     g_last_fmv = frame.is_fmv;
 
-    nocturne::rtx::RtxFrameSubmitDesc desc{};
+    nfg::rtx::RtxFrameSubmitDesc desc{};
     desc.rgba8_pixels = frame.rgba8_pixels;
     desc.render_w = frame.render_w;
     desc.render_h = frame.render_h;
@@ -142,7 +142,9 @@ bool on_ext_present(void *, const ps2::gs::gpu::ExternalPresentFrame &frame) {
     ++g_frame_counter;
 
     const std::uint64_t dump_frame = []() -> std::uint64_t {
-        if (const char *df = std::getenv("NOCTURNE_RTX_DUMP_FRAME")) {
+        const char *df = std::getenv("NFG_RTX_DUMP_FRAME");
+        if (!df) df = std::getenv("NOCTURNE_RTX_DUMP_FRAME");
+        if (df) {
             const unsigned long long n = std::strtoull(df, nullptr, 10);
             if (n > 0) return n;
         }
@@ -168,7 +170,7 @@ bool on_ext_present(void *, const ps2::gs::gpu::ExternalPresentFrame &frame) {
             }
             const double in_mean = in_px ? (static_cast<double>(in_sum) / (3.0 * in_px)) : 0.0;
             const double out_mean = static_cast<double>(out_sum) / (3.0 * packed.size());
-            std::fprintf(stderr, "[rtx-dump] frame %llu: wgpu_in=%ux%u mean=%.2f | dlss_out=%ux%u mean=%.2f\n",
+            std::fprintf(stderr, "[nfg-rtx-dump] frame %llu: wgpu_in=%ux%u mean=%.2f | dlss_out=%ux%u mean=%.2f\n",
                          static_cast<unsigned long long>(g_frame_counter),
                          frame.render_w, frame.render_h, in_mean, out_w, out_h, out_mean);
             screenshot::write_png(std::filesystem::path(g_dump_png_path), packed.data(), out_w, out_h);
@@ -251,9 +253,11 @@ bool init(void *hwnd, std::uint32_t width, std::uint32_t height, const Settings 
     std::lock_guard<std::mutex> lock(g_rtx_mu);
     if (g_active.load(std::memory_order_relaxed)) return true;
 
-    const bool sl_log = std::getenv("NOCTURNE_RTX_SL_LOG") != nullptr;
-    const bool headless = std::getenv("NOCTURNE_RTX_HEADLESS") != nullptr;
-    if (const char *dump = std::getenv("NOCTURNE_RTX_DUMP_PNG")) {
+    const bool sl_log = (std::getenv("NFG_RTX_SL_LOG") != nullptr) || (std::getenv("NOCTURNE_RTX_SL_LOG") != nullptr);
+    const bool headless = (std::getenv("NFG_RTX_HEADLESS") != nullptr) || (std::getenv("NOCTURNE_RTX_HEADLESS") != nullptr);
+    const char *dump = std::getenv("NFG_RTX_DUMP_PNG");
+    if (!dump) dump = std::getenv("NOCTURNE_RTX_DUMP_PNG");
+    if (dump) {
         g_dump_png_path = dump;
     } else {
         g_dump_png_path.clear();
@@ -267,18 +271,18 @@ bool init(void *hwnd, std::uint32_t width, std::uint32_t height, const Settings 
     const std::string dxc_dir = find_dir_with_file("dxcompiler.dll", {"", "dxc", "third_party/dxc"});
 
     if (!g_sl.init(sl_dir, sl_log)) {
-        std::fprintf(stderr, "[rtx] Streamline init skipped/unavailable (%s); using standard GPU path\n",
+        std::fprintf(stderr, "[nfg-rtx] Streamline init skipped/unavailable (%s); using standard GPU path\n",
                      g_sl.status().last_error.c_str());
         return false;
     }
     if (!g_dev.init(false, dxc_dir)) {
-        std::fprintf(stderr, "[rtx] D3D12 device init failed (%s); using standard GPU path\n",
+        std::fprintf(stderr, "[nfg-rtx] D3D12 device init failed (%s); using standard GPU path\n",
                      g_dev.capabilities().last_error.c_str());
         g_sl.shutdown();
         return false;
     }
     if (!g_dev.capabilities().is_nvidia) {
-        std::fprintf(stderr, "[rtx] Non-NVIDIA adapter (%s); using standard GPU path\n",
+        std::fprintf(stderr, "[nfg-rtx] Non-NVIDIA adapter (%s); using standard GPU path\n",
                      g_dev.capabilities().adapter_name.c_str());
         g_sl.shutdown();
         g_dev.shutdown();
@@ -296,7 +300,7 @@ bool init(void *hwnd, std::uint32_t width, std::uint32_t height, const Settings 
 
     const auto &st = g_sl.status();
     if (!st.dlss_sr && !st.reflex) {
-        std::fprintf(stderr, "[rtx] Streamline DLSS/Reflex unsupported on %s; using standard GPU path\n",
+        std::fprintf(stderr, "[nfg-rtx] Streamline DLSS/Reflex unsupported on %s; using standard GPU path\n",
                      g_dev.capabilities().adapter_name.c_str());
         g_sl.shutdown();
         g_dev.shutdown();
@@ -308,7 +312,7 @@ bool init(void *hwnd, std::uint32_t width, std::uint32_t height, const Settings 
     g_win_h = std::max(height, 1u);
     const auto cfg = build_rtx_config(settings, st);
     if (!g_presenter.init(&g_dev, &g_sl, cfg, g_win_w, g_win_h, headless ? nullptr : hwnd)) {
-        std::fprintf(stderr, "[rtx] RtxPresenter init failed; using standard GPU path\n");
+        std::fprintf(stderr, "[nfg-rtx] RtxPresenter init failed; using standard GPU path\n");
         g_sl.shutdown();
         g_dev.shutdown();
         return false;
@@ -324,20 +328,20 @@ bool init(void *hwnd, std::uint32_t width, std::uint32_t height, const Settings 
     cb.should_bypass_fsr_and_ssaa = &on_ext_should_bypass_fsr_and_ssaa;
 
     if (!ps2::gs::gpu::attach_external_present(g_win_w, g_win_h, cb, true)) {
-        std::fprintf(stderr, "[rtx] attach_external_present failed; using standard GPU path\n");
+        std::fprintf(stderr, "[nfg-rtx] attach_external_present failed; using standard GPU path\n");
         g_presenter.shutdown();
         g_sl.shutdown();
         g_dev.shutdown();
         return false;
     }
 
-    g_bypass_fsr_ssaa.store(cfg.dlss_mode != nocturne::rtx::DlssMode::Off, std::memory_order_release);
+    g_bypass_fsr_ssaa.store(cfg.dlss_mode != nfg::rtx::DlssMode::Off, std::memory_order_release);
     g_active.store(true, std::memory_order_release);
-    std::fprintf(stderr, "[rtx] D3D12 + Streamline active on %s (DLSS=%s, NIS=%d%%, Reflex=%s, FrameGen=%s)\n",
+    std::fprintf(stderr, "[nfg-rtx] D3D12 + Streamline active on %s (DLSS=%s, NIS=%d%%, Reflex=%s, FrameGen=%s)\n",
                  g_dev.capabilities().adapter_name.c_str(),
-                 nocturne::rtx::dlss_mode_name(cfg.dlss_mode),
+                 nfg::rtx::dlss_mode_name(cfg.dlss_mode),
                  settings.nis_sharpen,
-                 nocturne::rtx::reflex_mode_name(cfg.reflex_mode),
+                 nfg::rtx::reflex_mode_name(cfg.reflex_mode),
                  cfg.frame_gen ? "On" : "Off");
     return true;
 }
@@ -358,7 +362,7 @@ void apply_live_settings(const Settings &settings) {
     if (!g_active.load(std::memory_order_relaxed) || !g_presenter.is_initialized()) return;
     const auto cfg = build_rtx_config(settings, g_sl.status());
     g_presenter.update_config(cfg, g_win_w, g_win_h);
-    g_bypass_fsr_ssaa.store(cfg.dlss_mode != nocturne::rtx::DlssMode::Off && !g_presenter.last_stats().vram_capped,
+    g_bypass_fsr_ssaa.store(cfg.dlss_mode != nfg::rtx::DlssMode::Off && !g_presenter.last_stats().vram_capped,
                             std::memory_order_release);
 }
 
@@ -375,12 +379,12 @@ HudStats hud_stats() {
     out.active = true;
     out.dlss_active = st.dlss_ran && !st.vram_capped;
     out.nis_active = st.nis_ran;
-    out.reflex_active = cfg.reflex_mode != nocturne::rtx::ReflexMode::Off && sl.reflex;
+    out.reflex_active = cfg.reflex_mode != nfg::rtx::ReflexMode::Off && sl.reflex;
     out.frame_gen_active = cfg.frame_gen && sl.dlss_g;
     out.frame_gen_supported = sl.dlss_g;
     out.vram_fallback = st.vram_capped;
-    out.dlss_label = nocturne::rtx::dlss_mode_name(cfg.dlss_mode);
-    out.reflex_label = nocturne::rtx::reflex_mode_name(cfg.reflex_mode);
+    out.dlss_label = nfg::rtx::dlss_mode_name(cfg.dlss_mode);
+    out.reflex_label = nfg::rtx::reflex_mode_name(cfg.reflex_mode);
     out.render_w = st.render_w;
     out.render_h = st.render_h;
     out.output_w = st.output_w;
@@ -397,7 +401,7 @@ std::string format_diagnostic_line() {
     if (!hs.active) return {};
     char buf[256];
     std::snprintf(buf, sizeof buf,
-                  "RTX Streamline: %s | DLSS %s (%ux%u -> %ux%u) | NIS %s | Reflex %s | FG %s | VRAM %llu/%llu MB%s",
+                  "NFG-RTX (Streamline): %s | DLSS %s (%ux%u -> %ux%u) | NIS %s | Reflex %s | FG %s | VRAM %llu/%llu MB%s",
                   g_dev.capabilities().adapter_name.c_str(),
                   hs.dlss_label, hs.render_w, hs.render_h, hs.output_w, hs.output_h,
                   hs.nis_active ? "On" : "Off",
@@ -409,4 +413,4 @@ std::string format_diagnostic_line() {
     return std::string(buf);
 }
 
-}  // namespace nocturne::ps2_rtx
+}  // namespace nfg::ps2_rtx

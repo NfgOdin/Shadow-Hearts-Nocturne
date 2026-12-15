@@ -1,4 +1,5 @@
-#include "nocturne_rtx/streamline_host.hpp"
+// Written by NFG.
+#include "nfg_rtx/streamline_host.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -11,7 +12,7 @@
 #include <d3d12.h>
 #endif
 
-#if defined(_WIN32) && defined(NOCTURNE_HAS_STREAMLINE_HEADERS)
+#if defined(_WIN32) && defined(NFG_HAS_STREAMLINE_HEADERS)
 #include <sl.h>
 #include <sl_dlss.h>
 #include <sl_dlss_d.h>
@@ -26,9 +27,9 @@
 #include <filesystem>
 #include <vector>
 
-namespace nocturne::rtx {
+namespace nfg::rtx {
 
-#if defined(_WIN32) && defined(NOCTURNE_HAS_STREAMLINE_HEADERS)
+#if defined(_WIN32) && defined(NFG_HAS_STREAMLINE_HEADERS)
 namespace {
 
 void sl_log_callback(sl::LogType type, const char *msg) {
@@ -666,4 +667,4 @@ bool StreamlineHost::is_initialized() const noexcept { return false; }
 
 #endif
 
-}  // namespace nocturne::rtx
+}  // namespace nfg::rtx
