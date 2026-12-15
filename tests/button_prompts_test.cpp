@@ -739,6 +739,40 @@ int main(int argc, char **argv) {
         w16(floor + 44u, 1); w16(floor + 24u, 0);  // first edge now rejects points with z > 0
         check(!ex::examinable(ram.data(), ram.size()) && ex::area_at(ram.data(), ram.size(), 0, 0, 3300) == 0,
               "examine hint: off when standing outside the triangle");
+        w16(floor + 44u, 0);  // back inside
+
+        // Item pickup, as in the attic: area 0x61 has no list entry; the room program hands it to the pickup routine
+        // with flag 310 (the Monastery Map). A stale copy of another room's program sits outside the live span.
+        const std::uint32_t ctx = 0x80108000u, prog = 0x80109000u, stale = 0x8010A000u, flags = 0x8010B000u;
+        const std::uint8_t pickup[] = {0x1C, 0x17, 0x61, 0, 0, 0, 0x52, 0x05, 0xF2, 0x07, 0x16, 0x80, 0x17, 0x36, 0x01, 0, 0,
+                                       0x17, 0x61, 0, 0, 0, 0x17, 0xC8, 0, 0, 0, 0x23, 0x10, 0x00, 0x13};
+        std::memcpy(&ram[(prog + 0x40u) & 0x1FFFFFu], pickup, sizeof(pickup));
+        std::uint8_t old_room[sizeof(pickup)];
+        std::memcpy(old_room, pickup, sizeof(pickup));
+        old_room[13] = 0x20; old_room[14] = 0x00;  // flag 32, never set
+        std::memcpy(&ram[stale & 0x1FFFFFu], old_room, sizeof(old_room));
+        w32(ex::kRoomProgramCtx, ctx); w32(ctx + 0x14u, prog); w32(ctx + 0x24u, prog + 0x100u);
+        w32(gm + 0x498u, flags); w32(gm + 0x49Cu, 1024u);
+        w32(floor + 0x44u, 0x00400061u);
+        w32(script + 0x150u, 0u);
+        w16(model + 0x2Eu, 0);
+        check(ex::examinable(ram.data(), ram.size()), "examine hint: on over an item still lying there (no list entry)");
+        w16(model + 0x2Eu, 2048);
+        check(ex::examinable(ram.data(), ram.size()), "examine hint: an item is picked up facing any way");
+        ram[(flags + (310u >> 3)) & 0x1FFFFFu] |= static_cast<std::uint8_t>(1u << (310u & 7u));
+        check(!ex::examinable(ram.data(), ram.size()), "examine hint: off once the item is taken (its flag is set)");
+        ram[(flags + (310u >> 3)) & 0x1FFFFFu] = 0u;
+        w32(ctx + 0x24u, prog + 0x50u);  // the live program ends before the pickup; only the stale copy is left
+        check(!ex::examinable(ram.data(), ram.size()), "examine hint: a stale program of an earlier room is not read");
+        w32(ctx + 0x24u, prog + 0x100u);
+        w32(floor + 0x44u, 0x00400062u);
+        check(!ex::examinable(ram.data(), ram.size()), "examine hint: off over an area the room program does not pick up from");
+        w32(floor + 0x44u, 0x00400061u);
+        ram[ex::kScreenState & 0x1FFFFFu] = 1u;
+        check(!ex::examinable(ram.data(), ram.size()), "examine hint: item prompt off while a menu is up");
+        ram[ex::kScreenState & 0x1FFFFFu] = 0u;
+        w32(ex::kRoomProgramCtx, 0u);
+        check(!ex::examinable(ram.data(), ram.size()), "examine hint: off with no room program");
         check(!ex::examinable(nullptr, 0) && !ex::examinable(ram.data(), 0x1000u), "examine hint: safe on missing or short RAM");
     }
 

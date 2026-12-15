@@ -18,6 +18,15 @@
 // - Facing: 8 directions, ((isqrt(rx^2 + ry^2 + rz^2) + 256) >> 9) & 7 from the s16 rotation at model + 0x2C.
 // Checked: four presses the rule called examinable all started an event (two doors, the altar door, the vestry door);
 // the same spots faced the wrong way, and a press in an area with no entry, did nothing.
+//
+// Item pickups (measured 2026-12-15 on disc 1: the attic's Monastery Map and Bread, the loft's Pistol Rounds) have no
+// entry in that list. When no entry decides, 0x8007EAC8 still hands the area to the room's event program, which is
+// bytecode run by a small VM. Its context is *(0x800AF418): +0x14 the program start, +0x24 its end. A pickup there reads
+//   1c 17 <area u32> 52 05 <skip u32> 17 <flag u32> 17 <area u32> ...
+// "if the event is this area, call the pickup routine with (flag, area, ...)". The routine checks the flag with script
+// function 52 (0x800712F8, get flag): the bit array is at GameManager + 0x498 {+0 data, +4 bit count}. The flag is
+// clear until the item is taken and set after, so the prompt shows only while the item is still there. The heap keeps
+// stale programs of rooms visited before, so only the span between start and end is read. Pickups work facing any way.
 
 #include <cstddef>
 #include <cstdint>
@@ -29,6 +38,8 @@ inline constexpr std::uint32_t kOverlayWord = 0x800B6DF0u;  // 4 in rooms
 inline constexpr std::uint32_t kFieldPtr = 0x800EA0B0u;
 inline constexpr std::uint32_t kScreenState = 0x800AE630u;  // byte: 0 walking, 1 a Circle screen (menu, save banner), 2 map
 inline constexpr std::uint32_t kTriangleTest = 0x800304B4u;
+inline constexpr std::uint32_t kRoomProgramCtx = 0x800AF418u;  // room event program VM context
+inline constexpr std::uint32_t kMaxProgramBytes = 0x40000u;
 inline constexpr std::int32_t kLookOpen = 7;
 
 namespace detail {
@@ -46,6 +57,7 @@ struct Ram {
         return q[0] | (q[1] << 8) | (q[2] << 16) | (static_cast<std::uint32_t>(q[3]) << 24);
     }
     std::int32_t s32(std::uint32_t a) const { return static_cast<std::int32_t>(u32(a)); }
+    std::uint8_t u8(std::uint32_t a) const { return ok(a, 1) ? p[a & 0x1FFFFFu] : 0u; }
     std::int16_t s16(std::uint32_t a) const {
         if (!ok(a, 2)) return 0;
         const std::uint8_t *q = p + (a & 0x1FFFFFu);
@@ -75,6 +87,25 @@ inline bool in_triangle(const Ram &r, std::uint32_t o, std::int32_t x, std::int3
         if (t1 < t0) return false;
     }
     return true;
+}
+// True when the live room program has a pickup for this area whose flag is still clear.
+inline bool item_waiting(const Ram &r, std::uint32_t gm, int area) {
+    const std::uint32_t ctx = r.u32(kRoomProgramCtx);
+    if (!r.ok(ctx, 0x28u)) return false;
+    const std::uint32_t start = r.u32(ctx + 0x14u), end = r.u32(ctx + 0x24u);
+    if (end <= start || end - start > kMaxProgramBytes || !r.ok(start, end - start)) return false;
+    const std::uint32_t flags = r.u32(gm + 0x498u), bits = r.u32(gm + 0x49Cu);
+    if (bits == 0u || bits > 0x10000u || !r.ok(flags, bits / 8u)) return false;
+    const std::uint32_t want = static_cast<std::uint32_t>(area);
+    for (std::uint32_t a = start; a + 22u <= end; ++a) {
+        if (r.u8(a) != 0x1Cu || r.u8(a + 1u) != 0x17u || r.u32(a + 2u) != want) continue;
+        if (r.u8(a + 6u) != 0x52u || r.u8(a + 7u) != 0x05u || r.u8(a + 12u) != 0x17u || r.u8(a + 17u) != 0x17u) continue;
+        if (r.u32(a + 18u) != want) continue;
+        const std::uint32_t flag = r.u32(a + 13u);
+        if (flag >= bits) continue;
+        if (((r.u8(flags + (flag >> 3)) >> (flag & 7u)) & 1u) == 0u) return true;
+    }
+    return false;
 }
 }  // namespace detail
 
@@ -140,7 +171,8 @@ inline bool examinable(const std::uint8_t *ram, std::size_t size) {
         if (node == last) break;
         node = r.u32(node);
     }
-    return false;
+    // No entry decided, so the press goes to the room's event program: an item still lying here is picked up.
+    return detail::item_waiting(r, gm, area);
 }
 
 }  // namespace kdl_examine_hint
