@@ -67,17 +67,26 @@ def is_local_build_channel(channel: str | None) -> bool:
 
 
 def ensure_special_build_sdks(channel: str, repo_root: str = REPO_ROOT) -> None:
-    """Download the SDKs a special build needs before its engine compiles. Runs after update_repo_source,
-    so it uses the fetch script from the branch being built. Only NVIDIA Streamline is fetched for NFG-RTX:
-    the engine includes nothing else from third_party/nvidia."""
+    """Download what a special build needs before its engine compiles. Runs after update_repo_source, so it uses
+    the fetch scripts from the branch being built.
+
+    NFG-RTX needs NVIDIA Streamline (only that SDK: the engine includes nothing else from third_party/nvidia) and
+    Microsoft DXC, which compiles its D3D12 shaders when the game starts. The Vulkan path never uses DXC, so a PC
+    that has only run Vulkan may not have it, and without it NFG-RTX cannot start (seen on a player's RTX 3060).
+    The engine build copies third_party/dxc next to the exes."""
     if canonical_channel(channel) != "NVIDIA-only":
         return
-    if os.path.isfile(os.path.join(repo_root, "third_party", "nvidia", "streamline", "include", "sl.h")):
-        return
-    script = os.path.join(repo_root, "scripts", "fetch_nvidia_sdks.py")
-    if not os.path.isfile(script):
-        raise RuntimeError(f"NFG-RTX needs NVIDIA Streamline, but {script} is missing from the NVIDIA-only source.")
-    subprocess.run([sys.executable, script, "--only", "streamline"], cwd=repo_root, check=True)
+    if not os.path.isfile(os.path.join(repo_root, "third_party", "nvidia", "streamline", "include", "sl.h")):
+        script = os.path.join(repo_root, "scripts", "fetch_nvidia_sdks.py")
+        if not os.path.isfile(script):
+            raise RuntimeError(f"NFG-RTX needs NVIDIA Streamline, but {script} is missing from the NVIDIA-only source.")
+        subprocess.run([sys.executable, script, "--only", "streamline"], cwd=repo_root, check=True)
+    if os.name == "nt" and not os.path.isfile(os.path.join(repo_root, "third_party", "dxc", "dxcompiler.dll")):
+        dxc_script = os.path.join(repo_root, "scripts", "fetch_dxc.sh")
+        if not os.path.isfile(dxc_script):
+            raise RuntimeError(f"NFG-RTX needs Microsoft DXC, but {dxc_script} is missing from the NVIDIA-only source.")
+        print("  Downloading Microsoft DXC (dxcompiler.dll + dxil.dll) for NFG-RTX...", flush=True)
+        subprocess.run([ui.resolve_portable_sh(repo_root), dxc_script], cwd=repo_root, check=True)
 
 
 def _channel_arg(raw: str) -> str:
