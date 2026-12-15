@@ -1856,8 +1856,21 @@ void Gpu::on_vblank() {
     gpustat ^= (1u << 31);
 }
 
-void Gpu::present_rgba8888(std::vector<std::uint32_t> &out_rgba, int &out_w, int &out_h) const {
-    // Determine active PS1 horizontal resolution from GP1(08)
+bool Gpu::begin_capture_rgba8888() const {
+    if (display_disabled || is_24bit || !is_hw_renderer_active()) return false;
+    int base_w = 0, base_h = 0;
+    display_base_size(base_w, base_h);
+    end_item_glow_frame();  // same as present_rgba8888, so the picture matches what the frame shows
+    return hw_->begin_display_capture(vram.data(), disp_vram_x, disp_vram_y, base_w, base_h);
+}
+
+int Gpu::poll_capture_rgba8888(std::vector<std::uint32_t> &out_rgba, int &out_w, int &out_h) const {
+    return hw_ ? hw_->poll_display_capture(out_rgba, out_w, out_h) : -1;
+}
+
+bool Gpu::capture_pending() const noexcept { return hw_ && hw_->display_capture_pending(); }
+
+void Gpu::display_base_size(int &out_w, int &out_h) const noexcept {
     int base_w = 320;
     if (disp_mode & 0x40u) {
         base_w = 368;
@@ -1874,6 +1887,13 @@ void Gpu::present_rgba8888(std::vector<std::uint32_t> &out_rgba, int &out_w, int
     if (!(disp_mode & 0x04u) && v_lines >= 200 && v_lines <= 256) {
         base_h = v_lines;
     }
+    out_w = base_w;
+    out_h = base_h;
+}
+
+void Gpu::present_rgba8888(std::vector<std::uint32_t> &out_rgba, int &out_w, int &out_h) const {
+    int base_w = 320, base_h = 240;
+    display_base_size(base_w, base_h);
 
     if (display_disabled) {
         out_w = base_w * scale;

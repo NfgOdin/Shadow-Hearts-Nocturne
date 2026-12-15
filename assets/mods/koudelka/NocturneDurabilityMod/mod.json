@@ -1,12 +1,12 @@
 {
   "id": "kdl_nocturne_durability",
   "name": "Nocturne Durability Mod",
-  "version": "1.0.3",
+  "version": "1.2.1",
   "author": "Nocturne",
   "game": "koudelka",
   "coop_safe": true,
   "category": "HUD",
-  "description": "Standalone Koudelka weapon durability HUD (Co-op Safe): displays live current/max durability whenever you highlight a weapon in the Equip, Items, or Battle Weapon menus, plus optional equipped-weapon durability bars and low-durability warnings.",
+  "description": "Standalone Koudelka weapon durability and mastery HUD (Co-op Safe): live current/max durability for whichever weapon you highlight in the Equip, Items or Battle Weapon menus, and in the main menu the party's equipped weapons plus each character's weapon skill and spell levels with progress to the next level. Elsewhere the gauges fade in for a few seconds when a value changes. Drawn in the game's own parchment menu style.",
   "settings": [
     {
       "key": "show_menu_durability",
@@ -18,7 +18,38 @@
     {
       "key": "show_equipped_hud",
       "label": "Equipped Durability HUD",
-      "description": "Show equipped weapon durability bars for Koudelka, Edward & James during exploration and battle",
+      "description": "Show equipped weapon durability for Koudelka, Edward & James: always in the main menu, and in exploration and battle as set below",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "equipped_on_change",
+      "label": "Equipped HUD Only On Change",
+      "description": "Outside the menu, fade the equipped gauges in only when a durability value changes, then fade them out. Off keeps them on screen",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "change_seconds",
+      "label": "Show After Change (seconds)",
+      "description": "How long the gauges stay up after a durability or mastery change",
+      "type": "int",
+      "default": 3,
+      "min": 1,
+      "max": 10,
+      "step": 1
+    },
+    {
+      "key": "show_mastery_menu",
+      "label": "Mastery in Main Menu",
+      "description": "Show each character's equipped weapon skill and their five most used spells, with progress to the next level, while the main menu is open",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "show_mastery_gain",
+      "label": "Mastery Gains",
+      "description": "Fade in a gauge for a few seconds when a weapon skill or spell gains experience",
       "type": "bool",
       "default": true
     },
@@ -35,7 +66,7 @@
     {
       "key": "toggle_key",
       "label": "Toggle Hotkey",
-      "description": "In-game key to show/hide Nocturne Durability Mod overlays",
+      "description": "In-game key to show/hide the durability and mastery gauges",
       "type": "hotkey",
       "default": "8"
     }

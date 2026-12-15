@@ -503,6 +503,8 @@ GlobalLauncherConfig load_global_config(const std::filesystem::path &root_dir) {
             cfg.update_channel = "NfgOdin";
         } else if (head.find("refs/heads/NfgAnarchy") != std::string::npos) {
             cfg.update_channel = "NfgAnarchy";
+        } else if (head.find("refs/heads/NVIDIA-only") != std::string::npos) {
+            cfg.update_channel = "NVIDIA-only";
         }
     }
     return cfg;
@@ -1016,6 +1018,9 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
         else if (k == "kdl_pad_modern") s.kdl_pad_modern = parse_bool(v, false);
         else if (k == "kdl_save_hint") s.kdl_save_hint = parse_bool(v, false);
         else if (k == "kdl_item_desc") s.kdl_item_desc = parse_bool(v, false);
+        else if (k == "kdl_quick_map") s.kdl_quick_map = parse_bool(v, false);
+        else if (k == "kdl_equip_swap") s.kdl_equip_swap = parse_bool(v, false);
+        else if (k == "kdl_examine_hint") s.kdl_examine_hint = parse_bool(v, false);
         else if (k == "filter_3d") {
             if (vl == "nearest" || vl == "0") s.filter_3d = 0;
             else if (vl == "bilinear" || vl == "1") s.filter_3d = 1;
@@ -1158,6 +1163,9 @@ bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s
     set("kdl_pad_modern", s.kdl_pad_modern ? "on" : "off");
     set("kdl_save_hint", s.kdl_save_hint ? "on" : "off");
     set("kdl_item_desc", s.kdl_item_desc ? "on" : "off");
+    set("kdl_quick_map", s.kdl_quick_map ? "on" : "off");
+    set("kdl_equip_swap", s.kdl_equip_swap ? "on" : "off");
+    set("kdl_examine_hint", s.kdl_examine_hint ? "on" : "off");
     set("filter_3d", s.filter_3d == 0 ? "nearest" : (s.filter_3d == 1 ? "bilinear" : "sharp"));
     set("vram_budget", std::to_string(std::clamp(s.vram_budget, 0, 8192)));
     set("vram_guard", s.vram_guard ? "on" : "off");

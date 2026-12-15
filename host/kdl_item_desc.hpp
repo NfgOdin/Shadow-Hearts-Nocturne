@@ -33,6 +33,14 @@ inline constexpr std::uint32_t kInventoryPtrOffset = 0x000B4DD0u;
 inline constexpr std::uint32_t kRecordBase = 0x238u, kRecordSize = 0x94u, kMaxRecords = 64u;
 inline constexpr std::uint32_t kSectorsPerPicture = 9u;
 inline constexpr const char *kPictureFile = "MENU/ITEMS/001.TX4";
+// Key items (Mask, Daniel's arm and the like) keep their description elsewhere. 001.TX8, the item pictures, has one
+// record per picture index; 001.TX4 has the same records for indices up to 114, then the pages the Read menu shows,
+// then the descriptions of indices 115 on, so its last record lines up with 001.TX8's last. Measured on NTSC-U disc 1
+// (2026-12-14): 230 TX4 records, 136 TX8 records; the game's own Examine of the Mask (index 135) reads TX4 record 229
+// (sector 2052) and TX8 record 135. Records 1 to 114 read by index were checked as before. Reading the Mask by index
+// gave a document page, which is what issue #20 saw for "Mask" and "Daniel's arm".
+inline constexpr const char *kImageFile = "MENU/ITEMS/001.TX8";
+inline constexpr int kFirstKeyPicture = 115;
 inline constexpr int kFieldListY = 82, kBattleListY = 77, kListX = 8;
 
 enum class Where : std::uint8_t { None, Field, Battle };
@@ -247,7 +255,16 @@ Description read(const Cd &cd, int picture) {
     std::uint32_t lba = 0, size = 0;
     const int disc = cd.active_disc();
     if (picture <= 0 || !cd.find_file(disc, kPictureFile, lba, size)) return {};
-    const std::uint32_t first = static_cast<std::uint32_t>(picture - 1) * kSectorsPerPicture;
+    int record = picture;
+    if (picture >= kFirstKeyPicture) {
+        std::uint32_t lba8 = 0, size8 = 0;
+        if (!cd.find_file(disc, kImageFile, lba8, size8)) return {};
+        const int per = static_cast<int>(kSectorsPerPicture * 2048u);
+        const int shift = static_cast<int>(size / per) - static_cast<int>(size8 / per);
+        if (shift < 0) return {};
+        record = picture + shift;
+    }
+    const std::uint32_t first = static_cast<std::uint32_t>(record - 1) * kSectorsPerPicture;
     if ((first + kSectorsPerPicture - 1u) * 2048u >= size) return {};
     std::vector<std::uint8_t> rec(kSectorsPerPicture * 2048u);
     for (std::uint32_t i = 0; i < kSectorsPerPicture; ++i)

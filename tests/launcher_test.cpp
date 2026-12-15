@@ -3,6 +3,7 @@
 #include "launcher_app.hpp"
 #include "launcher_bugreport.hpp"
 #include "launcher_data.hpp"
+#include "launcher_gpu_probe.hpp"
 #include "mod_engine.hpp"
 #include "nfg_card_packs.hpp"
 #include "achievements.hpp"
@@ -581,7 +582,7 @@ void test_ra_list_and_koudelka_ram() {
                           std::uint32_t lv, std::uint32_t exp, std::uint16_t hpc, std::uint16_t hpm,
                           std::uint16_t mpc, std::uint16_t mpm, bool joined, bool active) {
         wr_str(base + 0x146u, name);
-        wr32(base + 0x2D8u, lv);
+        wr8(base + 0x477u, static_cast<std::uint8_t>(lv));
         wr32(base + 0x2DCu, exp);
         wr16(base + 0x410u, hpc);
         wr16(base + 0x412u, hpm);
@@ -607,6 +608,28 @@ void test_ra_list_and_koudelka_ram() {
     check(snap.valid && snap.max_level == 1 && snap.joined_count == 1 &&
           snap.room_id == 0x22u && snap.playtime_frames == 600u,
           "psx_state::inspect_ram decodes synthetic SLUS_010.51 party snapshot cleanly");
+
+    // Disc 4 layout seen on the player's saves: the old root holds junk, the GameManager party table has the actors.
+    {
+        const std::uint32_t gm = 0x801F1590u;
+        const std::uint32_t table = 0x8015F070u;
+        wr32(0x800AF470u, gm);
+        wr32(gm + 0xB0u, table);
+        wr32(table + 4u, p_kdl);
+        wr32(table + 8u, p_edw);
+        wr32(table + 0xCu, p_jam);
+        wr32(root - 0x54u, 0u);
+        wr32(root - 0x50u, 0u);
+        wr32(root - 0x4Cu, 0x08E0000Fu);
+        init_actor(p_kdl, "Koudelka", 0u, 41u, 0u, 900u, 900u, 476u, 476u, true, true);
+        const auto d4 = psx_state::inspect_ram(ram.data());
+        check(d4.valid && d4.max_level == 41 && d4.level[0] == 41 && d4.joined_count == 1,
+              "psx_state::inspect_ram finds the party through the GameManager table when the old root is junk");
+        wr32(0x800AF470u, 0u);
+        wr32(root - 0x54u, p_kdl);
+        wr32(root - 0x50u, p_edw);
+        wr32(root - 0x4Cu, p_jam);
+    }
 
     // Item glow runs only here: rooms yes; battles, scripted scenes, movies and a missing GameManager no.
     const auto in_room = [&](std::uint32_t overlay, std::uint32_t mode, std::uint32_t manager) {
@@ -2241,6 +2264,19 @@ void test_dev_branch_and_build_stamp_audit() {
           "is_dev_channel identifies NfgOdin and NfgAnarchy");
     check(!nocturne::build_stamp::is_dev_channel("main") && !nocturne::build_stamp::is_dev_channel("nightly"),
           "is_dev_channel returns false for main and nightly");
+    check(nocturne::build_stamp::canonical_channel("nvidia-only") == "NVIDIA-only" &&
+              nocturne::build_stamp::is_valid_channel("NVIDIA-only"),
+          "canonical_channel keeps the NVIDIA-only special build instead of falling back to main");
+    check(nocturne::build_stamp::is_special_channel("NVIDIA-only") && !nocturne::build_stamp::is_dev_channel("NVIDIA-only") &&
+              nocturne::build_stamp::is_local_build_channel("NVIDIA-only") &&
+              nocturne::build_stamp::is_local_build_channel("NfgOdin") && !nocturne::build_stamp::is_local_build_channel("nightly"),
+          "NVIDIA-only is a special local-build channel, separate from the dev branches");
+    check(nocturne::gpu_probe::is_nvidia_rtx_adapter(0x10DEu, L"NVIDIA GeForce RTX 2050") &&
+              nocturne::gpu_probe::is_nvidia_rtx_adapter(0x10DEu, L"NVIDIA RTX A4000") &&
+              !nocturne::gpu_probe::is_nvidia_rtx_adapter(0x10DEu, L"NVIDIA GeForce GTX 1660") &&
+              !nocturne::gpu_probe::is_nvidia_rtx_adapter(0x1002u, L"AMD Radeon RX 7900 XTX") &&
+              !nocturne::gpu_probe::is_nvidia_rtx_adapter(0x8086u, L"Intel(R) Arc(TM) A770 RTX"),
+          "Special Builds are offered only on NVIDIA RTX adapters");
 
     std::error_code ec;
     const std::filesystem::path tmp = std::filesystem::temp_directory_path(ec) / "nocturne_build_stamp_test";

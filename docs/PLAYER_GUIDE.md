@@ -208,6 +208,12 @@ Quick save, quick load, photo mode and screenshots can get controller combos too
 
 **Item Descriptions** (Koudelka, needs Beta on) tells you what the highlighted item does while you move through the item list: in the free space beside the list in the field, and above the list in battle. The words come from the game's own Examine pages on your disc, so they stay in English. Turn it on in **F1 -> Settings -> Controls**, or in the launcher's Settings on the Gameplay & Audio tab.
 
+**Quick Map** (Koudelka, needs Beta on): tap R3 while you walk and the game's map opens; tap again to go back. It works the game's own menu for you (the buttons you set in the game's Config), so the map is up after about two seconds. Only a short tap counts, so holding R3 still fast-forwards. It does nothing in battles, events, or a save room while the circled S is up, and it is off in co-op. Turn it on in **F1 -> Settings -> Controls**, or in the launcher's Settings on the Gameplay & Audio tab.
+
+**Examine Hint** (Koudelka, needs Beta on): the game marks nothing you can examine. With this on, a small prompt shows in the lower right corner while pressing Look/Open where you stand would do something: examine an object or open a door. It goes by the same rule the game uses, including the way you face, so turning away hides it. It names the button you set for Look/Open in the game's Config. It is off in co-op. Turn it on in **F1 -> Settings -> Controls** or in the launcher's Settings.
+
+**Take From Party** (Koudelka, needs Beta on): in Equip the game greys out anything another character has on. With this on, a hint beside the list names who has it, and pressing confirm on it moves it over. The other character is left with None (Bare-Handed for a weapon), and the game recalculates both, because it works the game's own Equip screens for you: back out, R1 to them, None, R1 back, pick the item. It takes about two seconds and uses the buttons you set in the game's Config. It is off in co-op. Turn it on in **F1 -> Settings -> Controls** or in the launcher's Settings.
+
 ## Troubleshooting
 
 ### Windows says "Windows protected your PC"

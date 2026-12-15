@@ -148,6 +148,14 @@ public:
 
     // Extract current display frame as packed RGBA8888 (width = disp_w * scale, height = disp_h * scale).
     void present_rgba8888(std::vector<std::uint32_t> &out_rgba, int &out_w, int &out_h) const;
+    // The plugin API's pictures on the D3D11 renderer: start a copy of the shown frame without waiting for the GPU and
+    // collect it a frame or two later (poll: 1 done, 0 still copying, -1 nothing in flight). begin returns false where
+    // this path can't be used (software renderer, 24-bit movies, display off); use present_rgba8888 there.
+    bool begin_capture_rgba8888() const;
+    int poll_capture_rgba8888(std::vector<std::uint32_t> &out_rgba, int &out_w, int &out_h) const;
+    bool capture_pending() const noexcept;
+    // Size of the shown picture at 1x, from GP1(08h) and the display range.
+    void display_base_size(int &base_w, int &base_h) const noexcept;
 
     // Zero-readback direct D3D11 swapchain presentation (skips GPU->CPU->GPU round-trip in live gameplay)
     bool init_direct_present(void *hwnd, int win_w, int win_h);

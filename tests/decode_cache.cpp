@@ -2,16 +2,66 @@
 // rectangle by one texel per cell: 8 x 8 pixels for the 32-bit formats, 16 x 8 for the 16-bit ones, 16 x 16 for 8-bit, 32 x 16 for 4-bit
 // (for_cells). That is right only if, in the address tables the drawing program uses (swizzle_tables), every texel of such a cell lies in the
 // same block and the 32 cells of a page are 32 different blocks. This checks it for every format's table. No game needed: ninja ps2decodecachetest
+//
+// It also checks how a block is numbered after uploads that write only part of it (write_part): the same writes in the same order
+// must give the same number again, or a texture over a block a game writes part of every frame is decoded again every frame.
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace ps2::gs {
 void init();
 void swizzle_tables(std::vector<std::uint32_t> &out);
 }
+namespace ps2::gs::gpu {
+std::vector<std::uint64_t> test_partial_writes(const std::vector<std::pair<std::uint64_t, std::array<std::uint8_t, 9>>> &writes);
+}
+
+namespace {
+using Write = std::pair<std::uint64_t, std::array<std::uint8_t, 9>>;
+// chunk, format, then the box written and the box of whole rows (x0, y0, x1, y1, cell-relative)
+Write w(std::uint64_t chunk, std::uint8_t psm, std::uint8_t x0, std::uint8_t y0, std::uint8_t x1, std::uint8_t y1, bool rows_whole = true) {
+    if (rows_whole) return {chunk, {psm, x0, y0, x1, y1, x0, y0, x1, y1}};
+    return {chunk, {psm, x0, y0, x1, y1, 1, 0, 0, 0}};
+}
+
+int partial_writes() {
+    using ps2::gs::gpu::test_partial_writes;
+    int bad = 0;
+    const auto expect = [&](bool ok, const char *what) {
+        if (!ok) {
+            ++bad;
+            std::printf("partial writes: %s\n", what);
+        }
+    };
+    // FTNW's case: two pictures take turns over the same texels of a block, frame after frame
+    auto ids = test_partial_writes({w(1, 19, 0, 0, 7, 5), w(2, 19, 0, 0, 7, 5), w(1, 19, 0, 0, 7, 5), w(2, 19, 0, 0, 7, 5)});
+    expect(ids[0] != ids[1], "a different picture over the same texels kept the number");
+    expect(ids[0] == ids[2] && ids[1] == ids[3], "the same writes again did not give the same number again");
+    // two writes side by side, the same pair every frame: the number repeats from the second frame on
+    ids = test_partial_writes({w(1, 19, 0, 0, 15, 5), w(3, 19, 0, 6, 15, 9), w(1, 19, 0, 0, 15, 5), w(3, 19, 0, 6, 15, 9), w(1, 19, 0, 0, 15, 5), w(3, 19, 0, 6, 15, 9)});
+    expect(ids[3] == ids[5] && ids[2] == ids[4], "a repeating pair of writes did not repeat its numbers");
+    expect(ids[2] != ids[0], "the second write's texels were forgotten");
+    // another format writes other bits or other bytes of the block: never hidden by this one
+    const auto a = test_partial_writes({w(4, 20, 0, 0, 31, 15), w(1, 19, 0, 0, 15, 15)});
+    const auto b = test_partial_writes({w(1, 19, 0, 0, 15, 15)});
+    expect(a[1] != b[0], "a write in another format was hidden");
+    // a write with no whole rows hides nothing
+    const auto c = test_partial_writes({w(1, 19, 0, 0, 7, 5), w(2, 19, 0, 0, 7, 5, false)});
+    const auto d = test_partial_writes({w(2, 19, 0, 0, 7, 5, false)});
+    expect(c[1] != d[0], "a write that did not finish its rows hid an older one");
+    // a smaller write leaves the bigger one showing
+    const auto e = test_partial_writes({w(1, 19, 0, 0, 15, 9), w(2, 19, 0, 0, 7, 5)});
+    const auto f = test_partial_writes({w(2, 19, 0, 0, 7, 5)});
+    expect(e[1] != f[0], "a smaller write hid a bigger one");
+    if (!bad) std::printf("ok: partial writes keep their number when repeated, and change it when the bytes can differ\n");
+    return bad;
+}
+}  // namespace
 
 int main() {
 #ifdef _WIN32
@@ -51,5 +101,6 @@ int main() {
         }
     }
     std::printf(bad ? "FAIL: %d\n" : "ok: every cell is one block, every page 32 blocks, in all 8 tables\n", bad);
+    bad += partial_writes();
     return bad ? 1 : 0;
 }

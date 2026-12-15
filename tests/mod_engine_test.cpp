@@ -3,12 +3,14 @@
 #include "mod_engine.hpp"
 #include "mod_internal.hpp"
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -381,6 +383,7 @@ void test_all_bundled_mods_load_in_lua54() {
     const std::vector<std::filesystem::path> scripts = {
         "assets/mods/koudelka/NemetonLantern/scripts/nemeton_lantern.lua",
         "assets/mods/koudelka/NocturneDurabilityMod/scripts/nocturne_durability.lua",
+        "assets/mods/koudelka/NocturneDurabilityMod/scripts/nocturne_mastery.lua",
     };
     std::error_code ec;
     int checked = 0;
@@ -403,7 +406,7 @@ void test_all_bundled_mods_load_in_lua54() {
         check(ok, msg.c_str());
         ++checked;
     }
-    check(checked == 2 || checked == 0, "All bundled catalog Lua mods smoke-tested when run from repo root");
+    check(checked == 3 || checked == 0, "All bundled catalog Lua mods smoke-tested when run from repo root");
 }
 
 void test_cheat_engine_ps2_and_ps1() {
@@ -583,7 +586,12 @@ void test_automation() {
     a.deliver_picture(src.data(), 640, 480);
     std::uint32_t w = 0, h = 0;
     std::uint64_t frame = 0;
-    const std::uint32_t need = a.take_picture(nullptr, 0, &w, &h, &frame);
+    // Shrinking runs on a worker thread, so the picture shows up a moment later, the way a plugin sees it.
+    std::uint32_t need = 0;
+    for (int i = 0; i < 2000 && need == 0; ++i) {
+        need = a.take_picture(nullptr, 0, &w, &h, &frame);
+        if (need == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     check(w == 64 && h == 48 && need == 64u * 48u * 4u, "the picture fits the box at 4:3");
     std::vector<std::uint8_t> out(need);
     check(a.take_picture(out.data(), need, &w, &h, &frame) == need && out[0] == 0x30 && out[1] == 0x20 && out[2] == 0x10 && out[3] == 255,

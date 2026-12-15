@@ -18,12 +18,31 @@ playtester come next.
 
 ```powershell
 tools\portable\ninja\ninja.exe -C build\engine nocturne_ai_bridge
-cd tools\ai_player
-python -m ai_player install --game-dir "<Nocturne folder>\games\koudelka"
+tools\ai_player\ai_player.cmd install
 ```
 
 Then turn on "AI Player Bridge [BETA]" in the launcher's Mods page and set `allow_native_plugins = 1` in that game's
-`keys.ini`. Start the game, then `python -m ai_player status --game-dir ...` to check the connection.
+`keys.ini`. `ai_player.cmd` uses the repo's portable Python, or `python` from PATH.
+
+## Commands
+
+Start Koudelka from the launcher, then from the repo root:
+
+| Command | What it does |
+|---|---|
+| `tools\ai_player\ai_player.cmd status` | Shows whether the game is connected, and the room, scene, HP and MP |
+| `tools\ai_player\ai_player.cmd watch` | Prints room, scene, HP and MP whenever they change. Read only. Ctrl+C stops it |
+| `tools\ai_player\ai_player.cmd press cross` | Taps cross. Several buttons are pressed together. `--hold 60` holds for 60 frames, `--times 3` repeats |
+| `tools\ai_player\ai_player.cmd picture` | Saves a 512x384 PNG to `%LOCALAPPDATA%\NocturneAIPlayer\pictures`. Refused during movies and unknown screens |
+
+All of them take `--game-dir` before the command (default: `games\koudelka` in this repo). Buttons: cross, circle,
+square, triangle, l1, r1, l2, r2, select, start, up, down, left, right. If the game window pauses when it loses focus,
+commands wait and then say the game isn't running frames.
+
+There is no model or grinder yet; these commands are the base they will stand on.
+
+Koudelka state comes from the GameManager party table. HP, MP and level (u8 at actor +0x477) are checked on the
+player's disc 4 saves against the in-game menu.
 
 ## What it can and can't do
 

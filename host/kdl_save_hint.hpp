@@ -2,7 +2,7 @@
 #pragma once
 
 // [BETA] Save Point Hint for Koudelka. Some rooms are save points: walking in shows a circled "S" with the spot's
-// name, and while it is up Circle opens a temporary save. The game never says so. With this on, a large prompt sits
+// name, and while it is up the menu button (Circle unless the player changed it in Config) opens a temporary save. The game never says so. With this on, a large prompt sits
 // just above the game's banner for as long as it is up: "Press (button) to make a temporary save", where the button
 // is the icon of the controller in use or a key cap with the player's key.
 //
@@ -15,6 +15,7 @@
 #include "ui_draw.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -24,6 +25,38 @@ inline constexpr std::uint32_t kStateOffset = 0x000AE630u;  // main RAM offset o
 inline constexpr std::uint8_t kBannerUp = 1u;
 inline constexpr std::uint32_t kBannerSizeOffset = 0x000B4DA8u;  // main RAM offset of 0x800B4DA8 (u16)
 inline constexpr std::uint16_t kBannerSize = 0x10u;
+
+// The game's own button setup (Config in the main menu: which face button runs, opens the menu, looks). Four u16, in the
+// order Run/Close, Menu, Look/Open, Unassigned, each the button in the game's own bits: Triangle 0x4000, Circle 0x1000,
+// Cross 0x2000, Square 0x8000. The same table sits at 0x801D94B8 and 0x801FF9A0. Measured 2026-12-14 from slot 1: the
+// default, Menu moved to Square and Menu moved to Triangle, read in Config and again in the field after leaving it; all
+// ten of the maintainer's slots (discs 1 to 4) hold the default in both places. A player who moved Menu saw the hint name
+// Circle while Circle no longer saved (issue #20).
+inline constexpr std::uint32_t kButtonTableOffset = 0x001D94B8u, kButtonTableCopyOffset = 0x001FF9A0u;
+enum class Face { Cross, Circle, Square, Triangle };
+
+// The face button on one entry of the game's Config table: 0 Run/Close, 1 Menu, 2 Look/Open, 3 unassigned.
+// `fallback` (the default layout's button) when the table can't be read: both copies must agree and hold each of the
+// four buttons once.
+inline Face config_button(const std::uint8_t *ram, std::size_t size, int entry, Face fallback) {
+    if (!ram || size < kButtonTableCopyOffset + 8u || entry < 0 || entry > 3) return fallback;
+    const auto u16 = [&](std::uint32_t o) { return static_cast<std::uint16_t>(ram[o] | (ram[o + 1u] << 8)); };
+    std::uint16_t seen = 0;
+    for (std::uint32_t i = 0; i < 4u; ++i) {
+        const std::uint16_t v = u16(kButtonTableOffset + 2u * i);
+        if (v != u16(kButtonTableCopyOffset + 2u * i) || (v != 0x1000u && v != 0x2000u && v != 0x4000u && v != 0x8000u) || (seen & v)) return fallback;
+        seen = static_cast<std::uint16_t>(seen | v);
+    }
+    switch (u16(kButtonTableOffset + 2u * static_cast<std::uint32_t>(entry))) {
+    case 0x4000u: return Face::Triangle;
+    case 0x2000u: return Face::Cross;
+    case 0x8000u: return Face::Square;
+    default: return Face::Circle;
+    }
+}
+
+// The face button that opens the menu (and the save screen at a save point). Circle when the table can't be read.
+inline Face menu_button(const std::uint8_t *ram, std::size_t size) { return config_button(ram, size, 1, Face::Circle); }
 
 enum class Event { None, Show, Hide };
 
@@ -61,38 +94,43 @@ struct Prompt {
     bool operator!=(const Prompt &o) const { return !(*this == o); }
 };
 
-// Draw the prompt centred at the bottom of a UI surface that covers the window, under the game's own banner (its text
-// sits at about 86% of the picture's height and ends near 89%).
-inline void draw_prompt(ui_draw::Surface &s, const Prompt &p) {
+// Draw the prompt with its middle at (`cx`, `cy`) on a UI surface that covers the window; `cx` < 0 centres it and
+// `cy` < 0 puts it at the bottom. When the band would be wider than `max_w` the type gets smaller (not below 12 px).
+inline void draw_prompt_at(ui_draw::Surface &s, const Prompt &p, int cx, int cy, int max_w) {
     namespace glyph = ui_draw::glyph;
     using ui_draw::FontStyle;
     if (s.width <= 0 || s.height <= 0) return;
-    const int px = std::clamp(s.height * 40 / 1000, 14, 64);  // about 29 px on a 720 line UI
+    int px = std::clamp(s.height * 40 / 1000, 14, 64);  // about 29 px on a 720 line UI
     const std::size_t at = p.text.find("{0}");
     const std::string before = at == std::string::npos ? p.text + " " : p.text.substr(0, at);
     const std::string after = at == std::string::npos ? std::string() : p.text.substr(at + 3);
 
     // The button: a pad icon, or a white key cap with the key (or the PlayStation name) on it.
     const std::string cap = !p.key.empty() ? p.key : p.word;
-    const int cap_px = std::max(12, px * 4 / 5);
-    const int cap_h = glyph::icon_h(px);
-    int btn_w = 0;
-    if (p.pad) {
-        btn_w = glyph::advance(p.family, p.button, px);
-    } else {
-        const ui_draw::TextMetrics m = ui_draw::measure_text(FontStyle::Sans, cap_px, true, cap);
-        btn_w = std::max(cap_h, m.width + cap_h * 2 / 3);
+    int cap_px = 0, cap_h = 0, btn_w = 0, gap = 0, w_before = 0, w_after = 0, total = 0, pad_x = 0;
+    for (;;) {
+        cap_px = std::max(12, px * 4 / 5);
+        cap_h = glyph::icon_h(px);
+        if (p.pad) {
+            btn_w = glyph::advance(p.family, p.button, px);
+        } else {
+            const ui_draw::TextMetrics m = ui_draw::measure_text(FontStyle::Sans, cap_px, true, cap);
+            btn_w = std::max(cap_h, m.width + cap_h * 2 / 3);
+        }
+        gap = std::max(6, px / 3);
+        w_before = ui_draw::measure_text(FontStyle::Sans, px, true, before).width;
+        w_after = ui_draw::measure_text(FontStyle::Sans, px, true, after).width;
+        total = w_before + gap + btn_w + gap + w_after;
+        pad_x = px;
+        if (total + pad_x * 2 <= max_w || px <= 12) break;
+        --px;
     }
-    const int gap = std::max(6, px / 3);
-    const int w_before = ui_draw::measure_text(FontStyle::Sans, px, true, before).width;
-    const int w_after = ui_draw::measure_text(FontStyle::Sans, px, true, after).width;
-    const int total = w_before + gap + btn_w + gap + w_after;
     const int text_h = ui_draw::measure_text(FontStyle::Sans, px, true, "Ag").height;
     const int row_h = std::max(cap_h, text_h);
-    // A soft dark band behind it so it reads in bright rooms, its bottom edge just above the bottom of the screen.
-    const int pad_x = px, pad_y = px / 3;
-    const int cy = s.height - std::max(4, s.height * 12 / 1000) - pad_y - row_h / 2;
-    int x = (s.width - total) / 2;
+    // A soft dark band behind it so it reads in bright rooms.
+    const int pad_y = px / 3;
+    if (cy < 0) cy = s.height - std::max(4, s.height * 12 / 1000) - pad_y - row_h / 2;  // just above the bottom
+    int x = cx < 0 ? (s.width - total) / 2 : cx - total / 2;
     s.fill_rounded_rect(x - pad_x, cy - row_h / 2 - pad_y, total + pad_x * 2, row_h + pad_y * 2,
                         static_cast<float>(row_h / 2 + pad_y), ui_draw::rgba(8, 6, 12, 150));
 
@@ -113,5 +151,9 @@ inline void draw_prompt(ui_draw::Surface &s, const Prompt &p) {
     x += btn_w + gap;
     ui_draw::draw_text(s, x, cy - text_h / 2, FontStyle::Sans, px, true, after, white);
 }
+
+// Draw the prompt centred at the bottom of a UI surface that covers the window, under the game's own banner (its text
+// sits at about 86% of the picture's height and ends near 89%).
+inline void draw_prompt(ui_draw::Surface &s, const Prompt &p) { draw_prompt_at(s, p, -1, -1, 1 << 30); }
 
 }  // namespace kdl_save_hint

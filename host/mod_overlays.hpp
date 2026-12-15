@@ -70,17 +70,20 @@ inline void draw_canvas_commands(ui_draw::Surface &s, const std::vector<mod_engi
         if (c.kind == mod_engine::CanvasCmd::Kind::Rect) {
             s.fill_rounded_rect(x, y, w, h, 4.0f * sc, rgb_hex_to_rgba(c.color_rgb, c.alpha));
         } else if (c.kind == mod_engine::CanvasCmd::Kind::Bar) {
+            if (c.alpha <= 0) continue;
+            // The bar's opacity (235 unless the mod passed one) scales every part, so 235 draws as it always did.
+            const auto part = [&](int a) { return std::min(255, (a * c.alpha + 117) / 235); };
             s.fill_rounded_rect(x, y, w, h, 4.0f * sc, rgb_hex_to_rgba(c.bg_rgb, c.alpha));
             const int fw = std::max(0, static_cast<int>(static_cast<float>(w - 2) * std::clamp(c.ratio, 0.0f, 1.0f)));
             if (fw > 0) {
-                s.fill_rounded_rect(x + 1, y + 1, fw, std::max(1, h - 2), 3.0f * sc, rgb_hex_to_rgba(c.color_rgb, 240));
+                s.fill_rounded_rect(x + 1, y + 1, fw, std::max(1, h - 2), 3.0f * sc, rgb_hex_to_rgba(c.color_rgb, part(240)));
             }
-            s.stroke_rounded_rect(x, y, w, h, 4.0f * sc, 1.1f, ui_draw::rgba(218, 178, 96, 200));
+            s.stroke_rounded_rect(x, y, w, h, 4.0f * sc, 1.1f, ui_draw::rgba(218, 178, 96, part(200)));
             if (!c.text.empty()) {
                 const int fsz = std::max(10, std::min(h - 4, static_cast<int>(12 * sc)));
                 const auto tm = ui_draw::measure_text(ui_draw::FontStyle::Sans, fsz, true, c.text);
                 ui_draw::draw_text(s, x + (w - tm.width) / 2, y + (h - tm.height) / 2,
-                                   ui_draw::FontStyle::Sans, fsz, true, c.text, ui_draw::rgba(255, 250, 236, 250));
+                                   ui_draw::FontStyle::Sans, fsz, true, c.text, ui_draw::rgba(255, 250, 236, part(250)));
             }
         } else if (c.kind == mod_engine::CanvasCmd::Kind::Text && !c.text.empty()) {
             const int fsz = std::max(9, static_cast<int>(static_cast<float>(c.font_size) * sc + 0.5f));

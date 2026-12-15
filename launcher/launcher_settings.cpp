@@ -1133,10 +1133,25 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                 nocturne::i18n::tr("launcher.settings.kdl_save_hint_sub", "Names the save button while the circled S is up"),
                                 state_.settings.kdl_save_hint, pal, [this](bool v) { state_.settings.kdl_save_hint = v; persist_settings(); });
                 cy += 46.0f;
+                draw_toggle_row(rt, "set_kdl_examine_hint", lx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_examine_hint", "Examine Hint"),
+                                nocturne::i18n::tr("launcher.settings.kdl_examine_hint_sub", "Shows a prompt when Look/Open would examine something"),
+                                state_.settings.kdl_examine_hint, pal, [this](bool v) { state_.settings.kdl_examine_hint = v; persist_settings(); });
+                cy += 46.0f;
                 draw_toggle_row(rt, "set_kdl_item_desc", lx + 6, cy, cw - 12,
                                 "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_item_desc", "Item Descriptions"),
                                 nocturne::i18n::tr("launcher.settings.kdl_item_desc_sub", "Describes the highlighted item next to the item list"),
                                 state_.settings.kdl_item_desc, pal, [this](bool v) { state_.settings.kdl_item_desc = v; persist_settings(); });
+                cy += 46.0f;
+                draw_toggle_row(rt, "set_kdl_quick_map", lx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_quick_map", "Quick Map (tap R3)"),
+                                nocturne::i18n::tr("launcher.settings.kdl_quick_map_sub", "Tap R3 while walking to open the map, tap again to go back"),
+                                state_.settings.kdl_quick_map, pal, [this](bool v) { state_.settings.kdl_quick_map = v; persist_settings(); });
+                cy += 46.0f;
+                draw_toggle_row(rt, "set_kdl_equip_swap", lx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_equip_swap", "Take From Party"),
+                                nocturne::i18n::tr("launcher.settings.kdl_equip_swap_sub", "In Equip, pick a greyed item another character has on to move it over"),
+                                state_.settings.kdl_equip_swap, pal, [this](bool v) { state_.settings.kdl_equip_swap = v; persist_settings(); });
                 cy += 46.0f;
             }
             std::vector<std::string> icon_modes;
@@ -1387,9 +1402,10 @@ void LauncherApp::render_launcher_settings_modal(ID2D1RenderTarget *rt, float w,
     }
 
     const float mw = std::min(560.0f, w - 40.0f);
-    const float ideal_mh = global_cfg_.experimental_beta ? 560.0f : 504.0f;
+    const float special_h = special_builds_visible() ? 58.0f : 0.0f;
+    const float ideal_mh = (global_cfg_.experimental_beta ? 560.0f : 504.0f) + special_h;
     const float mh = std::min(ideal_mh, h - kTitlebarH - 18.0f);
-    const float row_scale = std::clamp((mh - 66.0f) / (global_cfg_.experimental_beta ? 474.0f : 416.0f), 0.72f, 1.0f);
+    const float row_scale = std::clamp((mh - 66.0f) / ((global_cfg_.experimental_beta ? 474.0f : 416.0f) + special_h), 0.72f, 1.0f);
     const D2D1_RECT_F box{(w - mw) * 0.5f, kTitlebarH + (h - kTitlebarH - mh) * 0.5f,
                           (w + mw) * 0.5f, kTitlebarH + (h - kTitlebarH + mh) * 0.5f};
 
@@ -1530,10 +1546,10 @@ void LauncherApp::render_launcher_settings_modal(ID2D1RenderTarget *rt, float w,
                        });
     cy += 58.0f * row_scale;
 
-    // 7. Release Channel (Stable vs Nightly; plus [BETA] Dev Branch when Beta Mode is ON)
+    // 7. Release Channel (Stable vs Nightly; plus [BETA] Special Builds and Dev Branch when Beta Mode is ON)
     const std::string cur_ch = nocturne::build_stamp::canonical_channel(global_cfg_.update_channel);
     const bool is_nightly = (cur_ch == "nightly");
-    const bool is_dev = nocturne::build_stamp::is_dev_channel(cur_ch);
+    const bool is_dev = nocturne::build_stamp::is_local_build_channel(cur_ch);
     draw_segmented_row(rt, "upd_chan", ix, cy, iw,
                        nocturne::i18n::tr("launcher.updates.channel_label", "Update Channel"),
                        {nocturne::i18n::tr("launcher.updates.stable", "Stable (main)"),
@@ -1546,6 +1562,8 @@ void LauncherApp::render_launcher_settings_modal(ID2D1RenderTarget *rt, float w,
                      nocturne::i18n::tr("launcher.updates.channel_tip",
                          "Switch between Stable (main) and Nightly prebuilt releases anytime. Switching back from a dev branch restores prebuilt binaries."));
     cy += 58.0f * row_scale;
+
+    cy += draw_special_build_row(rt, ix, cy, iw, pal) * row_scale;
 
     if (global_cfg_.experimental_beta) {
         const int dev_idx = (cur_ch == "NfgOdin") ? 1 : ((cur_ch == "NfgAnarchy") ? 2 : 0);
@@ -1574,7 +1592,7 @@ void LauncherApp::render_launcher_settings_modal(ID2D1RenderTarget *rt, float w,
                     global_cfg_.experimental_beta, pal, [this](bool v) {
                         global_cfg_.experimental_beta = v;
                         state_.settings.experimental_beta = v;
-                        if (!v && nocturne::build_stamp::is_dev_channel(global_cfg_.update_channel)) {
+                        if (!v && nocturne::build_stamp::is_local_build_channel(global_cfg_.update_channel)) {
                             apply_update_channel("main", false);
                         }
                         save_global_config(state_.paths.root_dir, global_cfg_);
@@ -1609,7 +1627,10 @@ void LauncherApp::apply_update_channel(const std::string &next_channel, bool sho
         ShellExecuteW(nullptr, L"open", py_exe.c_str(), params.c_str(), sr.c_str(), SW_HIDE);
     }
     if (show_feedback) {
-        if (nocturne::build_stamp::is_dev_channel(next)) {
+        if (nocturne::build_stamp::is_special_channel(next)) {
+            show_toast(nocturne::i18n::tr("launcher.updates.special_switched_toast",
+                "Switched to the NFG-RTX special build: local build and NVIDIA Streamline download required. Checking GitHub..."));
+        } else if (nocturne::build_stamp::is_dev_channel(next)) {
             show_toast(nocturne::i18n::tr_fmt("launcher.updates.dev_switched_toast",
                 "Switched to DEV branch ({0}) - local build required, no support. Checking GitHub...", {next}));
         } else if (next == "nightly") {
@@ -1624,7 +1645,8 @@ void LauncherApp::apply_update_channel(const std::string &next_channel, bool sho
 void LauncherApp::request_dev_branch_switch(const std::string &branch) {
     if (!global_cfg_.experimental_beta) return;
     const std::string canon = nocturne::build_stamp::canonical_channel(branch);
-    if (!nocturne::build_stamp::is_dev_channel(canon)) return;
+    if (!nocturne::build_stamp::is_local_build_channel(canon)) return;
+    if (nocturne::build_stamp::is_special_channel(canon) && !special_builds_visible()) return;
     if (global_cfg_.update_channel == canon) return;
     dev_branch_pending_ = canon;
     dev_branch_modal_step_ = 1;
@@ -1660,13 +1682,23 @@ void LauncherApp::render_dev_branch_modal(ID2D1RenderTarget *rt, float w, float 
     }
     hits_.push_back({"devm_guard", box, []() {}, nullptr, false});
 
+    const bool special = nocturne::build_stamp::is_special_channel(dev_branch_pending_);
     const std::string hdr = (dev_branch_modal_step_ == 1)
-        ? nocturne::i18n::tr_fmt("launcher.updates.dev_warn1_title", "WARNING: Developer Testing Branch ({0})", {dev_branch_pending_})
+        ? (special ? nocturne::i18n::tr("launcher.updates.special_warn1_title", "WARNING: NFG-RTX Special Build (NVIDIA RTX only)")
+                   : nocturne::i18n::tr_fmt("launcher.updates.dev_warn1_title", "WARNING: Developer Testing Branch ({0})", {dev_branch_pending_}))
         : nocturne::i18n::tr_fmt("launcher.updates.dev_warn2_title", "Are You Really Sure? ({0})", {dev_branch_pending_});
     draw_text(rt, hdr, fmt_h1_,
               D2D1::RectF(box.left + 22.0f, box.top + 18.0f, box.right - 22.0f, box.top + 50.0f), pal.warn);
 
-    const std::string body = (dev_branch_modal_step_ == 1)
+    const std::string body = (dev_branch_modal_step_ == 1 && special)
+        ? nocturne::i18n::tr("launcher.updates.special_warn1_body",
+            "NFG-RTX is a separate build for NVIDIA RTX cards with DLSS, Reflex and ray tracing. It lives on its own branch "
+            "and is still experimental.\n\n"
+            "- The engine compiles on your PC (the first switch may download the portable compiler and take several minutes).\n"
+            "- NVIDIA Streamline is downloaded from NVIDIA's GitHub release into third_party/nvidia. Nothing else is fetched.\n"
+            "- Expect it to lag behind Nightly and to break. Your saves, games, keys.ini and mods are kept.\n"
+            "- Set Special Builds to Off anytime to go back to the Nightly prebuilt engine.")
+        : (dev_branch_modal_step_ == 1)
         ? nocturne::i18n::tr_fmt("launcher.updates.dev_warn1_body",
             "You are about to opt into the '{0}' developer testing branch.\n\n"
             "- Expect features to break often and constant untested commits.\n"
@@ -1734,7 +1766,8 @@ void LauncherApp::render_updates_view(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
     }
     const std::string cur_ch = nocturne::build_stamp::canonical_channel(global_cfg_.update_channel);
     const bool is_nightly = (cur_ch == "nightly");
-    const bool is_dev = nocturne::build_stamp::is_dev_channel(cur_ch);
+    const bool is_dev = nocturne::build_stamp::is_local_build_channel(cur_ch);
+    const bool is_special = nocturne::build_stamp::is_special_channel(cur_ch);
 
     const float y = y0 + 46.0f;
     const float panel_h = std::max(380.0f, area.bottom - y - 22.0f);
@@ -1766,6 +1799,8 @@ void LauncherApp::render_updates_view(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
                          "Switch between Stable (main) and Nightly prebuilt releases anytime. Switching back from a dev branch restores prebuilt binaries."));
     uy += 56.0f;
 
+    uy += draw_special_build_row(rt, uc.left + 12, uy, left_w - 24, pal);
+
     if (global_cfg_.experimental_beta) {
         const int dev_idx = (cur_ch == "NfgOdin") ? 1 : ((cur_ch == "NfgAnarchy") ? 2 : 0);
         draw_segmented_row(rt, "upd_dev_chan", uc.left + 12, uy, left_w - 24,
@@ -1786,7 +1821,10 @@ void LauncherApp::render_updates_view(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
         uy += 56.0f;
     }
 
-    const std::string ch_desc = is_dev
+    const std::string ch_desc = is_special
+        ? nocturne::i18n::tr("launcher.updates.special_desc",
+            "NFG-RTX SPECIAL BUILD: compiled on your PC from the NVIDIA-only branch, with NVIDIA Streamline. Experimental; set Special Builds to Off to return to Nightly.")
+        : is_dev
         ? nocturne::i18n::tr_fmt("launcher.updates.dev_desc",
             "DEV BRANCH ({0}): Untested WIP builds compiled locally on your PC. Expect breakage; no support. Switch to Stable or Nightly anytime.", {cur_ch})
         : (is_nightly

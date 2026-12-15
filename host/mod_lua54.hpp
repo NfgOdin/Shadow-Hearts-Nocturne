@@ -666,7 +666,8 @@ struct Lua54Script {
             c.color_rgb = parse_hex_rgb(ls, 6, 0xD84848u);
             c.bg_rgb = parse_hex_rgb(ls, 7, 0x16121Cu);
             if (lua_gettop(ls) >= 8 && !lua_isnil(ls, 8)) c.text = lua_val_to_string(ls, 8);
-            c.alpha = 235;
+            // Optional 9th argument: opacity 0 to 255 for the whole bar, so a mod can fade it. 235 is the old look.
+            c.alpha = (lua_gettop(ls) >= 9 && !lua_isnil(ls, 9)) ? std::clamp(static_cast<int>(luaL_optnumber(ls, 9, 235.0)), 0, 255) : 235;
             s->active_ctx->canvas_cmds->push_back(std::move(c));
         }
         return 0;

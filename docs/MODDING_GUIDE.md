@@ -160,7 +160,7 @@ The common RPG things don't need memory addresses and work in all four games.
 | Saved data | `save_get(key, default)`, `save_set(key, val)`, `save_delete(key)` |
 | Settings | `get_setting(key, default)`, `get_setting_str(key, default)` |
 | Input | `is_key_down(name)`, `is_key_pressed(name)`, `is_pad_down(btn)`, `is_pad_pressed(btn)`, `pad_press(btn)`, `pad_block(btn)` |
-| Drawing (960x720 virtual screen) | `draw_rect(x, y, w, h, hex, alpha)`, `draw_bar(x, y, w, h, ratio, fg_hex, bg_hex, label)`, `draw_text(x, y, text, size, hex)`, `draw_clear()` |
+| Drawing (960x720 virtual screen) | `draw_rect(x, y, w, h, hex, alpha)`, `draw_bar(x, y, w, h, ratio, fg_hex, bg_hex, label, alpha)`, `draw_text(x, y, text, size, hex, alpha)`, `draw_clear()` |
 | Sound | `play_sfx(rel_wav_path)`, playing a `.wav` from your mod's `audio/` folder |
 | HUD and logging | `toast(msg)` / `notify(msg)`, `hud_set(id, label, value, color_hex)`, `hud_clear(id)`, `hud_clear_all()`, `log(msg)` / `print(...)` |
 | Raw memory | `read_u8/u16/u32/s32/f32(addr)`, `write_u8/u16/u32/f32(addr, val)`, `read_str(addr, max)`, `write_str(addr, str)`, `scan_bytes("4B 6F ?? 64", start, end)`, `bit_and/or/xor/shl/shr`, `min`, `max`, `clamp`, `floor`, `ceil`, `abs`, `rand()`, `randint(lo, hi)`, `tostring`, `tonumber` |

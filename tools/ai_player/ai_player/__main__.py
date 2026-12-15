@@ -1,19 +1,26 @@
 # Written by NFG.
-"""AI Player command line.
+"""AI Player command line. From the repo root:
 
-    python -m ai_player install --game-dir <Nocturne>/games/koudelka [--build-dir build/engine]
-    python -m ai_player status  --game-dir <Nocturne>/games/koudelka
+    tools\\ai_player\\ai_player.cmd install            copy the built bridge into games\\koudelka
+    tools\\ai_player\\ai_player.cmd status             is the game connected?
+    tools\\ai_player\\ai_player.cmd watch              room, scene, HP and MP, once a second
+    tools\\ai_player\\ai_player.cmd press cross        tap buttons (several are pressed together)
+    tools\\ai_player\\ai_player.cmd picture            save what the game shows as a PNG
 
-Run from tools/ai_player. See README.md.
+Every command takes --game-dir (default: games\\koudelka in this repo). See README.md.
 """
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import sys
+import time
 from pathlib import Path
 
-from .bridge import Bridge, BridgeError
+from . import png
+from .bridge import BUTTONS, Bridge, BridgeClosed, BridgeError, GameNotRunning, PlayerTookOver, Step, tap
+from .games import koudelka
 
 MOD_FOLDER = "NFG-AIPlayer"
 REPO = Path(__file__).resolve().parents[3]
@@ -21,6 +28,10 @@ REPO = Path(__file__).resolve().parents[3]
 
 def _built_mod(build_dir: Path) -> Path:
     return build_dir / "ai_player_game" / "mods" / MOD_FOLDER
+
+
+def _connect(game_dir: Path) -> Bridge:
+    return Bridge(game_dir / "mods" / MOD_FOLDER / "bridge.json")
 
 
 def install(game_dir: Path, build_dir: Path) -> int:
@@ -45,36 +56,122 @@ def install(game_dir: Path, build_dir: Path) -> int:
 
 
 def status(game_dir: Path) -> int:
-    try:
-        b = Bridge(game_dir / "mods" / MOD_FOLDER / "bridge.json")
-    except BridgeError as e:
-        print(e)
-        return 1
+    b = _connect(game_dir)
     try:
         st = b.status()
         print(f"Connected: {b.game}, {b.ram_size // 1024} KB of game memory, lockstep {'on' if b.lockstep else 'off'}")
         print(f"Frame {st['frame']}, buttons the player is holding: {st['player_buttons']}, "
               f"player took over: {st['player_took_over']}")
-    except BridgeError as e:
-        print(e)
+        if b.game == "koudelka":
+            print(koudelka.read_state(b).line())
+    finally:
+        b.close()
+    return 0
+
+
+def watch(game_dir: Path, seconds: float) -> int:
+    b = _connect(game_dir)
+    print("Watching. Ctrl+C to stop. This only reads; play as normal.")
+    last = ""
+    try:
+        end = time.monotonic() + seconds if seconds > 0 else None
+        while end is None or time.monotonic() < end:
+            try:
+                line = koudelka.read_state(b).line() if b.game == "koudelka" else f"frame {b.status()['frame']}"
+            except GameNotRunning:
+                line = "game paused (F1 menu, minimized or not focused)"
+            if line != last:
+                print(f"{time.strftime('%H:%M:%S')}  {line}", flush=True)
+                last = line
+            time.sleep(1.0)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        b.close()
+    return 0
+
+
+def press(game_dir: Path, buttons: list[str], hold: int, times: int, gap: int) -> int:
+    bad = [x for x in buttons if x not in BUTTONS]
+    if bad:
+        print(f"Unknown button {', '.join(bad)}. Buttons: {', '.join(BUTTONS)}")
+        return 2
+    b = _connect(game_dir)
+    try:
+        steps: list[Step] = []
+        for _ in range(times):
+            steps += tap(*buttons, hold=hold, gap=gap)
+        before = koudelka.read_state(b) if b.game == "koudelka" else None
+        b.press(steps)
+        print(f"Pressed {'+'.join(buttons)} {times}x ({hold} frames down, {gap} up).")
+        if before is not None:
+            after = koudelka.read_state(b)
+            print(f"  before: {before.line()}")
+            print(f"  after:  {after.line()}")
+    except PlayerTookOver:
+        print("You touched the controller, so the program let go. Nothing more was pressed.")
         return 1
     finally:
         b.close()
     return 0
 
 
+def picture(game_dir: Path, out: Path | None, width: int, height: int) -> int:
+    b = _connect(game_dir)
+    try:
+        if b.game == "koudelka":
+            st = koudelka.read_state(b)
+            if st.scene not in koudelka.PICTURE_SAFE:
+                print(f"Not taking a picture while the game is in scene '{st.scene}' "
+                      "(movies and unknown screens are skipped on purpose). Try again in a room or a battle.")
+                return 1
+        pic = b.picture(width, height)
+    finally:
+        b.close()
+    if out is None:
+        folder = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "NocturneAIPlayer" / "pictures"
+        folder.mkdir(parents=True, exist_ok=True)
+        out = folder / f"{b.game}_{time.strftime('%Y%m%d_%H%M%S')}_f{pic.frame}.png"
+    out.write_bytes(png.encode(pic.width, pic.height, pic.rgba))
+    print(f"Saved {pic.width}x{pic.height} picture of frame {pic.frame} to {out}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="ai_player", description="Plays Shadow Hearts: Nocturne games through the local bridge plugin.")
+    p.add_argument("--game-dir", type=Path, default=REPO / "games" / "koudelka")
     sub = p.add_subparsers(dest="cmd", required=True)
-    pi = sub.add_parser("install", help="copy the built bridge mod into a game folder")
-    pi.add_argument("--game-dir", type=Path, required=True)
+    pi = sub.add_parser("install", help="copy the built bridge mod into the game folder")
     pi.add_argument("--build-dir", type=Path, default=REPO / "build" / "engine")
-    ps = sub.add_parser("status", help="connect to a running game and show what the bridge sees")
-    ps.add_argument("--game-dir", type=Path, required=True)
+    sub.add_parser("status", help="connect to the running game and show what the bridge sees")
+    pw = sub.add_parser("watch", help="show room, scene, HP and MP once a second (read only)")
+    pw.add_argument("--seconds", type=float, default=0, help="stop after this long (default: until Ctrl+C)")
+    pp = sub.add_parser("press", help="tap buttons, e.g. 'press cross' or 'press up --hold 60'")
+    pp.add_argument("buttons", nargs="+", choices=list(BUTTONS), metavar="button")
+    pp.add_argument("--hold", type=int, default=4, help="frames held down (default 4, max 600)")
+    pp.add_argument("--times", type=int, default=1)
+    pp.add_argument("--gap", type=int, default=10, help="frames let go between taps (default 10)")
+    pc = sub.add_parser("picture", help="save a small PNG of what the game shows")
+    pc.add_argument("--out", type=Path)
+    pc.add_argument("--width", type=int, default=512)
+    pc.add_argument("--height", type=int, default=384)
     a = p.parse_args(argv)
-    if a.cmd == "install":
-        return install(a.game_dir, a.build_dir)
-    return status(a.game_dir)
+    try:
+        if a.cmd == "install":
+            return install(a.game_dir, a.build_dir)
+        if a.cmd == "status":
+            return status(a.game_dir)
+        if a.cmd == "watch":
+            return watch(a.game_dir, a.seconds)
+        if a.cmd == "press":
+            return press(a.game_dir, a.buttons, a.hold, a.times, a.gap)
+        return picture(a.game_dir, a.out, a.width, a.height)
+    except BridgeClosed as e:
+        print(e)
+        return 1
+    except BridgeError as e:
+        print(f"The game said: {e}")
+        return 1
 
 
 if __name__ == "__main__":

@@ -1284,33 +1284,42 @@ def ensure_sdl2(repo_root: str) -> None:
     print(f"  [SDL2] Ready: SDL2 {version} in {target}")
 
 
-def ensure_local_build_toolchain(repo_root: str) -> None:
-    """Ensure portable Clang/CMake/Ninja and third_party/wgpu-native exist before local engine compiles."""
-    if os.name != "nt":
-        return
-    portable = os.path.join(repo_root, "tools", "portable")
-    clang_exe = os.path.join(portable, "llvm-mingw", "bin", "clang++.exe")
-    cmake_exe = os.path.join(portable, "cmake", "bin", "cmake.exe")
-    ninja_exe = os.path.join(portable, "ninja", "ninja.exe")
-    wgpu_lib = os.path.join(repo_root, "third_party", "wgpu-native", "lib", "libwgpu_native.a")
-    have_clang = os.path.isfile(clang_exe) or bool(shutil.which("clang++"))
-    have_cmake = os.path.isfile(cmake_exe) or bool(shutil.which("cmake"))
-    have_ninja = os.path.isfile(ninja_exe) or bool(shutil.which("ninja"))
-    have_wgpu = os.path.isfile(wgpu_lib)
-    if have_clang and have_cmake and have_ninja and have_wgpu:
-        return
-    portable_ps1 = os.path.join(repo_root, "scripts", "portable.ps1")
-    if not os.path.isfile(portable_ps1):
-        return
-    print(paint(
-        "  [toolchain] First-time local build: bootstrapping portable Clang/CMake/Ninja & wgpu-native...",
-        Style.CYAN,
-    ))
-    subprocess.run(
-        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", portable_ps1],
-        cwd=repo_root,
-        check=True,
-    )
+def wgpu_lib_path(repo_root: str) -> str:
+    return os.path.join(repo_root, "third_party", "wgpu-native", "lib", "libwgpu_native.a")
+
+
+def ensure_local_build_toolchain(repo_root: str, need_wgpu: bool = True) -> None:
+    """Ensure portable Clang/CMake/Ninja (Windows) and, when need_wgpu, third_party/wgpu-native exist before local engine compiles."""
+    if os.name == "nt":
+        portable = os.path.join(repo_root, "tools", "portable")
+        clang_exe = os.path.join(portable, "llvm-mingw", "bin", "clang++.exe")
+        cmake_exe = os.path.join(portable, "cmake", "bin", "cmake.exe")
+        ninja_exe = os.path.join(portable, "ninja", "ninja.exe")
+        have_clang = os.path.isfile(clang_exe) or bool(shutil.which("clang++"))
+        have_cmake = os.path.isfile(cmake_exe) or bool(shutil.which("cmake"))
+        have_ninja = os.path.isfile(ninja_exe) or bool(shutil.which("ninja"))
+        portable_ps1 = os.path.join(repo_root, "scripts", "portable.ps1")
+        if not (have_clang and have_cmake and have_ninja) and os.path.isfile(portable_ps1):
+            print(paint("  [toolchain] First-time local build: bootstrapping portable Clang/CMake/Ninja...", Style.CYAN))
+            subprocess.run(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", portable_ps1],
+                cwd=repo_root,
+                check=True,
+            )
+    # portable.ps1 does not fetch wgpu-native, and without it CMake quietly builds nfg_ps2 with no GPU renderer
+    # (software only, so Hardware GS can never start). The game builders fetch it the same way (sh2_build.ensure_third_party).
+    if need_wgpu and not os.path.isfile(wgpu_lib_path(repo_root)):
+        run_spinner_cmd([resolve_portable_sh(repo_root), os.path.join(repo_root, "scripts", "fetch_wgpu.sh")],
+                        "wgpu-native", "Downloading wgpu-native into third_party/wgpu-native...", cwd=repo_root)
+
+
+def check_engine_has_gpu(ninja_text: str, repo_root: str) -> None:
+    """Refuse to stage an nfg_ps2 that was configured without wgpu-native: it could only draw on the CPU."""
+    if "wgpu_native" not in ninja_text:
+        raise RuntimeError(
+            "The shared engine was configured without wgpu-native, so the PS2 runner would have no GPU renderer "
+            f"(software only). Expected {wgpu_lib_path(repo_root)}. Run scripts/fetch_wgpu.sh, then update again."
+        )
 
 
 def build_and_stage_shared_engine(
@@ -1333,8 +1342,8 @@ def build_and_stage_shared_engine(
     if clean_build and os.path.isdir(engine_build):
         print(paint("  [clean] Removing previous build/engine cache for a fresh compile...", Style.YELLOW))
         shutil.rmtree(engine_build, ignore_errors=True)
-    ensure_local_build_toolchain(repo_root)
     want = list(targets or ["nocturne_launcher", "nfg_ps2", "nfg_psx", "nfg_texconv"])
+    ensure_local_build_toolchain(repo_root, need_wgpu="nfg_ps2" in want)
     if "nfg_ps2" in want or "nfg_psx" in want:
         ensure_sdl2(repo_root)
 
@@ -1360,8 +1369,7 @@ def build_and_stage_shared_engine(
             with open(ninja_file, "r", encoding="utf-8", errors="ignore") as nf:
                 ntxt = nf.read()
             if "nfg_ps2" in want:
-                wgpu_lib = os.path.join(repo_root, "third_party", "wgpu-native", "lib", "libwgpu_native.a")
-                if (os.path.isfile(wgpu_lib) and "wgpu_native" not in ntxt) or ("nfg_ps2.exe" not in ntxt):
+                if (os.path.isfile(wgpu_lib_path(repo_root)) and "wgpu_native" not in ntxt) or ("nfg_ps2.exe" not in ntxt):
                     need_configure = True
             if "nfg_psx" in want and "nfg_psx.exe" not in ntxt:
                 need_configure = True
@@ -1395,6 +1403,9 @@ def build_and_stage_shared_engine(
         if build_commit:
             cmake_cmd.append(f"-DNOCTURNE_BUILD_COMMIT={build_commit[:7]}")
         run_spinner_cmd(cmake_cmd, "CMake (Engine)", "Configuring shared Nocturne engine...", env=run_env)
+    if "nfg_ps2" in want:
+        with open(ninja_file, "r", encoding="utf-8", errors="ignore") as nf:
+            check_engine_has_gpu(nf.read(), repo_root)
 
     # Cap parallel jobs for large host/launcher TUs on Windows to prevent Clang pagefile OOM (0x5AF)
     safe_jobs = max(1, min(int(jobs), 2)) if os.name == "nt" else max(1, int(jobs))

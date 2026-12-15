@@ -30,8 +30,11 @@ import zipfile
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
 REPO_SLUG = "NfgOdin/Shadow-Hearts-Nocturne"
-VALID_CHANNELS = ("main", "nightly", "NfgOdin", "NfgAnarchy")
+VALID_CHANNELS = ("main", "nightly", "NfgOdin", "NfgAnarchy", "NVIDIA-only")
 DEV_CHANNELS = ("NfgOdin", "NfgAnarchy")
+# Special builds: hardware-specific work on its own branch that never merges into the core branches.
+# NVIDIA-only is NFG-RTX (DLSS, Reflex, DXR) and needs NVIDIA Streamline, fetched only for this channel.
+SPECIAL_CHANNELS = ("NVIDIA-only",)
 _CHANNEL_MAP = {c.lower(): c for c in VALID_CHANNELS}
 _SYNC_MANIFEST_NAME = ".nocturne_sync_manifest.json"
 _PROTECTED_TOP_ENTRIES = {
@@ -51,6 +54,30 @@ def canonical_channel(raw: str | None) -> str:
 def is_dev_channel(channel: str | None) -> bool:
     """Return True for unsupported local-build developer testing branches."""
     return canonical_channel(channel) in DEV_CHANNELS
+
+
+def is_special_channel(channel: str | None) -> bool:
+    """Return True for opt-in hardware-specific special builds (NFG-RTX)."""
+    return canonical_channel(channel) in SPECIAL_CHANNELS
+
+
+def is_local_build_channel(channel: str | None) -> bool:
+    """Channels with no GitHub Actions binaries: the engine is compiled on the player's PC."""
+    return is_dev_channel(channel) or is_special_channel(channel)
+
+
+def ensure_special_build_sdks(channel: str, repo_root: str = REPO_ROOT) -> None:
+    """Download the SDKs a special build needs before its engine compiles. Runs after update_repo_source,
+    so it uses the fetch script from the branch being built. Only NVIDIA Streamline is fetched for NFG-RTX:
+    the engine includes nothing else from third_party/nvidia."""
+    if canonical_channel(channel) != "NVIDIA-only":
+        return
+    if os.path.isfile(os.path.join(repo_root, "third_party", "nvidia", "streamline", "include", "sl.h")):
+        return
+    script = os.path.join(repo_root, "scripts", "fetch_nvidia_sdks.py")
+    if not os.path.isfile(script):
+        raise RuntimeError(f"NFG-RTX needs NVIDIA Streamline, but {script} is missing from the NVIDIA-only source.")
+    subprocess.run([sys.executable, script, "--only", "streamline"], cwd=repo_root, check=True)
 
 
 def _channel_arg(raw: str) -> str:
@@ -405,10 +432,10 @@ def _relaunch_launcher(install_dir: str, launcher_exe_override: str | None = Non
 
 def fetch_prebuilt_engine_release(channel: str, timeout: float = 10.0) -> dict | None:
     """Query GitHub Releases for rolling `engine-<channel>` prebuilt Windows binaries.
-    Dev channels (NfgOdin, NfgAnarchy) intentionally never use GitHub Actions releases and build locally.
+    Dev channels (NfgOdin, NfgAnarchy) and special builds (NVIDIA-only) never use GitHub Actions releases and build locally.
     """
     channel = canonical_channel(channel)
-    if is_dev_channel(channel):
+    if is_local_build_channel(channel):
         return None
     tag = f"engine-{channel}"
     url = f"https://api.github.com/repos/{REPO_SLUG}/releases/tags/{tag}"
@@ -970,11 +997,13 @@ def print_status_card(cmp: dict) -> None:
     ch = canonical_channel(cmp.get("channel"))
     if ch == "nightly":
         ch_label = "Nightly (Opt-In)"
+    elif is_special_channel(ch):
+        ch_label = f"SPECIAL BUILD: NFG-RTX ({ch}, Local Build)"
     elif is_dev_channel(ch):
         ch_label = f"DEV BRANCH: {ch} (UNSUPPORTED / Local Build)"
     else:
         ch_label = "Stable (main)"
-    print(f"  Release Channel  : {ui.paint(ch_label, ui.Style.BOLD, ui.Style.YELLOW if is_dev_channel(ch) else ui.Style.CYAN)}")
+    print(f"  Release Channel  : {ui.paint(ch_label, ui.Style.BOLD, ui.Style.YELLOW if is_local_build_channel(ch) else ui.Style.CYAN)}")
     loc_line = cmp["local_short"]
     if cmp["local_date"]:
         loc_line += f" ({cmp['local_date']})"
@@ -1100,11 +1129,12 @@ def run_interactive_updater(
     else:
         ui.print_section(f"[1/3] Updating source files to {channel} ({remote['short_sha']})...")
         method = update_repo_source(channel)
+        ensure_special_build_sdks(channel)
         print(f"  Source updated via {method} to {remote['short_sha']} (unchanged file timestamps preserved).")
 
         ui.print_section(f"[2/3] Updating shared Nocturne Engine & Launcher ({channel})...")
         used_prebuilt = False
-        if not force and not clean_build and not is_dev_channel(channel):
+        if not force and not clean_build and not is_local_build_channel(channel):
             used_prebuilt = try_install_prebuilt_engine(channel, remote["sha"], install_dir, quiet=False)
         if not used_prebuilt:
             ui.build_and_stage_shared_engine(
@@ -1185,10 +1215,13 @@ def run_stage_update(channel_override: str | None, stage_dir: str, clean_build: 
         short_sha = remote.get("short_sha") or str(remote.get("sha") or "")[:7]
         emit(14, "source", f"Syncing repository scripts & assets ({short_sha})...")
         update_repo_source(channel)
+        if is_special_channel(channel):
+            emit(20, "sdk", "Downloading NVIDIA Streamline for the NFG-RTX special build...")
+            ensure_special_build_sdks(channel)
 
-        if is_dev_channel(channel):
+        if is_local_build_channel(channel):
             prebuilt_ok = False
-            note = f"Dev branch ({channel}) builds locally on your PC (no GitHub Actions binaries)."
+            note = f"{'Special build' if is_special_channel(channel) else 'Dev branch'} ({channel}) builds locally on your PC (no GitHub Actions binaries)."
         elif clean_build:
             prebuilt_ok = False
             note = "Clean build requested; local compile will run."
@@ -1214,8 +1247,8 @@ def run_stage_update(channel_override: str | None, stage_dir: str, clean_build: 
             json.dump(meta, mf, indent=2)
 
         if meta["needs_console"]:
-            if is_dev_channel(channel):
-                emit(95, "fallback", f"Dev branch ({channel}) ready — opening local build console...")
+            if is_local_build_channel(channel):
+                emit(95, "fallback", f"Local build ({channel}) ready — opening local build console...")
             else:
                 emit(95, "fallback", "Local compile / ABI rebuild needed — opening build console...")
         else:
@@ -1275,9 +1308,10 @@ def run_self_update(
         try:
             remote = fetch_github_latest(channel)
             update_repo_source(channel)
+            ensure_special_build_sdks(channel)
             prebuilt_ok = (
                 False
-                if (clean_build or is_dev_channel(channel))
+                if (clean_build or is_local_build_channel(channel))
                 else try_install_prebuilt_engine(channel, remote["sha"], install_dir, quiet=True)
             )
             installed_games = detect_installed_games(install_dir)
@@ -1325,7 +1359,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Check for & install Shadow Hearts: Nocturne updates from GitHub.")
     ap.add_argument("--check", action="store_true", help="Only check for updates without modifying files")
     ap.add_argument("--json", action="store_true", help="Output check result as JSON (for Launcher integration)")
-    ap.add_argument("--channel", type=_channel_arg, default=None, help="Release channel (main, nightly, NfgOdin, or NfgAnarchy)")
+    ap.add_argument("--channel", type=_channel_arg, default=None, help="Release channel (main, nightly, NfgOdin, NfgAnarchy, or NVIDIA-only)")
     ap.add_argument("--local-commit", default=None, help="Commit the running launcher was built from (its build stamp), for installs without .git")
     ap.add_argument("--set-channel", type=_channel_arg, default=None, help="Persist preferred release channel and exit")
     ap.add_argument("--stamp", action="store_true", help="Stamp current installed_commit/channel into install_config.json")
