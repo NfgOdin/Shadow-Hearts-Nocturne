@@ -7,8 +7,41 @@
 #include <cstdio>
 
 #ifdef _WIN32
+#include <dxgi.h>
 
 namespace launcher {
+
+namespace {
+
+bool launcher_nvidia_gpu_available() {
+    static int cached = -1;
+    if (cached >= 0) return cached == 1;
+    bool found = false;
+    HMODULE dxgi_mod = LoadLibraryW(L"dxgi.dll");
+    if (dxgi_mod) {
+        using CreateFactoryFn = HRESULT(WINAPI *)(REFIID, void **);
+        auto fn = reinterpret_cast<CreateFactoryFn>(GetProcAddress(dxgi_mod, "CreateDXGIFactory1"));
+        IDXGIFactory1 *factory = nullptr;
+        if (fn && SUCCEEDED(fn(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory))) && factory) {
+            IDXGIAdapter1 *adapter = nullptr;
+            for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) {
+                DXGI_ADAPTER_DESC1 desc{};
+                if (SUCCEEDED(adapter->GetDesc1(&desc)) && (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 &&
+                    desc.VendorId == 0x10DEu) {
+                    found = true;
+                    adapter->Release();
+                    break;
+                }
+                adapter->Release();
+            }
+            factory->Release();
+        }
+    }
+    cached = found ? 1 : 0;
+    return found;
+}
+
+}  // namespace
 
 void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal) {
     const bool is_ps1 = (active_game_ == GameId::Koudelka);
@@ -181,8 +214,12 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
     const float rx = view.left + cw + col_gap;
 
     const bool fmv_sliders = beta_on && state_.settings.fmv_upscale > 0;
+    const bool has_nvidia = launcher_nvidia_gpu_available();
     const float hwgs_msaa_h = (beta_on && !is_ps1 && state_.settings.nfg_hwgs) ? 48.0f : 0.0f;
-    const float content_h = (settings_subtab_ == 0) ? (is_ps1 ? (beta_on ? (fmv_sliders ? 638.0f : 538.0f) : 282.0f) : (beta_on ? ((fmv_sliders ? 1246.0f : 1146.0f) + hwgs_msaa_h) : 640.0f))
+    const float rtx_ps1_h = (beta_on && is_ps1 && has_nvidia) ? 208.0f : 0.0f;
+    const float rtx_ps2_trim = (beta_on && !is_ps1 && !has_nvidia) ? 352.0f : 0.0f;
+    const float content_h = (settings_subtab_ == 0) ? (is_ps1 ? ((beta_on ? (fmv_sliders ? 638.0f : 538.0f) : 282.0f) + rtx_ps1_h)
+                                                              : ((beta_on ? ((fmv_sliders ? 1246.0f : 1146.0f) + hwgs_msaa_h) : 640.0f) - rtx_ps2_trim))
                           : (settings_subtab_ == 1) ? (is_ps1 ? 474.0f : 680.0f)
                           : (settings_subtab_ == 2) ? (beta_on ? (is_ps1 ? 494.0f : 448.0f) : 380.0f)
                           : (is_ps1 ? std::max(260.0f, 64.0f + static_cast<float>(version_content_button_count() + 1) * 44.0f) : 440.0f);
@@ -385,7 +422,8 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
         }
 
         // Right column: strictly PS1 or strictly PS2 GPU panel
-        panel(rx, by, cw, is_ps1 ? (beta_on ? (fmv_sliders ? 614.0f : 514.0f) : 104.0f) : (beta_on ? ((fmv_sliders ? 1182.0f : 1086.0f) + hwgs_msaa_h) : 574.0f),
+        panel(rx, by, cw, is_ps1 ? ((beta_on ? (fmv_sliders ? 614.0f : 514.0f) : 104.0f) + rtx_ps1_h)
+                                 : ((beta_on ? ((fmv_sliders ? 1182.0f : 1086.0f) + hwgs_msaa_h) : 574.0f) - rtx_ps2_trim),
               is_ps1
                   ? nocturne::i18n::tr("launcher.settings.kdl_hdr", "KOUDELKA PS1 GPU REMASTER")
                   : nocturne::i18n::tr("launcher.settings.ps2_hdr", "PS2 GS & PRESENTATION TUNING"));
@@ -535,6 +573,53 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                 register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
                                  nocturne::i18n::tr("launcher.settings.hdr_paper_white_tip",
                                                     "Brightness of normal midtones and the F1/F10 menus. Auto matches the Windows SDR content brightness slider. Or pick 80-400 nits by hand."));
+                if (has_nvidia) {
+                    cy += 48.0f;
+                    draw_segmented_row(rt, "set_rtx_dlss", rx + 6, cy, cw - 12,
+                                       "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_dlss", "NVIDIA DLSS Super Resolution"),
+                                       {"Off", "DLAA", "Quality", "Bal", "Perf", "Ultra"},
+                                       std::clamp(state_.settings.rtx_dlss, 0, 5), pal, [this](int idx) {
+                                           state_.settings.rtx_dlss = std::clamp(idx, 0, 5);
+                                           persist_settings();
+                                       });
+                    register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 50.0f),
+                                     nocturne::i18n::tr("launcher.settings.rtx_dlss_tip",
+                                                        "[BETA] Runs NVIDIA Streamline DLSS Super Resolution / DLAA on RTX GPUs. Auto-bypasses FSR 1.0, SSAA, and MSAA when active."));
+                    cy += 56.0f;
+                    draw_slider_row(rt, "set_rtx_nis_sharpen", rx + 6, cy, cw - 12,
+                                    "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_nis_sharpen", "NVIDIA NIS Sharpening"),
+                                    state_.settings.rtx_nis_sharpen <= 0 ? "Off" : (std::to_string(std::clamp(state_.settings.rtx_nis_sharpen, 0, 100)) + "%"),
+                                    static_cast<float>(std::clamp(state_.settings.rtx_nis_sharpen, 0, 100)) / 100.0f, pal,
+                                    [this](float t) {
+                                        state_.settings.rtx_nis_sharpen = std::clamp(static_cast<int>(t * 20.0f + 0.5f) * 5, 0, 100);
+                                        persist_settings();
+                                    });
+                    register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                     nocturne::i18n::tr("launcher.settings.rtx_nis_sharpen_tip",
+                                                        "[BETA] Optional NVIDIA Image Scaling sharpen pass applied after DLSS upscaling."));
+                    cy += 48.0f;
+                    draw_segmented_row(rt, "set_rtx_reflex", rx + 6, cy, cw - 12,
+                                       "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_reflex", "NVIDIA Reflex Low Latency"),
+                                       {"Off", "On", "On+Boost"},
+                                       std::clamp(state_.settings.rtx_reflex, 0, 2), pal, [this](int idx) {
+                                           state_.settings.rtx_reflex = std::clamp(idx, 0, 2);
+                                           persist_settings();
+                                       });
+                    register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 50.0f),
+                                     nocturne::i18n::tr("launcher.settings.rtx_reflex_tip",
+                                                        "[BETA] Enables NVIDIA Reflex and PCL latency markers on RTX GPUs to reduce render queue delay."));
+                    cy += 56.0f;
+                    draw_toggle_row(rt, "set_rtx_frame_gen", rx + 6, cy, cw - 12,
+                                    "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_frame_gen", "NVIDIA DLSS Frame Generation"),
+                                    nocturne::i18n::tr("launcher.settings.rtx_frame_gen_sub", "RTX 40+ AI frame generation (auto-disabled if unsupported)"),
+                                    state_.settings.rtx_frame_gen, pal, [this](bool v) {
+                                        state_.settings.rtx_frame_gen = v;
+                                        persist_settings();
+                                    });
+                    register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                     nocturne::i18n::tr("launcher.settings.rtx_frame_gen_tip",
+                                                        "[BETA] Enables Streamline DLSS-G frame generation on supported RTX 40+ GPUs (auto-disabled if unsupported)."));
+                }
             }
         } else {
             draw_segmented_row(rt, "set_hud_anchor", rx + 6, cy, cw - 12,
@@ -678,84 +763,86 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                                         "[BETA] Selects multisample anti-aliasing (1x, 2x or 4x MSAA) for the NFG-HWGS hardware GS renderer. 2x is lighter on laptops and integrated GPUs; a GPU without 2x uses 4x (applies on next start)."));
                     cy += 48.0f;
                 }
-                draw_segmented_row(rt, "set_rtx_dlss", rx + 6, cy, cw - 12,
-                                   "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_dlss", "NVIDIA DLSS Super Resolution"),
-                                   {"Off", "DLAA", "Quality", "Bal", "Perf", "Ultra"},
-                                   std::clamp(state_.settings.rtx_dlss, 0, 5), pal, [this](int idx) {
-                                       state_.settings.rtx_dlss = std::clamp(idx, 0, 5);
-                                       persist_settings();
-                                   });
-                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 50.0f),
-                                 nocturne::i18n::tr("launcher.settings.rtx_dlss_tip",
-                                                    "[BETA] Runs NVIDIA Streamline DLSS Super Resolution / DLAA on RTX GPUs. Auto-bypasses FSR 1.0, SSAA, and MSAA when active."));
-                cy += 56.0f;
-                draw_slider_row(rt, "set_rtx_nis_sharpen", rx + 6, cy, cw - 12,
-                                "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_nis_sharpen", "NVIDIA NIS Sharpening"),
-                                state_.settings.rtx_nis_sharpen <= 0 ? "Off" : (std::to_string(std::clamp(state_.settings.rtx_nis_sharpen, 0, 100)) + "%"),
-                                static_cast<float>(std::clamp(state_.settings.rtx_nis_sharpen, 0, 100)) / 100.0f, pal,
-                                [this](float t) {
-                                    state_.settings.rtx_nis_sharpen = std::clamp(static_cast<int>(t * 20.0f + 0.5f) * 5, 0, 100);
-                                    persist_settings();
-                                });
-                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
-                                 nocturne::i18n::tr("launcher.settings.rtx_nis_sharpen_tip",
-                                                    "[BETA] Optional NVIDIA Image Scaling sharpen pass applied after DLSS upscaling."));
-                cy += 48.0f;
-                draw_segmented_row(rt, "set_rtx_reflex", rx + 6, cy, cw - 12,
-                                   "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_reflex", "NVIDIA Reflex Low Latency"),
-                                   {"Off", "On", "On+Boost"},
-                                   std::clamp(state_.settings.rtx_reflex, 0, 2), pal, [this](int idx) {
-                                       state_.settings.rtx_reflex = std::clamp(idx, 0, 2);
-                                       persist_settings();
-                                   });
-                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 50.0f),
-                                 nocturne::i18n::tr("launcher.settings.rtx_reflex_tip",
-                                                    "[BETA] Enables NVIDIA Reflex and PCL latency markers on RTX GPUs to reduce render queue delay."));
-                cy += 56.0f;
-                draw_toggle_row(rt, "set_rtx_frame_gen", rx + 6, cy, cw - 12,
-                                "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_frame_gen", "NVIDIA DLSS Frame Generation"),
-                                nocturne::i18n::tr("launcher.settings.rtx_frame_gen_sub", "RTX 40+ AI frame generation (auto-disabled if unsupported)"),
-                                state_.settings.rtx_frame_gen, pal, [this](bool v) {
-                                    state_.settings.rtx_frame_gen = v;
-                                    persist_settings();
-                                });
-                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
-                                 nocturne::i18n::tr("launcher.settings.rtx_frame_gen_tip",
-                                                    "[BETA] Enables Streamline DLSS-G frame generation on supported RTX 40+ GPUs (auto-disabled if unsupported)."));
-                cy += 48.0f;
-                draw_toggle_row(rt, "set_rtx_rt_shadows", rx + 6, cy, cw - 12,
-                                "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_rt_shadows", "DXR 1.1 Ray-Traced Shadows"),
-                                nocturne::i18n::tr("launcher.settings.rtx_rt_shadows_sub", "Inline RayQuery shadows on PS2 3D geometry"),
-                                state_.settings.rtx_rt_shadows, pal, [this](bool v) {
-                                    state_.settings.rtx_rt_shadows = v;
-                                    persist_settings();
-                                });
-                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
-                                 nocturne::i18n::tr("launcher.settings.rtx_rt_shadows_tip",
-                                                    "[BETA] Traces inline DXR 1.1 shadow rays against reconstructed 3D PS2 scene geometry."));
-                cy += 48.0f;
-                draw_toggle_row(rt, "set_rtx_rt_reflections", rx + 6, cy, cw - 12,
-                                "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_rt_reflections", "DXR 1.1 Ray-Traced Reflections"),
-                                nocturne::i18n::tr("launcher.settings.rtx_rt_reflections_sub", "1-bounce glossy reflections via RayQuery"),
-                                state_.settings.rtx_rt_reflections, pal, [this](bool v) {
-                                    state_.settings.rtx_rt_reflections = v;
-                                    persist_settings();
-                                });
-                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
-                                 nocturne::i18n::tr("launcher.settings.rtx_rt_reflections_tip",
-                                                    "[BETA] Traces 1-bounce glossy reflections via inline DXR 1.1 RayQuery on RTX GPUs."));
-                cy += 48.0f;
-                draw_toggle_row(rt, "set_rtx_dlss_rr", rx + 6, cy, cw - 12,
-                                "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_dlss_rr", "NVIDIA DLSS Ray Reconstruction"),
-                                nocturne::i18n::tr("launcher.settings.rtx_dlss_rr_sub", "AI denoiser + upscaler for DXR shadows and reflections"),
-                                state_.settings.rtx_dlss_rr, pal, [this](bool v) {
-                                    state_.settings.rtx_dlss_rr = v;
-                                    persist_settings();
-                                });
-                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
-                                 nocturne::i18n::tr("launcher.settings.rtx_dlss_rr_tip",
-                                                    "[BETA] Runs Streamline DLSS Ray Reconstruction (sl.dlss_d) to denoise DXR 1.1 shadows and reflections."));
-                cy += 48.0f;
+                if (has_nvidia) {
+                    draw_segmented_row(rt, "set_rtx_dlss", rx + 6, cy, cw - 12,
+                                       "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_dlss", "NVIDIA DLSS Super Resolution"),
+                                       {"Off", "DLAA", "Quality", "Bal", "Perf", "Ultra"},
+                                       std::clamp(state_.settings.rtx_dlss, 0, 5), pal, [this](int idx) {
+                                           state_.settings.rtx_dlss = std::clamp(idx, 0, 5);
+                                           persist_settings();
+                                       });
+                    register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 50.0f),
+                                     nocturne::i18n::tr("launcher.settings.rtx_dlss_tip",
+                                                        "[BETA] Runs NVIDIA Streamline DLSS Super Resolution / DLAA on RTX GPUs. Auto-bypasses FSR 1.0, SSAA, and MSAA when active."));
+                    cy += 56.0f;
+                    draw_slider_row(rt, "set_rtx_nis_sharpen", rx + 6, cy, cw - 12,
+                                    "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_nis_sharpen", "NVIDIA NIS Sharpening"),
+                                    state_.settings.rtx_nis_sharpen <= 0 ? "Off" : (std::to_string(std::clamp(state_.settings.rtx_nis_sharpen, 0, 100)) + "%"),
+                                    static_cast<float>(std::clamp(state_.settings.rtx_nis_sharpen, 0, 100)) / 100.0f, pal,
+                                    [this](float t) {
+                                        state_.settings.rtx_nis_sharpen = std::clamp(static_cast<int>(t * 20.0f + 0.5f) * 5, 0, 100);
+                                        persist_settings();
+                                    });
+                    register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                     nocturne::i18n::tr("launcher.settings.rtx_nis_sharpen_tip",
+                                                        "[BETA] Optional NVIDIA Image Scaling sharpen pass applied after DLSS upscaling."));
+                    cy += 48.0f;
+                    draw_segmented_row(rt, "set_rtx_reflex", rx + 6, cy, cw - 12,
+                                       "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_reflex", "NVIDIA Reflex Low Latency"),
+                                       {"Off", "On", "On+Boost"},
+                                       std::clamp(state_.settings.rtx_reflex, 0, 2), pal, [this](int idx) {
+                                           state_.settings.rtx_reflex = std::clamp(idx, 0, 2);
+                                           persist_settings();
+                                       });
+                    register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 50.0f),
+                                     nocturne::i18n::tr("launcher.settings.rtx_reflex_tip",
+                                                        "[BETA] Enables NVIDIA Reflex and PCL latency markers on RTX GPUs to reduce render queue delay."));
+                    cy += 56.0f;
+                    draw_toggle_row(rt, "set_rtx_frame_gen", rx + 6, cy, cw - 12,
+                                    "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_frame_gen", "NVIDIA DLSS Frame Generation"),
+                                    nocturne::i18n::tr("launcher.settings.rtx_frame_gen_sub", "RTX 40+ AI frame generation (auto-disabled if unsupported)"),
+                                    state_.settings.rtx_frame_gen, pal, [this](bool v) {
+                                        state_.settings.rtx_frame_gen = v;
+                                        persist_settings();
+                                    });
+                    register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                     nocturne::i18n::tr("launcher.settings.rtx_frame_gen_tip",
+                                                        "[BETA] Enables Streamline DLSS-G frame generation on supported RTX 40+ GPUs (auto-disabled if unsupported)."));
+                    cy += 48.0f;
+                    draw_toggle_row(rt, "set_rtx_rt_shadows", rx + 6, cy, cw - 12,
+                                    "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_rt_shadows", "DXR 1.1 Ray-Traced Shadows"),
+                                    nocturne::i18n::tr("launcher.settings.rtx_rt_shadows_sub", "Inline RayQuery shadows on PS2 3D geometry"),
+                                    state_.settings.rtx_rt_shadows, pal, [this](bool v) {
+                                        state_.settings.rtx_rt_shadows = v;
+                                        persist_settings();
+                                    });
+                    register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                     nocturne::i18n::tr("launcher.settings.rtx_rt_shadows_tip",
+                                                        "[BETA] Traces inline DXR 1.1 shadow rays against reconstructed 3D PS2 scene geometry."));
+                    cy += 48.0f;
+                    draw_toggle_row(rt, "set_rtx_rt_reflections", rx + 6, cy, cw - 12,
+                                    "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_rt_reflections", "DXR 1.1 Ray-Traced Reflections"),
+                                    nocturne::i18n::tr("launcher.settings.rtx_rt_reflections_sub", "1-bounce glossy reflections via RayQuery"),
+                                    state_.settings.rtx_rt_reflections, pal, [this](bool v) {
+                                        state_.settings.rtx_rt_reflections = v;
+                                        persist_settings();
+                                    });
+                    register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                     nocturne::i18n::tr("launcher.settings.rtx_rt_reflections_tip",
+                                                        "[BETA] Traces 1-bounce glossy reflections via inline DXR 1.1 RayQuery on RTX GPUs."));
+                    cy += 48.0f;
+                    draw_toggle_row(rt, "set_rtx_dlss_rr", rx + 6, cy, cw - 12,
+                                    "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_dlss_rr", "NVIDIA DLSS Ray Reconstruction"),
+                                    nocturne::i18n::tr("launcher.settings.rtx_dlss_rr_sub", "AI denoiser + upscaler for DXR shadows and reflections"),
+                                    state_.settings.rtx_dlss_rr, pal, [this](bool v) {
+                                        state_.settings.rtx_dlss_rr = v;
+                                        persist_settings();
+                                    });
+                    register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                     nocturne::i18n::tr("launcher.settings.rtx_dlss_rr_tip",
+                                                        "[BETA] Runs Streamline DLSS Ray Reconstruction (sl.dlss_d) to denoise DXR 1.1 shadows and reflections."));
+                    cy += 48.0f;
+                }
             }
             char lod_buf[24];
             std::snprintf(lod_buf, sizeof(lod_buf), "%+.1f", static_cast<double>(state_.settings.lod_bias) * 0.1);

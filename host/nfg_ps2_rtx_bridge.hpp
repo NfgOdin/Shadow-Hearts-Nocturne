@@ -44,8 +44,11 @@ struct HudStats {
     const char *dlss_status = "Off";
     const char *dxr_status = "Off";
     const char *dlss_rr_status = "Off";
+    const char *frame_gen_status = "Off";
     const char *reflex_label = "Off";
     std::uint32_t dxr_triangles = 0;
+    std::uint32_t frame_gen_presented = 1;
+    std::uint32_t frame_gen_max_mult = 0;
     std::uint32_t render_w = 0;
     std::uint32_t render_h = 0;
     std::uint32_t output_w = 0;

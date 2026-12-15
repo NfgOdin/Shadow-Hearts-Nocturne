@@ -103,6 +103,51 @@ struct NisEvalDesc {
     std::uint32_t height = 0;
 };
 
+struct DlssGOptionsDesc {
+    bool enabled = false;
+    bool retain_resources_when_off = false;
+    std::uint32_t num_frames_to_generate = 1;
+    std::uint32_t num_backbuffers = 3;
+    std::uint32_t mvec_depth_w = 0;
+    std::uint32_t mvec_depth_h = 0;
+    std::uint32_t color_w = 0;
+    std::uint32_t color_h = 0;
+    std::uint32_t color_format = 0;
+    std::uint32_t mvec_format = 0;
+    std::uint32_t depth_format = 0;
+    std::uint32_t hudless_format = 0;
+};
+
+struct DlssGStateInfo {
+    bool ok = false;
+    std::uint32_t status_flags = 0;
+    std::uint32_t num_frames_presented = 1;
+    std::uint32_t max_frames_to_generate = 0;
+    std::uint32_t min_dim = 0;
+    bool vsync_supported = false;
+    bool dynamic_mfg_supported = false;
+};
+
+struct DlssGTagDesc {
+    ID3D12Resource *depth = nullptr;
+    std::uint32_t depth_state = 0;
+    std::uint32_t depth_format = 0;
+    ID3D12Resource *mvec = nullptr;
+    std::uint32_t mvec_state = 0;
+    std::uint32_t mvec_format = 0;
+    ID3D12Resource *hudless = nullptr;
+    std::uint32_t hudless_state = 0;
+    std::uint32_t hudless_format = 0;
+    std::uint32_t render_w = 0;
+    std::uint32_t render_h = 0;
+    std::uint32_t window_w = 0;
+    std::uint32_t window_h = 0;
+    std::uint32_t vp_x = 0;
+    std::uint32_t vp_y = 0;
+    std::uint32_t vp_w = 0;
+    std::uint32_t vp_h = 0;
+};
+
 // Dynamic runtime host for NVIDIA Streamline SDK (sl.interposer.dll).
 // Loads sl.interposer.dll via LoadLibraryW so builds remain 100% link-compatible with
 // llvm-mingw and gracefully degrade when Streamline DLLs or NVIDIA GPUs are absent.
@@ -140,6 +185,21 @@ public:
     // Per-frame token, Reflex sleep, PCL latency markers, and feature evaluation.
     bool begin_frame(std::uint32_t frame_index, void **out_frame_token);
     void mark_pcl(PclMarkerKind kind, void *frame_token);
+    bool set_common_constants(void *frame_token,
+                              std::uint32_t viewport_id,
+                              std::uint32_t render_w,
+                              std::uint32_t render_h,
+                              bool reset,
+                              bool depth_inverted = false);
+    bool set_dlss_g_options(std::uint32_t viewport_id, const DlssGOptionsDesc &desc);
+    bool query_dlss_g_state(std::uint32_t viewport_id, DlssGStateInfo &out) const;
+    bool tag_dlss_g_frame(ID3D12GraphicsCommandList *cmd_list,
+                          void *frame_token,
+                          std::uint32_t viewport_id,
+                          const DlssGTagDesc &desc);
+    void clear_dlss_g_tags(ID3D12GraphicsCommandList *cmd_list,
+                           void *frame_token,
+                           std::uint32_t viewport_id);
     bool evaluate_dlss(ID3D12GraphicsCommandList *cmd_list,
                        void *frame_token,
                        std::uint32_t viewport_id,

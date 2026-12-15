@@ -814,13 +814,44 @@ def sync_launcher_source_repo(target_root: str, repo_root: str = REPO_ROOT) -> N
                 pass
 
 
+def stage_streamline_runtime_dlls(target_root: str, repo_root: str = "") -> int:
+    """Copy NVIDIA Streamline DLLs and license notices into `<target_root>/streamline/` when fetched."""
+    base = os.path.abspath(repo_root) if repo_root else REPO_ROOT
+    candidates = [os.path.join(base, "third_party", "nvidia", "streamline", "bin", "x64")]
+    parent_two = os.path.dirname(os.path.dirname(base))
+    if parent_two and parent_two != base:
+        candidates.append(os.path.join(parent_two, "third_party", "nvidia", "streamline", "bin", "x64"))
+
+    src_dir = ""
+    for cand in candidates:
+        if os.path.isfile(os.path.join(cand, "sl.interposer.dll")):
+            src_dir = cand
+            break
+    if not src_dir:
+        return 0
+
+    dst_dir = os.path.join(target_root, "streamline")
+    os.makedirs(dst_dir, exist_ok=True)
+    staged = 0
+    for fn in sorted(os.listdir(src_dir)):
+        low = fn.lower()
+        if not (low.endswith(".dll") or low.endswith(".license.txt")):
+            continue
+        src = os.path.join(src_dir, fn)
+        if os.path.isfile(src):
+            copy_dll_if_needed(src, os.path.join(dst_dir, fn))
+            staged += 1
+    return staged
+
+
 def stage_shared_runtime_dlls(target_root: str, build_dir: str = "") -> None:
-    """Copy required shared DLLs (SDL2, DXC, llvm-mingw C++/pthread/unwind) into target_root."""
+    """Copy required shared DLLs (SDL2, DXC, llvm-mingw C++/pthread/unwind, Streamline) into target_root."""
     os.makedirs(target_root, exist_ok=True)
     sync_launcher_source_repo(target_root)
     dxc_dir = os.path.join(REPO_ROOT, "third_party", "dxc")
     for dll in ("dxcompiler.dll", "dxil.dll"):
         copy_dll_if_needed(os.path.join(dxc_dir, dll), os.path.join(target_root, dll))
+    stage_streamline_runtime_dlls(target_root)
 
     sdl_cands = []
     if build_dir:

@@ -2165,9 +2165,12 @@ debug_hud::Snapshot build_ps2_debug_hud_snapshot(int win_w, int win_h) {
                       rtx.reflex_label, rtx.bypass_fsr_ssaa ? "ON" : "OFF");
         sec.rows.push_back({"NIS / Reflex", buf, debug_hud::Tone::Normal});
 
-        const char *fg_lbl = rtx.frame_gen_active ? "ON"
-            : (!rtx.frame_gen_supported ? "Unsupported (RTX 40+)"
-               : (rtx.frame_gen_requested ? "Pending (not wired)" : "Off"));
+        char fg_lbl[64];
+        if (rtx.frame_gen_active) {
+            std::snprintf(fg_lbl, sizeof(fg_lbl), "%s (%ux)", rtx.frame_gen_status, rtx.frame_gen_presented);
+        } else {
+            std::snprintf(fg_lbl, sizeof(fg_lbl), "%s", rtx.frame_gen_status);
+        }
         const char *dxr_lbl = (rtx.dxr_tier == 11) ? "DXR 1.1" : (rtx.dxr_tier == 10 ? "DXR 1.0" : "No DXR");
         std::snprintf(buf, sizeof(buf), "FG: %s  |  %s", fg_lbl, dxr_lbl);
         sec.rows.push_back({"Frame Gen / DXR", buf, rtx.frame_gen_active ? debug_hud::Tone::Good : debug_hud::Tone::Muted});

@@ -321,7 +321,32 @@ struct RtxPresenter::Impl {
     bool sl_options_dirty = true;
     DlssMode active_dlss_mode = DlssMode::Off;
     bool active_using_rr = false;
+    bool dlss_g_active_opt = false;
+    std::uint32_t dlss_g_rw = 0;
+    std::uint32_t dlss_g_rh = 0;
+    std::uint32_t dlss_g_ww = 0;
+    std::uint32_t dlss_g_wh = 0;
     bool has_prev_frame = false;
+
+    static ReflexMode effective_reflex_mode(const RtxConfig &c, const StreamlineHost *sl) noexcept {
+        if (c.frame_gen && sl && sl->status().dlss_g && c.reflex_mode == ReflexMode::Off) {
+            return ReflexMode::On;
+        }
+        return c.reflex_mode;
+    }
+
+    void disable_dlss_g(bool retain) {
+        if (dlss_g_active_opt && streamline && streamline->is_initialized() && streamline->status().dlss_g) {
+            DlssGOptionsDesc off{};
+            off.enabled = false;
+            off.retain_resources_when_off = retain;
+            streamline->set_dlss_g_options(kViewportId, off);
+        }
+        dlss_g_active_opt = false;
+        if (!retain) {
+            dlss_g_rw = dlss_g_rh = dlss_g_ww = dlss_g_wh = 0u;
+        }
+    }
     std::uint64_t total_cut_resets = 0;
     std::uint32_t prev_render_w = 0;
     std::uint32_t prev_render_h = 0;
@@ -1063,6 +1088,7 @@ struct RtxPresenter::Impl {
     }
 
     void release_all() {
+        disable_dlss_g(false);
         wait_fence();
         release_render_resources();
         release_output_resources();
@@ -1182,7 +1208,7 @@ bool RtxPresenter::init(RtxDevice *device,
 
     if (streamline && streamline->is_initialized()) {
         if (streamline->status().reflex) {
-            streamline->set_reflex_options(cfg.reflex_mode, 0);
+            streamline->set_reflex_options(Impl::effective_reflex_mode(cfg, streamline), 0);
         }
         impl_->sl_options_dirty = true;
     }
@@ -1213,11 +1239,16 @@ bool RtxPresenter::update_config(const RtxConfig &cfg, std::uint32_t window_w, s
          window_h != prev_wh);
     if (sl_mode_changed) {
         impl_->wait_fence();
+        impl_->disable_dlss_g(false);
         if (impl_->streamline && impl_->streamline->is_initialized()) {
             impl_->streamline->free_viewport_resources(kViewportId);
         }
         impl_->active_dlss_mode = DlssMode::Off;
         impl_->active_using_rr = false;
+    }
+    if (!cfg.frame_gen || !cfg.enabled) {
+        impl_->wait_fence();
+        impl_->disable_dlss_g(false);
     }
     if (!cfg.enabled || (!cfg.rt_shadows && !cfg.rt_reflections && !cfg.ray_reconstruction)) {
         impl_->release_dxr_render_resources();
@@ -1234,6 +1265,7 @@ bool RtxPresenter::update_config(const RtxConfig &cfg, std::uint32_t window_w, s
         if (!impl_->ensure_output_resources(window_w, window_h)) return false;
     }
     if (impl_->swapchain && (window_w != prev_ww || window_h != prev_wh)) {
+        impl_->disable_dlss_g(false);
         impl_->wait_fence();
         for (auto &bb : impl_->backbuffers) bb.Reset();
         if (SUCCEEDED(impl_->swapchain->ResizeBuffers(kBackbufferCount, window_w, window_h,
@@ -1244,7 +1276,7 @@ bool RtxPresenter::update_config(const RtxConfig &cfg, std::uint32_t window_w, s
         }
     }
     if (impl_->streamline && impl_->streamline->is_initialized() && impl_->streamline->status().reflex) {
-        impl_->streamline->set_reflex_options(cfg.reflex_mode, 0);
+        impl_->streamline->set_reflex_options(Impl::effective_reflex_mode(cfg, impl_->streamline), 0);
     }
     impl_->sl_options_dirty = true;
     return true;
@@ -1253,6 +1285,7 @@ bool RtxPresenter::update_config(const RtxConfig &cfg, std::uint32_t window_w, s
 bool RtxPresenter::resize_window(std::uint32_t window_w, std::uint32_t window_h) {
     if (!impl_ || !impl_->initialized || window_w == 0 || window_h == 0) return false;
     if (window_w == impl_->window_w && window_h == impl_->window_h) return true;
+    impl_->disable_dlss_g(false);
     impl_->wait_fence();
     if (!impl_->ensure_window_resources(window_w, window_h)) return false;
     if (impl_->swapchain) {
@@ -1915,7 +1948,65 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
     impl_->last_output_tex = active_out;
     impl_->last_output_srv_slot = active_srv_slot;
 
+    const bool want_fg = !vram_capped && impl_->swapchain && impl_->cfg.enabled && impl_->cfg.frame_gen &&
+                         impl_->streamline && impl_->streamline->is_initialized() &&
+                         impl_->streamline->status().dlss_g && frame_token != nullptr;
+    if (want_fg) {
+        if (!dlss_ran && !dlss_rr_ran) {
+            impl_->streamline->set_common_constants(frame_token, kViewportId, render_w, render_h, cut_reset, false);
+        }
+        if (!impl_->dlss_g_active_opt || impl_->dlss_g_rw != render_w || impl_->dlss_g_rh != render_h ||
+            impl_->dlss_g_ww != impl_->window_w || impl_->dlss_g_wh != impl_->window_h) {
+            DlssGOptionsDesc fg_opts{};
+            fg_opts.enabled = true;
+            fg_opts.num_frames_to_generate = 1u;
+            fg_opts.num_backbuffers = kBackbufferCount;
+            fg_opts.mvec_depth_w = render_w;
+            fg_opts.mvec_depth_h = render_h;
+            fg_opts.color_w = impl_->window_w;
+            fg_opts.color_h = impl_->window_h;
+            fg_opts.color_format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            fg_opts.mvec_format = DXGI_FORMAT_R16G16_FLOAT;
+            fg_opts.depth_format = DXGI_FORMAT_R32_FLOAT;
+            fg_opts.hudless_format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            if (impl_->streamline->set_dlss_g_options(kViewportId, fg_opts)) {
+                impl_->dlss_g_active_opt = true;
+                impl_->dlss_g_rw = render_w;
+                impl_->dlss_g_rh = render_h;
+                impl_->dlss_g_ww = impl_->window_w;
+                impl_->dlss_g_wh = impl_->window_h;
+            }
+        }
+    } else if (impl_->dlss_g_active_opt) {
+        impl_->disable_dlss_g(false);
+        if (impl_->streamline && impl_->streamline->is_initialized() && frame_token) {
+            impl_->streamline->clear_dlss_g_tags(cl, frame_token, kViewportId);
+        }
+    }
+
     impl_->record_composite_and_swapchain(cl, active_out, active_srv_slot, fi);
+
+    if (want_fg && impl_->dlss_g_active_opt) {
+        DlssGTagDesc fg_tags{};
+        fg_tags.depth = impl_->curr_depth.Get();
+        fg_tags.depth_state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+        fg_tags.depth_format = DXGI_FORMAT_R32_FLOAT;
+        fg_tags.mvec = impl_->mvec_tex.Get();
+        fg_tags.mvec_state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        fg_tags.mvec_format = DXGI_FORMAT_R16G16_FLOAT;
+        fg_tags.hudless = active_out;
+        fg_tags.hudless_state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        fg_tags.hudless_format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        fg_tags.render_w = render_w;
+        fg_tags.render_h = render_h;
+        fg_tags.window_w = impl_->window_w;
+        fg_tags.window_h = impl_->window_h;
+        fg_tags.vp_x = impl_->vp_x;
+        fg_tags.vp_y = impl_->vp_y;
+        fg_tags.vp_w = impl_->output_w;
+        fg_tags.vp_h = impl_->output_h;
+        impl_->streamline->tag_dlss_g_frame(cl, frame_token, kViewportId, fg_tags);
+    }
 
     if (color_hist_copied) {
         D3D12_RESOURCE_BARRIER hist_in[2] = {
@@ -1961,6 +2052,16 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
         if (impl_->streamline && frame_token) impl_->streamline->mark_pcl(PclMarkerKind::PresentStart, frame_token);
         impl_->swapchain->Present(desc.present_vsync ? 1u : 0u, desc.present_vsync ? 0u : DXGI_PRESENT_ALLOW_TEARING);
         if (impl_->streamline && frame_token) impl_->streamline->mark_pcl(PclMarkerKind::PresentEnd, frame_token);
+    }
+
+    bool fg_ran = false;
+    std::uint32_t fg_presented = 1u;
+    std::uint32_t fg_max_mult = 0u;
+    DlssGStateInfo fg_state{};
+    if (want_fg && impl_->dlss_g_active_opt && impl_->streamline->query_dlss_g_state(kViewportId, fg_state)) {
+        fg_ran = fg_state.ok;
+        fg_presented = std::max(1u, fg_state.num_frames_presented);
+        fg_max_mult = fg_state.max_frames_to_generate + 1u;
     }
 
     const std::uint64_t sig = ++impl_->fence_val;
@@ -2009,6 +2110,21 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
     else if (dlss_rr_ran) dlss_rr_status = (effective_mode != impl_->cfg.dlss_mode) ? "Active (Adapted)" : "Active";
     else dlss_rr_status = "Bypass: Eval Failed";
 
+    const char *fg_status = "Off";
+    if (!impl_->cfg.frame_gen) {
+        fg_status = "Off";
+    } else if (!impl_->streamline || !impl_->streamline->status().dlss_g) {
+        fg_status = "Unsupported (RTX 40+)";
+    } else if (vram_capped) {
+        fg_status = "Bypass: VRAM Cap";
+    } else if (!impl_->swapchain) {
+        fg_status = "Bypass: Headless";
+    } else if (fg_ran) {
+        fg_status = "Active";
+    } else {
+        fg_status = "Bypass: Status Error";
+    }
+
     impl_->stats.frame_index = next_frame_idx;
     impl_->stats.render_w = render_w;
     impl_->stats.render_h = render_h;
@@ -2026,12 +2142,16 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
     impl_->stats.dxr_active = dxr_ran;
     impl_->stats.dxr_half_res = dxr_ran && dxr_used_half_res;
     impl_->stats.dlss_rr_ran = dlss_rr_ran;
+    impl_->stats.frame_gen_ran = fg_ran;
     impl_->stats.dxr_triangles = dxr_tris_used;
+    impl_->stats.frame_gen_presented = fg_presented;
+    impl_->stats.frame_gen_max_mult = fg_max_mult;
     impl_->stats.requested_dlss = impl_->cfg.dlss_mode;
     impl_->stats.effective_dlss = dlss_ran ? effective_mode : DlssMode::Off;
     impl_->stats.dlss_status = dlss_status;
     impl_->stats.dxr_status = dxr_status;
     impl_->stats.dlss_rr_status = dlss_rr_status;
+    impl_->stats.frame_gen_status = fg_status;
     impl_->stats.ngx_min_w = req_opt.min_width;
     impl_->stats.ngx_min_h = req_opt.min_height;
     impl_->stats.ngx_max_w = req_opt.max_width;
@@ -2065,6 +2185,9 @@ bool RtxPresenter::re_present(bool present_vsync) {
 
     ID3D12CommandList *lists[] = {cl};
     impl_->device->direct_queue()->ExecuteCommandLists(1, lists);
+    if (impl_->dlss_g_active_opt) {
+        impl_->disable_dlss_g(true);
+    }
     if (impl_->swapchain) {
         impl_->swapchain->Present(present_vsync ? 1u : 0u, present_vsync ? 0u : DXGI_PRESENT_ALLOW_TEARING);
     }

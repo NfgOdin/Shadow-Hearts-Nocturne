@@ -91,12 +91,16 @@ struct RtxFrameStats {
     bool dxr_active = false;
     bool dxr_half_res = false;
     bool dlss_rr_ran = false;
+    bool frame_gen_ran = false;
     std::uint32_t dxr_triangles = 0;
+    std::uint32_t frame_gen_presented = 1;
+    std::uint32_t frame_gen_max_mult = 0;
     DlssMode requested_dlss = DlssMode::Off;
     DlssMode effective_dlss = DlssMode::Off;
     const char *dlss_status = "Off";
     const char *dxr_status = "Off";
     const char *dlss_rr_status = "Off";
+    const char *frame_gen_status = "Off";
     std::uint32_t ngx_min_w = 0;
     std::uint32_t ngx_min_h = 0;
     std::uint32_t ngx_max_w = 0;

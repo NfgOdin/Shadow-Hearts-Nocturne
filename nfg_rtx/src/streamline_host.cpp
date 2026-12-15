@@ -154,6 +154,8 @@ struct StreamlineHost::Impl {
     PFun_slDLSSDGetOptimalSettings *fn_dlssd_optimal = nullptr;
     PFun_slDLSSDSetOptions *fn_dlssd_set_options = nullptr;
     PFun_slDLSSDGetState *fn_dlssd_get_state = nullptr;
+    PFun_slDLSSGSetOptions *fn_dlssg_set_options = nullptr;
+    PFun_slDLSSGGetState *fn_dlssg_get_state = nullptr;
     PFun_slNISSetOptions *fn_nis_set_options = nullptr;
     PFun_slNISGetState *fn_nis_get_state = nullptr;
     PFun_slReflexSetOptions *fn_reflex_set_options = nullptr;
@@ -208,6 +210,10 @@ struct StreamlineHost::Impl {
             get_fn(sl::kFeatureDLSS_RR, "slDLSSDSetOptions", fn_dlssd_set_options);
             get_fn(sl::kFeatureDLSS_RR, "slDLSSDGetState", fn_dlssd_get_state);
         }
+        if (status.dlss_g) {
+            get_fn(sl::kFeatureDLSS_G, "slDLSSGSetOptions", fn_dlssg_set_options);
+            get_fn(sl::kFeatureDLSS_G, "slDLSSGGetState", fn_dlssg_get_state);
+        }
         if (status.nis) {
             get_fn(sl::kFeatureNIS, "slNISSetOptions", fn_nis_set_options);
             get_fn(sl::kFeatureNIS, "slNISGetState", fn_nis_get_state);
@@ -247,6 +253,8 @@ struct StreamlineHost::Impl {
         fn_dlssd_optimal = nullptr;
         fn_dlssd_set_options = nullptr;
         fn_dlssd_get_state = nullptr;
+        fn_dlssg_set_options = nullptr;
+        fn_dlssg_get_state = nullptr;
         fn_nis_set_options = nullptr;
         fn_nis_get_state = nullptr;
         fn_reflex_set_options = nullptr;
@@ -811,9 +819,188 @@ bool StreamlineHost::evaluate_nis_sharpen(ID3D12GraphicsCommandList *cmd_list,
     return true;
 }
 
+bool StreamlineHost::set_common_constants(void *frame_token,
+                                          std::uint32_t viewport_id,
+                                          std::uint32_t render_w,
+                                          std::uint32_t render_h,
+                                          bool reset,
+                                          bool depth_inverted) {
+    if (!impl_ || !impl_->device_bound || !impl_->fn_set_constants || !frame_token ||
+        render_w == 0 || render_h == 0) {
+        return false;
+    }
+    auto *token = static_cast<sl::FrameToken *>(frame_token);
+    sl::ViewportHandle viewport(viewport_id);
+
+    sl::Constants consts{};
+    consts.cameraViewToClip = identity_4x4();
+    consts.clipToCameraView = identity_4x4();
+    consts.clipToPrevClip = identity_4x4();
+    consts.prevClipToClip = identity_4x4();
+    consts.jitterOffset = sl::float2(0.0f, 0.0f);
+    consts.mvecScale = sl::float2(1.0f / static_cast<float>(render_w),
+                                  1.0f / static_cast<float>(render_h));
+    consts.cameraPinholeOffset = sl::float2(0.0f, 0.0f);
+    consts.cameraPos = sl::float3(0.0f, 0.0f, 0.0f);
+    consts.cameraUp = sl::float3(0.0f, 1.0f, 0.0f);
+    consts.cameraRight = sl::float3(1.0f, 0.0f, 0.0f);
+    consts.cameraFwd = sl::float3(0.0f, 0.0f, 1.0f);
+    consts.cameraNear = 0.1f;
+    consts.cameraFar = 1000.0f;
+    consts.cameraFOV = 1.0472f;
+    consts.cameraAspectRatio = static_cast<float>(render_w) / static_cast<float>(render_h);
+    consts.depthInverted = depth_inverted ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+    consts.cameraMotionIncluded = sl::Boolean::eTrue;
+    consts.motionVectors3D = sl::Boolean::eFalse;
+    consts.reset = reset ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+
+    const sl::Result res = impl_->fn_set_constants(consts, *token, viewport);
+    if (res != sl::Result::eOk) {
+        impl_->status.last_error = sl_err("slSetConstants", res);
+        return false;
+    }
+    return true;
+}
+
+bool StreamlineHost::set_dlss_g_options(std::uint32_t viewport_id, const DlssGOptionsDesc &desc) {
+    if (!impl_ || !impl_->device_bound || !impl_->status.dlss_g || !impl_->fn_dlssg_set_options) {
+        return false;
+    }
+    sl::ViewportHandle viewport(viewport_id);
+    sl::DLSSGOptions opts{};
+    opts.mode = desc.enabled ? sl::DLSSGMode::eOn : sl::DLSSGMode::eOff;
+    opts.numFramesToGenerate = desc.num_frames_to_generate > 0u ? desc.num_frames_to_generate : 1u;
+    if (!desc.enabled && desc.retain_resources_when_off) {
+        opts.flags = sl::DLSSGFlags::eRetainResourcesWhenOff;
+    }
+    opts.numBackBuffers = desc.num_backbuffers;
+    opts.mvecDepthWidth = desc.mvec_depth_w;
+    opts.mvecDepthHeight = desc.mvec_depth_h;
+    opts.colorWidth = desc.color_w;
+    opts.colorHeight = desc.color_h;
+    opts.colorBufferFormat = desc.color_format;
+    opts.mvecBufferFormat = desc.mvec_format;
+    opts.depthBufferFormat = desc.depth_format;
+    opts.hudLessBufferFormat = desc.hudless_format;
+
+    const sl::Result res = impl_->fn_dlssg_set_options(viewport, opts);
+    if (res != sl::Result::eOk) {
+        impl_->status.last_error = sl_err("slDLSSGSetOptions", res);
+        return false;
+    }
+    return true;
+}
+
+bool StreamlineHost::query_dlss_g_state(std::uint32_t viewport_id, DlssGStateInfo &out) const {
+    out = {};
+    if (!impl_ || !impl_->device_bound || !impl_->status.dlss_g || !impl_->fn_dlssg_get_state) {
+        return false;
+    }
+    sl::ViewportHandle viewport(viewport_id);
+    sl::DLSSGState st{};
+    const sl::Result res = impl_->fn_dlssg_get_state(viewport, st, nullptr);
+    if (res != sl::Result::eOk) {
+        impl_->status.last_error = sl_err("slDLSSGGetState", res);
+        return false;
+    }
+    out.ok = (st.status == sl::DLSSGStatus::eOk);
+    out.status_flags = static_cast<std::uint32_t>(st.status);
+    out.num_frames_presented = st.numFramesActuallyPresented;
+    out.max_frames_to_generate = st.numFramesToGenerateMax;
+    out.min_dim = st.minWidthOrHeight;
+    out.vsync_supported = (st.bIsVsyncSupportAvailable == sl::Boolean::eTrue);
+    out.dynamic_mfg_supported = (st.bIsDynamicMFGSupported == sl::Boolean::eTrue);
+    return true;
+}
+
+bool StreamlineHost::tag_dlss_g_frame(ID3D12GraphicsCommandList *cmd_list,
+                                      void *frame_token,
+                                      std::uint32_t viewport_id,
+                                      const DlssGTagDesc &desc) {
+    if (!impl_ || !impl_->device_bound || !impl_->status.dlss_g || !impl_->fn_set_tag_for_frame ||
+        !cmd_list || !frame_token || !desc.depth || !desc.mvec ||
+        desc.render_w == 0 || desc.render_h == 0) {
+        return false;
+    }
+    auto *token = static_cast<sl::FrameToken *>(frame_token);
+    sl::ViewportHandle viewport(viewport_id);
+
+    auto make_res = [](ID3D12Resource *ptr, std::uint32_t state, std::uint32_t w, std::uint32_t h, std::uint32_t fmt) {
+        sl::Resource r(sl::ResourceType::eTex2d, ptr, nullptr, nullptr, state);
+        r.width = w;
+        r.height = h;
+        r.nativeFormat = fmt;
+        r.mipLevels = 1;
+        r.arrayLayers = 1;
+        return r;
+    };
+
+    sl::Resource r_depth = make_res(desc.depth, desc.depth_state, desc.render_w, desc.render_h, desc.depth_format);
+    sl::Resource r_mvec = make_res(desc.mvec, desc.mvec_state, desc.render_w, desc.render_h, desc.mvec_format);
+    sl::Extent render_ext{0, 0, desc.render_w, desc.render_h};
+
+    sl::ResourceTag tag_depth(&r_depth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eOnlyValidNow, &render_ext);
+    sl::ResourceTag tag_mvec(&r_mvec, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent, &render_ext);
+
+    std::vector<sl::ResourceTag> tags;
+    tags.reserve(4);
+    tags.push_back(tag_depth);
+    tags.push_back(tag_mvec);
+
+    sl::Resource r_hud{};
+    sl::Extent win_ext{0, 0, desc.window_w, desc.window_h};
+    const bool full_win = (desc.vp_x == 0u && desc.vp_y == 0u &&
+                           desc.vp_w == desc.window_w && desc.vp_h == desc.window_h);
+    if (full_win && desc.hudless && desc.window_w > 0 && desc.window_h > 0) {
+        r_hud = make_res(desc.hudless, desc.hudless_state, desc.window_w, desc.window_h, desc.hudless_format);
+        tags.emplace_back(&r_hud, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent, &win_ext);
+    } else {
+        tags.emplace_back(nullptr, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent);
+    }
+
+    sl::Extent bb_ext{desc.vp_x, desc.vp_y, desc.vp_w, desc.vp_h};
+    if (!full_win && desc.vp_w > 0 && desc.vp_h > 0) {
+        tags.emplace_back(nullptr, sl::kBufferTypeBackbuffer, sl::ResourceLifecycle{}, &bb_ext);
+    } else {
+        tags.emplace_back(nullptr, sl::kBufferTypeBackbuffer, sl::ResourceLifecycle{});
+    }
+
+    const sl::Result res = impl_->fn_set_tag_for_frame(
+        *token, viewport, tags.data(), static_cast<std::uint32_t>(tags.size()), cmd_list);
+    if (res != sl::Result::eOk) {
+        impl_->status.last_error = sl_err("slSetTagForFrame(DLSS-G)", res);
+        return false;
+    }
+    return true;
+}
+
+void StreamlineHost::clear_dlss_g_tags(ID3D12GraphicsCommandList *cmd_list,
+                                       void *frame_token,
+                                       std::uint32_t viewport_id) {
+    if (!impl_ || !impl_->device_bound || !impl_->status.dlss_g || !impl_->fn_set_tag_for_frame ||
+        !cmd_list || !frame_token) {
+        return;
+    }
+    auto *token = static_cast<sl::FrameToken *>(frame_token);
+    sl::ViewportHandle viewport(viewport_id);
+    sl::ResourceTag tags[] = {
+        sl::ResourceTag(nullptr, sl::kBufferTypeDepth, sl::ResourceLifecycle::eOnlyValidNow),
+        sl::ResourceTag(nullptr, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent),
+        sl::ResourceTag(nullptr, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent),
+        sl::ResourceTag(nullptr, sl::kBufferTypeBackbuffer, sl::ResourceLifecycle{}),
+    };
+    impl_->fn_set_tag_for_frame(*token, viewport, tags, static_cast<std::uint32_t>(std::size(tags)), cmd_list);
+}
+
 void StreamlineHost::free_viewport_resources(std::uint32_t viewport_id) {
     if (!impl_ || !impl_->device_bound || !impl_->fn_free_resources) return;
     sl::ViewportHandle viewport(viewport_id);
+    if (impl_->status.dlss_g && impl_->fn_dlssg_set_options) {
+        sl::DLSSGOptions off{};
+        off.mode = sl::DLSSGMode::eOff;
+        impl_->fn_dlssg_set_options(viewport, off);
+        impl_->fn_free_resources(sl::kFeatureDLSS_G, viewport);
+    }
     if (impl_->status.dlss_sr) {
         impl_->fn_free_resources(sl::kFeatureDLSS, viewport);
     }
@@ -868,6 +1055,11 @@ bool StreamlineHost::set_nis_sharpen_options(std::uint32_t, bool, float, bool) {
 bool StreamlineHost::set_reflex_options(ReflexMode, std::uint32_t) { return false; }
 bool StreamlineHost::begin_frame(std::uint32_t, void **out) { if (out) *out = nullptr; return false; }
 void StreamlineHost::mark_pcl(PclMarkerKind, void *) {}
+bool StreamlineHost::set_common_constants(void *, std::uint32_t, std::uint32_t, std::uint32_t, bool, bool) { return false; }
+bool StreamlineHost::set_dlss_g_options(std::uint32_t, const DlssGOptionsDesc &) { return false; }
+bool StreamlineHost::query_dlss_g_state(std::uint32_t, DlssGStateInfo &out) const { out = {}; return false; }
+bool StreamlineHost::tag_dlss_g_frame(ID3D12GraphicsCommandList *, void *, std::uint32_t, const DlssGTagDesc &) { return false; }
+void StreamlineHost::clear_dlss_g_tags(ID3D12GraphicsCommandList *, void *, std::uint32_t) {}
 bool StreamlineHost::evaluate_dlss(ID3D12GraphicsCommandList *, void *, std::uint32_t, const DlssEvalDesc &) { return false; }
 bool StreamlineHost::evaluate_dlss_rr(ID3D12GraphicsCommandList *, void *, std::uint32_t, const DlssRrEvalDesc &) { return false; }
 bool StreamlineHost::evaluate_nis_sharpen(ID3D12GraphicsCommandList *, void *, std::uint32_t, const NisEvalDesc &) { return false; }

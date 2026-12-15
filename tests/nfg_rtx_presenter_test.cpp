@@ -921,6 +921,78 @@ int main(int argc, char **argv) {
         presenter.set_overlay(nullptr, 0u, 0u, 0u, 0u, 0u, 0u);
     }
 
+    // Test 9: DLSS-G Frame Generation status & clean fallback in headless / RTX 20-30 mode
+    {
+        cfg.frame_gen = true;
+        cfg.reflex_mode = nfg::rtx::ReflexMode::Off;
+        if (!presenter.update_config(cfg, 1280u, 720u)) {
+            std::fprintf(stderr, "[FAIL] Test 9 update_config (frame_gen=true) failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        std::vector<std::uint8_t> fg_rgba;
+        std::vector<float> fg_depth;
+        render_synthetic_scene(960u, 540u, 320, 200, 240, false, fg_rgba, fg_depth);
+        for (int f = 0; f < 2; ++f) {
+            nfg::rtx::RtxFrameSubmitDesc d9{};
+            d9.rgba8_pixels = fg_rgba.data();
+            d9.render_w = 960u;
+            d9.render_h = 540u;
+            d9.depth_r32f = fg_depth.data();
+            d9.depth_w = 960u;
+            d9.depth_h = 540u;
+            d9.force_reset = (f == 0);
+            if (!presenter.submit_frame_ex(d9)) {
+                std::fprintf(stderr, "[FAIL] Test 9 submit_frame_ex failed at frame %d\n", f);
+                sl.shutdown();
+                presenter.shutdown();
+                dev.shutdown();
+                return 1;
+            }
+        }
+        const auto &st9 = presenter.last_stats();
+        const char *expected_status = sl.status().dlss_g ? "Bypass: Headless" : "Unsupported (RTX 40+)";
+        std::printf("[Test 9] DLSS-G supported=%d ran=%d status=\"%s\"\n",
+                    sl.status().dlss_g ? 1 : 0, st9.frame_gen_ran ? 1 : 0,
+                    st9.frame_gen_status ? st9.frame_gen_status : "");
+        if (st9.frame_gen_ran || !st9.frame_gen_status || std::strcmp(st9.frame_gen_status, expected_status) != 0) {
+            std::fprintf(stderr, "[FAIL] Test 9 expected frame_gen_status=\"%s\", got \"%s\"\n",
+                         expected_status, st9.frame_gen_status ? st9.frame_gen_status : "<null>");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+
+        cfg.frame_gen = false;
+        if (!presenter.update_config(cfg, 1280u, 720u)) {
+            std::fprintf(stderr, "[FAIL] Test 9 update_config (frame_gen=false) failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        nfg::rtx::RtxFrameSubmitDesc d9_off{};
+        d9_off.rgba8_pixels = fg_rgba.data();
+        d9_off.render_w = 960u;
+        d9_off.render_h = 540u;
+        d9_off.depth_r32f = fg_depth.data();
+        d9_off.depth_w = 960u;
+        d9_off.depth_h = 540u;
+        d9_off.force_reset = true;
+        if (!presenter.submit_frame_ex(d9_off) ||
+            !presenter.last_stats().frame_gen_status ||
+            std::strcmp(presenter.last_stats().frame_gen_status, "Off") != 0) {
+            std::fprintf(stderr, "[FAIL] Test 9 expected frame_gen_status=\"Off\" after disabling\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+    }
+
     // Test 4: Clean Shutdown (sl.shutdown() before destroying D3D12 presenter & device)
     dev.wait_idle();
     sl.shutdown();

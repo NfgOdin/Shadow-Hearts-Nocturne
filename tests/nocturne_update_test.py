@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import nocturne_ui as ui  # noqa: E402
 import nocturne_update as upd  # noqa: E402
 
 
@@ -674,6 +675,40 @@ def test_fetch_changes_lists_whats_new() -> None:
     print("PASS: fetch_changes lists the commits an update brings, newest first, with player notes, and fails quietly")
 
 
+def test_stage_streamline_runtime_dlls() -> None:
+    with tempfile.TemporaryDirectory(prefix="nocturne_sl_stage_") as td:
+        tmp = Path(td)
+        absent_repo = tmp / "no_sl_repo"
+        absent_repo.mkdir()
+        target = tmp / "install"
+        target.mkdir()
+        assert ui.stage_streamline_runtime_dlls(str(target), str(absent_repo)) == 0
+        assert not (target / "streamline").exists()
+
+        sl_src = tmp / "with_sl_repo" / "third_party" / "nvidia" / "streamline" / "bin" / "x64"
+        sl_src.mkdir(parents=True)
+        for name in (
+            "sl.interposer.dll",
+            "sl.dlss_g.dll",
+            "nvngx_dlss.dll",
+            "nvngx_dlss.license.txt",
+            "ignore_me.txt",
+            "ignore_me.pdb",
+        ):
+            (sl_src / name).write_bytes(b"test")
+
+        count = ui.stage_streamline_runtime_dlls(str(target), str(tmp / "with_sl_repo"))
+        assert count == 4, f"expected 4 staged files, got {count}"
+        staged = {p.name for p in (target / "streamline").iterdir()}
+        assert staged == {
+            "sl.interposer.dll",
+            "sl.dlss_g.dll",
+            "nvngx_dlss.dll",
+            "nvngx_dlss.license.txt",
+        }, staged
+    print("PASS: stage_streamline_runtime_dlls copies Streamline DLLs/licenses and skips absent SDK")
+
+
 if __name__ == "__main__":
     test_parse_semver()
     test_sync_bundled_mods_uses_slugs()
@@ -687,4 +722,5 @@ if __name__ == "__main__":
     test_builders_reset_build_dirs_from_other_checkouts()
     test_zip_install_knows_its_commit()
     test_fetch_changes_lists_whats_new()
+    test_stage_streamline_runtime_dlls()
     print("ALL NOCTURNE UPDATER TESTS PASSED!")

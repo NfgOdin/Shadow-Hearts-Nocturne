@@ -454,9 +454,12 @@ HudStats hud_stats() {
     out.dlss_active = st.dlss_ran && !st.vram_capped;
     out.nis_active = st.nis_ran;
     out.reflex_active = cfg.reflex_mode != nfg::rtx::ReflexMode::Off && sl.reflex;
-    out.frame_gen_active = false;  // DLSS-G swapchain pacing hook not yet implemented
+    out.frame_gen_active = st.frame_gen_ran && !st.vram_capped;
     out.frame_gen_supported = sl.dlss_g;
     out.frame_gen_requested = g_settings.frame_gen;
+    out.frame_gen_presented = st.frame_gen_presented;
+    out.frame_gen_max_mult = st.frame_gen_max_mult;
+    out.frame_gen_status = st.frame_gen_status ? st.frame_gen_status : "Off";
     out.dxr_active = st.dxr_active;
     out.dxr_half_res = st.dxr_half_res;
     out.rt_shadows_on = cfg.rt_shadows;
@@ -509,7 +512,7 @@ std::string format_diagnostic_line() {
     if (!hs.active) return {};
     char buf[512];
     std::snprintf(buf, sizeof buf,
-                  "NFG-RTX (Streamline): %s | DLSS %s [%s, Req %s] (%ux%u -> %ux%u) | NGX %ux%u..%ux%u | DXR %s%s (%u tris, Shdw %s, Refl %s) | DLSS-RR %s | Depth %s (%ux%u) | Cuts %llu (dL %.3f) | NIS %s (%d%%) | Reflex %s | FG %s | VRAM %llu/%llu MB (Cap %llu) | %.2f ms (Up %.2f / GPU %.2f)",
+                  "NFG-RTX (Streamline): %s | DLSS %s [%s, Req %s] (%ux%u -> %ux%u) | NGX %ux%u..%ux%u | DXR %s%s (%u tris, Shdw %s, Refl %s) | DLSS-RR %s | Depth %s (%ux%u) | Cuts %llu (dL %.3f) | NIS %s (%d%%) | Reflex %s | FG %s (%ux) | VRAM %llu/%llu MB (Cap %llu) | %.2f ms (Up %.2f / GPU %.2f)",
                   g_dev.capabilities().adapter_name.c_str(),
                   hs.dlss_effective_label, hs.dlss_status, hs.dlss_requested_label,
                   hs.render_w, hs.render_h, hs.output_w, hs.output_h,
@@ -524,7 +527,7 @@ std::string format_diagnostic_line() {
                   static_cast<unsigned long long>(hs.cut_reset_count), hs.mean_luma_delta,
                   hs.nis_active ? "On" : "Off", hs.nis_sharpness_pct,
                   hs.reflex_label,
-                  hs.frame_gen_supported ? (hs.frame_gen_requested ? "Pending" : "Off") : "Unsupported",
+                  hs.frame_gen_status, hs.frame_gen_presented,
                   static_cast<unsigned long long>(hs.vram_usage_mb),
                   static_cast<unsigned long long>(hs.vram_budget_mb),
                   static_cast<unsigned long long>(hs.vram_cap_mb),
