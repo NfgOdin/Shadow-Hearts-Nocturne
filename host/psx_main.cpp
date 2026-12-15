@@ -982,8 +982,10 @@ int main(int argc, char **argv) {
                              is.where == kdl_item_desc::Where::Field ? "field" : is.where == kdl_item_desc::Where::Battle ? "battle" : "none",
                              is.picture, d.words.size(), lf.w, lf.h, lb.w, lb.h);
             }
-            if (kdl_mod_engine.automation().wants_picture()) gpu_link.sync();
-            psx_mod_pad::serve_picture(kdl_mod_engine, gpu);
+            if (psx_mod_pad::picture_needs_gpu(kdl_mod_engine, gpu)) {
+                gpu_link.sync();
+                psx_mod_pad::serve_picture(kdl_mod_engine, gpu);
+            }
             if (!photo_cam_arg.empty() && photo_cam_at > 0 && f + 1 == photo_cam_at) {
                 gpu_link.sync();
                 psx_freecam::headless_check(photo_cam_arg, sys, gpu, mdec, spu);
@@ -3995,8 +3997,10 @@ int main(int argc, char **argv) {
                     kdl_cheat_engine.apply(sys.mem.ram, psx::kRamSize, cboot);
                 }
                 sys.run_frame();
-                if (kdl_mod_engine.automation().wants_picture()) gpu_link.sync();
-                psx_mod_pad::serve_picture(kdl_mod_engine, gpu);
+                if (psx_mod_pad::picture_needs_gpu(kdl_mod_engine, gpu)) {
+                    gpu_link.sync();
+                    psx_mod_pad::serve_picture(kdl_mod_engine, gpu);
+                }
                 kdl_disc_prompt.on_frame(sys);
                 if (turbo_unlimited && steady_seconds() >= turbo_burst_end) break;
             }

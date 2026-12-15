@@ -820,6 +820,7 @@ struct GpuHwBackend::Impl {
         copy_staging_tex.Reset(); copy_staging_w = 0; copy_staging_h = 0;
         staging_tex[0].Reset(); staging_tex[1].Reset();
         staging_w = 0; staging_h = 0; staging_primed = false;
+        capture_tex.Reset(); capture_w = 0; capture_h = 0; capture_pending = false; capture_polls = 0;
         rt_srv.Reset(); rt_rtv.Reset(); rt_tex.Reset();
         vram_srv.Reset(); vram_tex.Reset();
         bd_srv.Reset(); bd_tex.Reset();
@@ -899,6 +900,13 @@ struct GpuHwBackend::Impl {
     int staging_h = 0;
     int staging_idx = 0;
     bool staging_primed = false;
+
+    // Plugin API pictures (begin_display_capture / poll_display_capture)
+    ComPtr<ID3D11Texture2D> capture_tex;
+    int capture_w = 0;
+    int capture_h = 0;
+    bool capture_pending = false;
+    int capture_polls = 0;
 
     // Reusable staging texture + 16x16 tile mask (64x32 = 2048 bits) tracking which VRAM tiles were HW-rendered
     ComPtr<ID3D11Texture2D> copy_staging_tex;
@@ -1805,6 +1813,90 @@ void GpuHwBackend::draw_triangle(const HwVertex &v0, const HwVertex &v1, const H
 #else
     (void)v0; (void)v1; (void)v2; (void)semi_trans; (void)semi_mode;
     (void)clip_x1; (void)clip_y1; (void)clip_x2; (void)clip_y2; (void)vram_1x;
+#endif
+}
+
+bool GpuHwBackend::begin_display_capture(const std::uint16_t *vram_1x, int disp_x, int disp_y, int base_w, int base_h) {
+#ifndef _WIN32
+    (void)vram_1x; (void)disp_x; (void)disp_y; (void)base_w; (void)base_h;
+    return false;
+#else
+    if (!impl_->available || impl_->capture_pending) return false;
+    if (impl_->vram_dirty && vram_1x) impl_->sync_vram_texture(vram_1x);
+    impl_->flush_batch();
+
+    const int s = impl_->scale;
+    const int rt_w = Gpu::kVramWidth * s;
+    const int rt_h = Gpu::kVramHeight * s;
+    const int w = base_w * s;
+    const int h = base_h * s;
+    const int src_x = (disp_x * s) % rt_w;
+    const int src_y = (disp_y * s) % rt_h;
+    if (w <= 0 || h <= 0 || src_x + w > rt_w || src_y + h > rt_h) return false;
+
+    if (!impl_->capture_tex || impl_->capture_w != w || impl_->capture_h != h) {
+        impl_->capture_tex.Reset();
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = static_cast<UINT>(w);
+        td.Height = static_cast<UINT>(h);
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_STAGING;
+        td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(impl_->device->CreateTexture2D(&td, nullptr, &impl_->capture_tex))) {
+            impl_->capture_w = impl_->capture_h = 0;
+            return false;
+        }
+        impl_->capture_w = w;
+        impl_->capture_h = h;
+    }
+
+    D3D11_BOX box{};
+    box.left = static_cast<UINT>(src_x);
+    box.top = static_cast<UINT>(src_y);
+    box.right = static_cast<UINT>(src_x + w);
+    box.bottom = static_cast<UINT>(src_y + h);
+    box.back = 1;
+    impl_->ctx->CopySubresourceRegion(impl_->capture_tex.Get(), 0, 0, 0, 0, impl_->rt_tex.Get(), 0, &box);
+    impl_->ctx->Flush();  // start the copy now; poll_display_capture maps it once the GPU is done
+    impl_->capture_pending = true;
+    impl_->capture_polls = 0;
+    return true;
+#endif
+}
+
+int GpuHwBackend::poll_display_capture(std::vector<std::uint32_t> &out_rgba, int &out_w, int &out_h) {
+#ifndef _WIN32
+    (void)out_rgba; (void)out_w; (void)out_h;
+    return -1;
+#else
+    if (!impl_->capture_pending) return -1;
+    const UINT flags = (++impl_->capture_polls < 8) ? static_cast<UINT>(D3D11_MAP_FLAG_DO_NOT_WAIT) : 0u;
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    const HRESULT hr = impl_->ctx->Map(impl_->capture_tex.Get(), 0, D3D11_MAP_READ, flags, &mapped);
+    if (hr == DXGI_ERROR_WAS_STILL_DRAWING) return 0;
+    impl_->capture_pending = false;
+    if (FAILED(hr)) return -1;
+    out_w = impl_->capture_w;
+    out_h = impl_->capture_h;
+    out_rgba.resize(static_cast<std::size_t>(out_w) * static_cast<std::size_t>(out_h));
+    const auto *src = static_cast<const std::uint8_t *>(mapped.pData);
+    const std::size_t row_bytes = static_cast<std::size_t>(out_w) * sizeof(std::uint32_t);
+    for (int y = 0; y < out_h; ++y) {
+        std::memcpy(out_rgba.data() + static_cast<std::size_t>(y) * out_w, src + static_cast<std::size_t>(y) * mapped.RowPitch, row_bytes);
+    }
+    impl_->ctx->Unmap(impl_->capture_tex.Get(), 0);
+    return 1;
+#endif
+}
+
+bool GpuHwBackend::display_capture_pending() const noexcept {
+#ifndef _WIN32
+    return false;
+#else
+    return impl_ && impl_->capture_pending;
 #endif
 }
 

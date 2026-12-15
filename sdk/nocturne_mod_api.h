@@ -98,8 +98,9 @@ typedef struct NocturneModApiV2 {
     /* What the player is really pressing, never the override. */
     bool (*get_player_pad)(void *host, NocturnePadState *out);
 
-    /* Ask for one picture of the game (no menus or overlays), scaled to fit inside max_width x max_height at 4:3.
-     * Copying it costs the GPU some time, so the engine makes at most two a second; a request waits for its turn.
+    /* Ask for one picture of the game (no menus, overlays or picture filters), scaled to fit inside max_width x
+     * max_height at 4:3. The engine makes at most two a second; a request waits for its turn. The picture usually
+     * arrives one to three frames after the frame it shows: take_frame's frame_index says which frame that was.
      * Returns false where the engine can't make pictures (the PS2 games, for now). */
     bool (*request_frame)(void *host, uint32_t max_width, uint32_t max_height);
     /* The finished picture as RGBA8888 rows, top first. Returns the bytes needed, or 0 while there is none. The copy

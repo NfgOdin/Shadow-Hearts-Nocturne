@@ -7,6 +7,7 @@
 #include "psx/system.hpp"
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace psx_mod_pad {
@@ -50,14 +51,27 @@ void apply(mod_engine::Engine &mods, Pad &pad) noexcept {
     }
 }
 
-// Call after the game ran a frame. Costs nothing unless a plugin asked for a picture.
+// True when serve_picture will touch the Gpu this frame, so a threaded GPU must be synced first.
+inline bool picture_needs_gpu(mod_engine::Engine &mods, const psx::Gpu &gpu) noexcept {
+    return mods.automation().wants_picture() || gpu.capture_pending();
+}
+
+// Call after the game ran a frame. Costs nothing unless a plugin asked for a picture. On the D3D11 renderer the copy
+// starts on one frame and is collected a frame or two later, so the game never waits for the GPU; the shrinking runs on
+// a worker thread. Measured 2026-12-14 at 4x before this: 14 to 23 ms to read plus 5 ms to shrink, on the game thread.
 inline void serve_picture(mod_engine::Engine &mods, const psx::Gpu &gpu) {
-    if (!mods.automation().wants_picture()) return;
+    auto &automation = mods.automation();
     std::vector<std::uint32_t> rgba;
     int w = 0, h = 0;
+    if (gpu.capture_pending()) {
+        if (gpu.poll_capture_rgba8888(rgba, w, h) > 0) automation.deliver_picture(std::move(rgba), static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
+        return;
+    }
+    if (!automation.wants_picture() || gpu.begin_capture_rgba8888()) return;
+    // Software renderer, 24-bit movies or a blank display: copy it now.
     gpu.present_rgba8888(rgba, w, h);
     if (w > 0 && h > 0 && rgba.size() >= static_cast<std::size_t>(w) * static_cast<std::size_t>(h)) {
-        mods.automation().deliver_picture(rgba.data(), static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
+        automation.deliver_picture(std::move(rgba), static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
     }
 }
 

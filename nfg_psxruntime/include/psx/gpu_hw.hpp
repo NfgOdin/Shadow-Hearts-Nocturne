@@ -81,6 +81,13 @@ public:
                                std::vector<std::uint32_t> &out_rgba, int &out_w, int &out_h,
                                bool sync_now = false);
 
+    // Pictures for the plugin API: copy the display region now without waiting for the GPU, then collect it on a later
+    // frame. poll returns 1 with the picture, 0 while the GPU is still busy, -1 with nothing in flight or on failure.
+    // Raw render target: no picture filters. After 8 tries poll waits, so a copy can't stay pending for ever.
+    bool begin_display_capture(const std::uint16_t *vram_1x, int disp_x, int disp_y, int base_w, int base_h);
+    int poll_display_capture(std::vector<std::uint32_t> &out_rgba, int &out_w, int &out_h);
+    bool display_capture_pending() const noexcept;
+
     // Zero-readback direct D3D11 DXGI Flip-Model presentation (eliminates GPU->CPU->GPU round-trip)
     struct PresentParams {
         int disp_x = 0, disp_y = 0, base_w = 320, base_h = 240;
