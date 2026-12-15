@@ -806,6 +806,7 @@ if(PS2_GENERATED)
                 launcher/launcher_gamepad.cpp
                 launcher/launcher_chronicle.cpp
                 launcher/launcher_settings.cpp
+                launcher/launcher_special_builds.cpp
                 launcher/launcher_pages.cpp
                 launcher/nfg_memcard_suite.cpp
                 launcher/nfg_memcard_slots.cpp
@@ -942,6 +943,7 @@ if(PSX_GENERATED AND NOT EMSCRIPTEN)
                     launcher/launcher_gamepad.cpp
                     launcher/launcher_chronicle.cpp
                     launcher/launcher_settings.cpp
+                    launcher/launcher_special_builds.cpp
                     launcher/launcher_pages.cpp
                     launcher/nfg_memcard_suite.cpp
                     launcher/nfg_memcard_slots.cpp
@@ -1025,6 +1027,7 @@ if(NOT EMSCRIPTEN)
             launcher/launcher_gamepad.cpp
             launcher/launcher_chronicle.cpp
             launcher/launcher_settings.cpp
+            launcher/launcher_special_builds.cpp
             launcher/launcher_pages.cpp
             launcher/nfg_memcard_suite.cpp
             launcher/nfg_memcard_slots.cpp

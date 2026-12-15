@@ -276,6 +276,8 @@ private:
     void start_quick_update();
     void apply_update_channel(const std::string &next_channel, bool show_feedback = true);
     void request_dev_branch_switch(const std::string &branch);
+    bool special_builds_visible() const;
+    float draw_special_build_row(ID2D1RenderTarget *rt, float x, float y, float w, const Palette &pal);
     void render_dev_branch_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
     void render_quick_update_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
     void open_bug_report_modal();

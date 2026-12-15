@@ -145,7 +145,7 @@ void LauncherApp::render_titlebar(ID2D1RenderTarget *rt, float w, const Palette 
                 : (L"https://github.com/NfgOdin/Shadow-Hearts-Nocturne/tree/" + utf8_to_wide(cur_ch));
             ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         }, nullptr, false});
-        register_tooltip(gr, nocturne::build_stamp::is_dev_channel(cur_ch)
+        register_tooltip(gr, nocturne::build_stamp::is_local_build_channel(cur_ch)
             ? nocturne::i18n::tr_fmt("launcher.tooltip.github_dev", "Open Shadow Hearts: Nocturne on GitHub ({0} DEV branch).", {cur_ch})
             : (cur_ch == "nightly"
                 ? nocturne::i18n::tr("launcher.tooltip.github_nightly", "Open Shadow Hearts: Nocturne on GitHub (Nightly branch).")
@@ -233,8 +233,8 @@ void LauncherApp::render_titlebar(ID2D1RenderTarget *rt, float w, const Palette 
     // Centered DEV Branch / File Mismatch warning pill (strictly to the left of Notable Mentions)
     const float right_cluster_left = rx;
     const std::string cur_ch = nocturne::build_stamp::canonical_channel(global_cfg_.update_channel);
-    const bool is_dev_cfg = nocturne::build_stamp::is_dev_channel(cur_ch);
-    const bool is_dev_bin = nocturne::build_stamp::is_dev_channel(nocturne::build_stamp::current_branch());
+    const bool is_dev_cfg = nocturne::build_stamp::is_local_build_channel(cur_ch);
+    const bool is_dev_bin = nocturne::build_stamp::is_local_build_channel(nocturne::build_stamp::current_branch());
     const bool show_dev_badge = (is_dev_cfg || is_dev_bin || build_audit_mismatch_);
     float badge_left = right_cluster_left;
     if (show_dev_badge) {

@@ -42,17 +42,29 @@ inline std::string canonical_channel(std::string_view raw) {
     if (s == "nightly") return "nightly";
     if (s == "nfgodin") return "NfgOdin";
     if (s == "nfganarchy") return "NfgAnarchy";
+    if (s == "nvidia-only") return "NVIDIA-only";
     return "main";
 }
 
 inline bool is_valid_channel(std::string_view raw) {
     const std::string s = to_lower_copy(raw);
-    return s == "main" || s == "nightly" || s == "nfgodin" || s == "nfganarchy";
+    return s == "main" || s == "nightly" || s == "nfgodin" || s == "nfganarchy" || s == "nvidia-only";
 }
 
 inline bool is_dev_channel(std::string_view raw) {
     const std::string s = to_lower_copy(raw);
     return s == "nfgodin" || s == "nfganarchy";
+}
+
+// Special builds live on their own branch for hardware-specific work and never merge into the core branches.
+// NVIDIA-only is NFG-RTX (DLSS, Reflex, DXR) for NVIDIA RTX cards.
+inline bool is_special_channel(std::string_view raw) {
+    return to_lower_copy(raw) == "nvidia-only";
+}
+
+// Channels with no GitHub Actions binaries: the updater compiles the engine on the player's PC.
+inline bool is_local_build_channel(std::string_view raw) {
+    return is_dev_channel(raw) || is_special_channel(raw);
 }
 
 inline std::string short_sha(std::string_view sha) {
@@ -301,7 +313,7 @@ inline AuditReport audit_install(const std::filesystem::path &hint_dir) {
         rep.expected_commit = "unknown";
     }
 
-    rep.is_dev = is_dev_channel(rep.expected_branch) || is_dev_channel(rep.running_branch);
+    rep.is_dev = is_local_build_channel(rep.expected_branch) || is_local_build_channel(rep.running_branch);
 
     struct Target {
         const char *label;

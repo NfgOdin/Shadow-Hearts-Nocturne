@@ -3,6 +3,7 @@
 #include "launcher_app.hpp"
 #include "launcher_bugreport.hpp"
 #include "launcher_data.hpp"
+#include "launcher_gpu_probe.hpp"
 #include "mod_engine.hpp"
 #include "nfg_card_packs.hpp"
 #include "achievements.hpp"
@@ -2263,6 +2264,19 @@ void test_dev_branch_and_build_stamp_audit() {
           "is_dev_channel identifies NfgOdin and NfgAnarchy");
     check(!nocturne::build_stamp::is_dev_channel("main") && !nocturne::build_stamp::is_dev_channel("nightly"),
           "is_dev_channel returns false for main and nightly");
+    check(nocturne::build_stamp::canonical_channel("nvidia-only") == "NVIDIA-only" &&
+              nocturne::build_stamp::is_valid_channel("NVIDIA-only"),
+          "canonical_channel keeps the NVIDIA-only special build instead of falling back to main");
+    check(nocturne::build_stamp::is_special_channel("NVIDIA-only") && !nocturne::build_stamp::is_dev_channel("NVIDIA-only") &&
+              nocturne::build_stamp::is_local_build_channel("NVIDIA-only") &&
+              nocturne::build_stamp::is_local_build_channel("NfgOdin") && !nocturne::build_stamp::is_local_build_channel("nightly"),
+          "NVIDIA-only is a special local-build channel, separate from the dev branches");
+    check(nocturne::gpu_probe::is_nvidia_rtx_adapter(0x10DEu, L"NVIDIA GeForce RTX 2050") &&
+              nocturne::gpu_probe::is_nvidia_rtx_adapter(0x10DEu, L"NVIDIA RTX A4000") &&
+              !nocturne::gpu_probe::is_nvidia_rtx_adapter(0x10DEu, L"NVIDIA GeForce GTX 1660") &&
+              !nocturne::gpu_probe::is_nvidia_rtx_adapter(0x1002u, L"AMD Radeon RX 7900 XTX") &&
+              !nocturne::gpu_probe::is_nvidia_rtx_adapter(0x8086u, L"Intel(R) Arc(TM) A770 RTX"),
+          "Special Builds are offered only on NVIDIA RTX adapters");
 
     std::error_code ec;
     const std::filesystem::path tmp = std::filesystem::temp_directory_path(ec) / "nocturne_build_stamp_test";

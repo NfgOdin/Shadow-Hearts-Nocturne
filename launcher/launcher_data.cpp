@@ -503,6 +503,8 @@ GlobalLauncherConfig load_global_config(const std::filesystem::path &root_dir) {
             cfg.update_channel = "NfgOdin";
         } else if (head.find("refs/heads/NfgAnarchy") != std::string::npos) {
             cfg.update_channel = "NfgAnarchy";
+        } else if (head.find("refs/heads/NVIDIA-only") != std::string::npos) {
+            cfg.update_channel = "NVIDIA-only";
         }
     }
     return cfg;
