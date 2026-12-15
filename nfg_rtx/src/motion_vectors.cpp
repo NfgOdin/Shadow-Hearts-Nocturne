@@ -184,6 +184,8 @@ bool MotionVectorPass::init(const RtxDevice &device) {
     shutdown();
     auto *d3d_dev = device.d3d12_device();
     if (!d3d_dev || !device.capabilities().dxc_available) {
+        std::fprintf(stderr, "[MotionVectorPass] %s\n",
+                     d3d_dev ? "dxcompiler.dll is not loaded, so the shader cannot be compiled" : "no D3D12 device");
         return false;
     }
 

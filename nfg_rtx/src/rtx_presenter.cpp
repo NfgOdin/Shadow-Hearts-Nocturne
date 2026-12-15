@@ -1018,6 +1018,8 @@ struct RtxPresenter::Impl {
         ComPtr<IDXGISwapChain1> sc1;
         HRESULT hr = factory->CreateSwapChainForHwnd(device->direct_queue(), hwnd, &sc_desc, nullptr, nullptr, &sc1);
         if (FAILED(hr) || !sc1) {
+            std::fprintf(stderr, "[RtxPresenter] CreateSwapChainForHwnd %ux%u failed (HRESULT 0x%08lX)\n", w, h,
+                         static_cast<unsigned long>(hr));
             return false;
         }
         if (FAILED(sc1.As(&swapchain))) {
@@ -1144,8 +1146,19 @@ bool RtxPresenter::init(RtxDevice *device,
                         std::uint32_t window_h,
                         void *hwnd) {
     shutdown();
-    if (!device || !device->is_initialized() || !device->d3d12_device() || window_w == 0 || window_h == 0) {
+    // Every early return names its step in the log, so a player's ps2run log says why NFG-RTX fell back to the
+    // standard GPU path instead of only "RtxPresenter init failed".
+    auto fail = [this](const char *step, HRESULT hr = S_OK) {
+        if (hr != S_OK) {
+            std::fprintf(stderr, "[RtxPresenter] init failed at %s (HRESULT 0x%08lX)\n", step, static_cast<unsigned long>(hr));
+        } else {
+            std::fprintf(stderr, "[RtxPresenter] init failed at %s\n", step);
+        }
+        shutdown();
         return false;
+    };
+    if (!device || !device->is_initialized() || !device->d3d12_device() || window_w == 0 || window_h == 0) {
+        return fail("device/window check");
     }
 
     impl_->device = device;
@@ -1155,57 +1168,44 @@ bool RtxPresenter::init(RtxDevice *device,
     impl_->vp_y = 0;
 
     auto *dev = device->d3d12_device();
+    HRESULT hr = S_OK;
     for (std::uint32_t s = 0; s < kFrameSlots; ++s) {
-        if (FAILED(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&impl_->cmd_alloc[s])))) {
-            shutdown();
-            return false;
-        }
+        hr = dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&impl_->cmd_alloc[s]));
+        if (FAILED(hr)) return fail("CreateCommandAllocator", hr);
     }
-    if (FAILED(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, impl_->cmd_alloc[0].Get(),
-                                      nullptr, IID_PPV_ARGS(&impl_->cmd_list)))) {
-        shutdown();
-        return false;
-    }
+    hr = dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, impl_->cmd_alloc[0].Get(), nullptr,
+                                IID_PPV_ARGS(&impl_->cmd_list));
+    if (FAILED(hr)) return fail("CreateCommandList", hr);
     impl_->cmd_list->Close();
 
-    if (FAILED(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&impl_->fence)))) {
-        shutdown();
-        return false;
-    }
+    hr = dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&impl_->fence));
+    if (FAILED(hr)) return fail("CreateFence", hr);
     impl_->fence_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!impl_->fence_event) {
-        shutdown();
-        return false;
-    }
+    if (!impl_->fence_event) return fail("CreateEventW");
 
     D3D12_DESCRIPTOR_HEAP_DESC heap_d{};
     heap_d.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
     heap_d.NumDescriptors = 48;
     heap_d.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-    if (FAILED(dev->CreateDescriptorHeap(&heap_d, IID_PPV_ARGS(&impl_->srv_uav_heap)))) {
-        shutdown();
-        return false;
-    }
+    hr = dev->CreateDescriptorHeap(&heap_d, IID_PPV_ARGS(&impl_->srv_uav_heap));
+    if (FAILED(hr)) return fail("CreateDescriptorHeap", hr);
     impl_->desc_stride = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
-    if (!impl_->mv_pass.init(*device) || !impl_->init_blit_pipeline() ||
-        !impl_->init_depth_prep_pipeline() || !impl_->init_hdr_ldr_pipeline() ||
-        !impl_->init_composite_pipeline()) {
-        shutdown();
-        return false;
+    if (!device->capabilities().dxc_available) {
+        return fail("shader compiler: dxcompiler.dll not found (looked next to the engine, in dxc/ and third_party/dxc/; "
+                    "the NFG-RTX updater downloads it with scripts/fetch_dxc.sh)");
     }
+    if (!impl_->mv_pass.init(*device)) return fail("motion vector pipeline");
+    if (!impl_->init_blit_pipeline()) return fail("blit pipeline");
+    if (!impl_->init_depth_prep_pipeline()) return fail("depth prep pipeline");
+    if (!impl_->init_hdr_ldr_pipeline()) return fail("HDR to LDR pipeline");
+    if (!impl_->init_composite_pipeline()) return fail("composite pipeline");
     if (device->capabilities().dxr_tier >= 11) {
         impl_->dxr_scene.init(*device);
     }
-    if (!impl_->ensure_window_resources(window_w, window_h) ||
-        !impl_->ensure_output_resources(window_w, window_h)) {
-        shutdown();
-        return false;
-    }
-    if (!impl_->init_swapchain(hwnd, window_w, window_h)) {
-        shutdown();
-        return false;
-    }
+    if (!impl_->ensure_window_resources(window_w, window_h)) return fail("window-size textures");
+    if (!impl_->ensure_output_resources(window_w, window_h)) return fail("output-size textures");
+    if (!impl_->init_swapchain(hwnd, window_w, window_h)) return fail("swap chain on the game window");
 
     if (streamline && streamline->is_initialized()) {
         if (streamline->status().reflex) {
