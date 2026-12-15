@@ -1507,6 +1507,15 @@
     "launcher.settings.rtx_reflex_tip": "[BETA] Active NVIDIA Reflex et les marqueurs PCL sur GPU RTX pour réduire la latence de file de rendu.",
     "launcher.settings.rtx_frame_gen": "NVIDIA DLSS Frame Generation",
     "launcher.settings.rtx_frame_gen_sub": "Génération d'images IA sur RTX 40+ (désactivée automatiquement si non prise en charge)",
-    "launcher.settings.rtx_frame_gen_tip": "[BETA] Active Streamline DLSS-G sur les GPU RTX 40+ compatibles (désactivé automatiquement sinon)."
+    "launcher.settings.rtx_frame_gen_tip": "[BETA] Active Streamline DLSS-G sur les GPU RTX 40+ compatibles (désactivé automatiquement sinon).",
+    "launcher.settings.rtx_rt_shadows": "Ombres par lancer de rayons DXR 1.1",
+    "launcher.settings.rtx_rt_shadows_sub": "Ombres RayQuery sur la geometrie 3D PS2",
+    "launcher.settings.rtx_rt_shadows_tip": "[BETA] Trace des rayons d'ombre DXR 1.1 sur la geometrie 3D PS2 reconstruite.",
+    "launcher.settings.rtx_rt_reflections": "Reflets par lancer de rayons DXR 1.1",
+    "launcher.settings.rtx_rt_reflections_sub": "Reflets brillants a 1 rebond via RayQuery",
+    "launcher.settings.rtx_rt_reflections_tip": "[BETA] Calcule des reflets a 1 rebond avec DXR 1.1 RayQuery sur GPU RTX.",
+    "launcher.settings.rtx_dlss_rr": "NVIDIA DLSS Ray Reconstruction",
+    "launcher.settings.rtx_dlss_rr_sub": "Debruiteur IA et mise a l'echelle pour ombres et reflets DXR",
+    "launcher.settings.rtx_dlss_rr_tip": "[BETA] Execute Streamline DLSS Ray Reconstruction (sl.dlss_d) pour debruiter les ombres et reflets DXR 1.1."
   }
 }

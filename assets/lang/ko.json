@@ -1507,6 +1507,15 @@
     "launcher.settings.rtx_reflex_tip": "[BETA] RTX GPU에서 NVIDIA Reflex 및 PCL 지연 마커를 활성화해 렌더 대기 지연을 줄입니다.",
     "launcher.settings.rtx_frame_gen": "NVIDIA DLSS 프레임 생성",
     "launcher.settings.rtx_frame_gen_sub": "RTX 40+ AI 프레임 생성 (미지원 시 자동 비활성화)",
-    "launcher.settings.rtx_frame_gen_tip": "[BETA] 지원되는 RTX 40+ GPU에서 Streamline DLSS-G 프레임 생성을 활성화합니다 (미지원 시 자동 비활성화)."
+    "launcher.settings.rtx_frame_gen_tip": "[BETA] 지원되는 RTX 40+ GPU에서 Streamline DLSS-G 프레임 생성을 활성화합니다 (미지원 시 자동 비활성화).",
+    "launcher.settings.rtx_rt_shadows": "DXR 1.1 레이 트레이싱 그림자",
+    "launcher.settings.rtx_rt_shadows_sub": "PS2 3D 지오메트리 인라인 RayQuery 그림자",
+    "launcher.settings.rtx_rt_shadows_tip": "[BETA] 재구성된 PS2 3D 장면에 대해 DXR 1.1 그림자 광선을 추적합니다.",
+    "launcher.settings.rtx_rt_reflections": "DXR 1.1 레이 트레이싱 반사",
+    "launcher.settings.rtx_rt_reflections_sub": "RayQuery 기반 1바운스 광택 반사",
+    "launcher.settings.rtx_rt_reflections_tip": "[BETA] RTX GPU에서 DXR 1.1 RayQuery로 1바운스 반사를 계산합니다.",
+    "launcher.settings.rtx_dlss_rr": "NVIDIA DLSS Ray Reconstruction",
+    "launcher.settings.rtx_dlss_rr_sub": "DXR 그림자와 반사용 AI 디노이저 및 업스케일러",
+    "launcher.settings.rtx_dlss_rr_tip": "[BETA] Streamline DLSS Ray Reconstruction (sl.dlss_d)으로 DXR 1.1 그림자와 반사 노이즈를 제거합니다."
   }
 }

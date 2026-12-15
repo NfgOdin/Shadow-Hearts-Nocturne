@@ -272,7 +272,13 @@ int g_rtx_dlss = 0;               // [BETA] 0=Off, 1=DLAA, 2=Quality, 3=Balanced
 int g_rtx_nis_sharpen = 0;        // [BETA] 0..100 Streamline NIS sharpen-only after DLSS
 int g_rtx_reflex = 0;             // [BETA] 0=Off, 1=On, 2=On+Boost
 bool g_rtx_frame_gen = false;     // [BETA] DLSS Frame Generation (RTX 40+, runtime gated)
+bool g_rtx_rt_shadows = false;    // [BETA] DXR 1.1 inline RayQuery shadows
+bool g_rtx_rt_reflections = false;// [BETA] DXR 1.1 inline RayQuery reflections
+bool g_rtx_dlss_rr = false;       // [BETA] Streamline DLSS Ray Reconstruction (sl.dlss_d)
 int g_rtx_dlss_env = -1;          // Optional PS2_RTX_DLSS runtime override (never written to keys.ini)
+int g_rtx_rt_shadows_env = -1;    // Optional PS2_RTX_RT_SHADOWS runtime override
+int g_rtx_rt_reflections_env = -1;// Optional PS2_RTX_RT_REFLECTIONS runtime override
+int g_rtx_dlss_rr_env = -1;       // Optional PS2_RTX_DLSS_RR runtime override
 std::string g_dc_badge;           // Non-empty when Covenant Director's Cut upgrade is detected
 int g_hud_anchor_mode = 0;   // 0 = Off (stock), 1 = Ultrawide Only (21:9/32:9), 2 = All Widescreen (16:10+)
 int g_anisotropy = 16;       // 1, 4, 8, 16 (default 16x for crisp 3D textures)
@@ -578,6 +584,7 @@ bool attach_gpu() {
         target.surface = info.info.win.window;
         const bool want_rtx = nfg::ps2_rtx::compiled_with_rtx() &&
                               (g_rtx_dlss > 0 || g_rtx_reflex > 0 || g_rtx_frame_gen ||
+                               g_rtx_rt_shadows || g_rtx_rt_reflections || g_rtx_dlss_rr ||
                                std::getenv("NFG_RTX_HEADLESS") != nullptr ||
                                std::getenv("NOCTURNE_RTX_HEADLESS") != nullptr);
         if (want_rtx) {
@@ -586,6 +593,9 @@ bool attach_gpu() {
             rs.nis_sharpen = g_rtx_nis_sharpen;
             rs.reflex_mode = g_rtx_reflex;
             rs.frame_gen = g_rtx_frame_gen;
+            rs.rt_shadows = g_rtx_rt_shadows;
+            rs.rt_reflections = g_rtx_rt_reflections;
+            rs.dlss_rr = g_rtx_dlss_rr;
             rs.vsync = (g_present_mode == "Fifo");
             if (nfg::ps2_rtx::init(info.info.win.window, target.width, target.height, rs)) {
                 return true;
@@ -840,10 +850,21 @@ void load_keys() {
         else if (lv == "off" || lv == "0") g_rtx_dlss_env = 0;
         else g_rtx_dlss_env = 2;
     }
+    auto parse_rtx_bool_env = [](const char *name) -> int {
+        const std::string ev = ps2::os::env(name);
+        if (ev.empty()) return -1;
+        return (ev == "1" || ev == "on" || ev == "ON" || ev == "true" || ev == "TRUE") ? 1 : 0;
+    };
+    g_rtx_rt_shadows_env = parse_rtx_bool_env("PS2_RTX_RT_SHADOWS");
+    g_rtx_rt_reflections_env = parse_rtx_bool_env("PS2_RTX_RT_REFLECTIONS");
+    g_rtx_dlss_rr_env = parse_rtx_bool_env("PS2_RTX_DLSS_RR");
     g_rtx_dlss = (g_rtx_dlss_env >= 0) ? g_rtx_dlss_env : (beta_on ? std::clamp(config.rtx_dlss, 0, 5) : 0);
     g_rtx_nis_sharpen = (beta_on || g_rtx_dlss_env > 0) ? std::clamp(config.rtx_nis_sharpen, 0, 100) : 0;
     g_rtx_reflex = beta_on ? std::clamp(config.rtx_reflex, 0, 2) : 0;
     g_rtx_frame_gen = beta_on && (config.rtx_frame_gen != 0);
+    g_rtx_rt_shadows = (g_rtx_rt_shadows_env >= 0) ? (g_rtx_rt_shadows_env != 0) : (beta_on && config.rtx_rt_shadows != 0);
+    g_rtx_rt_reflections = (g_rtx_rt_reflections_env >= 0) ? (g_rtx_rt_reflections_env != 0) : (beta_on && config.rtx_rt_reflections != 0);
+    g_rtx_dlss_rr = (g_rtx_dlss_rr_env >= 0) ? (g_rtx_dlss_rr_env != 0) : (beta_on && config.rtx_dlss_rr != 0);
     if (g_rtx_dlss > 0) {
         g_nfg_hwgs_msaa = 1;
     }
@@ -2151,6 +2172,15 @@ debug_hud::Snapshot build_ps2_debug_hud_snapshot(int win_w, int win_h) {
         std::snprintf(buf, sizeof(buf), "FG: %s  |  %s", fg_lbl, dxr_lbl);
         sec.rows.push_back({"Frame Gen / DXR", buf, rtx.frame_gen_active ? debug_hud::Tone::Good : debug_hud::Tone::Muted});
 
+        std::snprintf(buf, sizeof(buf), "%s (%u tris)  |  Shdw %s  |  Refl %s  |  RR %s",
+                      rtx.dxr_status, rtx.dxr_triangles,
+                      rtx.rt_shadows_on ? "On" : "Off",
+                      rtx.rt_reflections_on ? "On" : "Off",
+                      rtx.dlss_rr_status);
+        const debug_hud::Tone rt_tone = rtx.dlss_rr_active ? debug_hud::Tone::Good
+            : (rtx.dxr_active ? debug_hud::Tone::Accent : debug_hud::Tone::Muted);
+        sec.rows.push_back({"Ray Tracing / RR", buf, rt_tone});
+
         std::snprintf(buf, sizeof(buf), "%llu/%llu MB (Cap %llu)  |  %.2f ms (Up %.2f / GPU %.2f)",
                       static_cast<unsigned long long>(rtx.vram_usage_mb),
                       static_cast<unsigned long long>(rtx.vram_budget_mb),
@@ -2317,6 +2347,9 @@ void menu_paint(bool show_again) {
         v.rtx_nis_sharpen = g_rtx_nis_sharpen;
         v.rtx_reflex = g_rtx_reflex;
         v.rtx_frame_gen = g_rtx_frame_gen;
+        v.rtx_rt_shadows = g_rtx_rt_shadows;
+        v.rtx_rt_reflections = g_rtx_rt_reflections;
+        v.rtx_dlss_rr = g_rtx_dlss_rr;
         v.rtx_available = nfg::ps2_rtx::compiled_with_rtx() && nfg::ps2_rtx::hardware_available();
         v.rtx_active = nfg::ps2_rtx::is_active();
         v.fsr_upscale = g_fsr_upscale;
@@ -3951,13 +3984,13 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_rtx_nis_sharpen = (next || g_rtx_dlss_env > 0) ? std::clamp(g_keys.rtx_nis_sharpen, 0, 100) : 0;
         g_rtx_reflex = next ? std::clamp(g_keys.rtx_reflex, 0, 2) : 0;
         g_rtx_frame_gen = next && (g_keys.rtx_frame_gen != 0);
+        g_rtx_rt_shadows = (g_rtx_rt_shadows_env >= 0) ? (g_rtx_rt_shadows_env != 0) : (next && g_keys.rtx_rt_shadows != 0);
+        g_rtx_rt_reflections = (g_rtx_rt_reflections_env >= 0) ? (g_rtx_rt_reflections_env != 0) : (next && g_keys.rtx_rt_reflections != 0);
+        g_rtx_dlss_rr = (g_rtx_dlss_rr_env >= 0) ? (g_rtx_dlss_rr_env != 0) : (next && g_keys.rtx_dlss_rr != 0);
         if (nfg::ps2_rtx::is_active()) {
-            nfg::ps2_rtx::Settings rs{};
-            rs.dlss_mode = g_rtx_dlss;
-            rs.nis_sharpen = g_rtx_nis_sharpen;
-            rs.reflex_mode = g_rtx_reflex;
-            rs.frame_gen = g_rtx_frame_gen;
-            rs.vsync = (g_present_mode == "Fifo");
+            nfg::ps2_rtx::Settings rs{g_rtx_dlss, g_rtx_nis_sharpen, g_rtx_reflex, g_rtx_frame_gen,
+                                    g_rtx_rt_shadows, g_rtx_rt_reflections, g_rtx_dlss_rr,
+                                    g_present_mode == "Fifo"};
             nfg::ps2_rtx::apply_live_settings(rs);
         }
         g_crt_mask = next ? std::clamp(g_keys.crt_mask, 0, 2) : 0;
@@ -4046,12 +4079,9 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         if (nfg::ps2_rtx::is_active()) {
             g_present_mode = (g_present_mode == "Fifo") ? "Immediate" : "Fifo";
             g_keys.present_mode = g_present_mode;
-            nfg::ps2_rtx::Settings rs{};
-            rs.dlss_mode = g_rtx_dlss;
-            rs.nis_sharpen = g_rtx_nis_sharpen;
-            rs.reflex_mode = g_rtx_reflex;
-            rs.frame_gen = g_rtx_frame_gen;
-            rs.vsync = (g_present_mode == "Fifo");
+            nfg::ps2_rtx::Settings rs{g_rtx_dlss, g_rtx_nis_sharpen, g_rtx_reflex, g_rtx_frame_gen,
+                                    g_rtx_rt_shadows, g_rtx_rt_reflections, g_rtx_dlss_rr,
+                                    g_present_mode == "Fifo"};
             nfg::ps2_rtx::apply_live_settings(rs);
             save_setting("present_mode", g_present_mode, "VSync / Present mode");
             set_notice("VSync / Present mode: " + g_present_mode);
@@ -4312,7 +4342,9 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         save_setting("rtx_dlss", kWords[g_rtx_dlss], "NVIDIA DLSS Super Resolution");
         const bool live = nfg::ps2_rtx::is_active();
         if (live) {
-            nfg::ps2_rtx::Settings rs{g_rtx_dlss, g_rtx_nis_sharpen, g_rtx_reflex, g_rtx_frame_gen, g_present_mode == "Fifo"};
+            nfg::ps2_rtx::Settings rs{g_rtx_dlss, g_rtx_nis_sharpen, g_rtx_reflex, g_rtx_frame_gen,
+                                    g_rtx_rt_shadows, g_rtx_rt_reflections, g_rtx_dlss_rr,
+                                    g_present_mode == "Fifo"};
             nfg::ps2_rtx::apply_live_settings(rs);
         }
         set_notice(std::string("[BETA] NVIDIA DLSS: ") + kLabels[g_rtx_dlss] + (live ? "" : " (next start)"));
@@ -4323,7 +4355,9 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_keys.rtx_nis_sharpen = g_rtx_nis_sharpen;
         save_setting("rtx_nis_sharpen", std::to_string(g_rtx_nis_sharpen), "NVIDIA NIS Sharpening");
         if (nfg::ps2_rtx::is_active()) {
-            nfg::ps2_rtx::Settings rs{g_rtx_dlss, g_rtx_nis_sharpen, g_rtx_reflex, g_rtx_frame_gen, g_present_mode == "Fifo"};
+            nfg::ps2_rtx::Settings rs{g_rtx_dlss, g_rtx_nis_sharpen, g_rtx_reflex, g_rtx_frame_gen,
+                                    g_rtx_rt_shadows, g_rtx_rt_reflections, g_rtx_dlss_rr,
+                                    g_present_mode == "Fifo"};
             nfg::ps2_rtx::apply_live_settings(rs);
         }
         set_notice(std::string("[BETA] NVIDIA NIS Sharpening: ") + (g_rtx_nis_sharpen <= 0 ? "Off" : (std::to_string(g_rtx_nis_sharpen) + "%")));
@@ -4337,7 +4371,9 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         save_setting("rtx_reflex", kWords[g_rtx_reflex], "NVIDIA Reflex Low Latency");
         const bool live = nfg::ps2_rtx::is_active();
         if (live) {
-            nfg::ps2_rtx::Settings rs{g_rtx_dlss, g_rtx_nis_sharpen, g_rtx_reflex, g_rtx_frame_gen, g_present_mode == "Fifo"};
+            nfg::ps2_rtx::Settings rs{g_rtx_dlss, g_rtx_nis_sharpen, g_rtx_reflex, g_rtx_frame_gen,
+                                    g_rtx_rt_shadows, g_rtx_rt_reflections, g_rtx_dlss_rr,
+                                    g_present_mode == "Fifo"};
             nfg::ps2_rtx::apply_live_settings(rs);
         }
         set_notice(std::string("[BETA] NVIDIA Reflex: ") + kLabels[g_rtx_reflex] + (live ? "" : " (next start)"));
@@ -4349,10 +4385,54 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         save_setting("rtx_frame_gen", g_rtx_frame_gen ? "on" : "off", "NVIDIA DLSS Frame Generation");
         const bool live = nfg::ps2_rtx::is_active();
         if (live) {
-            nfg::ps2_rtx::Settings rs{g_rtx_dlss, g_rtx_nis_sharpen, g_rtx_reflex, g_rtx_frame_gen, g_present_mode == "Fifo"};
+            nfg::ps2_rtx::Settings rs{g_rtx_dlss, g_rtx_nis_sharpen, g_rtx_reflex, g_rtx_frame_gen,
+                                    g_rtx_rt_shadows, g_rtx_rt_reflections, g_rtx_dlss_rr,
+                                    g_present_mode == "Fifo"};
             nfg::ps2_rtx::apply_live_settings(rs);
         }
         set_notice(std::string("[BETA] NVIDIA Frame Generation: ") + (g_rtx_frame_gen ? (live ? "ON" : "ON (next start)") : "OFF"));
+        break;
+    }
+    case Command::rtx_rt_shadows: {
+        g_rtx_rt_shadows = !g_rtx_rt_shadows;
+        g_keys.rtx_rt_shadows = g_rtx_rt_shadows ? 1 : 0;
+        save_setting("rtx_rt_shadows", g_rtx_rt_shadows ? "on" : "off", "DXR 1.1 Ray-Traced Shadows");
+        const bool live = nfg::ps2_rtx::is_active();
+        if (live) {
+            nfg::ps2_rtx::Settings rs{g_rtx_dlss, g_rtx_nis_sharpen, g_rtx_reflex, g_rtx_frame_gen,
+                                    g_rtx_rt_shadows, g_rtx_rt_reflections, g_rtx_dlss_rr,
+                                    g_present_mode == "Fifo"};
+            nfg::ps2_rtx::apply_live_settings(rs);
+        }
+        set_notice(std::string("[BETA] DXR 1.1 Shadows: ") + (g_rtx_rt_shadows ? (live ? "ON" : "ON (next start)") : "OFF"));
+        break;
+    }
+    case Command::rtx_rt_reflections: {
+        g_rtx_rt_reflections = !g_rtx_rt_reflections;
+        g_keys.rtx_rt_reflections = g_rtx_rt_reflections ? 1 : 0;
+        save_setting("rtx_rt_reflections", g_rtx_rt_reflections ? "on" : "off", "DXR 1.1 Ray-Traced Reflections");
+        const bool live = nfg::ps2_rtx::is_active();
+        if (live) {
+            nfg::ps2_rtx::Settings rs{g_rtx_dlss, g_rtx_nis_sharpen, g_rtx_reflex, g_rtx_frame_gen,
+                                    g_rtx_rt_shadows, g_rtx_rt_reflections, g_rtx_dlss_rr,
+                                    g_present_mode == "Fifo"};
+            nfg::ps2_rtx::apply_live_settings(rs);
+        }
+        set_notice(std::string("[BETA] DXR 1.1 Reflections: ") + (g_rtx_rt_reflections ? (live ? "ON" : "ON (next start)") : "OFF"));
+        break;
+    }
+    case Command::rtx_dlss_rr: {
+        g_rtx_dlss_rr = !g_rtx_dlss_rr;
+        g_keys.rtx_dlss_rr = g_rtx_dlss_rr ? 1 : 0;
+        save_setting("rtx_dlss_rr", g_rtx_dlss_rr ? "on" : "off", "NVIDIA DLSS Ray Reconstruction");
+        const bool live = nfg::ps2_rtx::is_active();
+        if (live) {
+            nfg::ps2_rtx::Settings rs{g_rtx_dlss, g_rtx_nis_sharpen, g_rtx_reflex, g_rtx_frame_gen,
+                                    g_rtx_rt_shadows, g_rtx_rt_reflections, g_rtx_dlss_rr,
+                                    g_present_mode == "Fifo"};
+            nfg::ps2_rtx::apply_live_settings(rs);
+        }
+        set_notice(std::string("[BETA] DLSS Ray Reconstruction: ") + (g_rtx_dlss_rr ? (live ? "ON" : "ON (next start)") : "OFF"));
         break;
     }
     case Command::hud_anchor: {
@@ -4732,6 +4812,12 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_keys.rtx_reflex = 0;
         g_rtx_frame_gen = false;
         g_keys.rtx_frame_gen = 0;
+        g_rtx_rt_shadows = false;
+        g_keys.rtx_rt_shadows = 0;
+        g_rtx_rt_reflections = false;
+        g_keys.rtx_rt_reflections = 0;
+        g_rtx_dlss_rr = false;
+        g_keys.rtx_dlss_rr = 0;
         if (nfg::ps2_rtx::is_active()) {
             nfg::ps2_rtx::Settings rs{};
             rs.vsync = (g_present_mode == "Fifo");

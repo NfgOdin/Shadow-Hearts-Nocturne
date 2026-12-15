@@ -1349,6 +1349,7 @@ if(WIN32 AND NOT EMSCRIPTEN AND NFG_RTX)
         nfg_rtx/src/rtx_device.cpp
         nfg_rtx/src/streamline_host.cpp
         nfg_rtx/src/motion_vectors.cpp
+        nfg_rtx/src/dxr_scene.cpp
         nfg_rtx/src/rtx_presenter.cpp)
     target_include_directories(nfg_rtx PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/nfg_rtx/include")
     target_compile_options(nfg_rtx PRIVATE -Wall -Wextra)

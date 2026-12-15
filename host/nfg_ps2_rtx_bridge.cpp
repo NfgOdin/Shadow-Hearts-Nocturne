@@ -48,6 +48,9 @@ bool g_last_fmv = false;
 double g_last_present_ms = 0.0;
 double g_last_upload_ms = 0.0;
 double g_last_gpu_ms = 0.0;
+double g_sum_present_ms = 0.0;
+double g_sum_upload_ms = 0.0;
+double g_sum_gpu_ms = 0.0;
 std::uint64_t g_frame_counter = 0;
 bool g_dump_done = false;
 std::string g_dump_png_path;
@@ -77,7 +80,9 @@ nfg::rtx::RtxConfig build_rtx_config(const Settings &s, const nfg::rtx::Streamli
     cfg.dlss_mode = st.dlss_sr ? to_dlss_mode(s.dlss_mode) : nfg::rtx::DlssMode::Off;
     cfg.reflex_mode = st.reflex ? to_reflex_mode(s.reflex_mode) : nfg::rtx::ReflexMode::Off;
     cfg.frame_gen = st.dlss_g && s.frame_gen;
-    cfg.ray_reconstruction = false;
+    cfg.rt_shadows = s.rt_shadows;
+    cfg.rt_reflections = s.rt_reflections;
+    cfg.ray_reconstruction = st.dlss_rr && s.dlss_rr;
     cfg.nis_sharpen = st.nis && s.nis_sharpen > 0;
     cfg.nis_sharpness = static_cast<float>(std::clamp(s.nis_sharpen, 0, 100)) / 100.0f;
     cfg.vram_budget_pct = 85u;
@@ -126,11 +131,16 @@ bool on_ext_present(void *, const ps2::gs::gpu::ExternalPresentFrame &frame) {
 
     nfg::rtx::RtxFrameSubmitDesc desc{};
     desc.rgba8_pixels = frame.rgba8_pixels;
+    desc.rgba8_row_pitch = frame.rgba8_row_pitch;
     desc.render_w = frame.render_w;
     desc.render_h = frame.render_h;
     desc.depth_r32f = frame.depth_r32f;
     desc.depth_w = frame.depth_w;
     desc.depth_h = frame.depth_h;
+    static_assert(sizeof(nfg::rtx::DxrTriangle) == sizeof(ps2::gs::gpu::ExternalPresentTriangle),
+                  "DxrTriangle and ExternalPresentTriangle layouts must match");
+    desc.rt_triangles = reinterpret_cast<const nfg::rtx::DxrTriangle *>(frame.rt_triangles);
+    desc.rt_triangle_count = frame.rt_triangle_count;
     desc.vp_x = frame.vp_x;
     desc.vp_y = frame.vp_y;
     desc.vp_w = frame.vp_w;
@@ -158,9 +168,14 @@ bool on_ext_present(void *, const ps2::gs::gpu::ExternalPresentFrame &frame) {
         if (g_presenter.readback_present_rgba8(rgba, out_w, out_h) && out_w > 0 && out_h > 0 &&
             rgba.size() >= static_cast<std::size_t>(out_w) * out_h * 4u) {
             std::uint64_t in_sum = 0, out_sum = 0;
+            const std::uint32_t tight_row = frame.render_w * 4u;
+            const std::uint32_t in_pitch = (frame.rgba8_row_pitch >= tight_row) ? frame.rgba8_row_pitch : tight_row;
             const std::size_t in_px = static_cast<std::size_t>(frame.render_w) * frame.render_h;
-            for (std::size_t i = 0; i < in_px; ++i) {
-                in_sum += frame.rgba8_pixels[i * 4 + 0] + frame.rgba8_pixels[i * 4 + 1] + frame.rgba8_pixels[i * 4 + 2];
+            for (std::uint32_t y = 0; y < frame.render_h; ++y) {
+                const std::uint8_t *row = frame.rgba8_pixels + static_cast<std::size_t>(y) * in_pitch;
+                for (std::uint32_t x = 0; x < frame.render_w; ++x) {
+                    in_sum += row[x * 4u + 0u] + row[x * 4u + 1u] + row[x * 4u + 2u];
+                }
             }
             std::vector<std::uint32_t> packed(static_cast<std::size_t>(out_w) * out_h);
             for (std::size_t i = 0; i < packed.size(); ++i) {
@@ -182,6 +197,9 @@ bool on_ext_present(void *, const ps2::gs::gpu::ExternalPresentFrame &frame) {
 
     const auto t1 = std::chrono::steady_clock::now();
     const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    g_sum_present_ms += ms;
+    g_sum_upload_ms += st.upload_ms;
+    g_sum_gpu_ms += st.gpu_exec_ms;
     g_last_present_ms = (g_last_present_ms <= 0.0) ? ms : (g_last_present_ms * 0.85 + ms * 0.15);
     g_last_upload_ms = (g_last_upload_ms <= 0.0) ? st.upload_ms : (g_last_upload_ms * 0.85 + st.upload_ms * 0.15);
     g_last_gpu_ms = (g_last_gpu_ms <= 0.0) ? st.gpu_exec_ms : (g_last_gpu_ms * 0.85 + st.gpu_exec_ms * 0.15);
@@ -272,6 +290,9 @@ bool init(void *hwnd, std::uint32_t width, std::uint32_t height, const Settings 
     g_last_present_ms = 0.0;
     g_last_upload_ms = 0.0;
     g_last_gpu_ms = 0.0;
+    g_sum_present_ms = 0.0;
+    g_sum_upload_ms = 0.0;
+    g_sum_gpu_ms = 0.0;
 
     const std::string sl_dir = find_dir_with_file("sl.interposer.dll", {"", "streamline", "third_party/nvidia/streamline/bin"});
     const std::string dxc_dir = find_dir_with_file("dxcompiler.dll", {"", "dxc", "third_party/dxc"});
@@ -342,13 +363,20 @@ bool init(void *hwnd, std::uint32_t width, std::uint32_t height, const Settings 
     }
 
     g_bypass_fsr_ssaa.store(cfg.dlss_mode != nfg::rtx::DlssMode::Off, std::memory_order_release);
+    ps2::gs::gpu::set_external_present_want_rt_geometry(
+        g_dev.capabilities().dxr_tier >= 11 &&
+        (cfg.rt_shadows || cfg.rt_reflections || cfg.ray_reconstruction));
     g_active.store(true, std::memory_order_release);
-    std::fprintf(stderr, "[nfg-rtx] D3D12 + Streamline active on %s (DLSS=%s, NIS=%d%%, Reflex=%s, FrameGen=%s)\n",
+    std::fprintf(stderr, "[nfg-rtx] D3D12 + Streamline active on %s (DLSS=%s, NIS=%d%%, Reflex=%s, FrameGen=%s, DXR1.1=%d, RTShdw=%s, RTRefl=%s, DLSS-RR=%s)\n",
                  g_dev.capabilities().adapter_name.c_str(),
                  nfg::rtx::dlss_mode_name(cfg.dlss_mode),
                  settings.nis_sharpen,
                  nfg::rtx::reflex_mode_name(cfg.reflex_mode),
-                 cfg.frame_gen ? "On" : "Off");
+                 cfg.frame_gen ? "On" : "Off",
+                 g_dev.capabilities().dxr_tier >= 11 ? 1 : 0,
+                 cfg.rt_shadows ? "On" : "Off",
+                 cfg.rt_reflections ? "On" : "Off",
+                 cfg.ray_reconstruction ? "On" : "Off");
     return true;
 }
 
@@ -356,6 +384,20 @@ void shutdown() {
     ps2::gs::gpu::detach_external_present();
     std::lock_guard<std::mutex> lock(g_rtx_mu);
     if (!g_active.exchange(false, std::memory_order_acq_rel)) return;
+    if (g_frame_counter > 0 && g_presenter.is_initialized()) {
+        const auto &st = g_presenter.last_stats();
+        const double n = static_cast<double>(g_frame_counter);
+        std::fprintf(stderr,
+                     "[nfg-rtx] session summary: frames=%llu avg present=%.2f ms (Up %.2f / GPU %.2f) | last: DLSS=%s DXR=%s (%u tris) RR=%s VRAM=%llu/%llu MB\n",
+                     static_cast<unsigned long long>(g_frame_counter),
+                     g_sum_present_ms / n, g_sum_upload_ms / n, g_sum_gpu_ms / n,
+                     st.dlss_status ? st.dlss_status : "Off",
+                     st.dxr_status ? st.dxr_status : "Off",
+                     st.dxr_triangles,
+                     st.dlss_rr_status ? st.dlss_rr_status : "Off",
+                     static_cast<unsigned long long>(st.vram_usage_mb),
+                     static_cast<unsigned long long>(st.vram_budget_mb));
+    }
     g_bypass_fsr_ssaa.store(false, std::memory_order_release);
     g_presenter.shutdown();
     g_sl.shutdown();
@@ -368,6 +410,9 @@ void apply_live_settings(const Settings &settings) {
     if (!g_active.load(std::memory_order_relaxed) || !g_presenter.is_initialized()) return;
     const auto cfg = build_rtx_config(settings, g_sl.status());
     g_presenter.update_config(cfg, g_win_w, g_win_h);
+    ps2::gs::gpu::set_external_present_want_rt_geometry(
+        g_dev.capabilities().dxr_tier >= 11 &&
+        (cfg.rt_shadows || cfg.rt_reflections || cfg.ray_reconstruction));
     g_bypass_fsr_ssaa.store(cfg.dlss_mode != nfg::rtx::DlssMode::Off && !g_presenter.last_stats().vram_capped,
                             std::memory_order_release);
 }
@@ -390,6 +435,12 @@ HudStats hud_stats() {
     out.frame_gen_active = false;  // DLSS-G swapchain pacing hook not yet implemented
     out.frame_gen_supported = sl.dlss_g;
     out.frame_gen_requested = g_settings.frame_gen;
+    out.dxr_active = st.dxr_active;
+    out.rt_shadows_on = cfg.rt_shadows;
+    out.rt_reflections_on = cfg.rt_reflections;
+    out.dlss_rr_active = st.dlss_rr_ran && !st.vram_capped;
+    out.dlss_rr_supported = sl.dlss_rr;
+    out.dlss_rr_requested = g_settings.dlss_rr;
     out.vram_fallback = st.vram_capped;
     out.has_depth = st.has_depth;
     out.cut_reset_now = st.cut_reset;
@@ -400,7 +451,10 @@ HudStats hud_stats() {
     out.dlss_effective_label = nfg::rtx::dlss_mode_name(st.effective_dlss);
     out.dlss_label = out.dlss_active ? out.dlss_effective_label : out.dlss_requested_label;
     out.dlss_status = st.dlss_status ? st.dlss_status : "Off";
+    out.dxr_status = st.dxr_status ? st.dxr_status : "Off";
+    out.dlss_rr_status = st.dlss_rr_status ? st.dlss_rr_status : "Off";
     out.reflex_label = nfg::rtx::reflex_mode_name(cfg.reflex_mode);
+    out.dxr_triangles = st.dxr_triangles;
     out.render_w = st.render_w;
     out.render_h = st.render_h;
     out.output_w = st.output_w;
@@ -430,13 +484,17 @@ std::string format_diagnostic_line() {
     if (!g_active.load(std::memory_order_acquire)) return {};
     const HudStats hs = hud_stats();
     if (!hs.active) return {};
-    char buf[384];
+    char buf[512];
     std::snprintf(buf, sizeof buf,
-                  "NFG-RTX (Streamline): %s | DLSS %s [%s, Req %s] (%ux%u -> %ux%u) | NGX %ux%u..%ux%u | Depth %s (%ux%u) | Cuts %llu (dL %.3f) | NIS %s (%d%%) | Reflex %s | FG %s | VRAM %llu/%llu MB (Cap %llu) | %.2f ms (Up %.2f / GPU %.2f)",
+                  "NFG-RTX (Streamline): %s | DLSS %s [%s, Req %s] (%ux%u -> %ux%u) | NGX %ux%u..%ux%u | DXR %s (%u tris, Shdw %s, Refl %s) | DLSS-RR %s | Depth %s (%ux%u) | Cuts %llu (dL %.3f) | NIS %s (%d%%) | Reflex %s | FG %s | VRAM %llu/%llu MB (Cap %llu) | %.2f ms (Up %.2f / GPU %.2f)",
                   g_dev.capabilities().adapter_name.c_str(),
                   hs.dlss_effective_label, hs.dlss_status, hs.dlss_requested_label,
                   hs.render_w, hs.render_h, hs.output_w, hs.output_h,
                   hs.ngx_min_w, hs.ngx_min_h, hs.ngx_max_w, hs.ngx_max_h,
+                  hs.dxr_status, hs.dxr_triangles,
+                  hs.rt_shadows_on ? "On" : "Off",
+                  hs.rt_reflections_on ? "On" : "Off",
+                  hs.dlss_rr_status,
                   hs.has_depth ? "On" : "Flat", hs.depth_w, hs.depth_h,
                   static_cast<unsigned long long>(hs.cut_reset_count), hs.mean_luma_delta,
                   hs.nis_active ? "On" : "Off", hs.nis_sharpness_pct,

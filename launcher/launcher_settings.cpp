@@ -723,6 +723,39 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                  nocturne::i18n::tr("launcher.settings.rtx_frame_gen_tip",
                                                     "[BETA] Enables Streamline DLSS-G frame generation on supported RTX 40+ GPUs (auto-disabled if unsupported)."));
                 cy += 48.0f;
+                draw_toggle_row(rt, "set_rtx_rt_shadows", rx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_rt_shadows", "DXR 1.1 Ray-Traced Shadows"),
+                                nocturne::i18n::tr("launcher.settings.rtx_rt_shadows_sub", "Inline RayQuery shadows on PS2 3D geometry"),
+                                state_.settings.rtx_rt_shadows, pal, [this](bool v) {
+                                    state_.settings.rtx_rt_shadows = v;
+                                    persist_settings();
+                                });
+                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                 nocturne::i18n::tr("launcher.settings.rtx_rt_shadows_tip",
+                                                    "[BETA] Traces inline DXR 1.1 shadow rays against reconstructed 3D PS2 scene geometry."));
+                cy += 48.0f;
+                draw_toggle_row(rt, "set_rtx_rt_reflections", rx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_rt_reflections", "DXR 1.1 Ray-Traced Reflections"),
+                                nocturne::i18n::tr("launcher.settings.rtx_rt_reflections_sub", "1-bounce glossy reflections via RayQuery"),
+                                state_.settings.rtx_rt_reflections, pal, [this](bool v) {
+                                    state_.settings.rtx_rt_reflections = v;
+                                    persist_settings();
+                                });
+                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                 nocturne::i18n::tr("launcher.settings.rtx_rt_reflections_tip",
+                                                    "[BETA] Traces 1-bounce glossy reflections via inline DXR 1.1 RayQuery on RTX GPUs."));
+                cy += 48.0f;
+                draw_toggle_row(rt, "set_rtx_dlss_rr", rx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_dlss_rr", "NVIDIA DLSS Ray Reconstruction"),
+                                nocturne::i18n::tr("launcher.settings.rtx_dlss_rr_sub", "AI denoiser + upscaler for DXR shadows and reflections"),
+                                state_.settings.rtx_dlss_rr, pal, [this](bool v) {
+                                    state_.settings.rtx_dlss_rr = v;
+                                    persist_settings();
+                                });
+                register_tooltip(D2D1::RectF(rx + 6, cy, rx + cw - 6, cy + 44.0f),
+                                 nocturne::i18n::tr("launcher.settings.rtx_dlss_rr_tip",
+                                                    "[BETA] Runs Streamline DLSS Ray Reconstruction (sl.dlss_d) to denoise DXR 1.1 shadows and reflections."));
+                cy += 48.0f;
             }
             char lod_buf[24];
             std::snprintf(lod_buf, sizeof(lod_buf), "%+.1f", static_cast<double>(state_.settings.lod_bias) * 0.1);

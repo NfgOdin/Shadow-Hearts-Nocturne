@@ -62,7 +62,7 @@ enum class Command {
     // [BETA] Koudelka Item Descriptions (host/kdl_item_desc.hpp)
     ps1_item_desc,
     // [BETA] NVIDIA RTX / Streamline (NVIDIA-only branch)
-    rtx_dlss, rtx_nis_sharpen, rtx_reflex, rtx_frame_gen
+    rtx_dlss, rtx_nis_sharpen, rtx_reflex, rtx_frame_gen, rtx_rt_shadows, rtx_rt_reflections, rtx_dlss_rr
 };
 
 struct Values {
@@ -104,6 +104,9 @@ struct Values {
     int rtx_nis_sharpen = 0;        // [BETA] 0..100 Streamline NIS sharpen-only after DLSS
     int rtx_reflex = 0;             // [BETA] 0=Off, 1=On, 2=On+Boost
     bool rtx_frame_gen = false;     // [BETA] DLSS Frame Generation (RTX 40+, runtime gated)
+    bool rtx_rt_shadows = false;    // [BETA] DXR 1.1 inline RayQuery soft shadows
+    bool rtx_rt_reflections = false;// [BETA] DXR 1.1 inline RayQuery glossy reflections
+    bool rtx_dlss_rr = false;       // [BETA] Streamline DLSS Ray Reconstruction
     bool rtx_available = false;     // True when compiled with NFG_RTX on NVIDIA hardware
     bool rtx_active = false;        // True when D3D12 + Streamline presenter is running
     int fsr_upscale = 0;           // 0 = Off, 1 = Quality, 2 = Ultra

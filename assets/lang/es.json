@@ -1507,6 +1507,15 @@
     "launcher.settings.rtx_reflex_tip": "[BETA] Activa NVIDIA Reflex y marcadores PCL en GPU RTX para reducir el retraso de la cola de renderizado.",
     "launcher.settings.rtx_frame_gen": "NVIDIA DLSS Frame Generation",
     "launcher.settings.rtx_frame_gen_sub": "Generación de fotogramas por IA en RTX 40+ (se desactiva si no es compatible)",
-    "launcher.settings.rtx_frame_gen_tip": "[BETA] Activa Streamline DLSS-G en GPU RTX 40+ compatibles (desactivado automáticamente si no hay soporte)."
+    "launcher.settings.rtx_frame_gen_tip": "[BETA] Activa Streamline DLSS-G en GPU RTX 40+ compatibles (desactivado automáticamente si no hay soporte).",
+    "launcher.settings.rtx_rt_shadows": "Sombras con trazado de rayos DXR 1.1",
+    "launcher.settings.rtx_rt_shadows_sub": "Sombras RayQuery sobre geometria 3D de PS2",
+    "launcher.settings.rtx_rt_shadows_tip": "[BETA] Traza rayos de sombra DXR 1.1 sobre geometria 3D reconstruida de PS2.",
+    "launcher.settings.rtx_rt_reflections": "Reflejos con trazado de rayos DXR 1.1",
+    "launcher.settings.rtx_rt_reflections_sub": "Reflejos especulares de 1 rebote mediante RayQuery",
+    "launcher.settings.rtx_rt_reflections_tip": "[BETA] Calcula reflejos de 1 rebote con DXR 1.1 RayQuery en GPUs RTX.",
+    "launcher.settings.rtx_dlss_rr": "NVIDIA DLSS Ray Reconstruction",
+    "launcher.settings.rtx_dlss_rr_sub": "Reductor de ruido IA y reescalado para DXR",
+    "launcher.settings.rtx_dlss_rr_tip": "[BETA] Ejecuta Streamline DLSS Ray Reconstruction (sl.dlss_d) para limpiar el ruido de sombras y reflejos DXR 1.1."
   }
 }

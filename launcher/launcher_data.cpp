@@ -962,6 +962,9 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
             else if (vl == "boost" || vl == "onboost" || vl == "2") s.rtx_reflex = 2;
             else s.rtx_reflex = 0;
         } else if (k == "rtx_frame_gen") s.rtx_frame_gen = parse_bool(v, false);
+        else if (k == "rtx_rt_shadows") s.rtx_rt_shadows = parse_bool(v, false);
+        else if (k == "rtx_rt_reflections") s.rtx_rt_reflections = parse_bool(v, false);
+        else if (k == "rtx_dlss_rr") s.rtx_dlss_rr = parse_bool(v, false);
         else if (k == "hud_anchor") {
             if (vl == "off" || vl == "0") s.hud_anchor = 0;
             else if (vl == "ultrawide" || vl == "1") s.hud_anchor = 1;
@@ -1124,6 +1127,9 @@ bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s
     set("rtx_nis_sharpen", std::to_string(std::clamp(s.rtx_nis_sharpen, 0, 100)));
     set("rtx_reflex", kReflexWords[std::clamp(s.rtx_reflex, 0, 2)]);
     set("rtx_frame_gen", s.rtx_frame_gen ? "on" : "off");
+    set("rtx_rt_shadows", s.rtx_rt_shadows ? "on" : "off");
+    set("rtx_rt_reflections", s.rtx_rt_reflections ? "on" : "off");
+    set("rtx_dlss_rr", s.rtx_dlss_rr ? "on" : "off");
     set("hud_anchor", s.hud_anchor == 0 ? "off" : (s.hud_anchor == 1 ? "ultrawide" : "all"));
     set("anisotropy", std::to_string(s.anisotropy));
     set("dedither", s.dedither ? "on" : "off");

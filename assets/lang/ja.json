@@ -1507,6 +1507,15 @@
     "launcher.settings.rtx_reflex_tip": "[BETA] RTX GPU で NVIDIA Reflex と PCL 遅延マーカーを有効化し、レンダーキューの遅延を抑えます。",
     "launcher.settings.rtx_frame_gen": "NVIDIA DLSS フレーム生成",
     "launcher.settings.rtx_frame_gen_sub": "RTX 40 以降向けの AI フレーム生成 (非対応時は自動無効)",
-    "launcher.settings.rtx_frame_gen_tip": "[BETA] 対応 RTX 40 以降 GPU で Streamline DLSS-G フレーム生成を有効化します (非対応時は自動無効)。"
+    "launcher.settings.rtx_frame_gen_tip": "[BETA] 対応 RTX 40 以降 GPU で Streamline DLSS-G フレーム生成を有効化します (非対応時は自動無効)。",
+    "launcher.settings.rtx_rt_shadows": "DXR 1.1 レイトレースシャドウ",
+    "launcher.settings.rtx_rt_shadows_sub": "PS2 3D ジオメトリへのインライン RayQuery シャドウ",
+    "launcher.settings.rtx_rt_shadows_tip": "[BETA] 再構築された PS2 3D シーンに対して DXR 1.1 シャドウレイを実行します。",
+    "launcher.settings.rtx_rt_reflections": "DXR 1.1 レイトレースリフレクション",
+    "launcher.settings.rtx_rt_reflections_sub": "RayQuery による 1 バウンス光沢反射",
+    "launcher.settings.rtx_rt_reflections_tip": "[BETA] RTX GPU 上で DXR 1.1 RayQuery による 1 バウンス光沢反射を描画します。",
+    "launcher.settings.rtx_dlss_rr": "NVIDIA DLSS Ray Reconstruction",
+    "launcher.settings.rtx_dlss_rr_sub": "DXR シャドウと反射向けの AI デノイザーとアップスケーラー",
+    "launcher.settings.rtx_dlss_rr_tip": "[BETA] Streamline DLSS Ray Reconstruction (sl.dlss_d) で DXR 1.1 の影と反射のノイズを除去します。"
   }
 }

@@ -1,0 +1,70 @@
+// Written by NFG.
+#pragma once
+
+#include "nfg_rtx/rtx_device.hpp"
+
+#include <cstdint>
+#include <memory>
+
+struct ID3D12GraphicsCommandList4;
+
+namespace nfg::rtx {
+
+struct DxrTriangle {
+    float v0[3];
+    float v1[3];
+    float v2[3];
+    float albedo[3];
+    float roughness;
+    std::uint32_t flags;  // bit 0: 1 = direct RT shading (synthetic), 0 = PS2 hybrid modulation
+};
+
+struct DxrTraceDesc {
+    const DxrTriangle *triangles = nullptr;
+    std::uint32_t triangle_count = 0;
+    std::uint32_t render_w = 0;
+    std::uint32_t render_h = 0;
+    std::uint32_t frame_index = 0;
+    bool rt_shadows = true;
+    bool rt_reflections = true;
+    float roughness_bias = 0.0f;
+
+    // CPU handles on the caller's shader-visible descriptor heap for t0 (TLAS) and t1 (TriAttribs SRV).
+    std::size_t srv_t0_cpu_ptr = 0;
+    std::size_t srv_t1_cpu_ptr = 0;
+    // GPU base pointer for contiguous SRVs: t0=TLAS, t1=TriAttribs, t2=curr_color, t3=curr_depth.
+    std::uint64_t srv_table_gpu_ptr = 0;
+    // GPU base pointer for contiguous UAVs: u0=rt_color_hdr, u1=diffuse_albedo, u2=specular_albedo, u3=normal_roughness, u4=spec_hit_dist.
+    std::uint64_t uav_table_gpu_ptr = 0;
+};
+
+// Native DXR 1.1 dynamic BLAS/TLAS builder + SM 6.5 inline RayQuery pass.
+// Generates ray-traced soft directional shadows, 1-bounce glossy reflections, and linear HDR +
+// G-buffer inputs formatted directly for Streamline DLSS Ray Reconstruction (sl.dlss_d).
+class DxrScene {
+public:
+    static constexpr std::uint32_t kMaxTriangles = 32768u;
+
+    DxrScene();
+    ~DxrScene();
+
+    DxrScene(const DxrScene &) = delete;
+    DxrScene &operator=(const DxrScene &) = delete;
+
+    bool init(RtxDevice &device);
+    void shutdown();
+    bool is_initialized() const noexcept;
+
+    std::uint32_t last_triangle_count() const noexcept;
+
+    // Uploads triangles, rebuilds BLAS/TLAS, and dispatches the inline RayQuery compute pass.
+    // Caller must keep `srv_uav_heap` bound on `cmd_list` and transition t2/t3 to NON_PIXEL_SHADER_RESOURCE
+    // and u0..u4 to UNORDERED_ACCESS before calling.
+    bool build_and_trace(ID3D12GraphicsCommandList4 *cmd_list, const DxrTraceDesc &desc);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace nfg::rtx

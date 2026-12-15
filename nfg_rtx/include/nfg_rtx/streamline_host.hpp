@@ -57,6 +57,41 @@ struct DlssEvalDesc {
     bool reset = false;
 };
 
+struct DlssRrEvalDesc {
+    ID3D12Resource *color_in = nullptr;
+    std::uint32_t color_in_state = 0;
+    std::uint32_t color_in_format = 0;
+    ID3D12Resource *color_out = nullptr;
+    std::uint32_t color_out_state = 0;
+    std::uint32_t color_out_format = 0;
+    ID3D12Resource *depth = nullptr;
+    std::uint32_t depth_state = 0;
+    std::uint32_t depth_format = 0;
+    ID3D12Resource *mvec = nullptr;
+    std::uint32_t mvec_state = 0;
+    std::uint32_t mvec_format = 0;
+    ID3D12Resource *diffuse_albedo = nullptr;
+    std::uint32_t diffuse_albedo_state = 0;
+    std::uint32_t diffuse_albedo_format = 0;
+    ID3D12Resource *specular_albedo = nullptr;
+    std::uint32_t specular_albedo_state = 0;
+    std::uint32_t specular_albedo_format = 0;
+    ID3D12Resource *normal_roughness = nullptr;
+    std::uint32_t normal_roughness_state = 0;
+    std::uint32_t normal_roughness_format = 0;
+    ID3D12Resource *specular_hit_distance = nullptr;
+    std::uint32_t specular_hit_distance_state = 0;
+    std::uint32_t specular_hit_distance_format = 0;
+    std::uint32_t render_w = 0;
+    std::uint32_t render_h = 0;
+    std::uint32_t output_w = 0;
+    std::uint32_t output_h = 0;
+    float jitter_x = 0.0f;
+    float jitter_y = 0.0f;
+    bool depth_inverted = false;
+    bool reset = false;
+};
+
 struct NisEvalDesc {
     ID3D12Resource *color_in = nullptr;
     std::uint32_t color_in_state = 0;
@@ -94,9 +129,11 @@ public:
     // Query Streamline feature support (DLSS SR, DLSS RR, DLSS-G, Reflex, NIS) for the given adapter LUID.
     StreamlineFeatureStatus query_features(std::uint32_t adapter_luid_low, std::int32_t adapter_luid_high);
 
-    // DLSS / NIS / Reflex configuration & evaluation helpers.
+    // DLSS / DLSS-RR / NIS / Reflex configuration & evaluation helpers.
     DlssRenderSize query_dlss_optimal_size(DlssMode mode, std::uint32_t output_w, std::uint32_t output_h) const;
+    DlssRenderSize query_dlss_rr_optimal_size(DlssMode mode, std::uint32_t output_w, std::uint32_t output_h) const;
     bool set_dlss_options(std::uint32_t viewport_id, DlssMode mode, std::uint32_t output_w, std::uint32_t output_h, bool hdr = false);
+    bool set_dlss_rr_options(std::uint32_t viewport_id, DlssMode mode, std::uint32_t output_w, std::uint32_t output_h);
     bool set_nis_sharpen_options(std::uint32_t viewport_id, bool enabled, float sharpness, bool hdr = false);
     bool set_reflex_options(ReflexMode mode, std::uint32_t frame_limit_us = 0);
 
@@ -107,6 +144,10 @@ public:
                        void *frame_token,
                        std::uint32_t viewport_id,
                        const DlssEvalDesc &desc);
+    bool evaluate_dlss_rr(ID3D12GraphicsCommandList *cmd_list,
+                          void *frame_token,
+                          std::uint32_t viewport_id,
+                          const DlssRrEvalDesc &desc);
     bool evaluate_nis_sharpen(ID3D12GraphicsCommandList *cmd_list,
                               void *frame_token,
                               std::uint32_t viewport_id,

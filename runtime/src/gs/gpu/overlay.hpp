@@ -125,13 +125,25 @@ struct StutterCounters {
 };
 StutterCounters stutter_counters();
 
+struct ExternalPresentTriangle {
+    float v0[3];
+    float v1[3];
+    float v2[3];
+    float albedo[3];
+    float roughness;
+    std::uint32_t flags;
+};
+
 struct ExternalPresentFrame {
     const std::uint8_t *rgba8_pixels = nullptr;
+    std::uint32_t rgba8_row_pitch = 0;  // 0 = tightly packed render_w * 4
     std::uint32_t render_w = 0;
     std::uint32_t render_h = 0;
     const float *depth_r32f = nullptr;
     std::uint32_t depth_w = 0;
     std::uint32_t depth_h = 0;
+    const ExternalPresentTriangle *rt_triangles = nullptr;
+    std::uint32_t rt_triangle_count = 0;
     std::uint32_t vp_x = 0;
     std::uint32_t vp_y = 0;
     std::uint32_t vp_w = 0;
@@ -155,6 +167,7 @@ bool attach_external_present(std::uint32_t width,
                              std::uint32_t height,
                              const ExternalPresentCallbacks &callbacks,
                              bool want_depth = true);
+void set_external_present_want_rt_geometry(bool on);
 void detach_external_present();
 
 }  // namespace ps2::gs::gpu

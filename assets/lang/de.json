@@ -1507,6 +1507,15 @@
     "launcher.settings.rtx_reflex_tip": "[BETA] Aktiviert NVIDIA Reflex und PCL-Latenzmarker auf RTX-GPUs zur Reduzierung der Render-Warteschlange.",
     "launcher.settings.rtx_frame_gen": "NVIDIA DLSS Frame Generation",
     "launcher.settings.rtx_frame_gen_sub": "KI-Frame-Generierung ab RTX 40+ (falls nicht unterstützt automatisch aus)",
-    "launcher.settings.rtx_frame_gen_tip": "[BETA] Aktiviert Streamline DLSS-G Frame Generation auf unterstützten RTX 40+ GPUs (sonst automatisch deaktiviert)."
+    "launcher.settings.rtx_frame_gen_tip": "[BETA] Aktiviert Streamline DLSS-G Frame Generation auf unterstützten RTX 40+ GPUs (sonst automatisch deaktiviert).",
+    "launcher.settings.rtx_rt_shadows": "DXR 1.1 Raytracing-Schatten",
+    "launcher.settings.rtx_rt_shadows_sub": "Inline-RayQuery-Schatten auf PS2-3D-Geometrie",
+    "launcher.settings.rtx_rt_shadows_tip": "[BETA] Verfolgt DXR 1.1 Schattenstrahlen ueber rekonstruierte PS2-3D-Szenengeometrie.",
+    "launcher.settings.rtx_rt_reflections": "DXR 1.1 Raytracing-Reflexionen",
+    "launcher.settings.rtx_rt_reflections_sub": "1-Bounce-Glanzreflexionen per RayQuery",
+    "launcher.settings.rtx_rt_reflections_tip": "[BETA] Berechnet 1-Bounce-Glanzreflexionen ueber DXR 1.1 RayQuery auf RTX-GPUs.",
+    "launcher.settings.rtx_dlss_rr": "NVIDIA DLSS Ray Reconstruction",
+    "launcher.settings.rtx_dlss_rr_sub": "KI-Denoiser und Upscaler fuer DXR-Schatten und -Reflexionen",
+    "launcher.settings.rtx_dlss_rr_tip": "[BETA] Nutzt Streamline DLSS Ray Reconstruction (sl.dlss_d) zum Entrauschen von DXR 1.1 Schatten und Reflexionen."
   }
 }

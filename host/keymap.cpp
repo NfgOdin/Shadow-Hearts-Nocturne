@@ -647,6 +647,21 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             config.rtx_frame_gen = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
             continue;
         }
+        if (name == "rtxrtshadows") {
+            const std::string v = squash(value);
+            config.rtx_rt_shadows = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
+        if (name == "rtxrtreflections") {
+            const std::string v = squash(value);
+            config.rtx_rt_reflections = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
+        if (name == "rtxdlssrr") {
+            const std::string v = squash(value);
+            config.rtx_dlss_rr = (v == "on" || v == "yes" || v == "1" || v == "true") ? 1 : 0;
+            continue;
+        }
         if (name == "autosave") {
             const std::string v = squash(value);
             if (v == "on" || v == "yes" || v == "1" || v == "true") config.autosave = 1;

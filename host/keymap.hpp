@@ -61,6 +61,9 @@ struct Config {
     int rtx_nis_sharpen = 0;   // [BETA] 0..100 (Streamline NIS sharpen-only after DLSS)
     int rtx_reflex = 0;        // [BETA] 0=off, 1=On, 2=On+Boost
     int rtx_frame_gen = 0;     // [BETA] 0=off, 1=On (DLSS-G, RTX 40+ runtime gated)
+    int rtx_rt_shadows = 0;    // [BETA] 0=off, 1=On (DXR 1.1 inline RayQuery soft shadows)
+    int rtx_rt_reflections = 0;// [BETA] 0=off, 1=On (DXR 1.1 inline RayQuery glossy reflections)
+    int rtx_dlss_rr = 0;       // [BETA] 0=off, 1=On (Streamline DLSS Ray Reconstruction)
     int dedither = 1;          // 1 = 24-Bit Smooth De-Dither (default ON), 0 = Authentic PS1 4x4 Bayer Dither
     int visual_preset = 0;     // 0 = Custom/Raw, 1 = Gothic Noir, 2 = Crisp Classic, 3 = Vibrant HD
     int cas_sharpen = 0;       // Wave G: AMD CAS Contrast-Adaptive Sharpening (0..100%; 1 treated as 50% for Koudelka legacy)

@@ -7,11 +7,14 @@
 namespace nfg::ps2_rtx {
 
 struct Settings {
-    int dlss_mode = 0;      // 0=Off, 1=DLAA, 2=Quality, 3=Balanced, 4=Performance, 5=UltraPerformance
-    int nis_sharpen = 0;    // 0..100 (0 = Off)
-    int reflex_mode = 0;    // 0=Off, 1=On, 2=On+Boost
-    bool frame_gen = false; // DLSS-G (RTX 40+ only, runtime-gated)
-    bool vsync = false;     // Matches present_mode == Fifo
+    int dlss_mode = 0;         // 0=Off, 1=DLAA, 2=Quality, 3=Balanced, 4=Performance, 5=UltraPerformance
+    int nis_sharpen = 0;       // 0..100 (0 = Off)
+    int reflex_mode = 0;       // 0=Off, 1=On, 2=On+Boost
+    bool frame_gen = false;    // DLSS-G (RTX 40+ only, runtime-gated)
+    bool rt_shadows = false;   // [BETA] DXR 1.1 inline RayQuery soft directional shadows
+    bool rt_reflections = false; // [BETA] DXR 1.1 inline RayQuery glossy reflections
+    bool dlss_rr = false;      // [BETA] Streamline DLSS Ray Reconstruction (sl.dlss_d)
+    bool vsync = false;        // Matches present_mode == Fifo
 };
 
 struct HudStats {
@@ -22,6 +25,12 @@ struct HudStats {
     bool frame_gen_active = false;
     bool frame_gen_supported = false;
     bool frame_gen_requested = false;
+    bool dxr_active = false;
+    bool rt_shadows_on = false;
+    bool rt_reflections_on = false;
+    bool dlss_rr_active = false;
+    bool dlss_rr_supported = false;
+    bool dlss_rr_requested = false;
     bool vram_fallback = false;
     bool has_depth = false;
     bool cut_reset_now = false;
@@ -32,7 +41,10 @@ struct HudStats {
     const char *dlss_requested_label = "Off";
     const char *dlss_effective_label = "Off";
     const char *dlss_status = "Off";
+    const char *dxr_status = "Off";
+    const char *dlss_rr_status = "Off";
     const char *reflex_label = "Off";
+    std::uint32_t dxr_triangles = 0;
     std::uint32_t render_w = 0;
     std::uint32_t render_h = 0;
     std::uint32_t output_w = 0;

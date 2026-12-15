@@ -118,8 +118,8 @@ struct ExternalPresentState {
     std::uint64_t color_readback_bytes = 0;
     WGPUBuffer depth_readback = nullptr;
     std::uint64_t depth_readback_bytes = 0;
-    std::vector<std::uint8_t> color_cpu;
-    std::vector<float> depth_cpu;
+    std::atomic<bool> want_rt_geometry{false};
+    std::vector<ExternalPresentTriangle> rt_tris;
 };
 ExternalPresentState g_ext;
 WGPURenderPipeline g_blit = nullptr;
@@ -2641,6 +2641,62 @@ void flush_batch() {
         return;
     }
     const std::uint32_t prims = static_cast<std::uint32_t>(b.prims.size() / kPrimWords);
+    if (g_ext.active && g_ext.want_rt_geometry.load(std::memory_order_relaxed) &&
+        !ps2::fmv_active() && b.zwrite && !b.setups.empty() && g_ext.rt_tris.size() < 32768u) {
+        const float fb_w = static_cast<float>(std::max<std::uint32_t>(b.fbw * 64u, 640u));
+        const float fb_h = static_cast<float>(std::max<std::uint32_t>(g_last_height, 448u));
+        const float aspect = fb_w / fb_h;
+        constexpr float kTanHalfFov = 0.41421356f;
+        const std::uint32_t setup_count = static_cast<std::uint32_t>(b.setups.size() / kSetupWords);
+        for (std::uint32_t pi = 0; pi < prims && g_ext.rt_tris.size() < 32768u; ++pi) {
+            const std::uint32_t *rec = b.prims.data() + static_cast<std::size_t>(pi) * kPrimWords;
+            if ((rec[1] & kKindMask) != 0u || rec[0] >= setup_count) continue;
+            const float x0 = u2f(rec[4]), y0 = u2f(rec[5]);
+            const float x1 = u2f(rec[6]), y1 = u2f(rec[7]);
+            const float x2 = u2f(rec[8]), y2 = u2f(rec[9]);
+            const float area2 = std::fabs((x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0));
+            if (area2 < 2.0f || area2 > fb_w * fb_h * 0.90f) continue;
+
+            const std::uint32_t *st = b.setups.data() + static_cast<std::size_t>(rec[0]) * kSetupWords;
+            const std::uint32_t zmax = st[23];
+            const double inv_zmax = zmax ? (1.0 / static_cast<double>(zmax)) : (1.0 / 4294967295.0);
+            const double z0_d = static_cast<double>(rec[24]);
+            const float z_norms[3] = {
+                std::clamp(static_cast<float>(z0_d * inv_zmax), 0.0f, 1.0f),
+                std::clamp(static_cast<float>((z0_d + static_cast<double>(u2f(rec[25]))) * inv_zmax), 0.0f, 1.0f),
+                std::clamp(static_cast<float>((z0_d + static_cast<double>(u2f(rec[26]))) * inv_zmax), 0.0f, 1.0f),
+            };
+            const float sx[3] = {x0, x1, x2};
+            const float sy[3] = {y0, y1, y2};
+
+            ExternalPresentTriangle tri{};
+            auto fill_v = [&](int c, float out_v[3]) {
+                const float ndc_x = (sx[c] / fb_w) * 2.0f - 1.0f;
+                const float ndc_y = 1.0f - (sy[c] / fb_h) * 2.0f;
+                const float vz = 0.5f + (1.0f - z_norms[c]) * 49.5f;
+                out_v[0] = ndc_x * vz * kTanHalfFov * aspect;
+                out_v[1] = ndc_y * vz * kTanHalfFov;
+                out_v[2] = vz;
+            };
+            fill_v(0, tri.v0);
+            fill_v(1, tri.v1);
+            fill_v(2, tri.v2);
+
+            float cr = 0.0f, cg = 0.0f, cb_col = 0.0f;
+            for (int c = 0; c < 3; ++c) {
+                const std::uint32_t col = rec[12 + c];
+                cr += static_cast<float>(col & 0xFFu) * (1.0f / 255.0f);
+                cg += static_cast<float>((col >> 8u) & 0xFFu) * (1.0f / 255.0f);
+                cb_col += static_cast<float>((col >> 16u) & 0xFFu) * (1.0f / 255.0f);
+            }
+            tri.albedo[0] = std::clamp(cr * (1.0f / 3.0f), 0.02f, 1.0f);
+            tri.albedo[1] = std::clamp(cg * (1.0f / 3.0f), 0.02f, 1.0f);
+            tri.albedo[2] = std::clamp(cb_col * (1.0f / 3.0f), 0.02f, 1.0f);
+            tri.roughness = 0.35f;
+            tri.flags = 0u;
+            g_ext.rt_tris.push_back(tri);
+        }
+    }
     if (native_scale::census_on()) {  // PS2_SCALE_CENSUS=1: which sprite batches shrink, stretch or copy a drawn picture (native_scale.hpp)
         const native_scale::Bounds nb = native_scale::sprite_bounds(b.prims.data(), prims, kPrimWords, b.setups.data(), kSetupWords);
         if (nb.ok) {
@@ -6830,12 +6886,17 @@ bool attach_external_present(std::uint32_t width,
     return true;
 }
 
+void set_external_present_want_rt_geometry(bool on) {
+    g_ext.want_rt_geometry.store(on, std::memory_order_relaxed);
+    if (!on) g_ext.rt_tris.clear();
+}
+
 void detach_external_present() {
     if (!g_ext.active) return;
     post::drain();
     release_ext_targets();
-    g_ext.color_cpu.clear();
-    g_ext.depth_cpu.clear();
+    g_ext.want_rt_geometry.store(false, std::memory_order_relaxed);
+    g_ext.rt_tris.clear();
     g_ext.active = false;
     g_ext.want_depth = false;
     g_ext.cb = {};
@@ -7257,65 +7318,50 @@ bool present(const DisplaySource &src) {
         while (!color_map.done || !depth_map.done) pump();
 
         const void *cmapped = color_map.ok ? wgpuBufferGetConstMappedRange(g_ext.color_readback, 0, color_map_bytes) : nullptr;
-        g_ext.color_cpu.resize(static_cast<std::size_t>(ext_rw) * ext_rh * 4u);
+        const void *dmapped = copy_depth && depth_map.ok ? wgpuBufferGetConstMappedRange(g_ext.depth_readback, 0, depth_bytes) : nullptr;
+        const float *depth_ptr = static_cast<const float *>(dmapped);
+        bool presented = false;
         if (cmapped) {
-            const std::uint8_t *src_bytes = static_cast<const std::uint8_t *>(cmapped);
-            const std::size_t tight_row = static_cast<std::size_t>(ext_rw) * 4u;
-            if (row_pitch == tight_row) {
-                std::memcpy(g_ext.color_cpu.data(), src_bytes, g_ext.color_cpu.size());
-            } else {
-                for (std::uint32_t y = 0; y < ext_rh; ++y) {
-                    std::memcpy(g_ext.color_cpu.data() + static_cast<std::size_t>(y) * tight_row,
-                                src_bytes + static_cast<std::size_t>(y) * row_pitch, tight_row);
+            float win_vx = 0.0f, win_vy = 0.0f, win_vw = sw, win_vh = sh;
+            if (draw_hd_fmv_ext) {
+                const float raw_ar = static_cast<float>(g_fmv.width) / static_cast<float>(g_fmv.height);
+                const float nat_ar = (raw_ar >= 1.05f && raw_ar <= 1.48f) ? (4.0f / 3.0f) : raw_ar;
+                const float fmv_aspect = vp.fmv_keep_43 ? (4.0f / 3.0f) : nat_ar;
+                if ((vp.aspect_mode != 2 || vp.fmv_keep_43) && sh > 0.0f) {
+                    win_vw = std::min(sw, sh * fmv_aspect);
+                    win_vh = win_vw / fmv_aspect;
+                    win_vx = (sw - win_vw) * 0.5f;
+                    win_vy = (sh - win_vh) * 0.5f;
                 }
-            }
-        }
-        if (color_map.ok) wgpuBufferUnmap(g_ext.color_readback);
-
-        const float *depth_ptr = nullptr;
-        if (copy_depth) {
-            const void *dmapped = depth_map.ok ? wgpuBufferGetConstMappedRange(g_ext.depth_readback, 0, depth_bytes) : nullptr;
-            if (dmapped) {
-                g_ext.depth_cpu.resize(static_cast<std::size_t>(g_depth_w) * g_depth_h);
-                std::memcpy(g_ext.depth_cpu.data(), dmapped, depth_bytes);
-                depth_ptr = g_ext.depth_cpu.data();
-            }
-            if (depth_map.ok) wgpuBufferUnmap(g_ext.depth_readback);
-        }
-
-        float win_vx = 0.0f, win_vy = 0.0f, win_vw = sw, win_vh = sh;
-        if (draw_hd_fmv_ext) {
-            const float raw_ar = static_cast<float>(g_fmv.width) / static_cast<float>(g_fmv.height);
-            const float nat_ar = (raw_ar >= 1.05f && raw_ar <= 1.48f) ? (4.0f / 3.0f) : raw_ar;
-            const float fmv_aspect = vp.fmv_keep_43 ? (4.0f / 3.0f) : nat_ar;
-            if ((vp.aspect_mode != 2 || vp.fmv_keep_43) && sh > 0.0f) {
-                win_vw = std::min(sw, sh * fmv_aspect);
-                win_vh = win_vw / fmv_aspect;
+            } else if ((vp.aspect_mode != 2 || (vp.fmv_keep_43 && ps2::fmv_active())) && sh > 0.0f) {
+                const float aspect = ps2::effective_present_aspect(vp, sw / sh);
+                win_vw = std::min(sw, sh * aspect);
+                win_vh = win_vw / aspect;
                 win_vx = (sw - win_vw) * 0.5f;
                 win_vy = (sh - win_vh) * 0.5f;
             }
-        } else if ((vp.aspect_mode != 2 || (vp.fmv_keep_43 && ps2::fmv_active())) && sh > 0.0f) {
-            const float aspect = ps2::effective_present_aspect(vp, sw / sh);
-            win_vw = std::min(sw, sh * aspect);
-            win_vh = win_vw / aspect;
-            win_vx = (sw - win_vw) * 0.5f;
-            win_vy = (sh - win_vh) * 0.5f;
+            ExternalPresentFrame ext_frame{};
+            ext_frame.rgba8_pixels = static_cast<const std::uint8_t *>(cmapped);
+            ext_frame.rgba8_row_pitch = static_cast<std::uint32_t>(row_pitch);
+            ext_frame.render_w = ext_rw;
+            ext_frame.render_h = ext_rh;
+            ext_frame.depth_r32f = depth_ptr;
+            ext_frame.depth_w = depth_ptr ? g_depth_w : 0u;
+            ext_frame.depth_h = depth_ptr ? g_depth_h : 0u;
+            ext_frame.rt_triangles = g_ext.rt_tris.empty() ? nullptr : g_ext.rt_tris.data();
+            ext_frame.rt_triangle_count = static_cast<std::uint32_t>(g_ext.rt_tris.size());
+            ext_frame.vp_x = static_cast<std::uint32_t>(std::max(0.0f, win_vx));
+            ext_frame.vp_y = static_cast<std::uint32_t>(std::max(0.0f, win_vy));
+            ext_frame.vp_w = static_cast<std::uint32_t>(std::max(1.0f, win_vw));
+            ext_frame.vp_h = static_cast<std::uint32_t>(std::max(1.0f, win_vh));
+            ext_frame.is_fmv = draw_hd_fmv_ext || ps2::fmv_active();
+            if (log.on) log.lap(log.submit);
+            presented = g_ext.cb.on_present(g_ext.cb.user, ext_frame);
         }
-        ExternalPresentFrame ext_frame{};
-        ext_frame.rgba8_pixels = g_ext.color_cpu.data();
-        ext_frame.render_w = ext_rw;
-        ext_frame.render_h = ext_rh;
-        ext_frame.depth_r32f = depth_ptr;
-        ext_frame.depth_w = depth_ptr ? g_depth_w : 0u;
-        ext_frame.depth_h = depth_ptr ? g_depth_h : 0u;
-        ext_frame.vp_x = static_cast<std::uint32_t>(std::max(0.0f, win_vx));
-        ext_frame.vp_y = static_cast<std::uint32_t>(std::max(0.0f, win_vy));
-        ext_frame.vp_w = static_cast<std::uint32_t>(std::max(1.0f, win_vw));
-        ext_frame.vp_h = static_cast<std::uint32_t>(std::max(1.0f, win_vh));
-        ext_frame.is_fmv = draw_hd_fmv_ext || ps2::fmv_active();
-        if (log.on) log.lap(log.submit);
-        const bool presented = g_ext.cb.on_present(g_ext.cb.user, ext_frame);
-        if (log.on) log.lap(log.present);
+        g_ext.rt_tris.clear();
+        if (color_map.ok) wgpuBufferUnmap(g_ext.color_readback);
+        if (copy_depth && depth_map.ok) wgpuBufferUnmap(g_ext.depth_readback);
+        if (cmapped && log.on) log.lap(log.present);
         return presented;
     }
     static FakeStatus fake;

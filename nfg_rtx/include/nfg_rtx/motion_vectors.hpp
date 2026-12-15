@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 struct ID3D12DescriptorHeap;
 struct ID3D12GraphicsCommandList;
@@ -45,6 +46,15 @@ public:
                                   std::uint32_t height,
                                   float *out_mean_delta = nullptr,
                                   float threshold = 0.22f) noexcept;
+
+    // Thumbnail-cached strided cut detector (avoids copying the full previous frame in CPU RAM).
+    static bool compute_cut_reset_strided(const std::uint8_t *curr_rgba,
+                                          std::uint32_t curr_row_pitch,
+                                          std::uint32_t width,
+                                          std::uint32_t height,
+                                          std::vector<float> &prev_luma_thumb,
+                                          float *out_mean_delta = nullptr,
+                                          float threshold = 0.22f);
 
 private:
     struct Impl;

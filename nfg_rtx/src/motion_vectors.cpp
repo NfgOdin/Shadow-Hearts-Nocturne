@@ -315,4 +315,53 @@ bool MotionVectorPass::compute_cut_reset(const std::uint8_t *curr_rgba,
     return mean_delta > threshold;
 }
 
+bool MotionVectorPass::compute_cut_reset_strided(const std::uint8_t *curr_rgba,
+                                                 std::uint32_t curr_row_pitch,
+                                                 std::uint32_t width,
+                                                 std::uint32_t height,
+                                                 std::vector<float> &prev_luma_thumb,
+                                                 float *out_mean_delta,
+                                                 float threshold) {
+    if (out_mean_delta) *out_mean_delta = 0.0f;
+    if (!curr_rgba || width == 0 || height == 0) {
+        prev_luma_thumb.clear();
+        return true;
+    }
+
+    const std::uint32_t tight_pitch = width * 4u;
+    const std::uint32_t pitch = (curr_row_pitch >= tight_pitch) ? curr_row_pitch : tight_pitch;
+    const std::uint32_t step_x = std::max(1u, width / 64u);
+    const std::uint32_t step_y = std::max(1u, height / 64u);
+    const std::uint32_t cols = (width + step_x - 1u) / step_x;
+    const std::uint32_t rows = (height + step_y - 1u) / step_y;
+    const std::size_t thumb_count = static_cast<std::size_t>(cols) * rows;
+
+    const bool had_prev = (prev_luma_thumb.size() == thumb_count);
+    if (!had_prev) {
+        prev_luma_thumb.resize(thumb_count);
+    }
+
+    double sum_diff = 0.0;
+    std::size_t idx_t = 0;
+    for (std::uint32_t y = 0; y < height; y += step_y) {
+        const std::uint8_t *row = curr_rgba + static_cast<std::size_t>(y) * pitch;
+        for (std::uint32_t x = 0; x < width; x += step_x) {
+            const std::size_t px = static_cast<std::size_t>(x) * 4u;
+            const float lc = static_cast<float>(
+                (0.299 * row[px + 0] + 0.587 * row[px + 1] + 0.114 * row[px + 2]) * (1.0 / 255.0));
+            if (had_prev) {
+                sum_diff += std::fabs(static_cast<double>(lc - prev_luma_thumb[idx_t]));
+            }
+            prev_luma_thumb[idx_t++] = lc;
+        }
+    }
+
+    if (!had_prev || thumb_count == 0) {
+        return true;
+    }
+    const float mean_delta = static_cast<float>(sum_diff / static_cast<double>(thumb_count));
+    if (out_mean_delta) *out_mean_delta = mean_delta;
+    return mean_delta > threshold;
+}
+
 }  // namespace nfg::rtx

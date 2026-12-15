@@ -27,8 +27,8 @@ struct RtxConfig {
     ReflexMode reflex_mode = ReflexMode::OnBoost;
     bool frame_gen = false;            // DLSS-G (RTX 40+ Ada/Blackwell only; auto-gated at runtime)
     bool ray_reconstruction = false;   // DLSS-RR (RTX 20+ Tensor Cores; replaces NRD + DLSS SR)
-    bool rt_shadows = true;
-    bool rt_reflections = true;
+    bool rt_shadows = false;
+    bool rt_reflections = false;
     bool rt_gi = false;
     bool rtxdi_enabled = false;
     int rt_max_bounces = 1;
@@ -88,9 +88,14 @@ struct RtxFrameStats {
     bool nis_ran = false;
     bool cut_reset = false;
     bool vram_capped = false;
+    bool dxr_active = false;
+    bool dlss_rr_ran = false;
+    std::uint32_t dxr_triangles = 0;
     DlssMode requested_dlss = DlssMode::Off;
     DlssMode effective_dlss = DlssMode::Off;
     const char *dlss_status = "Off";
+    const char *dxr_status = "Off";
+    const char *dlss_rr_status = "Off";
     std::uint32_t ngx_min_w = 0;
     std::uint32_t ngx_min_h = 0;
     std::uint32_t ngx_max_w = 0;

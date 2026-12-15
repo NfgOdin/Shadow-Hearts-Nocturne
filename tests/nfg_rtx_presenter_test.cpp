@@ -580,6 +580,195 @@ int main(int argc, char **argv) {
         }
     }
 
+    // Test 6D: Milestone 2.3 strided RGBA8 pitch + half-res GPU depth prep
+    {
+        cfg.dlss_mode = nfg::rtx::DlssMode::Quality;
+        cfg.nis_sharpen = false;
+        if (!presenter.update_config(cfg, 1920u, 1080u)) {
+            std::fprintf(stderr, "[FAIL] Test 6D update_config failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        std::vector<std::uint8_t> rgba_tight;
+        std::vector<float> depth_full;
+        render_synthetic_scene(1280u, 896u, 440, 280, 360, false, rgba_tight, depth_full);
+        const std::uint32_t custom_pitch = 1280u * 4u + 256u;
+        std::vector<std::uint8_t> rgba_strided(static_cast<std::size_t>(custom_pitch) * 896u, 0u);
+        for (std::uint32_t y = 0; y < 896u; ++y) {
+            std::memcpy(rgba_strided.data() + static_cast<std::size_t>(y) * custom_pitch,
+                        rgba_tight.data() + static_cast<std::size_t>(y) * 1280u * 4u,
+                        1280u * 4u);
+        }
+        std::vector<float> depth_half(640u * 448u, 0.5f);
+        for (std::uint32_t y = 0; y < 448u; ++y) {
+            for (std::uint32_t x = 0; x < 640u; ++x) {
+                depth_half[static_cast<std::size_t>(y) * 640u + x] =
+                    depth_full[static_cast<std::size_t>(y * 2u) * 1280u + (x * 2u)];
+            }
+        }
+        nfg::rtx::RtxFrameSubmitDesc d6d{};
+        d6d.rgba8_pixels = rgba_strided.data();
+        d6d.rgba8_row_pitch = custom_pitch;
+        d6d.render_w = 1280u;
+        d6d.render_h = 896u;
+        d6d.depth_r32f = depth_half.data();
+        d6d.depth_w = 640u;
+        d6d.depth_h = 448u;
+        d6d.force_reset = true;
+        if (!presenter.submit_frame_ex(d6d)) {
+            std::fprintf(stderr, "[FAIL] Test 6D submit_frame_ex failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        std::vector<std::uint8_t> out6d;
+        std::uint32_t w6d = 0, h6d = 0;
+        if (!presenter.readback_present_rgba8(out6d, w6d, h6d)) {
+            std::fprintf(stderr, "[FAIL] Test 6D readback failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        const double l6d = region_mean_luma(out6d, w6d, 700, 380, 1150, 740);
+        std::printf("[Test 6D] Strided+HalfResDepth 1280x896->1920x1080 dlss=%d depth=%ux%u fg_luma=%.1f\n",
+                    presenter.last_stats().dlss_ran ? 1 : 0,
+                    presenter.last_stats().depth_w, presenter.last_stats().depth_h, l6d);
+        if (!presenter.last_stats().dlss_ran || presenter.last_stats().depth_w != 640u || l6d < 60.0) {
+            std::fprintf(stderr, "[FAIL] Test 6D strided + half-res GPU depth prep failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+    }
+
+    // Test 7: Phase 3 DXR 1.1 BLAS/TLAS + Inline RayQuery Shadows/Reflections + Streamline DLSS-RR
+    if (dev.capabilities().dxr_tier >= 11 && sl.status().dlss_rr) {
+        const auto opt_rr = sl.query_dlss_rr_optimal_size(nfg::rtx::DlssMode::Quality, 1920u, 1080u);
+        const std::uint32_t rt_w = opt_rr.valid ? opt_rr.width : 1280u;
+        const std::uint32_t rt_h = opt_rr.valid ? opt_rr.height : 720u;
+
+        std::vector<nfg::rtx::DxrTriangle> scene_tris;
+        auto push_quad = [&](const float a[3], const float b[3], const float c[3], const float d[3],
+                             float ar, float ag, float ab, float rough) {
+            nfg::rtx::DxrTriangle t0{{a[0], a[1], a[2]}, {b[0], b[1], b[2]}, {c[0], c[1], c[2]}, {ar, ag, ab}, rough, 1u};
+            nfg::rtx::DxrTriangle t1{{a[0], a[1], a[2]}, {c[0], c[1], c[2]}, {d[0], d[1], d[2]}, {ar, ag, ab}, rough, 1u};
+            scene_tris.push_back(t0);
+            scene_tris.push_back(t1);
+        };
+        // Floor plane at y = -1.5
+        const float fl_a[3] = {-4.0f, -1.5f, 3.0f}, fl_b[3] = {4.0f, -1.5f, 3.0f},
+                    fl_c[3] = {4.0f, -1.5f, 9.0f},  fl_d[3] = {-4.0f, -1.5f, 9.0f};
+        push_quad(fl_a, fl_b, fl_c, fl_d, 0.72f, 0.72f, 0.74f, 0.14f);
+        // Glossy back wall for visible reflection rays
+        const float wl_a[3] = {-4.0f, -1.5f, 8.8f}, wl_b[3] = {4.0f, -1.5f, 8.8f},
+                    wl_c[3] = {4.0f,  2.2f, 8.8f}, wl_d[3] = {-4.0f, 2.2f, 8.8f};
+        push_quad(wl_a, wl_b, wl_c, wl_d, 0.18f, 0.78f, 0.28f, 0.25f);
+        // Floating shadow blocker above floor point (-0.5, -1.5, 6.0) toward key light L=(0.42,0.80,-0.43)
+        const float bk_a[3] = {-0.2f, 0.5f, 4.2f}, bk_b[3] = {1.3f, 0.5f, 4.2f},
+                    bk_c[3] = {1.3f, 0.5f, 5.7f},  bk_d[3] = {-0.2f, 0.5f, 5.7f};
+        push_quad(bk_a, bk_b, bk_c, bk_d, 0.85f, 0.35f, 0.20f, 0.45f);
+
+        std::vector<std::uint8_t> blank_rgb(static_cast<std::size_t>(rt_w) * rt_h * 4u, 25u);
+        std::vector<float> flat_z(static_cast<std::size_t>(rt_w) * rt_h, 0.5f);
+
+        cfg.dlss_mode = nfg::rtx::DlssMode::Quality;
+        cfg.rt_shadows = true;
+        cfg.rt_reflections = true;
+        cfg.ray_reconstruction = true;
+        cfg.nis_sharpen = false;
+        if (!presenter.update_config(cfg, 1920u, 1080u)) {
+            std::fprintf(stderr, "[FAIL] Test 7 update_config failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+
+        for (int f = 0; f < 4; ++f) {
+            nfg::rtx::RtxFrameSubmitDesc d7{};
+            d7.rgba8_pixels = blank_rgb.data();
+            d7.render_w = rt_w;
+            d7.render_h = rt_h;
+            d7.depth_r32f = flat_z.data();
+            d7.depth_w = rt_w;
+            d7.depth_h = rt_h;
+            d7.rt_triangles = scene_tris.data();
+            d7.rt_triangle_count = static_cast<std::uint32_t>(scene_tris.size());
+            d7.force_reset = (f == 0);
+            if (!presenter.submit_frame_ex(d7)) {
+                std::fprintf(stderr, "[FAIL] Test 7 submit_frame_ex failed at frame %d\n", f);
+                sl.shutdown();
+                presenter.shutdown();
+                dev.shutdown();
+                return 1;
+            }
+        }
+        const auto st7 = presenter.last_stats();
+        std::vector<std::uint8_t> out7;
+        std::uint32_t w7 = 0, h7 = 0;
+        if (!presenter.readback_present_rgba8(out7, w7, h7)) {
+            std::fprintf(stderr, "[FAIL] Test 7 readback failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        const double sh_luma = region_mean_luma(out7, w7, 810, 840, 890, 890);
+        const double lit_luma = region_mean_luma(out7, w7, 440, 840, 520, 890);
+        std::printf("[Test 7] DXR 1.1 + DLSS-RR (%ux%u->%ux%u): dxr=%d tris=%u dlss_rr=%d (%s) shadow=%.1f lit=%.1f\n",
+                    rt_w, rt_h, w7, h7,
+                    st7.dxr_active ? 1 : 0, st7.dxr_triangles,
+                    st7.dlss_rr_ran ? 1 : 0, st7.dlss_rr_status,
+                    sh_luma, lit_luma);
+        if (!st7.dxr_active || st7.dxr_triangles != 6u || !st7.dlss_rr_ran || !(lit_luma > sh_luma * 1.4)) {
+            std::fprintf(stderr, "[FAIL] Test 7 DXR 1.1 shadow contrast or DLSS-RR check failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+
+        // Verify clean mode transition back from DLSS-RR -> DLSS SR -> Off before slShutdown
+        cfg.rt_shadows = false;
+        cfg.rt_reflections = false;
+        cfg.ray_reconstruction = false;
+        cfg.dlss_mode = nfg::rtx::DlssMode::Quality;
+        if (!presenter.update_config(cfg, 1920u, 1080u)) {
+            std::fprintf(stderr, "[FAIL] Test 7 transition back to DLSS SR failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+        std::vector<std::uint8_t> rgba_sr;
+        std::vector<float> depth_sr;
+        render_synthetic_scene(1280u, 896u, 440, 280, 360, false, rgba_sr, depth_sr);
+        nfg::rtx::RtxFrameSubmitDesc d_sr{};
+        d_sr.rgba8_pixels = rgba_sr.data();
+        d_sr.render_w = 1280u;
+        d_sr.render_h = 896u;
+        d_sr.depth_r32f = depth_sr.data();
+        d_sr.depth_w = 1280u;
+        d_sr.depth_h = 896u;
+        d_sr.force_reset = true;
+        if (!presenter.submit_frame_ex(d_sr) || presenter.last_stats().dxr_active ||
+            presenter.last_stats().dlss_rr_ran || !presenter.last_stats().dlss_ran) {
+            std::fprintf(stderr, "[FAIL] Test 7 clean DLSS-RR -> DLSS SR transition check failed\n");
+            sl.shutdown();
+            presenter.shutdown();
+            dev.shutdown();
+            return 1;
+        }
+    } else {
+        std::printf("[Test 7] Skipped (dxr_tier=%d, dlss_rr=%d)\n",
+                    dev.capabilities().dxr_tier, sl.status().dlss_rr ? 1 : 0);
+    }
+
     // Test 4: Clean Shutdown (sl.shutdown() before destroying D3D12 presenter & device)
     dev.wait_idle();
     sl.shutdown();

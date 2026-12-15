@@ -1,6 +1,7 @@
 // Written by NFG.
 #pragma once
 
+#include "nfg_rtx/dxr_scene.hpp"
 #include "nfg_rtx/motion_vectors.hpp"
 #include "nfg_rtx/rtx_config.hpp"
 #include "nfg_rtx/rtx_device.hpp"
@@ -14,6 +15,7 @@ namespace nfg::rtx {
 
 struct RtxFrameSubmitDesc {
     const std::uint8_t *rgba8_pixels = nullptr;
+    std::uint32_t rgba8_row_pitch = 0;  // 0 = tightly packed render_w * 4
     std::uint32_t render_w = 0;
     std::uint32_t render_h = 0;
     const float *depth_r32f = nullptr;
@@ -24,6 +26,9 @@ struct RtxFrameSubmitDesc {
     std::uint32_t vp_y = 0;
     std::uint32_t vp_w = 0;
     std::uint32_t vp_h = 0;
+    // Optional per-frame 3D triangles (view space) for DXR 1.1 shadows/reflections + DLSS-RR.
+    const DxrTriangle *rt_triangles = nullptr;
+    std::uint32_t rt_triangle_count = 0;
     bool force_reset = false;
     bool present_vsync = false;
 };

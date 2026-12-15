@@ -38,13 +38,13 @@ constexpr Command kMainCmds[kMainEntries] = {
 constexpr const char *kMainKeys[kMainEntries] = {"F1", "Ctrl+Num", "Shift+Num", "", "F4", "F12", "", "", "", "", "", "", ""};
 
 // Settings > Graphics Tab (Beta toggle, Display, Resolution, Widescreen, FMV, 60 FPS, GPU Backend, NFG-HWGS, Arachnophobia, Foliage Sway, HUD, Stutter Log + Back = 31)
-constexpr int kGfxEntries = 35;
+constexpr int kGfxEntries = 38;
 constexpr Command kGfxCmds[kGfxEntries] = {
     Command::experimental_beta,
     Command::gfx_preset, Command::scale_pow2, Command::scale_custom_begin, Command::adaptive_scale, Command::present_mode,
     Command::aspect, Command::true_widescreen, Command::fmv_keep_43, Command::fmv_upscale, Command::fmv_deblock, Command::fmv_sharpness, Command::fmv_split_preview, Command::gameplay_60fps, Command::hud_anchor, Command::arachnophobia, Command::foliage_sway, Command::fullscreen,
     Command::gpu_adapter, Command::gpu_api, Command::gpu_submit, Command::gpu_binning, Command::nfg_hwgs, Command::nfg_hwgs_msaa,
-    Command::rtx_dlss, Command::rtx_nis_sharpen, Command::rtx_reflex, Command::rtx_frame_gen,
+    Command::rtx_dlss, Command::rtx_nis_sharpen, Command::rtx_reflex, Command::rtx_frame_gen, Command::rtx_rt_shadows, Command::rtx_rt_reflections, Command::rtx_dlss_rr,
     Command::perf_hud, Command::stutter_log, Command::ring_hud, Command::strict_ring, Command::title_perf, Command::reset_graphics, Command::none
 };
 
@@ -141,6 +141,9 @@ bool is_beta_command(Command c) {
     case Command::rtx_nis_sharpen:
     case Command::rtx_reflex:
     case Command::rtx_frame_gen:
+    case Command::rtx_rt_shadows:
+    case Command::rtx_rt_reflections:
+    case Command::rtx_dlss_rr:
     case Command::stutter_log:
     case Command::scanlines:
     case Command::crt_mask:
@@ -246,7 +249,9 @@ int tab_entry_count(SettingsTab t, bool beta_on = true, ConsoleProfile prof = Co
         if (!supports_60fps && arr[i] == Command::gameplay_60fps) continue;
         if (!supports_ring_hud && (arr[i] == Command::ring_hud || arr[i] == Command::strict_ring)) continue;
         if (!supports_rtx && (arr[i] == Command::rtx_dlss || arr[i] == Command::rtx_nis_sharpen ||
-                              arr[i] == Command::rtx_reflex || arr[i] == Command::rtx_frame_gen)) continue;
+                              arr[i] == Command::rtx_reflex || arr[i] == Command::rtx_frame_gen ||
+                              arr[i] == Command::rtx_rt_shadows || arr[i] == Command::rtx_rt_reflections ||
+                              arr[i] == Command::rtx_dlss_rr)) continue;
         ++n;
     }
     return n;
@@ -263,7 +268,9 @@ Command tab_cmd_at(SettingsTab t, int idx, bool beta_on = true, ConsoleProfile p
         if (!supports_60fps && arr[i] == Command::gameplay_60fps) continue;
         if (!supports_ring_hud && (arr[i] == Command::ring_hud || arr[i] == Command::strict_ring)) continue;
         if (!supports_rtx && (arr[i] == Command::rtx_dlss || arr[i] == Command::rtx_nis_sharpen ||
-                              arr[i] == Command::rtx_reflex || arr[i] == Command::rtx_frame_gen)) continue;
+                              arr[i] == Command::rtx_reflex || arr[i] == Command::rtx_frame_gen ||
+                              arr[i] == Command::rtx_rt_shadows || arr[i] == Command::rtx_rt_reflections ||
+                              arr[i] == Command::rtx_dlss_rr)) continue;
         if (k++ == idx) return arr[i];
     }
     return Command::none;
@@ -448,6 +455,7 @@ bool is_side_command(Command c) {
     case Command::look: case Command::sharp_2d: case Command::sharp_3d: case Command::anisotropy:
     case Command::force_bilinear_3d: case Command::ssaa_downsample: case Command::nfg_hwgs: case Command::nfg_hwgs_msaa:
     case Command::rtx_dlss: case Command::rtx_nis_sharpen: case Command::rtx_reflex: case Command::rtx_frame_gen:
+    case Command::rtx_rt_shadows: case Command::rtx_rt_reflections: case Command::rtx_dlss_rr:
     case Command::fmv_keep_43: case Command::arachnophobia: case Command::foliage_sway: case Command::fmv_upscale: case Command::fmv_deblock: case Command::fmv_sharpness: case Command::fmv_split_preview: case Command::gameplay_60fps:
     case Command::fsr_upscale: case Command::cas_sharpen: case Command::aa_mode: case Command::lod_bias:
     case Command::aspect: case Command::true_widescreen: case Command::hud_anchor: case Command::brightness:
@@ -667,6 +675,27 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             r.toggle_on = v.rtx_frame_gen;
             r.value = v.rtx_frame_gen ? (v.rtx_active ? "ON" : "ON (next start)") : "OFF";
             r.help = nocturne::i18n::tr("launcher.settings.rtx_frame_gen_tip", "[BETA] Enables Streamline DLSS-G frame generation on supported RTX 40+ GPUs (auto-disabled if unsupported).");
+            return r;
+        case Command::rtx_rt_shadows:
+            r.label = "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_rt_shadows", "DXR 1.1 Ray-Traced Shadows");
+            r.kind = WidgetKind::toggle;
+            r.toggle_on = v.rtx_rt_shadows;
+            r.value = v.rtx_rt_shadows ? (v.rtx_active ? "ON" : "ON (next start)") : "OFF";
+            r.help = nocturne::i18n::tr("launcher.settings.rtx_rt_shadows_tip", "[BETA] Traces inline DXR 1.1 shadow rays against reconstructed 3D PS2 scene geometry.");
+            return r;
+        case Command::rtx_rt_reflections:
+            r.label = "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_rt_reflections", "DXR 1.1 Ray-Traced Reflections");
+            r.kind = WidgetKind::toggle;
+            r.toggle_on = v.rtx_rt_reflections;
+            r.value = v.rtx_rt_reflections ? (v.rtx_active ? "ON" : "ON (next start)") : "OFF";
+            r.help = nocturne::i18n::tr("launcher.settings.rtx_rt_reflections_tip", "[BETA] Traces 1-bounce glossy reflections via inline DXR 1.1 RayQuery on RTX GPUs.");
+            return r;
+        case Command::rtx_dlss_rr:
+            r.label = "[BETA] " + nocturne::i18n::tr("launcher.settings.rtx_dlss_rr", "NVIDIA DLSS Ray Reconstruction");
+            r.kind = WidgetKind::toggle;
+            r.toggle_on = v.rtx_dlss_rr;
+            r.value = v.rtx_dlss_rr ? (v.rtx_active ? "ON" : "ON (next start)") : "OFF";
+            r.help = nocturne::i18n::tr("launcher.settings.rtx_dlss_rr_tip", "[BETA] Runs Streamline DLSS Ray Reconstruction (sl.dlss_d) to denoise DXR 1.1 shadows and reflections.");
             return r;
         case Command::fmv_keep_43:
             r.label = "[BETA] " + nocturne::i18n::tr("launcher.settings.fmv_keep_43", "Keep FMVs in 4:3 Aspect");

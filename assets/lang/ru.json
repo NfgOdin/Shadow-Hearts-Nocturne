@@ -1507,6 +1507,15 @@
     "launcher.settings.rtx_reflex_tip": "[BETA] Включает NVIDIA Reflex и маркеры задержки PCL на GPU RTX для снижения очереди рендера.",
     "launcher.settings.rtx_frame_gen": "Генерация кадров NVIDIA DLSS",
     "launcher.settings.rtx_frame_gen_sub": "ИИ-генерация кадров на RTX 40+ (автоотключение без поддержки)",
-    "launcher.settings.rtx_frame_gen_tip": "[BETA] Включает генерацию кадров Streamline DLSS-G на поддерживаемых RTX 40+ GPU (автоотключение без поддержки)."
+    "launcher.settings.rtx_frame_gen_tip": "[BETA] Включает генерацию кадров Streamline DLSS-G на поддерживаемых RTX 40+ GPU (автоотключение без поддержки).",
+    "launcher.settings.rtx_rt_shadows": "Трассировка теней DXR 1.1",
+    "launcher.settings.rtx_rt_shadows_sub": "Встроенные тени RayQuery для 3D-геометрии PS2",
+    "launcher.settings.rtx_rt_shadows_tip": "[BETA] Трассирует теневые лучи DXR 1.1 по восстановленной 3D-геометрии сцены PS2.",
+    "launcher.settings.rtx_rt_reflections": "Трассировка отражений DXR 1.1",
+    "launcher.settings.rtx_rt_reflections_sub": "Однократные глянцевые отражения через RayQuery",
+    "launcher.settings.rtx_rt_reflections_tip": "[BETA] Вычисляет однократные глянцевые отражения через DXR 1.1 RayQuery на видеокартах RTX.",
+    "launcher.settings.rtx_dlss_rr": "NVIDIA DLSS Ray Reconstruction",
+    "launcher.settings.rtx_dlss_rr_sub": "ИИ-шумоподавление и масштабирование для теней и отражений DXR",
+    "launcher.settings.rtx_dlss_rr_tip": "[BETA] Запускает Streamline DLSS Ray Reconstruction (sl.dlss_d) для очистки шума теней и отражений DXR 1.1."
   }
 }
