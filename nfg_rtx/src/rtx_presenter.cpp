@@ -15,6 +15,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -250,6 +251,7 @@ struct RtxPresenter::Impl {
     bool sl_options_dirty = true;
     DlssMode active_dlss_mode = DlssMode::Off;
     bool has_prev_frame = false;
+    std::uint64_t total_cut_resets = 0;
     std::uint32_t prev_render_w = 0;
     std::uint32_t prev_render_h = 0;
     std::vector<std::uint8_t> prev_rgba_cpu;
@@ -822,6 +824,7 @@ struct RtxPresenter::Impl {
         vp_y = 0;
         output_w = 0;
         output_h = 0;
+        total_cut_resets = 0;
         stats = {};
         initialized = false;
     }
@@ -1076,18 +1079,23 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
                                                 : (caps.vram_budget_mb * cap_pct) / 100ull;
     const bool vram_capped = (effective_budget_mb > 0u) && (caps.vram_usage_mb >= effective_budget_mb);
 
+    const auto t_up0 = std::chrono::steady_clock::now();
     float mean_delta = 0.0f;
     const bool size_changed = (impl_->prev_render_w != render_w || impl_->prev_render_h != render_h);
     const bool cut_reset = desc.force_reset || !impl_->has_prev_frame || size_changed ||
                            MotionVectorPass::compute_cut_reset(desc.rgba8_pixels, impl_->prev_rgba_cpu.data(),
                                                                render_w, render_h, &mean_delta);
+    if (cut_reset) ++impl_->total_cut_resets;
 
     const std::size_t rgba_bytes = static_cast<std::size_t>(render_w) * render_h * 4u;
     impl_->prev_rgba_cpu.resize(rgba_bytes);
     std::memcpy(impl_->prev_rgba_cpu.data(), desc.rgba8_pixels, rgba_bytes);
 
+    const bool has_real_depth = (desc.depth_r32f != nullptr && desc.depth_w > 0 && desc.depth_h > 0);
+    const std::uint32_t in_depth_w = has_real_depth ? desc.depth_w : 0u;
+    const std::uint32_t in_depth_h = has_real_depth ? desc.depth_h : 0u;
     const float *depth_src = desc.depth_r32f;
-    if (!depth_src || desc.depth_w == 0 || desc.depth_h == 0) {
+    if (!has_real_depth) {
         const std::size_t px_count = static_cast<std::size_t>(render_w) * render_h;
         if (impl_->flat_depth_cpu.size() != px_count) {
             impl_->flat_depth_cpu.assign(px_count, 0.5f);
@@ -1134,12 +1142,15 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
         }
         impl_->depth_upload->Unmap(0, nullptr);
     }
+    const auto t_up1 = std::chrono::steady_clock::now();
+    const double upload_ms = std::chrono::duration<double, std::milli>(t_up1 - t_up0).count();
 
     if (FAILED(impl_->cmd_alloc->Reset()) || FAILED(impl_->cmd_list->Reset(impl_->cmd_alloc.Get(), nullptr))) {
         return false;
     }
 
     auto *cl = impl_->cmd_list.Get();
+    const auto t_gpu0 = std::chrono::steady_clock::now();
 
     auto copy_upload = [&](ID3D12Resource *dst_tex, ID3D12Resource *src_buf, DXGI_FORMAT fmt) {
         D3D12_TEXTURE_COPY_LOCATION dst_loc{};
@@ -1191,6 +1202,12 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
                            impl_->streamline && impl_->streamline->is_initialized() &&
                            impl_->streamline->status().dlss_sr && frame_token != nullptr;
 
+    DlssRenderSize req_opt{};
+    if (impl_->cfg.dlss_mode != DlssMode::Off && impl_->streamline &&
+        impl_->streamline->is_initialized() && impl_->streamline->status().dlss_sr) {
+        req_opt = impl_->streamline->query_dlss_optimal_size(impl_->cfg.dlss_mode, impl_->output_w, impl_->output_h);
+    }
+
     if (vram_capped && impl_->streamline && impl_->streamline->is_initialized()) {
         impl_->streamline->free_viewport_resources(kViewportId);
         impl_->active_dlss_mode = DlssMode::Off;
@@ -1199,13 +1216,12 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
 
     DlssMode effective_mode = DlssMode::Off;
     if (want_dlss && render_w <= impl_->output_w && render_h <= impl_->output_h) {
-        auto fits_bounds = [&](DlssMode candidate) -> bool {
-            const DlssRenderSize opt = impl_->streamline->query_dlss_optimal_size(candidate, impl_->output_w, impl_->output_h);
+        auto fits_size = [&](const DlssRenderSize &opt) -> bool {
             return opt.valid &&
                    render_w >= opt.min_width && render_h >= opt.min_height &&
                    render_w <= opt.max_width && render_h <= opt.max_height;
         };
-        if (fits_bounds(impl_->cfg.dlss_mode)) {
+        if (fits_size(req_opt)) {
             effective_mode = impl_->cfg.dlss_mode;
         } else {
             static constexpr DlssMode kOrder[4] = {
@@ -1213,9 +1229,14 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
             };
             const int req_rank = static_cast<int>(impl_->cfg.dlss_mode);
             for (const DlssMode cand : kOrder) {
-                if (static_cast<int>(cand) >= req_rank && fits_bounds(cand)) {
-                    effective_mode = cand;
-                    break;
+                if (static_cast<int>(cand) >= req_rank) {
+                    const DlssRenderSize cand_opt =
+                        impl_->streamline->query_dlss_optimal_size(cand, impl_->output_w, impl_->output_h);
+                    if (fits_size(cand_opt)) {
+                        effective_mode = cand;
+                        req_opt = cand_opt;
+                        break;
+                    }
                 }
             }
         }
@@ -1354,23 +1375,50 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
     if (impl_->streamline && frame_token) {
         impl_->streamline->mark_pcl(PclMarkerKind::SimEnd, frame_token);
     }
+    const auto t_gpu1 = std::chrono::steady_clock::now();
+    const double gpu_exec_ms = std::chrono::duration<double, std::milli>(t_gpu1 - t_gpu0).count();
 
     impl_->has_prev_frame = true;
     impl_->prev_render_w = render_w;
     impl_->prev_render_h = render_h;
+
+    const char *dlss_status = "Off";
+    if (vram_capped) dlss_status = "Bypass: VRAM Cap";
+    else if (impl_->cfg.dlss_mode == DlssMode::Off) dlss_status = "Off";
+    else if (!impl_->streamline || !impl_->streamline->status().dlss_sr) dlss_status = "Unavailable";
+    else if (render_w > impl_->output_w || render_h > impl_->output_h) dlss_status = "Bypass: > Output";
+    else if (effective_mode == DlssMode::Off) dlss_status = "Bypass: Below NGX Min";
+    else if (dlss_ran) dlss_status = (effective_mode != impl_->cfg.dlss_mode) ? "Active (Adapted)" : "Active";
+    else dlss_status = "Bypass: Eval Failed";
 
     impl_->stats.frame_index = next_frame_idx;
     impl_->stats.render_w = render_w;
     impl_->stats.render_h = render_h;
     impl_->stats.output_w = impl_->output_w;
     impl_->stats.output_h = impl_->output_h;
+    impl_->stats.window_w = impl_->window_w;
+    impl_->stats.window_h = impl_->window_h;
+    impl_->stats.depth_w = in_depth_w;
+    impl_->stats.depth_h = in_depth_h;
+    impl_->stats.has_depth = has_real_depth;
     impl_->stats.dlss_ran = dlss_ran;
     impl_->stats.nis_ran = nis_ran;
     impl_->stats.cut_reset = cut_reset;
     impl_->stats.vram_capped = vram_capped;
+    impl_->stats.requested_dlss = impl_->cfg.dlss_mode;
+    impl_->stats.effective_dlss = dlss_ran ? effective_mode : DlssMode::Off;
+    impl_->stats.dlss_status = dlss_status;
+    impl_->stats.ngx_min_w = req_opt.min_width;
+    impl_->stats.ngx_min_h = req_opt.min_height;
+    impl_->stats.ngx_max_w = req_opt.max_width;
+    impl_->stats.ngx_max_h = req_opt.max_height;
+    impl_->stats.cut_reset_count = impl_->total_cut_resets;
     impl_->stats.vram_usage_mb = caps.vram_usage_mb;
     impl_->stats.vram_budget_mb = caps.vram_budget_mb;
+    impl_->stats.vram_cap_mb = effective_budget_mb;
     impl_->stats.mean_luma_delta = mean_delta;
+    impl_->stats.upload_ms = upload_ms;
+    impl_->stats.gpu_exec_ms = gpu_exec_ms;
     return true;
 }
 

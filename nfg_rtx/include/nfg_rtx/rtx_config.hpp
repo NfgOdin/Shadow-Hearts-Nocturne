@@ -79,13 +79,29 @@ struct RtxFrameStats {
     std::uint32_t render_h = 0;
     std::uint32_t output_w = 0;
     std::uint32_t output_h = 0;
+    std::uint32_t window_w = 0;
+    std::uint32_t window_h = 0;
+    std::uint32_t depth_w = 0;
+    std::uint32_t depth_h = 0;
+    bool has_depth = false;
     bool dlss_ran = false;
     bool nis_ran = false;
     bool cut_reset = false;
     bool vram_capped = false;
+    DlssMode requested_dlss = DlssMode::Off;
+    DlssMode effective_dlss = DlssMode::Off;
+    const char *dlss_status = "Off";
+    std::uint32_t ngx_min_w = 0;
+    std::uint32_t ngx_min_h = 0;
+    std::uint32_t ngx_max_w = 0;
+    std::uint32_t ngx_max_h = 0;
+    std::uint64_t cut_reset_count = 0;
     std::uint64_t vram_usage_mb = 0;
     std::uint64_t vram_budget_mb = 0;
+    std::uint64_t vram_cap_mb = 0;
     float mean_luma_delta = 0.0f;
+    double upload_ms = 0.0;
+    double gpu_exec_ms = 0.0;
 };
 
 inline const char *dlss_mode_name(DlssMode m) noexcept {

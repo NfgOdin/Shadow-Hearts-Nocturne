@@ -46,6 +46,8 @@ std::uint32_t g_win_w = 1280;
 std::uint32_t g_win_h = 720;
 bool g_last_fmv = false;
 double g_last_present_ms = 0.0;
+double g_last_upload_ms = 0.0;
+double g_last_gpu_ms = 0.0;
 std::uint64_t g_frame_counter = 0;
 bool g_dump_done = false;
 std::string g_dump_png_path;
@@ -181,6 +183,8 @@ bool on_ext_present(void *, const ps2::gs::gpu::ExternalPresentFrame &frame) {
     const auto t1 = std::chrono::steady_clock::now();
     const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
     g_last_present_ms = (g_last_present_ms <= 0.0) ? ms : (g_last_present_ms * 0.85 + ms * 0.15);
+    g_last_upload_ms = (g_last_upload_ms <= 0.0) ? st.upload_ms : (g_last_upload_ms * 0.85 + st.upload_ms * 0.15);
+    g_last_gpu_ms = (g_last_gpu_ms <= 0.0) ? st.gpu_exec_ms : (g_last_gpu_ms * 0.85 + st.gpu_exec_ms * 0.15);
     return ok;
 }
 
@@ -266,6 +270,8 @@ bool init(void *hwnd, std::uint32_t width, std::uint32_t height, const Settings 
     g_frame_counter = 0;
     g_last_fmv = false;
     g_last_present_ms = 0.0;
+    g_last_upload_ms = 0.0;
+    g_last_gpu_ms = 0.0;
 
     const std::string sl_dir = find_dir_with_file("sl.interposer.dll", {"", "streamline", "third_party/nvidia/streamline/bin"});
     const std::string dxc_dir = find_dir_with_file("dxcompiler.dll", {"", "dxc", "third_party/dxc"});
@@ -376,22 +382,47 @@ HudStats hud_stats() {
     const auto &st = g_presenter.last_stats();
     const auto &cfg = g_presenter.config();
     const auto &sl = g_sl.status();
+    const auto &caps = g_dev.capabilities();
     out.active = true;
     out.dlss_active = st.dlss_ran && !st.vram_capped;
     out.nis_active = st.nis_ran;
     out.reflex_active = cfg.reflex_mode != nfg::rtx::ReflexMode::Off && sl.reflex;
-    out.frame_gen_active = cfg.frame_gen && sl.dlss_g;
+    out.frame_gen_active = false;  // DLSS-G swapchain pacing hook not yet implemented
     out.frame_gen_supported = sl.dlss_g;
+    out.frame_gen_requested = g_settings.frame_gen;
     out.vram_fallback = st.vram_capped;
-    out.dlss_label = nfg::rtx::dlss_mode_name(cfg.dlss_mode);
+    out.has_depth = st.has_depth;
+    out.cut_reset_now = st.cut_reset;
+    out.bypass_fsr_ssaa = g_bypass_fsr_ssaa.load(std::memory_order_relaxed);
+    out.dxr_tier = caps.dxr_tier;
+    out.nis_sharpness_pct = std::clamp(g_settings.nis_sharpen, 0, 100);
+    out.dlss_requested_label = nfg::rtx::dlss_mode_name(cfg.dlss_mode);
+    out.dlss_effective_label = nfg::rtx::dlss_mode_name(st.effective_dlss);
+    out.dlss_label = out.dlss_active ? out.dlss_effective_label : out.dlss_requested_label;
+    out.dlss_status = st.dlss_status ? st.dlss_status : "Off";
     out.reflex_label = nfg::rtx::reflex_mode_name(cfg.reflex_mode);
     out.render_w = st.render_w;
     out.render_h = st.render_h;
     out.output_w = st.output_w;
     out.output_h = st.output_h;
+    out.window_w = st.window_w;
+    out.window_h = st.window_h;
+    out.depth_w = st.depth_w;
+    out.depth_h = st.depth_h;
+    out.ngx_min_w = st.ngx_min_w;
+    out.ngx_min_h = st.ngx_min_h;
+    out.ngx_max_w = st.ngx_max_w;
+    out.ngx_max_h = st.ngx_max_h;
+    out.frame_index = st.frame_index;
+    out.cut_reset_count = st.cut_reset_count;
     out.vram_usage_mb = st.vram_usage_mb;
     out.vram_budget_mb = st.vram_budget_mb;
+    out.vram_cap_mb = st.vram_cap_mb;
+    out.vram_dedicated_mb = caps.dedicated_vram_mb;
+    out.mean_luma_delta = st.mean_luma_delta;
     out.present_ms = g_last_present_ms;
+    out.upload_ms = g_last_upload_ms;
+    out.gpu_exec_ms = g_last_gpu_ms;
     return out;
 }
 
@@ -399,17 +430,22 @@ std::string format_diagnostic_line() {
     if (!g_active.load(std::memory_order_acquire)) return {};
     const HudStats hs = hud_stats();
     if (!hs.active) return {};
-    char buf[256];
+    char buf[384];
     std::snprintf(buf, sizeof buf,
-                  "NFG-RTX (Streamline): %s | DLSS %s (%ux%u -> %ux%u) | NIS %s | Reflex %s | FG %s | VRAM %llu/%llu MB%s",
+                  "NFG-RTX (Streamline): %s | DLSS %s [%s, Req %s] (%ux%u -> %ux%u) | NGX %ux%u..%ux%u | Depth %s (%ux%u) | Cuts %llu (dL %.3f) | NIS %s (%d%%) | Reflex %s | FG %s | VRAM %llu/%llu MB (Cap %llu) | %.2f ms (Up %.2f / GPU %.2f)",
                   g_dev.capabilities().adapter_name.c_str(),
-                  hs.dlss_label, hs.render_w, hs.render_h, hs.output_w, hs.output_h,
-                  hs.nis_active ? "On" : "Off",
+                  hs.dlss_effective_label, hs.dlss_status, hs.dlss_requested_label,
+                  hs.render_w, hs.render_h, hs.output_w, hs.output_h,
+                  hs.ngx_min_w, hs.ngx_min_h, hs.ngx_max_w, hs.ngx_max_h,
+                  hs.has_depth ? "On" : "Flat", hs.depth_w, hs.depth_h,
+                  static_cast<unsigned long long>(hs.cut_reset_count), hs.mean_luma_delta,
+                  hs.nis_active ? "On" : "Off", hs.nis_sharpness_pct,
                   hs.reflex_label,
-                  hs.frame_gen_active ? "On" : (hs.frame_gen_supported ? "Off" : "Unsupported"),
+                  hs.frame_gen_supported ? (hs.frame_gen_requested ? "Pending" : "Off") : "Unsupported",
                   static_cast<unsigned long long>(hs.vram_usage_mb),
                   static_cast<unsigned long long>(hs.vram_budget_mb),
-                  hs.vram_fallback ? " [VRAM FALLBACK]" : "");
+                  static_cast<unsigned long long>(hs.vram_cap_mb),
+                  hs.present_ms, hs.upload_ms, hs.gpu_exec_ms);
     return std::string(buf);
 }
 
