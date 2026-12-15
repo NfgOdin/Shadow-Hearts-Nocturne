@@ -249,8 +249,9 @@ int main(int argc, char **argv) {
         check(ok, "save point hint follows the game's banner, not the main menu");
     }
 
-    // The game's menu button from its Config table (Run/Close, Menu, Look/Open, Unassigned; Triangle 0x4000, Circle 0x1000,
-    // Cross 0x2000, Square 0x8000), kept twice; anything that isn't a clean, matching table reads as Circle.
+    // The game's menu button from its Config table, kept twice: a remap table where entry i is the physical Triangle,
+    // Circle, Cross, Square and holds the default button it stands for (Triangle 0x4000, Circle 0x1000, Cross 0x2000,
+    // Square 0x8000). Anything that isn't a clean, matching table reads as Circle.
     {
         using Face = kdl_save_hint::Face;
         std::vector<std::uint8_t> ram(0x200000u, 0u);
@@ -277,6 +278,25 @@ int main(int argc, char **argv) {
         ok = ok && kdl_save_hint::menu_button(ram.data(), ram.size()) == Face::Circle;
         ok = ok && kdl_save_hint::menu_button(nullptr, 0) == Face::Circle;
         check(ok, "save point hint names the menu button set in the game's Config");
+
+        // Three actions moved at once (issue #20, 2026-12-15): Menu on Triangle, Look/Open on Circle, Run/Close on
+        // Cross. Physical Triangle now means the default Circle (Menu), Circle means Cross (Look/Open), Cross means
+        // Triangle (Run/Close). A single swap reads the same whichever way the table goes; this layout does not.
+        both({0x1000, 0x2000, 0x4000, 0x8000});
+        bool cyc = kdl_save_hint::menu_button(ram.data(), ram.size()) == Face::Triangle;
+        cyc = cyc && kdl_save_hint::config_button(ram.data(), ram.size(), 2, Face::Cross) == Face::Circle;
+        cyc = cyc && kdl_save_hint::config_button(ram.data(), ram.size(), 0, Face::Triangle) == Face::Cross;
+        cyc = cyc && kdl_save_hint::config_button(ram.data(), ram.size(), 3, Face::Square) == Face::Square;
+        // The other direction round: Menu on Cross, Look/Open on Triangle, Run/Close on Circle.
+        both({0x2000, 0x4000, 0x1000, 0x8000});
+        cyc = cyc && kdl_save_hint::menu_button(ram.data(), ram.size()) == Face::Cross;
+        cyc = cyc && kdl_save_hint::config_button(ram.data(), ram.size(), 2, Face::Cross) == Face::Triangle;
+        cyc = cyc && kdl_save_hint::config_button(ram.data(), ram.size(), 0, Face::Triangle) == Face::Circle;
+        // Default: every action on its own button.
+        both({0x4000, 0x1000, 0x2000, 0x8000});
+        cyc = cyc && kdl_save_hint::config_button(ram.data(), ram.size(), 0, Face::Cross) == Face::Triangle;
+        cyc = cyc && kdl_save_hint::config_button(ram.data(), ram.size(), 2, Face::Circle) == Face::Cross;
+        check(cyc, "Config with three actions moved names each action's own button (Menu, Look/Open, Run/Close)");
     }
 
     // Save Point Hint prompt: draws something for a key cap and for each pad family; with a folder it is also saved as
@@ -486,8 +506,9 @@ int main(int argc, char **argv) {
         m.update(ram.data(), ram.size(), false, true);
         check(m.step() == qm::Macro::Step::Idle, "quick map: done once the game is back in the field");
 
-        // Menu on Square, Run/Close on Circle: the macro uses the player's buttons.
-        const std::uint16_t moved[4] = {0x1000u, 0x8000u, 0x2000u, 0x4000u};
+        // Menu on Square, Run/Close on Circle (Unassigned on Triangle): the macro uses the player's buttons. The table
+        // is a remap by physical button (Triangle, Circle, Cross, Square), each holding its action's default button.
+        const std::uint16_t moved[4] = {0x8000u, 0x4000u, 0x2000u, 0x1000u};
         for (int i = 0; i < 4; ++i) { w16(0x001D94B8u + 2u * i, moved[i]); w16(0x001FF9A0u + 2u * i, moved[i]); }
         qm::Macro m2;
         const bool opens_sq = m2.update(ram.data(), ram.size(), true, true) == qm::kPadSquare;

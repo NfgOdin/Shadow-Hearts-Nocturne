@@ -117,10 +117,18 @@ local function row(x, y, label, exp, color, a)
              string.format("LV %d   %d", lv, cur), floor(235 * a))
 end
 
-local function gain_alpha(f)
+-- The fade clock in seconds. Real time where the engine has seconds(), so Fast Forward doesn't shorten the hold
+-- (3x Turbo made 3 seconds last one, issue #20); game frames on an older engine.
+local function clock()
+    if seconds then return seconds() end
+    return frame() / FPS
+end
+
+-- `t_now` is clock().
+local function gain_alpha(t_now)
     if not gained_at then return 0 end
-    if f < gained_at then gained_at = nil return 0 end
-    local t = (f - gained_at) / FPS
+    if t_now < gained_at then gained_at = nil return 0 end   -- the clock went back (a state load, on frames)
+    local t = t_now - gained_at
     local hold = clamp(get_setting("change_seconds", 3), 1, 10)
     if t < FADE_IN then return t / FADE_IN end
     if t < hold then return 1 end
@@ -130,17 +138,17 @@ local function gain_alpha(f)
     return 0
 end
 
-local function note_gain(f, g)
+local function note_gain(t_now, g)
     for i = #gains, 1, -1 do
         if gains[i].slot == g.slot and gains[i].label == g.label then table.remove(gains, i) end
     end
     table.insert(gains, 1, g)
     while #gains > MAX_GAIN_ROWS do table.remove(gains) end
-    local a = gain_alpha(f)
-    if a > 0 then gained_at = f - floor(FADE_IN * FPS) else gained_at = f end
+    local a = gain_alpha(t_now)
+    if a > 0 then gained_at = t_now - FADE_IN else gained_at = t_now end
 end
 
-local function track(f, now, key)
+local function track(t_now, now, key)
     if key ~= actor_key or baseline == nil then
         -- A load or a new party: start over without calling that a gain.
         actor_key = key
@@ -153,7 +161,7 @@ local function track(f, now, key)
             local k = slot .. ":w:" .. i
             local old = baseline[k]
             if old and h.weapons[i] > old then
-                note_gain(f, { slot = slot, label = weapon_label(h, i), exp = h.weapons[i], weapon = true })
+                note_gain(t_now, { slot = slot, label = weapon_label(h, i), exp = h.weapons[i], weapon = true })
             end
             baseline[k] = h.weapons[i]
         end
@@ -161,7 +169,7 @@ local function track(f, now, key)
             local k = slot .. ":s:" .. i
             local old = baseline[k]
             if old and h.spells[i] > old then
-                note_gain(f, { slot = slot, label = SPELLS[i], exp = h.spells[i], weapon = false })
+                note_gain(t_now, { slot = slot, label = SPELLS[i], exp = h.spells[i], weapon = false })
             end
             baseline[k] = h.spells[i]
         end
@@ -258,17 +266,18 @@ end
 function on_frame()
     if not visible or not is_in_game() then return end
     local f = frame()
+    local t_now = clock()
     if f < last_poll or (f - last_poll) >= 4 then
         last_poll = f
         local now, key = poll()
         party = now
-        if get_setting("show_mastery_gain", 1) ~= 0 then track(f, now, key) end
+        if get_setting("show_mastery_gain", 1) ~= 0 then track(t_now, now, key) end
     end
 
     if in_main_menu() then
         if get_setting("show_mastery_menu", 1) ~= 0 then draw_menu(1) end
         return
     end
-    local a = gain_alpha(f)
+    local a = gain_alpha(t_now)
     if a > 0 then draw_gains(a) end
 end

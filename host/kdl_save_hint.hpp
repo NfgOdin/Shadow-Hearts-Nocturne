@@ -26,20 +26,29 @@ inline constexpr std::uint8_t kBannerUp = 1u;
 inline constexpr std::uint32_t kBannerSizeOffset = 0x000B4DA8u;  // main RAM offset of 0x800B4DA8 (u16)
 inline constexpr std::uint16_t kBannerSize = 0x10u;
 
-// The game's own button setup (Config in the main menu: which face button runs, opens the menu, looks). Four u16, in the
-// order Run/Close, Menu, Look/Open, Unassigned, each the button in the game's own bits: Triangle 0x4000, Circle 0x1000,
-// Cross 0x2000, Square 0x8000. The same table sits at 0x801D94B8 and 0x801FF9A0. Measured 2026-12-14 from slot 1: the
-// default, Menu moved to Square and Menu moved to Triangle, read in Config and again in the field after leaving it; all
-// ten of the maintainer's slots (discs 1 to 4) hold the default in both places. A player who moved Menu saw the hint name
-// Circle while Circle no longer saved (issue #20).
+// The game's own button setup (Config in the main menu: which face button runs, opens the menu, looks). Four u16 in
+// the game's own bits (Triangle 0x4000, Circle 0x1000, Cross 0x2000, Square 0x8000), kept at 0x801D94B8 and again at
+// 0x801FF9A0. All ten of the maintainer's slots (discs 1 to 4) hold the default, 0x4000 0x1000 0x2000 0x8000.
+//
+// It is a remap table, not a list of actions: entry i is the physical button Triangle, Circle, Cross, Square (in that
+// order) and holds the default-layout button the game treats a press of it as. The game's actions sit on the default
+// layout's buttons: Run/Close on Triangle, Menu on Circle, Look/Open on Cross, Square unassigned. So the button that
+// does an action is the entry holding that action's default button.
+//
+// The first reading (2026-12-14) took entry i as action i's button. Its measurements (Menu moved to Square, Menu moved
+// to Triangle) were single swaps, which read the same both ways. A player's layout with three actions moved
+// (Menu on Triangle, Look/Open on Circle, Run/Close on Cross; issue #20, 2026-12-15) separates them: the first
+// reading named Cross for Menu and Triangle for Look/Open, exactly the wrong prompts in the player's screenshots,
+// and sent Quick Map's and Take From Party's presses to the wrong buttons.
 inline constexpr std::uint32_t kButtonTableOffset = 0x001D94B8u, kButtonTableCopyOffset = 0x001FF9A0u;
 enum class Face { Cross, Circle, Square, Triangle };
 
-// The face button on one entry of the game's Config table: 0 Run/Close, 1 Menu, 2 Look/Open, 3 unassigned.
-// `fallback` (the default layout's button) when the table can't be read: both copies must agree and hold each of the
-// four buttons once.
+// The physical face button that does an action: 0 Run/Close, 1 Menu, 2 Look/Open, 3 unassigned. `fallback` (the
+// default layout's button) when the table can't be read: both copies must agree and hold each of the four buttons once.
 inline Face config_button(const std::uint8_t *ram, std::size_t size, int entry, Face fallback) {
     if (!ram || size < kButtonTableCopyOffset + 8u || entry < 0 || entry > 3) return fallback;
+    static constexpr std::uint16_t kDefault[4] = {0x4000u, 0x1000u, 0x2000u, 0x8000u};  // Triangle, Circle, Cross, Square
+    static constexpr Face kPhysical[4] = {Face::Triangle, Face::Circle, Face::Cross, Face::Square};
     const auto u16 = [&](std::uint32_t o) { return static_cast<std::uint16_t>(ram[o] | (ram[o + 1u] << 8)); };
     std::uint16_t seen = 0;
     for (std::uint32_t i = 0; i < 4u; ++i) {
@@ -47,12 +56,11 @@ inline Face config_button(const std::uint8_t *ram, std::size_t size, int entry, 
         if (v != u16(kButtonTableCopyOffset + 2u * i) || (v != 0x1000u && v != 0x2000u && v != 0x4000u && v != 0x8000u) || (seen & v)) return fallback;
         seen = static_cast<std::uint16_t>(seen | v);
     }
-    switch (u16(kButtonTableOffset + 2u * static_cast<std::uint32_t>(entry))) {
-    case 0x4000u: return Face::Triangle;
-    case 0x2000u: return Face::Cross;
-    case 0x8000u: return Face::Square;
-    default: return Face::Circle;
+    const std::uint16_t want = kDefault[entry];
+    for (std::uint32_t i = 0; i < 4u; ++i) {
+        if (u16(kButtonTableOffset + 2u * i) == want) return kPhysical[i];
     }
+    return fallback;  // unreachable: the check above makes the table a permutation of the four buttons
 }
 
 // The face button that opens the menu (and the save screen at a save point). Circle when the table can't be read.

@@ -152,7 +152,7 @@ The common RPG things don't need memory addresses and work in all four games.
 
 | Area | Functions |
 | --- | --- |
-| Game and money | `is_in_game()`, `game_slug()`, `frame()`, `get_cash()`, `add_cash(delta)` |
+| Game and money | `is_in_game()`, `game_slug()`, `frame()`, `seconds()`, `get_cash()`, `add_cash(delta)` |
 | Battles and ring | `get_battles_won()`, `get_ring_attempts()`, `get_ring_successes()`, `get_ring_perfects()`, `get_max_level()` |
 | Party | `heal_party(pct)`, `restore_party_mp(pct)`, `add_party_exp(amount)`, `sync_bench_exp()`, `unlock_all_party()` |
 | One character (slot starts at 0) | `get_hero_count()`, `get_hero_joined(slot)`, `get_hero_name(slot)`, `get_hero_level(slot)`, `get_hero_hp(slot)`, `get_hero_max_hp(slot)`, `set_hero_hp(slot, val)`, `get_hero_mp(slot)`, `get_hero_max_mp(slot)`, `set_hero_mp(slot, val)`, `get_hero_exp(slot)`, `set_hero_exp(slot, val)`, `get_hero_weapon_durability(slot)`, `get_hero_weapon_max_durability(slot)` |
@@ -164,6 +164,8 @@ The common RPG things don't need memory addresses and work in all four games.
 | Sound | `play_sfx(rel_wav_path)`, playing a `.wav` from your mod's `audio/` folder |
 | HUD and logging | `toast(msg)` / `notify(msg)`, `hud_set(id, label, value, color_hex)`, `hud_clear(id)`, `hud_clear_all()`, `log(msg)` / `print(...)` |
 | Raw memory | `read_u8/u16/u32/s32/f32(addr)`, `write_u8/u16/u32/f32(addr, val)`, `read_str(addr, max)`, `write_str(addr, str)`, `scan_bytes("4B 6F ?? 64", start, end)`, `bit_and/or/xor/shl/shr`, `min`, `max`, `clamp`, `floor`, `ceil`, `abs`, `rand()`, `randint(lo, hi)`, `tostring`, `tonumber` |
+
+`frame()` counts game frames, so it runs faster under Fast Forward. `seconds()` is real time in seconds (a decimal, counted from the first call); use it for anything the player has to read in time, like a gauge that fades out. Engines before December 2026 don't have it, so check first: `local now = seconds and seconds() or frame() / 60`.
 
 ### Example: a heal key with a counter on the HUD
 

@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -890,6 +891,13 @@ struct Lua54Script {
         lua_pushinteger(ls, (s && s->active_ctx) ? static_cast<lua_Integer>(s->active_ctx->frame_index) : 0);
         return 1;
     }
+    // Real seconds since the first call, as a float. frame() counts game frames, which run faster under Fast Forward
+    // (3x Turbo turns a 3 second fade into one second); time something the player reads with this instead.
+    static int l_seconds(lua_State *ls) {
+        static const auto t0 = std::chrono::steady_clock::now();
+        lua_pushnumber(ls, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+        return 1;
+    }
     static int l_game_slug(lua_State *ls) {
         auto *s = self_from(ls);
         const std::string slug = (s && s->active_ctx) ? s->active_ctx->game_slug : std::string();
@@ -1031,6 +1039,7 @@ struct Lua54Script {
         reg("rand", l_rand);
         reg("randint", l_randint);
         reg("frame", l_frame);
+        reg("seconds", l_seconds);
         reg("game_slug", l_game_slug);
         reg("toast", l_toast);
         reg("notify", l_toast);
