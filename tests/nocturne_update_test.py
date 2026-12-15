@@ -300,16 +300,19 @@ def test_dev_channels_soft_clean_and_clean_build() -> None:
     assert upd.is_local_build_channel("nightly") is False
     assert upd.fetch_prebuilt_engine_release("NVIDIA-only") is None
 
-    # Streamline is fetched only for the special build, and only with --only streamline
+    # NFG-RTX fetches Streamline (only that SDK) and, on Windows, Microsoft DXC; core channels fetch neither
     calls: list[list[str]] = []
     orig_run = upd.subprocess.run
+    orig_sh = upd.ui.resolve_portable_sh
     upd.subprocess.run = lambda cmd, **kw: calls.append(list(cmd))
+    upd.ui.resolve_portable_sh = lambda root: "sh"
+    want_dxc = os.name == "nt"
     try:
         with tempfile.TemporaryDirectory(prefix="nocturne_rtx_sdk_") as td:
             root = Path(td)
             upd.ensure_special_build_sdks("nightly", repo_root=str(root))
             upd.ensure_special_build_sdks("NfgOdin", repo_root=str(root))
-            assert calls == [], f"core channels must not fetch NVIDIA SDKs: {calls}"
+            assert calls == [], f"core channels must not fetch NVIDIA SDKs or DXC: {calls}"
             try:
                 upd.ensure_special_build_sdks("NVIDIA-only", repo_root=str(root))
                 raise AssertionError("missing fetch script must stop the build")
@@ -317,15 +320,25 @@ def test_dev_channels_soft_clean_and_clean_build() -> None:
                 pass
             (root / "scripts").mkdir()
             (root / "scripts" / "fetch_nvidia_sdks.py").write_text("", encoding="utf-8")
+            (root / "scripts" / "fetch_dxc.sh").write_text("", encoding="utf-8")
+            calls.clear()
             upd.ensure_special_build_sdks("NVIDIA-only", repo_root=str(root))
-            assert len(calls) == 1 and calls[0][-2:] == ["--only", "streamline"], calls
+            assert calls[0][-2:] == ["--only", "streamline"], calls
+            assert len(calls) == (2 if want_dxc else 1), calls
+            if want_dxc:
+                assert calls[1][0] == "sh" and calls[1][1].endswith("fetch_dxc.sh"), calls
             hdr = root / "third_party" / "nvidia" / "streamline" / "include"
             hdr.mkdir(parents=True)
             (hdr / "sl.h").write_text("", encoding="utf-8")
+            dxc = root / "third_party" / "dxc"
+            dxc.mkdir(parents=True)
+            (dxc / "dxcompiler.dll").write_text("", encoding="utf-8")
+            calls.clear()
             upd.ensure_special_build_sdks("NVIDIA-only", repo_root=str(root))
-            assert len(calls) == 1, "Streamline already present must not download again"
+            assert calls == [], f"Streamline and DXC already present must not download again: {calls}"
     finally:
         upd.subprocess.run = orig_run
+        upd.ui.resolve_portable_sh = orig_sh
 
     # Soft-clean manifest removes stale source files while protecting user data
     with tempfile.TemporaryDirectory(prefix="nocturne_softclean_") as td:
