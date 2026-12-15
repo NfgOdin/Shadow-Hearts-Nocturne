@@ -1962,6 +1962,10 @@ bool RtxPresenter::submit_frame_ex(const RtxFrameSubmitDesc &desc) {
     return true;
 }
 
+bool RtxPresenter::needs_full_redraw() const noexcept {
+    return !impl_ || !impl_->initialized || !impl_->last_output_tex || impl_->sl_options_dirty;
+}
+
 bool RtxPresenter::re_present(bool present_vsync) {
     if (!impl_ || !impl_->initialized || !impl_->last_output_tex || !impl_->present_tex) {
         return false;

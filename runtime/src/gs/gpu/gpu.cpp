@@ -136,6 +136,27 @@ struct ExternalPresentState {
     float rt_aspect = 16.0f / 9.0f;
     std::uint64_t rt_picture = 0;
     std::uint64_t rt_next_scene_id = 1;
+    bool has_presented = false;
+    bool last_shown_dirty = true;
+    std::uint64_t last_shown_lo = ~0ull;
+    std::uint64_t last_shown_hi = 0;
+    std::uint32_t last_fbp = 0, last_fbw = 0, last_psm = 0, last_dbx = 0, last_dby = 0, last_w = 0, last_h = 0;
+    bool last_halved = false;
+    std::uint32_t last_scale = 0, last_sw = 0, last_sh = 0;
+    std::uint64_t last_vp_hash = 0;
+
+    void reset_hold_state() noexcept {
+        has_presented = false;
+        last_shown_dirty = true;
+        last_shown_lo = ~0ull;
+        last_shown_hi = 0;
+    }
+
+    void note_vram_write(std::uint64_t lo, std::uint64_t hi) noexcept {
+        if (active && !last_shown_dirty && lo < hi && lo < last_shown_hi && last_shown_lo < hi) {
+            last_shown_dirty = true;
+        }
+    }
 
     void clear_rt_cache() {
         rt_pending.clear();
@@ -2712,6 +2733,10 @@ void flush_batch() {
         return;
     }
     const std::uint32_t prims = static_cast<std::uint32_t>(b.prims.size() / kPrimWords);
+    if (g_ext.active && !g_ext.last_shown_dirty) {
+        const Range fb_wr = region(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy);
+        g_ext.note_vram_write(fb_wr.lo, fb_wr.hi);
+    }
     if (g_ext.active && g_ext.want_rt_geometry.load(std::memory_order_relaxed) &&
         !ps2::fmv_active() && b.fbw * 64u >= 512u && b.zwrite && b.zte && !b.setups.empty()) {
         if (g_ext.rt_pending_valid && g_ext.rt_pending_fbp != b.fbp) {
@@ -3204,6 +3229,7 @@ std::uint64_t queue_upload(const std::uint8_t *bytes, std::size_t size, std::uin
     op.y1 = im.dsay + last;
     op.image = im.id;
     const Range pal_range_of_upload = op.range;
+    g_ext.note_vram_write(op.range.lo, op.range.hi);
     queue_pre(op);
     stream_update_upload(im.dbp, im.dbw, im.dpsm, im.dsax, im.dsay, im.rrw, im.total, im.done, pixels, lead_bits, op.range, bytes);
     if (tex_shadow_active()) {
@@ -6060,6 +6086,7 @@ void local_copy(const State &s) {
     if (stat::g_on) stat::local_copy(static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, static_cast<std::uint32_t>(buf >> 48) & 0x3Fu, static_cast<std::uint32_t>(buf >> 56) & 0x3Fu,
                                      static_cast<int>(pos >> 32) & 0x7FF, static_cast<int>(pos >> 48) & 0x7FF, w, h);
     mark_rendered(dst_pages, dst_psm);
+    g_ext.note_vram_write(dst_pages.lo, dst_pages.hi);
     stream_invalidate_range(dst_pages);
     if (g_dec_on) stamp_pages(dst_pages, true, dst_psm);
     if (tex_shadow_active() && dst_pages.lo < dst_pages.hi) {
@@ -6340,6 +6367,8 @@ void read_state(std::vector<std::uint32_t> &vram, std::uint32_t &scale, std::vec
 
 void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, const std::vector<std::uint32_t> &clut) {
     wait_idle();
+    g_ext.reset_hold_state();
+    g_ext.clear_rt_cache();
     if (nfg_hwgs::active()) nfg_hwgs::on_vram_write(0u, 0u, 0u, true);
     g_fmv.on = false;
     if (stat::g_on) stat::state_loaded();
@@ -6980,6 +7009,7 @@ bool attach_external_present(std::uint32_t width,
     g_ext.active = true;
     g_ext.want_depth = want_depth;
     g_ext.cb = callbacks;
+    g_ext.reset_hold_state();
     return true;
 }
 
@@ -6994,6 +7024,7 @@ void detach_external_present() {
     release_ext_targets();
     g_ext.want_rt_geometry.store(false, std::memory_order_relaxed);
     g_ext.clear_rt_cache();
+    g_ext.reset_hold_state();
     g_ext.active = false;
     g_ext.want_depth = false;
     g_ext.cb = {};
@@ -7219,6 +7250,53 @@ bool present(const DisplaySource &src) {
         submit(nullptr);
         return true;
     }
+    const bool draw_hd_fmv_ext = g_ext.active && g_fmv.on && g_fmv.group && g_fmv.pipeline && g_fmv.width > 0 && g_fmv.height > 0;
+    std::uint64_t ext_vp_hash = 0;
+    if (g_ext.active) {
+        auto mix_u32 = [&](std::uint32_t v) {
+            ext_vp_hash ^= static_cast<std::uint64_t>(v) + 0x9e3779b97f4a7c15ull + (ext_vp_hash << 6) + (ext_vp_hash >> 2);
+        };
+        auto mix_f = [&](float f) {
+            std::uint32_t u = 0;
+            std::memcpy(&u, &f, sizeof(u));
+            mix_u32(u);
+        };
+        mix_u32(ps2::video_options());
+        mix_u32(static_cast<std::uint32_t>(vp.aspect_mode));
+        mix_u32(vp.fmv_keep_43 ? 1u : 0u);
+        mix_u32(vp.deinterlace ? 1u : 0u);
+        mix_u32(vp.filmic ? 1u : 0u);
+        mix_u32(vp.ssaa_downsample ? 1u : 0u);
+        mix_u32(static_cast<std::uint32_t>(vp.fsr_upscale));
+        mix_u32(static_cast<std::uint32_t>(vp.aa_mode));
+        mix_u32(static_cast<std::uint32_t>(vp.crt_mask));
+        mix_f(vp.brightness);
+        mix_f(vp.contrast);
+        mix_f(vp.saturation);
+        mix_f(vp.gamma);
+        mix_f(vp.scanlines);
+        mix_f(vp.ssao);
+        mix_f(vp.bloom);
+        mix_f(vp.ssgi);
+        mix_f(vp.vignette);
+        mix_f(vp.cas_sharpen);
+        mix_f(vp.color_temp);
+        const bool can_fast_hold =
+            g_ext.has_presented && !g_ext.last_shown_dirty && !draw_hd_fmv_ext && !ps2::fmv_active() &&
+            !src.overlay.active && !vp.photo_mode && vp.film_grain <= 0.001f && g_ext.cb.on_present_again &&
+            src.fbp == g_ext.last_fbp && src.fbw == g_ext.last_fbw && src.psm == g_ext.last_psm &&
+            src.dbx == g_ext.last_dbx && src.dby == g_ext.last_dby &&
+            src.width == g_ext.last_w && src.height == g_ext.last_h && src.halved == g_ext.last_halved &&
+            g_scale == g_ext.last_scale && g_surface_width == g_ext.last_sw && g_surface_height == g_ext.last_sh &&
+            ext_vp_hash == g_ext.last_vp_hash;
+        if (can_fast_hold) {
+            submit(nullptr);
+            if (g_ext.cb.on_present_again(g_ext.cb.user)) {
+                if (log.on) log.lap(log.present);
+                return true;
+            }
+        }
+    }
     const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
     static const bool weave_1x_on = std::getenv("PS2_WEAVE_1X") != nullptr;
     static const bool weave_env_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
@@ -7329,7 +7407,6 @@ bool present(const DisplaySource &src) {
         half_opts |= (1u << 27u);
     }
     g_half_res_postfx_active.store(g_blit_hw.bloom_pending || g_blit_hw.aogi_pending, std::memory_order_relaxed);
-    const bool draw_hd_fmv_ext = g_ext.active && g_fmv.on && g_fmv.group && g_fmv.pipeline && g_fmv.width > 0 && g_fmv.height > 0;
     const std::uint32_t ext_rw = g_ext.active
         ? std::min(g_max_texture_2d, std::max(draw_hd_fmv_ext ? g_fmv.width : out_w, 1u))
         : 0u;
@@ -7473,6 +7550,31 @@ bool present(const DisplaySource &src) {
             ext_frame.is_fmv = draw_hd_fmv_ext || ps2::fmv_active();
             if (log.on) log.lap(log.submit);
             presented = g_ext.cb.on_present(g_ext.cb.user, ext_frame);
+            if (presented && !draw_hd_fmv_ext && !ps2::fmv_active()) {
+                const std::uint32_t rows = src.halved ? std::max(1u, src.height / 2u) : std::max(1u, src.height);
+                const Range shown_r = region(src.fbp, src.fbw, src.psm,
+                                             static_cast<int>(src.dbx), static_cast<int>(src.dby),
+                                             static_cast<int>(src.dbx + std::max(1u, src.width) - 1u),
+                                             static_cast<int>(src.dby + rows - 1u));
+                g_ext.has_presented = true;
+                g_ext.last_shown_dirty = false;
+                g_ext.last_shown_lo = shown_r.lo;
+                g_ext.last_shown_hi = shown_r.hi;
+                g_ext.last_fbp = src.fbp;
+                g_ext.last_fbw = src.fbw;
+                g_ext.last_psm = src.psm;
+                g_ext.last_dbx = src.dbx;
+                g_ext.last_dby = src.dby;
+                g_ext.last_w = src.width;
+                g_ext.last_h = src.height;
+                g_ext.last_halved = src.halved;
+                g_ext.last_scale = g_scale;
+                g_ext.last_sw = g_surface_width;
+                g_ext.last_sh = g_surface_height;
+                g_ext.last_vp_hash = ext_vp_hash;
+            } else {
+                g_ext.reset_hold_state();
+            }
         }
         if (color_map.ok) wgpuBufferUnmap(g_ext.color_readback);
         if (copy_depth && depth_map.ok) wgpuBufferUnmap(g_ext.depth_readback);
@@ -8516,6 +8618,8 @@ bool set_live_scale(std::uint32_t new_scale) {
     }
     std::fill(std::begin(g_rendered), std::end(g_rendered), static_cast<std::uint8_t>(0));
     g_have_previous = false;
+    g_ext.reset_hold_state();
+    g_ext.clear_rt_cache();
     g_blit_hw.color_ready = false;
     g_blit_hw.depth_ready = false;
     g_blit_hw.last_used_hw_tex = false;

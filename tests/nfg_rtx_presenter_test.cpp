@@ -766,6 +766,8 @@ int main(int argc, char **argv) {
             return 1;
         }
         const double lit_hold = region_mean_luma(out_hold, wh, 440, 840, 520, 890);
+        std::printf("[Test 7] BVH reuse hold: gpu_ms=%.2f hold_gpu_ms=%.2f lit_hold=%.1f\n",
+                    st7.gpu_exec_ms, st_hold.gpu_exec_ms, lit_hold);
         if (!st_hold.dxr_active || st_hold.dxr_triangles != 6u || std::fabs(lit_hold - lit_luma) > 5.0) {
             std::fprintf(stderr, "[FAIL] Test 7 BVH reuse / held-refresh stability failed (lit_hold=%.1f lit_luma=%.1f)\n",
                          lit_hold, lit_luma);

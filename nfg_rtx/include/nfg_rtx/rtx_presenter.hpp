@@ -77,7 +77,8 @@ public:
                       bool present_vsync = false);
     bool submit_frame_ex(const RtxFrameSubmitDesc &desc);
 
-    // Re-composite current overlays onto the last upscaled game frame and present (used while paused).
+    // Re-composite current overlays onto the last upscaled game frame and present (used while paused or held).
+    bool needs_full_redraw() const noexcept;
     bool re_present(bool present_vsync = false);
 
     // Headless GPU readback helpers for verification & A/B frame diffs.

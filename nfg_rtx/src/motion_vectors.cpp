@@ -38,6 +38,14 @@ Texture2D<float>    g_curr_depth : register(t2);
 Texture2D<float>    g_prev_depth : register(t3);
 RWTexture2D<float2> g_mvec_out   : register(u0);
 
+static const uint kCurrPad = 1u;
+static const uint kCurrTileW = 8u + 2u * kCurrPad;  // 10
+static const uint kPrevPad = 10u;                   // max R(8) + patch(1) + parabolic(1)
+static const uint kPrevTileW = 8u + 2u * kPrevPad;  // 28
+
+groupshared float2 s_curr[kCurrTileW][kCurrTileW];
+groupshared float2 s_prev[kPrevTileW][kPrevTileW];
+
 float luma3(float3 rgb) {
     return dot(rgb, float3(0.299f, 0.587f, 0.114f));
 }
@@ -46,37 +54,65 @@ int2 clamp_coord(int2 p) {
     return clamp(p, int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
 }
 
-float patch_cost(int2 c, int2 offset) {
+float patch_cost_shared(int2 local_c, int2 offset) {
+    int2 c_base = local_c + int2(kCurrPad, kCurrPad);
+    int2 p_base = local_c + int2(kPrevPad, kPrevPad) + offset;
     float err = 0.0f;
     [unroll]
     for (int py = -1; py <= 1; ++py) {
         [unroll]
         for (int px = -1; px <= 1; ++px) {
-            int2 p_curr = clamp_coord(c + int2(px, py));
-            int2 p_prev = clamp_coord(c + int2(px, py) + offset);
-            float lc = luma3(g_curr_color.Load(int3(p_curr, 0)).rgb);
-            float lp = luma3(g_prev_color.Load(int3(p_prev, 0)).rgb);
-            float dc = g_curr_depth.Load(int3(p_curr, 0));
-            float dp = g_prev_depth.Load(int3(p_prev, 0));
-            err += abs(lc - lp) + abs(dc - dp) * 8.0f;
+            float2 sc = s_curr[c_base.y + py][c_base.x + px];
+            float2 sp = s_prev[p_base.y + py][p_base.x + px];
+            err += abs(sc.x - sp.x) + abs(sc.y - sp.y) * 8.0f;
         }
     }
     return err;
 }
 
 [numthreads(8, 8, 1)]
-void main(uint3 dtid : SV_DispatchThreadID) {
+void main(uint3 dtid : SV_DispatchThreadID,
+          uint3 gtid : SV_GroupThreadID,
+          uint3 gid  : SV_GroupID,
+          uint  gidx : SV_GroupIndex) {
+    if (g_reset_flag != 0u) {
+        if (dtid.x < g_width && dtid.y < g_height) {
+            g_mvec_out[dtid.xy] = float2(0.0f, 0.0f);
+        }
+        return;
+    }
+
+    int2 group_origin = int2(gid.xy) * 8;
+
+    for (uint ci = gidx; ci < kCurrTileW * kCurrTileW; ci += 64u) {
+        uint lx = ci % kCurrTileW;
+        uint ly = ci / kCurrTileW;
+        int2 gp = clamp_coord(group_origin + int2(int(lx) - int(kCurrPad), int(ly) - int(kCurrPad)));
+        s_curr[ly][lx] = float2(luma3(g_curr_color.Load(int3(gp, 0)).rgb),
+                                g_curr_depth.Load(int3(gp, 0)));
+    }
+
+    for (uint pi = gidx; pi < kPrevTileW * kPrevTileW; pi += 64u) {
+        uint lx = pi % kPrevTileW;
+        uint ly = pi / kPrevTileW;
+        int2 gp = clamp_coord(group_origin + int2(int(lx) - int(kPrevPad), int(ly) - int(kPrevPad)));
+        s_prev[ly][lx] = float2(luma3(g_prev_color.Load(int3(gp, 0)).rgb),
+                                g_prev_depth.Load(int3(gp, 0)));
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
     if (dtid.x >= g_width || dtid.y >= g_height) return;
 
-    if (g_reset_flag != 0u) {
+    int2 lc = int2(gtid.xy);
+    int R = clamp(g_search_radius, 2, 8);
+
+    float zero_cost = patch_cost_shared(lc, int2(0, 0));
+    if (zero_cost < 0.03f) {
         g_mvec_out[dtid.xy] = float2(0.0f, 0.0f);
         return;
     }
 
-    int2 c = int2(dtid.xy);
-    int R = clamp(g_search_radius, 2, 12);
-
-    float zero_cost = patch_cost(c, int2(0, 0));
     float best_cost = zero_cost;
     int2 best_off = int2(0, 0);
 
@@ -85,7 +121,7 @@ void main(uint3 dtid : SV_DispatchThreadID) {
     for (int dy = -coarse_R; dy <= coarse_R; dy += 2) {
         for (int dx = -coarse_R; dx <= coarse_R; dx += 2) {
             if (dx == 0 && dy == 0) continue;
-            float cost = patch_cost(c, int2(dx, dy));
+            float cost = patch_cost_shared(lc, int2(dx, dy));
             if (cost < best_cost) {
                 best_cost = cost;
                 best_off = int2(dx, dy);
@@ -100,7 +136,7 @@ void main(uint3 dtid : SV_DispatchThreadID) {
             int2 cand = coarse_best + int2(dx, dy);
             if (abs(cand.x) > R || abs(cand.y) > R) continue;
             if (cand.x == 0 && cand.y == 0) continue;
-            float cost = patch_cost(c, cand);
+            float cost = patch_cost_shared(lc, cand);
             if (cost < best_cost) {
                 best_cost = cost;
                 best_off = cand;
@@ -116,14 +152,14 @@ void main(uint3 dtid : SV_DispatchThreadID) {
 
     // Parabolic sub-pixel refinement on X and Y
     float2 mv = float2(best_off);
-    float cl = patch_cost(c, best_off + int2(-1, 0));
-    float cr = patch_cost(c, best_off + int2(1, 0));
+    float cl = patch_cost_shared(lc, best_off + int2(-1, 0));
+    float cr = patch_cost_shared(lc, best_off + int2(1, 0));
     float denom_x = 2.0f * (cl + cr - 2.0f * best_cost);
     if (denom_x > 1e-4f) {
         mv.x += clamp((cl - cr) / denom_x, -0.5f, 0.5f);
     }
-    float cu = patch_cost(c, best_off + int2(0, -1));
-    float cd = patch_cost(c, best_off + int2(0, 1));
+    float cu = patch_cost_shared(lc, best_off + int2(0, -1));
+    float cd = patch_cost_shared(lc, best_off + int2(0, 1));
     float denom_y = 2.0f * (cu + cd - 2.0f * best_cost);
     if (denom_y > 1e-4f) {
         mv.y += clamp((cu - cd) / denom_y, -0.5f, 0.5f);

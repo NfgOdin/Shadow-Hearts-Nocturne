@@ -52,6 +52,7 @@ double g_sum_present_ms = 0.0;
 double g_sum_upload_ms = 0.0;
 double g_sum_gpu_ms = 0.0;
 std::uint64_t g_frame_counter = 0;
+std::uint64_t g_fast_re_presents = 0;
 bool g_dump_done = false;
 std::string g_dump_png_path;
 
@@ -210,9 +211,25 @@ bool on_ext_present(void *, const ps2::gs::gpu::ExternalPresentFrame &frame) {
 
 bool on_ext_present_again(void *) {
     if (!g_active.load(std::memory_order_acquire)) return false;
+    const auto t0 = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lock(g_rtx_mu);
-    if (!g_active.load(std::memory_order_relaxed) || !g_presenter.is_initialized()) return false;
-    return g_presenter.re_present(g_settings.vsync);
+    if (!g_active.load(std::memory_order_relaxed) || !g_presenter.is_initialized() ||
+        g_presenter.needs_full_redraw() || (!g_dump_done && !g_dump_png_path.empty())) {
+        return false;
+    }
+    const bool ok = g_presenter.re_present(g_settings.vsync);
+    if (ok) {
+        const auto t1 = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        ++g_frame_counter;
+        ++g_fast_re_presents;
+        g_sum_present_ms += ms;
+        g_sum_gpu_ms += ms;
+        g_last_present_ms = (g_last_present_ms <= 0.0) ? ms : (g_last_present_ms * 0.85 + ms * 0.15);
+        g_last_upload_ms *= 0.85;
+        g_last_gpu_ms = (g_last_gpu_ms <= 0.0) ? ms : (g_last_gpu_ms * 0.85 + ms * 0.15);
+    }
+    return ok;
 }
 
 void on_ext_resize(void *, std::uint32_t w, std::uint32_t h) {
@@ -288,6 +305,7 @@ bool init(void *hwnd, std::uint32_t width, std::uint32_t height, const Settings 
     }
     g_dump_done = false;
     g_frame_counter = 0;
+    g_fast_re_presents = 0;
     g_last_fmv = false;
     g_last_present_ms = 0.0;
     g_last_upload_ms = 0.0;
@@ -391,8 +409,9 @@ void shutdown() {
         const auto &st = g_presenter.last_stats();
         const double n = static_cast<double>(g_frame_counter);
         std::fprintf(stderr,
-                     "[nfg-rtx] session summary: frames=%llu avg present=%.2f ms (Up %.2f / GPU %.2f) | last: DLSS=%s DXR=%s (%u tris) RR=%s VRAM=%llu/%llu MB\n",
+                     "[nfg-rtx] session summary: frames=%llu fast_hold=%llu avg present=%.2f ms (Up %.2f / GPU %.2f) | last: DLSS=%s DXR=%s (%u tris) RR=%s VRAM=%llu/%llu MB\n",
                      static_cast<unsigned long long>(g_frame_counter),
+                     static_cast<unsigned long long>(g_fast_re_presents),
                      g_sum_present_ms / n, g_sum_upload_ms / n, g_sum_gpu_ms / n,
                      st.dlss_status ? st.dlss_status : "Off",
                      st.dxr_status ? st.dxr_status : "Off",

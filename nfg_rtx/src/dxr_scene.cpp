@@ -233,23 +233,17 @@ void main(uint3 dtid : SV_DispatchThreadID) {
             float nl_fade = smoothstep(0.02f, 0.18f, dot(N, L));
             if (nl_fade > 0.001f) {
                 float a_static = ign_hash(dtid.xy, 0u) * 6.2831853f;
-                float2 off = float2(cos(a_static), sin(a_static)) * 0.020f;
                 float tmin_ps2 = max(0.04f, t_hit * 0.01f);
-                float vis_sum = 0.0f;
-                [unroll]
-                for (int s_i = 0; s_i < 2; ++s_i) {
-                    float sgn = (s_i == 0) ? 1.0f : -1.0f;
-                    RayDesc sray;
-                    sray.Origin = ps2_bias;
-                    sray.Direction = normalize(L + (Nt * off.x + Nb * off.y) * sgn);
-                    sray.TMin = tmin_ps2;
-                    sray.TMax = 250.0f;
-                    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> q_sh;
-                    q_sh.TraceRayInline(g_tlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER, 0xFFu, sray);
-                    while (q_sh.Proceed()) {}
-                    vis_sum += (q_sh.CommittedStatus() == COMMITTED_TRIANGLE_HIT) ? 0.0f : 1.0f;
-                }
-                shadow_vis = lerp(1.0f, vis_sum * 0.5f, nl_fade);
+                RayDesc sray;
+                sray.Origin = ps2_bias;
+                sray.Direction = normalize(L + (Nt * cos(a_static) + Nb * sin(a_static)) * 0.016f);
+                sray.TMin = tmin_ps2;
+                sray.TMax = 250.0f;
+                RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> q_sh;
+                q_sh.TraceRayInline(g_tlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER, 0xFFu, sray);
+                while (q_sh.Proceed()) {}
+                float vis = (q_sh.CommittedStatus() == COMMITTED_TRIANGLE_HIT) ? 0.0f : 1.0f;
+                shadow_vis = lerp(1.0f, vis, nl_fade);
             }
         }
     }
@@ -258,6 +252,8 @@ void main(uint3 dtid : SV_DispatchThreadID) {
     float spec_hit_dist = 100.0f;
     float3 f0 = float3(0.04f, 0.04f, 0.04f);
     float3 spec_alb = env_brdf_approx2(f0, roughness * roughness, nov);
+    float ps2_refl_w = do_refl ? saturate((1.0f - roughness) * 0.55f) : 0.0f;
+    float ps2_spec_strength = max(spec_alb.r, max(spec_alb.g, spec_alb.b)) * ps2_refl_w;
 
     if (do_refl) {
         if ((tri_flags & 1u) != 0u) {
@@ -292,43 +288,48 @@ void main(uint3 dtid : SV_DispatchThreadID) {
             }
         } else {
             float3 R0 = reflect(ray_dir, N_shade);
-            float3 Rt, Rb;
-            build_basis(R0, Rt, Rb);
-            float a_static = ign_hash(dtid.xy, 0u) * 6.2831853f;
-            float r_static = sqrt(ign_hash(dtid.xy + uint2(17u, 31u), 0u));
-            float cone = roughness * roughness * 0.18f;
-            float3 refl_dir = normalize(R0 + (Rt * cos(a_static) + Rb * sin(a_static)) * (r_static * cone));
-            if (dot(refl_dir, N) < 0.02f) refl_dir = R0;
+            if (ps2_spec_strength > 0.015f) {
+                float3 Rt, Rb;
+                build_basis(R0, Rt, Rb);
+                float a_static = ign_hash(dtid.xy, 0u) * 6.2831853f;
+                float r_static = sqrt(ign_hash(dtid.xy + uint2(17u, 31u), 0u));
+                float cone = roughness * roughness * 0.18f;
+                float3 refl_dir = normalize(R0 + (Rt * cos(a_static) + Rb * sin(a_static)) * (r_static * cone));
+                if (dot(refl_dir, N) < 0.02f) refl_dir = R0;
 
-            RayDesc rray;
-            rray.Origin = ps2_bias;
-            rray.Direction = refl_dir;
-            rray.TMin = max(0.04f, t_hit * 0.01f);
-            rray.TMax = 250.0f;
+                RayDesc rray;
+                rray.Origin = ps2_bias;
+                rray.Direction = refl_dir;
+                rray.TMin = max(0.04f, t_hit * 0.01f);
+                rray.TMax = 250.0f;
 
-            RayQuery<RAY_FLAG_FORCE_OPAQUE> q_refl;
-            q_refl.TraceRayInline(g_tlas, RAY_FLAG_FORCE_OPAQUE, 0xFFu, rray);
-            while (q_refl.Proceed()) {}
+                RayQuery<RAY_FLAG_FORCE_OPAQUE> q_refl;
+                q_refl.TraceRayInline(g_tlas, RAY_FLAG_FORCE_OPAQUE, 0xFFu, rray);
+                while (q_refl.Proceed()) {}
 
-            if (q_refl.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
-                spec_hit_dist = q_refl.CommittedRayT();
-                float3 r_hit_pos = ps2_bias + refl_dir * spec_hit_dist;
-                float2 r_ndc = float2(r_hit_pos.x / max(r_hit_pos.z * g_tan_half_fov * g_aspect, 1e-4f),
-                                      r_hit_pos.y / max(r_hit_pos.z * g_tan_half_fov, 1e-4f));
-                float2 r_uv = float2(r_ndc.x * 0.5f + 0.5f, 0.5f - r_ndc.y * 0.5f);
-                if (r_hit_pos.z > 0.2f && r_uv.x >= 0.01f && r_uv.x <= 0.99f && r_uv.y >= 0.01f && r_uv.y <= 0.99f) {
-                    uint2 sample_px = uint2(clamp(int2(r_uv * float2(g_width, g_height)),
-                                                  int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1)));
-                    refl_col = srgb_to_linear(g_curr_color.Load(int3(sample_px, 0)).rgb);
+                if (q_refl.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+                    spec_hit_dist = q_refl.CommittedRayT();
+                    float3 r_hit_pos = ps2_bias + refl_dir * spec_hit_dist;
+                    float2 r_ndc = float2(r_hit_pos.x / max(r_hit_pos.z * g_tan_half_fov * g_aspect, 1e-4f),
+                                          r_hit_pos.y / max(r_hit_pos.z * g_tan_half_fov, 1e-4f));
+                    float2 r_uv = float2(r_ndc.x * 0.5f + 0.5f, 0.5f - r_ndc.y * 0.5f);
+                    if (r_hit_pos.z > 0.2f && r_uv.x >= 0.01f && r_uv.x <= 0.99f && r_uv.y >= 0.01f && r_uv.y <= 0.99f) {
+                        uint2 sample_px = uint2(clamp(int2(r_uv * float2(g_width, g_height)),
+                                                      int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1)));
+                        refl_col = srgb_to_linear(g_curr_color.Load(int3(sample_px, 0)).rgb);
+                    } else {
+                        TriAttrib hattr = g_attribs[q_refl.CommittedPrimitiveIndex()];
+                        float3 hN = normalize(hattr.normal);
+                        if (dot(hN, -refl_dir) < 0.0f) hN = -hN;
+                        float hndl = saturate(dot(hN, L));
+                        refl_col = max(hattr.albedo, 0.02f) * (0.20f + 0.70f * hndl);
+                    }
                 } else {
-                    TriAttrib hattr = g_attribs[q_refl.CommittedPrimitiveIndex()];
-                    float3 hN = normalize(hattr.normal);
-                    if (dot(hN, -refl_dir) < 0.0f) hN = -hN;
-                    float hndl = saturate(dot(hN, L));
-                    refl_col = max(hattr.albedo, 0.02f) * (0.20f + 0.70f * hndl);
+                    float sky_t = saturate(refl_dir.y * 0.5f + 0.5f);
+                    refl_col = lerp(float3(0.04f, 0.05f, 0.07f), float3(0.12f, 0.15f, 0.22f), sky_t);
                 }
             } else {
-                float sky_t = saturate(refl_dir.y * 0.5f + 0.5f);
+                float sky_t = saturate(R0.y * 0.5f + 0.5f);
                 refl_col = lerp(float3(0.04f, 0.05f, 0.07f), float3(0.12f, 0.15f, 0.22f), sky_t);
             }
         }
@@ -367,6 +368,8 @@ struct DxrScene::Impl {
     std::uint64_t last_scene_id = 0;
     ComPtr<ID3D12Resource> vb_upload;
     ComPtr<ID3D12Resource> attribs_upload;
+    ComPtr<ID3D12Resource> vb_default;
+    ComPtr<ID3D12Resource> attribs_default;
     ComPtr<ID3D12Resource> instance_upload;
     ComPtr<ID3D12Resource> blas_result;
     ComPtr<ID3D12Resource> tlas_result;
@@ -437,6 +440,8 @@ struct DxrScene::Impl {
         tlas_result.Reset();
         blas_result.Reset();
         instance_upload.Reset();
+        attribs_default.Reset();
+        vb_default.Reset();
         attribs_upload.Reset();
         vb_upload.Reset();
         capacity_tris = 0;
@@ -449,6 +454,10 @@ struct DxrScene::Impl {
                                D3D12_RESOURCE_STATE_GENERIC_READ, vb_upload) ||
             !create_dxr_buffer(dev, attr_bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE,
                                D3D12_RESOURCE_STATE_GENERIC_READ, attribs_upload) ||
+            !create_dxr_buffer(dev, vb_bytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_NONE,
+                               D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, vb_default) ||
+            !create_dxr_buffer(dev, attr_bytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_NONE,
+                               D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, attribs_default) ||
             !create_dxr_buffer(dev, align_up(sizeof(D3D12_RAYTRACING_INSTANCE_DESC), 256ull),
                                D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE,
                                D3D12_RESOURCE_STATE_GENERIC_READ, instance_upload)) {
@@ -460,7 +469,7 @@ struct DxrScene::Impl {
         geo.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
         geo.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
         geo.Triangles.VertexCount = alloc_tris * 3u;
-        geo.Triangles.VertexBuffer.StartAddress = vb_upload->GetGPUVirtualAddress();
+        geo.Triangles.VertexBuffer.StartAddress = vb_default->GetGPUVirtualAddress();
         geo.Triangles.VertexBuffer.StrideInBytes = sizeof(DxrVertexPos);
 
         D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS blas_in{};
@@ -510,6 +519,8 @@ struct DxrScene::Impl {
         tlas_result.Reset();
         blas_result.Reset();
         instance_upload.Reset();
+        attribs_default.Reset();
+        vb_default.Reset();
         attribs_upload.Reset();
         vb_upload.Reset();
         pso.Reset();
@@ -645,12 +656,35 @@ bool DxrScene::build_and_trace(ID3D12GraphicsCommandList4 *cmd_list, const DxrTr
             impl_->instance_upload->Unmap(0, nullptr);
         }
 
+        D3D12_RESOURCE_BARRIER to_copy[2] = {};
+        to_copy[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        to_copy[0].Transition = {impl_->vb_default.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST};
+        to_copy[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        to_copy[1].Transition = {impl_->attribs_default.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST};
+        cmd_list->ResourceBarrier(2, to_copy);
+
+        cmd_list->CopyBufferRegion(impl_->vb_default.Get(), 0, impl_->vb_upload.Get(), 0,
+                                   static_cast<std::uint64_t>(build_tris) * 3ull * sizeof(DxrVertexPos));
+        cmd_list->CopyBufferRegion(impl_->attribs_default.Get(), 0, impl_->attribs_upload.Get(), 0,
+                                   static_cast<std::uint64_t>(build_tris) * sizeof(DxrTriAttribGpu));
+
+        D3D12_RESOURCE_BARRIER to_srv[2] = {};
+        to_srv[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        to_srv[0].Transition = {impl_->vb_default.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
+        to_srv[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        to_srv[1].Transition = {impl_->attribs_default.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
+        cmd_list->ResourceBarrier(2, to_srv);
+
         D3D12_RAYTRACING_GEOMETRY_DESC geo{};
         geo.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
         geo.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
         geo.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
         geo.Triangles.VertexCount = build_tris * 3u;
-        geo.Triangles.VertexBuffer.StartAddress = impl_->vb_upload->GetGPUVirtualAddress();
+        geo.Triangles.VertexBuffer.StartAddress = impl_->vb_default->GetGPUVirtualAddress();
         geo.Triangles.VertexBuffer.StrideInBytes = sizeof(DxrVertexPos);
 
         D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC blas_desc{};
@@ -706,7 +740,7 @@ bool DxrScene::build_and_trace(ID3D12GraphicsCommandList4 *cmd_list, const DxrTr
         attr_srv.Buffer.NumElements = impl_->capacity_tris;
         attr_srv.Buffer.StructureByteStride = sizeof(DxrTriAttribGpu);
         D3D12_CPU_DESCRIPTOR_HANDLE h_t1{desc.srv_t1_cpu_ptr};
-        dev->CreateShaderResourceView(impl_->attribs_upload.Get(), &attr_srv, h_t1);
+        dev->CreateShaderResourceView(impl_->attribs_default.Get(), &attr_srv, h_t1);
     }
 
     auto f2u = [](float f) -> std::uint32_t {
