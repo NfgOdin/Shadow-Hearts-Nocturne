@@ -220,33 +220,64 @@ int main(int argc, char **argv) {
     }
     check(pages, "every page draws for every device and language");
 
-    // Save Point Hint (host/kdl_save_hint.hpp): Show once when the banner byte turns 1, Hide when it leaves 1 (2 and 3
-    // are the save screen opening), and Show again after reset() if the banner is still up.
+    // Save Point Hint (host/kdl_save_hint.hpp): Show once when the banner byte turns 1 with a save point's window up,
+    // Hide when it leaves 1 (2 and 3 are the save screen opening), and Show again after reset() if the banner is still up.
     {
         using SH = kdl_save_hint::Event;
         std::vector<std::uint8_t> ram(0x200000u, 0u);
+        const std::size_t n = ram.size();
         std::uint8_t &banner = ram[kdl_save_hint::kStateOffset];
         std::uint8_t &size = ram[kdl_save_hint::kBannerSizeOffset];
+        const auto w32 = [&](std::uint32_t o, std::uint32_t v) {
+            for (int i = 0; i < 4; ++i) ram[o + i] = static_cast<std::uint8_t>(v >> (8 * i));
+        };
+        // A name banner window as measured (disc 4): tag, position, text pointer, length. Save points' text starts
+        // with the circled S, character 0x0F ("4F 40"); plain banners' with the name ("Chapel": 'C' is "43 44").
+        const std::uint32_t win = 0x0017E8B0u, save_text = 0x0019B998u, plain_text = 0x001BB624u;
+        ram[save_text] = 0x4F, ram[save_text + 1] = 0x40;
+        ram[plain_text] = 0x43, ram[plain_text + 1] = 0x44;
+        const auto window = [&](std::uint32_t text) {
+            w32(win + 4u, kdl_save_hint::kWindowTag);
+            w32(win + 8u, kdl_save_hint::kWindowPos);
+            w32(win + 0x0Cu, 0x80000000u | text);
+            w32(win + 0x10u, 42u);
+        };
+        window(save_text);
         kdl_save_hint::Tracker t;
-        bool ok = t.update(ram.data()) == SH::None && !t.banner_up();
+        bool ok = t.update(ram.data(), n) == SH::None && !t.banner_up();
         // The main menu opened with Circle also sets the state byte to 1, with the size at 0x08: no hint.
         banner = 1;
         size = 0x08;
-        ok = ok && t.update(ram.data()) == SH::None && !t.banner_up();
+        ok = ok && t.update(ram.data(), n) == SH::None && !t.banner_up();
         size = 0x10;
         banner = 0;
-        ok = ok && t.update(ram.data()) == SH::None;
+        ok = ok && t.update(ram.data(), n) == SH::None;
         banner = 1;
-        ok = ok && t.update(ram.data()) == SH::Show && t.update(ram.data()) == SH::None && t.banner_up();
+        ok = ok && t.update(ram.data(), n) == SH::Show && t.update(ram.data(), n) == SH::None && t.banner_up();
         banner = 2;
-        ok = ok && t.update(ram.data()) == SH::Hide;
+        ok = ok && t.update(ram.data(), n) == SH::Hide;
         banner = 3;
-        ok = ok && t.update(ram.data()) == SH::None;
+        ok = ok && t.update(ram.data(), n) == SH::None;
         banner = 1;
-        ok = ok && t.update(ram.data()) == SH::Show;
+        ok = ok && t.update(ram.data(), n) == SH::Show;
         t.reset();
-        ok = ok && t.update(ram.data()) == SH::Show && t.update(nullptr) == SH::Hide;
+        ok = ok && t.update(ram.data(), n) == SH::Show && t.update(nullptr, 0) == SH::Hide;
         check(ok, "save point hint follows the game's banner, not the main menu");
+
+        // Same two bytes under a plain room name ("Chapel", issue #20), or with no banner window at all: no hint.
+        kdl_save_hint::Tracker p;
+        window(plain_text);
+        bool plain = p.update(ram.data(), n) == SH::None && !p.banner_up();
+        w32(win + 4u, 0u);
+        plain = plain && p.update(ram.data(), n) == SH::None && !p.banner_up();
+        // A save banner that closes while the bytes stay up hides the hint; the next save window shows it again.
+        window(save_text);
+        plain = plain && p.update(ram.data(), n) == SH::Show;
+        w32(win + 4u, 0u);
+        plain = plain && p.update(ram.data(), n) == SH::Hide;
+        window(save_text);
+        plain = plain && p.update(ram.data(), n) == SH::Show;
+        check(plain, "save point hint stays off under a plain room name and when the save window is gone");
     }
 
     // The game's menu button from its Config table, kept twice: a remap table where entry i is the physical Triangle,

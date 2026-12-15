@@ -66,14 +66,58 @@ inline Face config_button(const std::uint8_t *ram, std::size_t size, int entry, 
 // The face button that opens the menu (and the save screen at a save point). Circle when the table can't be read.
 inline Face menu_button(const std::uint8_t *ram, std::size_t size) { return config_button(ram, size, 1, Face::Circle); }
 
+// The two bytes above are also 1 and 0x10 under a room's plain name banner ("Chapel", no circled S), measured
+// 2026-12-15 walking through a door on slot 3, and a player saw the prompt over an examine text after a save room
+// (issue #20). What tells a save point apart is the banner's own text window. Measured on disc 4 (slots 0, 2, 4 and the
+// Sanctuary reached from slot 0; the Chapel from slot 3): one heap object per banner with +0x04 = 0x801F1590,
+// +0x08 = 0x00E0201E, +0x0C the text and +0x10 its length. The text is the game's 2-byte characters (byte 0 = 0x40 +
+// low nibble, byte 1 = 0x40 + high nibble); a save point's starts with character 0x0F, the circled S ("4F 40", then
+// two spaces and the name), a plain banner's with the name. The object is gone once the banner closes (no match after
+// leaving the Vestry banner, nor while walking on slot 3). The other discs were not sampled (every slot is on disc 4).
+inline constexpr std::uint32_t kWindowTag = 0x801F1590u, kWindowPos = 0x00E0201Eu;
+inline constexpr std::uint32_t kHeapLo = 0x00100000u, kHeapHi = 0x001F0000u;
+
+namespace detail {
+inline std::uint32_t rd32(const std::uint8_t *ram, std::size_t size, std::uint32_t off) {
+    if (off + 4u > size) return 0u;
+    return static_cast<std::uint32_t>(ram[off]) | (static_cast<std::uint32_t>(ram[off + 1u]) << 8) |
+           (static_cast<std::uint32_t>(ram[off + 2u]) << 16) | (static_cast<std::uint32_t>(ram[off + 3u]) << 24);
+}
+// True when the object at main RAM offset `off` is a name banner window whose text starts with the circled S.
+inline bool save_window_at(const std::uint8_t *ram, std::size_t size, std::uint32_t off) {
+    if (off < kHeapLo || off + 0x14u > size) return false;
+    if (rd32(ram, size, off + 4u) != kWindowTag || rd32(ram, size, off + 8u) != kWindowPos) return false;
+    const std::uint32_t text = rd32(ram, size, off + 0x0Cu);
+    if (text < 0x80000000u || text >= 0x80200000u) return false;
+    const std::uint32_t t = text & 0x001FFFFFu;
+    return t + 2u <= size && ram[t] == 0x4Fu && ram[t + 1u] == 0x40u;
+}
+}  // namespace detail
+
+// Main RAM offset of the save point's banner window, or 0 when none is up.
+inline std::uint32_t find_save_window(const std::uint8_t *ram, std::size_t size) {
+    if (!ram) return 0u;
+    for (std::uint32_t off = kHeapLo; off < kHeapHi && off + 0x14u <= size; off += 4u) {
+        if (detail::rd32(ram, size, off + 4u) == kWindowTag && detail::save_window_at(ram, size, off)) return off;
+    }
+    return 0u;
+}
+
 enum class Event { None, Show, Hide };
 
 class Tracker {
 public:
-    // Once per emulated frame. Show when the banner comes up, Hide when it goes away.
-    Event update(const std::uint8_t *ram) {
-        const bool up = ram != nullptr && ram[kStateOffset] == kBannerUp &&
-                        (ram[kBannerSizeOffset] | (ram[kBannerSizeOffset + 1u] << 8)) == kBannerSize;
+    // Once per emulated frame. Show when a save point's banner comes up, Hide when it goes away. The heap is only
+    // searched while the two banner bytes say a banner is up, and the window found is kept until it stops matching.
+    Event update(const std::uint8_t *ram, std::size_t size) {
+        const bool bytes = ram != nullptr && size > kBannerSizeOffset + 1u && ram[kStateOffset] == kBannerUp &&
+                           (ram[kBannerSizeOffset] | (ram[kBannerSizeOffset + 1u] << 8)) == kBannerSize;
+        if (!bytes) {
+            win_ = 0u;
+        } else if (win_ == 0u || !detail::save_window_at(ram, size, win_)) {
+            win_ = find_save_window(ram, size);
+        }
+        const bool up = bytes && win_ != 0u;
         Event e = Event::None;
         if (up && !up_) e = Event::Show;
         else if (!up && up_) e = Event::Hide;
@@ -81,11 +125,12 @@ public:
         return e;
     }
     // Setting switched off, a state loaded, co-op started: forget the banner so the next one shows again.
-    void reset() { up_ = false; }
+    void reset() { up_ = false; win_ = 0u; }
     bool banner_up() const { return up_; }
 
 private:
     bool up_ = false;
+    std::uint32_t win_ = 0u;
 };
 
 // What the prompt shows. `text` is the translated line with "{0}" where the button goes.
