@@ -1,0 +1,232 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shadow Hearts From the New World - Memory Card Editor</title>
+<style>
+:root{color-scheme:light dark;--line:#8886;--soft:#8881;--accent:#3b82f6;--good:#1a9d5c;--bad:#d03a3a;--warn:#c58a00;font:15px/1.45 system-ui,Segoe UI,sans-serif}
+*{box-sizing:border-box}body{max-width:1000px;margin:0 auto;padding:22px 16px 60px}
+h1{font-size:1.5rem;margin:0 0 4px}h2{font-size:1.1rem;margin:0}h3{font-size:.98rem;margin:0 0 8px}
+.m{opacity:.7}.s{font-size:.86rem}.panel{border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px 0}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.sp{justify-content:space-between}
+button,select,input[type=number],input[type=text]{font:inherit;padding:7px 11px;border:1px solid var(--line);border-radius:8px;background:var(--soft);color:inherit}
+button{cursor:pointer}button:hover:not(:disabled){filter:brightness(1.12)}button:disabled{opacity:.45;cursor:not-allowed}
+button.p{background:var(--accent);border-color:var(--accent);color:#fff}
+input[type=number]{width:72px;padding:5px 7px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.tabs button[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.grp.wide{grid-column:1/-1;column-count:2;column-gap:26px}.grp.wide .it{break-inside:avoid}.grp.wide h3{column-span:all}.it.unused .n{opacity:.55;font-style:italic}
+.grp{border:1px solid var(--line);border-radius:10px;padding:12px}
+.it{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:4px 0;border-top:1px solid var(--soft)}
+.it:first-of-type{border-top:0}.it .n{min-width:0;overflow-wrap:anywhere}.it .o{font-size:.75rem;opacity:.55;margin-left:6px}
+.tag{padding:3px 9px;border-radius:99px;font-size:.8rem;border:1px solid var(--line)}
+.good{color:var(--good)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.note{border-left:3px solid var(--warn);padding:8px 12px;background:var(--soft);border-radius:6px;margin:10px 0}
+.hidden{display:none!important}#msg{white-space:pre-wrap;margin-top:10px}
+@media(max-width:700px){.grid{grid-template-columns:1fr}.grp.wide{column-count:1}}
+select,option{background-color:Canvas;color:CanvasText}
+.sm{padding:4px 9px;font-size:.85rem}
+.cl{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:3px 0;border-top:1px solid var(--soft)}.chsub{margin:10px 0 2px;font-weight:600}.cl .o{font-size:.75rem;opacity:.55;margin-left:6px}input.wide{width:120px}
+</style></head><body>
+<h1>Shadow Hearts: From the New World &mdash; Memory Card Editor</h1>
+<p class="m s">Edits cash, character stats and item, weapon, armour and accessory counts in the Shadow Hearts: From the New World (SLUS-21326) save on a PS2 memory-card image. Your original card file is never changed: export always creates a new copy.</p>
+<div class="panel">
+ <div class="row"><button id="open" class="p">Open memory card (.ps2 / .mcr / .mcd / .bin)</button>
+ <select id="sv" class="hidden"></select><span id="info" class="m s"></span></div>
+ <div id="err" class="bad s" role="alert"></div>
+</div>
+<div id="ed" class="panel hidden">
+ <div class="row sp"><h2>Edit</h2><span><span id="cs" class="tag"></span> <span id="chg" class="tag">No changes</span></span></div>
+ <div class="note s">Equipped gear is <b>not</b> counted: equipping lowers that entry by one. Slots in grey italics are unused or uncertain (the game&rsquo;s own name table doesn&rsquo;t list them, so they may be story-only) &mdash; leave them alone unless you know what they are. &ldquo;Apply to tab&rdquo; skips them. Key items are kept in a separate list this editor never touches.</div>
+<div class="row s cashrow" style="margin:6px 0 4px"><label for="cash"><b>Cash</b></label><input id="cash" type="number" min="0" max="99999999" style="width:130px"><button id="cashMax" class="sm">Max (99,999,999)</button><span class="m">Stored in the save itself, so it is kept when you load.</span></div>
+ <div class="tabs" role="tablist">
+  <button id="t-inv" role="tab" aria-selected="true">Items (37)</button>
+  <button id="t-wep" role="tab" aria-selected="false">Weapons (51)</button>
+  <button id="t-arm" role="tab" aria-selected="false">Armour (19)</button>
+  <button id="t-acc" role="tab" aria-selected="false">Accessories (69)</button>
+  <button id="t-chr" role="tab" aria-selected="false">Characters</button>
+ </div>
+ <div id="qrow" class="row s" style="margin-bottom:8px"><input id="q" type="text" placeholder="Filter by name" aria-label="Filter by name">
+  <span class="m">Set every entry on this tab to</span><input id="bulk" type="number" min="0" max="99" value="1"><button id="apply">Apply to tab</button></div>
+ <div id="p-inv"></div><div id="p-wep" class="hidden"></div><div id="p-arm" class="hidden"></div><div id="p-acc" class="hidden"></div><div id="p-chr" class="hidden"></div>
+ <div class="row" style="margin-top:14px"><button id="reset">Reset changes</button><button id="exp" class="p">Export edited memory card</button></div>
+ <div id="msg" class="s"></div>
+</div>
+<p class="m s">Save format (16,720-byte file): a 32-byte header, then game data scrambled in 16-byte blocks by swapping nibbles in pairs chosen by an 8-byte key stored at 0x08. Inventory, after unscrambling: items 0x110C (37), weapons 0x117C (51), armour 0x11DC (19), accessories 0x120C (69), which is RAM 0x10110C onwards in the decrypted CodeBreaker codes. Three checksums are kept and recalculated: 0x18 = byte sum of the unscrambled data from 0x20, 0x04 = byte sum of the first 224 scrambled data bytes, 0x00 = byte sum of everything from 0x04. Counts are limited to 0&ndash;99.</p>
+<script>
+const INV=["Thera Leaf", "Thera Seed", "Thera Root", "Thera Extract", "Mana Leaf", "Mana Seed", "Mana Root", "Mana Extract", "Pure Leaf", "Pure Seed", "Pure Root", "Pure Extract", "Soul Benediction", "Phoenix Tail", "Daphne Fruit", "Talisman of Luck", "Talisman of Mercy", "Seal of Life", "Seal of Aura", "Seal of the Soul", "Seal of Strength", "Seal of Vitality", "Seal of Speed", "Seal of Wisdom", "Seal of Force", "Seal of Luck", "Third Key", "Fifth Key", "Seventh Key", "Eternal Key", "Tent", "Cheater's Token", "Fruity Fiber", "Angel Souffle", "Ring Fragment", "Lottery Ticket", "Tissues"];
+const WEAP=["Clip Point", "Wish Knife", "Gurkha Khukuri", "Assault Knife", "Cleria Dagger", "Oiloon Knife", "Dragon Tail", "Cherry Bowie", "Little Claw", "Crazy Horse", "Sitting Bull", "Whirlwind", "Red Cloud", "Black Hawk", "Big Elk", "Wild Mist", "Peacemaker", "Schofield II", "Alligator 45", "Tyrant M29", "Mauser Custom", "Diabolus", "Mortal Venom", "Missing 51", "Tree Feller", "Cactus Saber", "Bus Stop Saber", "Marlin Saber", "Fireworks Saber", "Kokeshi Saber", "Legend Saber", "Spicy Skewer", "Autumn Showers", "Bubble Froth", "Cactus Drop", "Corrida Chorar", "Heaven's Drop", "Snowdrop Sentry", "Dragonspring", "Kind Star", "Brave Moon", "Sunshine of Love", "Trust Heart", "Crystal Hope", "Mag. Key Hilding", "Refinado", "Salsa Rosa", "Dominator", "Explosion", "Diosa", "Clip Point (slot 51)"];
+const ARM=["Cotton Shirt", "Cotton Blouse", "Leather Cloak", "Wool Coat", "Chainmail Vest", "Silk Shawl", "Desert Cloak", "Long Robes", "Andes Poncho", "Dancing Samba", "Godwood Plate", "Old-Style Coat", "Liberty Ghost", "Nigvast", "Arkin Apron", "Phoenix Suit", "Cat Gold Medal", "Funny Peach", "Charo Passion"];
+const ACC=["Leather Cap", "Studded Cap", "Face Guard", "Headgear", "Force Brow", "Full Face", "Meteor Mask", "Seven-Eyed Mask", "Leather Belt", "Studded Belt", "Western Belt", "Stone Belt", "Loin Guard", "Belly Warmer", "Ultra Belt", "Thor's Belt", "Shell Bracelet", "Bhodi Bracelet", "Feather Bracelet", "Bell Bracelet", "Silver Bracelet", "Mirror Bracelet", "Vine Bracelet", "Zodiac Bracelet", "Cosmic Bracelet", "Pocket Watch", "Will Power", "Leonardo's Bear", "Crucifix", "Star Brooch", "Blood Jewel", "Replacement Man", "Spikes", "Huge Jug", "Small Jug", "Coral Lariat", "Coral Pendant", "Mind's Eye", "Magic Mind's Eye", "Extreme", "Bandit Earrings", "Pirate Earrings", "Thief Earrings", "Monk Earrings", "Ascetic Earrings", "Demon Earrings", "Warlock Earrings", "Ashra's Earrings", "Oracle Earrings", "Dark Angel", "Priest Earrings", "Unused slot (Non 1)", "Unused slot (Non 2)", "Flare Brooch", "Panoramic Lens", "Dream Porter", "Wise Calmet", "Hooligan Lantern", "Cat Rush", "Unused slot (Non 3)", "Devil Straw", "Seraphim Straw", "Sarape Adorno", "Demon Ward", "Gold Necklace", "Warning Device", "Pedometer", "Step Doubler", "Step Tripler"];
+const WG=[["Clip Point – Little Claw", 0, 9], ["Crazy Horse – Wild Mist", 9, 16], ["Peacemaker – Missing 51", 16, 24], ["Tree Feller – Legend Saber", 24, 31], ["Spicy Skewer – Snowdrop Sentry", 31, 38], ["Dragonspring – Mag. Key Hilding", 38, 45], ["Refinado – Diosa", 45, 50], ["Other", 50, 51]];
+const UNUSED={"acc": [51, 52, 59], "wep": [50]};
+const SAVE_LEN=16720;
+// ---- PS2 memory card (error-correction routine verified against a real card) ----
+const ECC=(()=>{const par=new Uint8Array(256);for(let b=0;b<256;b++){let x=b,p=0;while(x){p^=x&1;x>>=1}par[b]=p}
+ const MK=[0x55,0xAA,0x33,0xCC,0x0F,0xF0],POS=[0,4,1,5,2,6],cm=new Uint8Array(256);
+ for(let b=0;b<256;b++){let c=0;MK.forEach((m,i)=>{if(par[b&m])c|=1<<POS[i]});cm[b]=c}
+ return (a,o)=>{let cp=0x77,l0=0x7f,l1=0x7f;for(let i=0;i<128;i++){const b=a[o+i];cp^=cm[b];if(par[b]){l0^=(~i)&0x7f;l1^=i}}return [cp,l0&0x7f,l1&0x7f]}})();
+const str=(a,o,n)=>{let s='';for(let i=0;i<n&&a[o+i];i++)s+=String.fromCharCode(a[o+i]);return s};
+function openCard(buf){
+ const u=new Uint8Array(buf);let spare;
+ if(u.length===8650752)spare=true;else if(u.length===8388608)spare=false;else throw 'Unsupported file size '+u.length.toLocaleString()+' bytes. Expected an 8 MB PS2 memory-card image (8,388,608 or 8,650,752 bytes).';
+ const stride=spare?528:512,pages=u.length/stride,clean=new Uint8Array(pages*512);
+ for(let p=0;p<pages;p++)clean.set(u.subarray(p*stride,p*stride+512),p*512);
+ const dv=new DataView(clean.buffer);
+ if(str(clean,0,28)!=='Sony PS2 Memory Card Format ')throw 'This is not a PS2 memory-card image (try memcard.ps2, not a .sps/.max/.psu save file).';
+ const CS=dv.getUint16(0x28,true)*dv.getUint16(0x2A,true),CPC=dv.getUint32(0x30,true),ALLOC=dv.getUint32(0x34,true),ROOT=dv.getUint32(0x3C,true),IFC=dv.getUint32(0x50,true);
+ const per=CS/4,nfat=Math.ceil(CPC/per),fat=[];
+ for(let i=0;i<nfat;i++){const fc=dv.getUint32(IFC*CS+i*4,true);for(let j=0;j<per;j++)fat.push(dv.getUint32(fc*CS+j*4,true))}
+ const chain=s=>{const o=[],seen=new Set();let c=s;while(c!==0xffffffff&&o.length<100000&&!seen.has(c)){seen.add(c);o.push(c);const e=fat[c];if(!(e&0x80000000))break;const n=e&0x7fffffff;if(n===0x7fffffff)break;c=n}return o};
+ const readdir=cl=>{const ents=[];for(const c of chain(cl)){const base=(ALLOC+c)*CS;for(let k=0;k<CS/512;k++){const o=base+k*512;ents.push({mode:dv.getUint16(o,true),len:dv.getUint32(o+4,true),cl:dv.getUint32(o+0x10,true),name:str(clean,o+0x40,32)})}}return ents};
+ return {raw:u,spare,stride,pages,clean,orig:clean.slice(),CS,ALLOC,chain,readdir,ROOT};
+}
+function findSaves(card){
+ const out=[],root=card.readdir(card.ROOT),n=root[0].len;
+ for(let i=2;i<n;i++){const d=root[i];if(!(d.mode&0x20)||!(d.mode&0x8000)||!d.name.startsWith('BASLUS-21326'))continue;
+  const ents=card.readdir(d.cl);
+  for(let j=2;j<d.len;j++){const f=ents[j];if(f&&(f.mode&0x10)&&(f.mode&0x8000)&&f.len===SAVE_LEN)
+   out.push({dir:d.name,file:f.name,cl:card.chain(f.cl),len:f.len})}}
+ return out;
+}
+const fpos=(card,s,i)=>(card.ALLOC+s.cl[i>>10])*card.CS+(i&1023);
+function readFile(card,s){const o=new Uint8Array(s.len);for(let i=0;i<s.len;i++)o[i]=card.clean[fpos(card,s,i)];return o}
+function writeByte(card,s,i,v){card.clean[fpos(card,s,i)]=v}
+function buildOutput(card){
+ const out=new Uint8Array(card.raw);
+ for(let p=0;p<card.pages;p++){const o=p*512;let ch=false;
+  for(let i=0;i<512;i++)if(card.clean[o+i]!==card.orig[o+i]){ch=true;break}
+  if(!ch)continue;
+  out.set(card.clean.subarray(o,o+512),p*card.stride);
+  if(card.spare)for(let k=0;k<4;k++)out.set(ECC(card.clean,o+k*128),p*card.stride+512+k*3)}
+ return out}
+// ---- SH3 save scramble (the game's own routine: an involution, so the same function scrambles and unscrambles) ----
+const u32=(d,o)=>(d[o]|d[o+1]<<8|d[o+2]<<16|d[o+3]<<24)>>>0;
+const put32=(d,o,v)=>{for(let k=0;k<4;k++)d[o+k]=(v>>>(8*k))&255};
+const bsum=(d,a,b)=>{let t=0;for(let i=a;i<b;i++)t=(t+d[i])>>>0;return t};
+function swizzle(d){const key=d.slice(8,16),start=0x20,end=start+u32(d,0x10);
+ for(let blk=start;blk<end;blk+=16){const done=new Uint8Array(16);let k=0;
+  for(let i=0;i<16;i++){if(blk+i>=end)break;if(done[i])continue;if(k>=8)continue;const j=key[k];if(blk+j>=end)continue;
+   const x=d[blk+i],y=d[blk+j];d[blk+i]=(x&15)|((y<<4)&0xf0);d[blk+j]=(y&0xf0)|((x>>4)&15);done[j]=1;k++}}
+ return d}
+function validHeader(f){return f.length===SAVE_LEN&&f[0x1c]===0x20&&f[0x1d]===0x53&&f[0x1e]===0x48&&f[0x1f]===0x33&&u32(f,0x10)+0x20===SAVE_LEN}
+function decode(f){return swizzle(f.slice())}
+function checks(f){if(!validHeader(f))return{ok:false,why:'header'};const p=decode(f),n=f[0x16]|f[0x17]<<8;
+ const c0=u32(f,0)===bsum(f,4,f.length),c4=u32(f,4)===bsum(f,0x20,0x20+n),c18=u32(f,0x18)===bsum(p,0x20,p.length);
+ return{ok:c0&&c4&&c18,c0,c4,c18}}
+function encode(plain){const d=plain.slice();put32(d,0x18,bsum(d,0x20,d.length));swizzle(d);
+ const n=d[0x16]|d[0x17]<<8;put32(d,4,bsum(d,0x20,0x20+n));put32(d,0,bsum(d,4,d.length));return d}
+const BLOCKS={inv:{base:0x110C,names:INV},wep:{base:0x117C,names:WEAP},arm:{base:0x11DC,names:ARM},acc:{base:0x120C,names:ACC}};
+const TABS=['inv','wep','arm','acc'];
+const isUnused=(block,i)=>(UNUSED[block]||[]).includes(i);
+function commit(card,s,plain){const f=encode(plain),cur=readFile(card,s);for(let i=0;i<f.length;i++)if(f[i]!==cur[i])writeByte(card,s,i,f[i])}
+function setCount(card,s,plain,block,i,v){plain[BLOCKS[block].base+i]=v;commit(card,s,plain)}
+const CASH_MAX=99999999,CASH_OFF=0xD54; // unscrambled offset (RAM 0x100D54 in the CodeBreaker Max Cash code)
+const getCash=p=>u32(p,CASH_OFF);
+function setCash(card,s,plain,v){put32(plain,CASH_OFF,v);commit(card,s,plain)}
+//UI
+if(typeof document!=='undefined'){
+const LEVEL_NOTE="Changing <b>Level</b> does not hand out the stat gains of levelling up, so set stats directly. <b>EXP</b> is the total earned. ";
+
+const CH={
+ chars:()=>["Johnny","Shania","Natan","Frank","Mao","Hilda","Ricardo"].map((name,i)=>({name,base:0xD70+i*0x84})),
+ present:(d,b)=>d.subarray(b,b+0x40).some(x=>x),
+ note:'Every character the save has a record for is listed (the game fills in each record before that character joins). HP, MP and SP set both the maximum and the current value. '+LEVEL_NOTE+'Stats can be typed up to 255, the limit the CodeBreaker codes use.',
+ none:'No character records were found in this save.',
+ maxTip:'Max raises HP and MP to 999, and SP and every stat to 99. It never lowers anything and leaves Level and EXP alone.',
+ fields:[
+  {label:'Level',w:[[0x03,1]],min:1,cap:99},
+  {label:'EXP',w:[[0x58,4]],min:0,cap:9999999},
+  {label:'HP',w:[[0x1C,2],[0x1E,2]],min:1,cap:999,max:999},
+  {label:'MP',w:[[0x20,2],[0x22,2]],min:0,cap:999,max:999},
+  {label:'SP',w:[[0x24,1],[0x25,1]],min:0,cap:99,max:99},
+  ...['STR','VIT','INT','POW','AGL','LUC'].map((label,k)=>({label,w:[[0x28+k,1]],min:0,cap:255,max:99}))]};
+const CH_API=()=>card&&cur&&plain?{data:()=>plain,put:(o,v)=>{plain[o]=v},done:()=>{commit(card,cur,plain);status()},
+ ok:()=>checks(readFile(card,cur)).ok,msg:t=>{$('msg').textContent=t+'Click “Export edited memory card” to save.'}}:null;
+// ---- Characters tab (same renderer in every editor; CH holds this game's layout, CH_API how this editor reads and writes) ----
+const chRead=(d,o,n)=>{let v=0;for(let k=n-1;k>=0;k--)v=v*256+d[o+k];return v};
+function chSet(A,c,f,v){f.w.forEach(([o,n])=>{for(let k=0;k<n;k++)A.put(c.base+o+k,Math.floor(v/2**(8*k))&255)})}
+function chMaxChar(A,c){const D=A.data();let n=0;CH.fields.forEach(f=>{if(f.max===undefined)return;if(chRead(D,c.base+f.w[0][0],f.w[0][1])<f.max){chSet(A,c,f,f.max);n++}});return n}
+function chRender(){
+ const root=$('p-chr');if(!root)return;root.replaceChildren();
+ const A=CH_API();if(!A)return;const d=A.data(),ok=A.ok();
+ const note=document.createElement('div');note.className='note s';note.innerHTML=CH.note;root.append(note);
+ const chars=CH.chars(d).filter(c=>CH.present(d,c.base));
+ if(!chars.length){const p=document.createElement('p');p.className='m s';p.textContent=CH.none;root.append(p);return}
+ const bar=document.createElement('div');bar.className='row s';bar.style.margin='0 0 10px';
+ const all=document.createElement('button');all.id='chAll';all.dataset.dirty='1';all.textContent='Max everyone';all.title=CH.maxTip;all.disabled=!ok;
+ const tip=document.createElement('span');tip.className='m';tip.textContent=CH.maxTip;
+ bar.append(all,tip);root.append(bar);
+ all.onclick=()=>{let n=0;CH.chars(A.data()).filter(c=>CH.present(A.data(),c.base)).forEach(c=>n+=chMaxChar(A,c));A.done();chRender();A.msg(n?'Everyone maxed ('+n+' value'+(n>1?'s':'')+' raised). ':'Nothing to raise: everyone is already at or above the maximum. ')};
+ const grid=document.createElement('div');grid.className='grid';
+ chars.forEach(c=>{
+  const g=document.createElement('section');g.className='grp';
+  const h=document.createElement('div');h.className='row sp';h.style.marginBottom='6px';
+  const t=document.createElement('h3');t.style.margin='0';t.textContent=c.name;
+  const mb=document.createElement('button');mb.className='sm';mb.textContent='Max';mb.dataset.dirty='1';mb.title=CH.maxTip;mb.disabled=!ok;mb.setAttribute('aria-label','Max '+c.name);
+  mb.onclick=()=>{const n=chMaxChar(A,c);A.done();chRender();A.msg(n?c.name+' maxed. ':c.name+' is already at or above the maximum. ')};
+  h.append(t,mb);g.append(h);
+  CH.fields.forEach(f=>{
+   if(f.head){const s=document.createElement('div');s.className='chsub m s';s.textContent=f.head;g.append(s);return}
+   const line=document.createElement('div');line.className='cl';
+   const n=document.createElement('span');n.textContent=f.label;if(f.hint){const o=document.createElement('span');o.className='o';o.textContent=f.hint;n.append(o)}
+   const v0=chRead(d,c.base+f.w[0][0],f.w[0][1]);
+   const inp=document.createElement('input');inp.type='number';inp.min=f.min;inp.max=Math.max(f.cap,v0);inp.value=v0;inp.disabled=!ok;
+   if(f.cap>99999)inp.className='wide';
+   inp.setAttribute('aria-label',c.name+' '+f.label);
+   inp.onchange=()=>{const D=A.data(),now=chRead(D,c.base+f.w[0][0],f.w[0][1]),top=Math.max(f.cap,now);let v=Math.round(+inp.value);
+    if(!isFinite(v)||inp.value==='')v=now;v=Math.min(Math.max(v,f.min),top);inp.value=v;
+    chSet(A,c,f,v);A.done();A.msg(c.name+': '+f.label+' set to '+v.toLocaleString()+'. ')};
+   line.append(n,inp);g.append(line)});
+  grid.append(g)});
+ root.append(grid);
+}
+const $=id=>document.getElementById(id);let card,saves=[],cur,plain,tab='inv';
+const hex=n=>'0x'+n.toString(16).toUpperCase();
+function groupsFor(block){if(block==='wep')return WG;const n=BLOCKS[block].names.length;return [[{inv:'Items',arm:'Armour',acc:'Accessories'}[block],0,n,true]]}
+function panel(block,d){
+ const root=$('p-'+block);root.replaceChildren();const grid=document.createElement('div');grid.className='grid';
+ groupsFor(block).forEach(([title,a,b,wide])=>{
+  const g=document.createElement('section');g.className='grp'+(wide?' wide':'');g.innerHTML='<h3></h3>';g.firstChild.textContent=title;
+  for(let i=a;i<b;i++){
+   const off=BLOCKS[block].base+i,line=document.createElement('div');line.className='it'+(isUnused(block,i)?' unused':'');line.dataset.name=BLOCKS[block].names[i].toLowerCase();
+   const n=document.createElement('span');n.className='n';n.textContent=BLOCKS[block].names[i];
+   const o=document.createElement('span');o.className='o';o.textContent=hex(off);n.append(o);
+   const inp=document.createElement('input');inp.type='number';inp.min=0;inp.max=99;inp.value=plain[off];inp.dataset.block=block;inp.dataset.i=i;
+   inp.setAttribute('aria-label',BLOCKS[block].names[i]+' count');
+   inp.onchange=()=>{let v=Math.round(+inp.value);if(!(v>=0))v=0;if(v>99)v=99;inp.value=v;setCount(card,cur,plain,block,i,v);status()};
+   line.append(n,inp);g.append(line)}
+  grid.append(g)});
+ root.append(grid);
+}
+function status(){
+ const f=readFile(card,cur),r=checks(f),ok=r.ok;
+ $('cs').textContent=ok?'Checksums OK':'Checksum mismatch';$('cs').className='tag '+(ok?'good':'bad');
+ let n=0;for(let i=0;i<SAVE_LEN;i++)if(card.clean[fpos(card,cur,i)]!==card.orig[fpos(card,cur,i)])n++;
+ $('chg').textContent=n?n+' byte'+(n>1?'s':'')+' changed':'No changes';$('chg').className='tag '+(n?'warn':'');
+ return ok;
+}
+function render(){
+ const d=readFile(card,cur);plain=decode(d);TABS.forEach(b=>panel(b,d));chRender();filter();$('cash').value=getCash(plain);
+ const ok=status();document.querySelectorAll('#ed input[type=number]').forEach(i=>i.disabled=!ok&&i.id!=='bulk');
+ $('apply').disabled=!ok;
+ $('msg').textContent=ok?'':'This save\u2019s checksums do not match its contents (or it is not a normal From the New World save), so editing is disabled to avoid making things worse.';
+}
+function filter(){const q=$('q').value.trim().toLowerCase();document.querySelectorAll('#ed .it').forEach(l=>l.classList.toggle('hidden',!!q&&!l.dataset.name.includes(q)))}
+function show(t){tab=t;[...TABS,'chr'].forEach(b=>{$('p-'+b).classList.toggle('hidden',b!==t);$('t-'+b).setAttribute('aria-selected',String(b===t))});$('qrow').classList.toggle('hidden',t==='chr')}
+[...TABS,'chr'].forEach(b=>$('t-'+b).onclick=()=>show(b));
+$('q').oninput=filter;
+$('cash').onchange=()=>{let v=Math.round(+$('cash').value);if(!(v>=0))v=0;if(v>CASH_MAX)v=CASH_MAX;$('cash').value=v;setCash(card,cur,plain,v);status();$('msg').textContent='Cash set to '+v.toLocaleString()+'. Click \u201CExport edited memory card\u201D to save.'};
+$('cashMax').onclick=()=>{$('cash').value=CASH_MAX;$('cash').onchange()};
+
+$('apply').onclick=()=>{let v=Math.round(+$('bulk').value);if(!(v>=0))v=0;if(v>99)v=99;$('bulk').value=v;
+ const b=BLOCKS[tab];b.names.forEach((_,i)=>{if(!isUnused(tab,i))plain[b.base+i]=v});commit(card,cur,plain);render();$('msg').textContent='Every used entry on this tab set to '+v+'. Click \u201CExport edited memory card\u201D to save.'};
+$('reset').onclick=()=>{card.clean.set(card.orig);render();$('msg').textContent='Reset to the file you opened.'};
+$('open').onclick=()=>{const inp=document.createElement('input');inp.type='file';inp.accept='.ps2,.mcr,.mcd,.bin,application/octet-stream';
+ inp.onchange=async()=>{$('err').textContent='';try{const f=inp.files[0];if(!f)return;card=openCard(await f.arrayBuffer());card.name=f.name;saves=findSaves(card);
+  if(!saves.length){$('ed').classList.add('hidden');$('info').textContent='';throw 'No Shadow Hearts: From the New World (BASLUS-21326) save of the expected size was found on this card.'}
+  $('sv').innerHTML='';saves.forEach((s,i)=>$('sv').add(new Option((i+1)+'. '+(s.file&&s.file!==s.dir?s.dir+' / '+s.file:s.dir),i)));$('sv').classList.toggle('hidden',saves.length<2);
+  $('info').textContent=f.name+' \u00B7 '+(card.spare?'528-byte pages (with ECC)':'512-byte pages')+' \u00B7 '+saves.length+' save'+(saves.length>1?'s':'')+' found';
+  cur=saves[0];$('ed').classList.remove('hidden');render()}catch(e){$('err').textContent=String(e&&e.message?e.message:e)}};inp.click()};
+$('sv').onchange=()=>{cur=saves[+$('sv').value];render()};
+$('exp').onclick=()=>{try{const out=buildOutput(card),m=card.name.match(/\.[^.]+$/),ext=m?m[0]:'.ps2',base=card.name.replace(/\.[^.]+$/,'');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out],{type:'application/octet-stream'}));a.download=base+'_SH3_edited'+ext;document.body.append(a);a.click();a.remove();
+ $('msg').textContent='Downloaded '+base+'_SH3_edited'+ext+'. Your original file was not changed. Test the copy as a separate card.'}catch(e){$('err').textContent='Export failed: '+e}};
+}
+</script></body></html>

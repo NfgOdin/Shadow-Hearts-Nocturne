@@ -1,0 +1,319 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Koudelka - Memory Card Editor</title>
+<style>
+:root{color-scheme:light dark;--line:#8886;--soft:#8881;--accent:#3b82f6;--good:#1a9d5c;--bad:#d03a3a;--warn:#c58a00;font:15px/1.45 system-ui,Segoe UI,sans-serif}
+*{box-sizing:border-box}body{max-width:1000px;margin:0 auto;padding:22px 16px 60px}
+h1{font-size:1.5rem;margin:0 0 4px}h2{font-size:1.1rem;margin:0}h3{font-size:.98rem;margin:0 0 8px}
+.m{opacity:.7}.s{font-size:.86rem}.panel{border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px 0}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.sp{justify-content:space-between}
+button,select,input[type=number],input[type=text]{font:inherit;padding:7px 11px;border:1px solid var(--line);border-radius:8px;background:var(--soft);color:inherit}
+button{cursor:pointer}button:hover:not(:disabled){filter:brightness(1.12)}button:disabled{opacity:.45;cursor:not-allowed}
+button.p{background:var(--accent);border-color:var(--accent);color:#fff}
+input[type=number]{width:72px;padding:5px 7px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.tabs button[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.grp{border:1px solid var(--line);border-radius:10px;padding:12px}
+.it{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:4px 0;border-top:1px solid var(--soft)}
+.it:first-of-type{border-top:0}.it .n{min-width:0;overflow-wrap:anywhere}.it .o{font-size:.75rem;opacity:.55;margin-left:6px}
+.tag{padding:3px 9px;border-radius:99px;font-size:.8rem;border:1px solid var(--line)}
+.good{color:var(--good)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.note{border-left:3px solid var(--warn);padding:8px 12px;background:var(--soft);border-radius:6px;margin:10px 0}
+.hidden{display:none!important}#msg{white-space:pre-wrap;margin-top:10px}
+@media(max-width:700px){.grid{grid-template-columns:1fr}}
+.ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}.sm{padding:4px 9px;font-size:.85rem}.tag.eq{font-size:.7rem;padding:1px 7px;color:var(--accent);border-color:var(--accent)}.grp.wide{grid-column:1/-1}.form{display:grid;gap:10px}.form .row label{display:flex;gap:6px;align-items:center}#stats{display:flex;gap:10px;flex-wrap:wrap}#stats input{width:62px}select{max-width:100%}.pill{padding:4px 10px;border-radius:99px;font-size:.82rem}.pill.low{color:var(--warn);border-color:var(--warn)}
+.cnt{display:flex;gap:6px;align-items:center}.cnt.over input{border-color:var(--warn)}
+table.dur{width:100%;border-collapse:collapse}table.dur th{text-align:left;font-size:.8rem;font-weight:600;opacity:.7;padding:6px 8px;border-bottom:1px solid var(--line)}
+table.dur td{padding:6px 8px;border-top:1px solid var(--soft);vertical-align:middle}table.dur td:first-child{min-width:180px}
+.tw{overflow-x:auto}.bar{display:inline-block;width:70px;height:6px;border-radius:3px;background:var(--soft);margin-left:8px;vertical-align:middle;overflow:hidden}.bar i{display:block;height:100%;background:var(--good)}
+tr.flash td{background:color-mix(in srgb,var(--accent) 18%,transparent)}
+select,option{background-color:Canvas;color:CanvasText}
+.dur .o{font-size:.75rem;opacity:.55;margin-left:6px}.dur .n{display:inline}
+.cl{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:3px 0;border-top:1px solid var(--soft)}.chsub{margin:10px 0 2px;font-weight:600}.cl .o{font-size:.75rem;opacity:.55;margin-left:6px}input.wide{width:120px}
+</style></head><body>
+<h1>Koudelka &mdash; Memory Card Editor</h1>
+<p class="m s">Edits the weapons, armour, accessories and items held in the Koudelka (SLUS-01051) save on a PS1 memory-card image. Your original card file is never changed: export always creates a new copy.</p>
+<div class="panel">
+ <div class="row"><button id="open" class="p">Open memory card (.mcr)</button>
+ <select id="sv" class="hidden" aria-label="Save"></select><span id="info" class="m s"></span></div>
+ <div id="err" class="bad s" role="alert"></div>
+</div>
+<div id="ed" class="panel hidden">
+ <div class="row sp"><h2>Edit</h2><span><span id="slotsTag" class="tag"></span> <span id="chg" class="tag">No changes</span></span></div>
+ <div class="note s">Koudelka keeps up to 48 inventory slots, one per item (consumables stack in one slot). Consumables and ammunition have a single quantity, guns and bows show the rounds loaded, and weapon and armour wear is managed on the Durability tab. Key (story) items are shown but can&rsquo;t be added or removed, so the story can&rsquo;t be broken by accident. Names are read from your save; they are the names the in-game menus and online guides use (for example &ldquo;B Sword&rdquo;, &ldquo;C Mail&rdquo;, &ldquo;J Ring&rdquo;). Found weapons often carry an element or quality word such as &ldquo;Normal&rdquo; or &ldquo;Air&rdquo;.</div>
+ <div class="tabs" role="tablist">
+  <button id="t-inv" role="tab" aria-selected="true">Inventory</button>
+  <button id="t-dur" role="tab" aria-selected="false">Durability</button>
+  <button id="t-add" role="tab" aria-selected="false">Add item</button>
+  <button id="t-chr" role="tab" aria-selected="false">Characters</button>
+ </div>
+ <div id="filterRow" class="row s" style="margin-bottom:8px"><input id="q" type="text" placeholder="Filter by name" aria-label="Filter by name"><span id="gaps" class="warn"></span></div>
+ <div id="p-inv"></div>
+ <div id="p-dur" class="hidden"></div>
+ <div id="p-chr" class="hidden"></div>
+ <div id="p-add" class="hidden"><div id="itmBox" class="note s"></div><div id="addForm" class="grp form">
+  <div class="row"><label>Type <select id="cat"><option value="wep">Weapons</option><option value="arm">Armour</option><option value="acc">Accessories</option><option value="itm">Items &amp; ammunition</option></select></label>
+   <label>Item <select id="w"></select></label></div>
+  <div class="row"><label>Custom name <input id="nm" type="text" maxlength="16" placeholder="leave blank for the game name"></label></div>
+  <div class="row" id="qtyRow"><label><span id="qT">Quantity</span> <input id="qty" type="number" min="0" max="99"></label><span id="qh" class="m s"></span></div>
+  <div class="row" id="durRow"><label>Max durability <select id="dmax"></select></label><span class="m s">New weapons and armour start fully repaired.</span></div>
+  <div id="fh" class="m s"></div>
+  <div id="statRow"><div class="s m" style="margin-bottom:4px">Stat bonuses (leave all blank for the game default; negative values allowed)</div><div id="stats"></div></div>
+  <div class="row"><span class="m s">Presets:</span><button id="rog" class="sm" title="A Board renamed Roger's Staff: PIE +99, INT +99, durability 255">Roger&rsquo;s Staff</button><button id="gar" class="sm" title="A Bastard Sword renamed Gargoyle Killer: STR/VIT/AGL/DEX +99, PIE/MND/INT/LUC &minus;20, durability 30">Gargoyle Killer</button></div>
+  <div class="row"><button id="add" class="p">Add to inventory</button></div>
+ </div></div>
+ <div class="row" style="margin-top:14px"><button id="compact">Close gaps</button><button id="reset">Reset changes</button><button id="exp" class="p">Export edited memory card</button></div>
+ <div id="msg" class="s"></div>
+</div>
+<p class="m s">Save layout: each save block holds 48 inventory records of 0x70 bytes starting 0x200 into the block (category at +0x18, item ID at +0x1B, name at +0x1C, equipped flag at +0x1A, amount at +0x68, maximum at +0x69). New records are built from the game&rsquo;s item table (ITMTBL.ITM), read from your own Koudelka disc files when you add an item; no game data is included in this page.</p>
+<script>
+const R=0x70,B0=0x200,NS=48;let card,base,handle,orig;
+const IR=160,CATN={1:'Weapon',2:'Armour',3:'Accessory',4:'Item'};
+// No game data is included in this page. The item table (ITMTBL.ITM) is read at run time from the player's own
+// Koudelka disc files; it is only needed to add new items and to show each item's default maximum.
+let ITEMS=[],byId={},itmName='';
+function parseItemTable(buf){const u=new Uint8Array(buf);
+ if(u.length<IR*100||u.length%IR)throw 'that file is not ITMTBL.ITM (an item table is a multiple of '+IR+' bytes, this one is '+u.length+')';
+ const items=[];for(let i=0;i<u.length/IR;i++){const t=u.slice(i*IR,(i+1)*IR);items.push({idx:i,id:t[0],cat:t[0x24],t,pref:String.fromCharCode(t[0x28],t[0x29]),disp:str(t,0x2A,24).replace(/_/g,' ')})}
+ const n=c=>items.filter(x=>x.cat===c).length;
+ if(items.some(x=>x.cat>4)||n(1)<30||n(2)<5||n(4)<20||!items.filter(x=>x.cat).every(x=>/^[\x20-\x7e]+$/.test(x.disp)))throw 'that file does not look like Koudelka\u2019s ITMTBL.ITM';
+ return items}
+function useItemTable(items,name){ITEMS=items;byId={};ITEMS.forEach(x=>{if(!(x.id in byId))byId[x.id]=x});itmName=name||'ITMTBL.ITM'}
+function kindOf(cat,first){if(cat==4)return{t:'Quantity held',m:'stack limit'};
+ if(cat==1)return /^[hi]/.test(first)?{t:'Rounds loaded',m:'magazine size'}:{t:'Durability',m:'max durability'};return null}
+const BAD=n=>/^(None|enpty)$/.test(n);
+function str(a,o,n){let s='';for(let i=0;i<n&&a[o+i];i++)s+=String.fromCharCode(a[o+i]);return s}
+function findSave(c){for(let i=1;i<16;i++){const e=i*128;if(c[e]==0x51&&str(c,e+10,15)=='BASLUS-01051KDL'&&c[e+8]==0xff&&c[e+9]==0xff)return i*0x2000}return -1}
+function findSaves(c){const o=[];for(let i=1;i<16;i++){const e=i*128;if(c[e]==0x51&&str(c,e+10,15)=='BASLUS-01051KDL'&&c[e+8]==0xff&&c[e+9]==0xff)o.push({base:i*0x2000,name:str(c,e+10,21)})}return o}
+const isUsed=(c,p)=>c[p+0x18]!=0||c[p+0x1b]!=0;
+function slots(c,b){const o=[];for(let k=0;k<NS;k++){const p=b+B0+k*R;o.push(isUsed(c,p)?p:null)}return o}
+function setName(r,def,name){ // keep the 2-char type prefix the game strips when displaying
+ if(!name)return;let n=name;if(n.slice(0,2)!==def)n=def+n;r.fill(0,0x1C,0x30);for(let j=0;j<n.length&&j<18;j++)r[0x1C+j]=n.charCodeAt(j)&255}
+// Builds a new inventory record straight from the player's ITMTBL.ITM (weapons, armour, accessories, items).
+function makeFromItm(it,name,cur,stats,max){const t=it.t,r=new Uint8Array(R);
+ r.set(stats||t.slice(0x0C,0x14),0);r.set(t.slice(0x18,0x1C),0x08);
+ if(it.cat==4&&r[0x0B]==0)r[0x0B]=99; // game-made consumable records carry 99 here (matches every consumable on the card)
+ r[0x0C]=t[2];r[0x0D]=t[3]==0xff?0:t[3];r[0x0F]=t[0x15];r[0x11]=t[0x1C];
+ r.set(t.slice(0x20,0x44),0x14);r[0x1A]=0;r[0x1B]=t[0];
+ for(let k=0;k<9;k++)r.set([0xB9,0x8A,0,0],0x38+k*4);
+ if(it.cat==4&&(t[0x44]||t[0x45])){const w=((t[0x44]|t[0x45]<<8)-0x7547)&0xffff;r[0x38]=w&255;r[0x39]=w>>8;r[0x3A]=t[0x49]>>3;r[0x3B]=0}
+ setName(r,it.pref,name);
+ r.set(t.slice(0x96,0xA0),0x66);
+ if(cur!=null&&!isNaN(cur))r[0x68]=cur;if(max!=null&&!isNaN(max))r[0x69]=max;return r}
+function compact(c,b){const keep=[];for(let k=0;k<NS;k++){const p=b+B0+k*R;if(isUsed(c,p))keep.push(c.slice(p,p+R))}
+ const had=keep.length;c.fill(0,b+B0,b+B0+NS*R);keep.forEach((r,k)=>c.set(r,b+B0+k*R));return had}
+function gaps(c,b){let seen=false,g=0;for(let k=NS-1;k>=0;k--){const u=isUsed(c,b+B0+k*R);if(u)seen=true;else if(seen)g++}return g}
+function addRecord(c,b,rec){const id=rec[0x1B],cat=rec[0x18];
+ if(cat==4){for(let k=0;k<NS;k++){const p=b+B0+k*R;if(c[p+0x1B]==id&&c[p+0x18]==4){ // stack onto existing consumable
+   const add=rec[0x68],mx=Math.max(c[p+0x69],rec[0x69]);c[p+0x69]=mx;c[p+0x68]=Math.min(mx,c[p+0x68]+add);return k}}}
+ compact(c,b);const s=slots(c,b);const k=s.findIndex(x=>x==null);if(k<0)throw'Inventory full (48 slots)';c.set(rec,b+B0+k*R);return k}
+function removeSlot(c,b,k){const a=b+B0+k*R;c.fill(0,a,a+R);compact(c,b)}
+//UI
+if(typeof document!='undefined'){
+const $=id=>document.getElementById(id);
+let card=null,orig=null,base=-1,fileName='memcard.mcr',tab='inv';
+const clean=n=>{n=(n||'').replace(/_/g,' ').trim();return n};
+const recName=p=>clean(str(card,p+0x1E,18));
+const SECTIONS=[['wep','Weapons'],['arm','Armour'],['acc','Accessories'],['itm','Items & ammunition'],['key','Key items']];
+const KEY_FIRST=97; // ids 97+ are story items
+const secOf=(cat,id)=>cat==1?'wep':cat==2?'arm':cat==3?'acc':(id>=KEY_FIRST?'key':'itm');
+function amountKind(cat,id,pref){if(cat==4)return id>=KEY_FIRST?null:{t:'Held',m:'stack limit'};
+ if(cat==1)return /^[hi]/.test(pref)?{t:'Rounds',m:'magazine'}:{t:'Durability',m:'max'};
+ if(cat==2)return{t:'Durability',m:'max'};return null}
+// ---------- add-item lists (game names, as in the in-game menus and online guides) ----------
+let ADD={wep:[],arm:[],acc:[],itm:[],key:[]};
+function buildAdd(){ADD={wep:[],arm:[],acc:[],itm:[],key:[]};ITEMS.forEach(x=>{if(BAD(x.disp)||byId[x.id]!==x)return;const s=secOf(x.cat,x.id);if(s==='key')return;ADD[s].push({key:'i'+x.idx,label:x.disp,id:x.id})})}
+// ---------- amounts ----------
+// 'qty' = consumables (one quantity counter), 'rounds' = guns and bows (rounds loaded, capped at the magazine),
+// 'dur' = melee weapons and armour (edited on the Durability tab), null = nothing to edit.
+function kindOf2(cat,id,pref){if(cat==4)return id>=KEY_FIRST?null:'qty';if(cat==1)return /^[hi]/.test(pref)?'rounds':(id==76?null:'dur');if(cat==2)return 'dur';return null}
+const defMax=id=>{const it=byId[id];return it?it.t[0x99]:null};
+const MAXOPTS=[30,50,100,150,200,255];
+function maxSelect(cur,def){const s=document.createElement('select');const vals=[...new Set([def,...MAXOPTS,cur])].filter(v=>v>0).sort((a,b)=>a-b);
+ vals.forEach(v=>s.add(new Option(v+(v===def?' (game default)':''),v)));s.value=cur;return s}
+const recAt=k=>base+B0+k*R;
+// ---------- rendering ----------
+function changedBytes(){let n=0;for(let i=0;i<card.length;i++)if(card[i]!==orig[i])n++;return n}
+function status(){const used=slots(card,base).filter(x=>x!=null).length;
+ $('slotsTag').textContent=used+' / '+NS+' slots used';$('slotsTag').className='tag '+(used>=NS?'bad':'');
+ const n=changedBytes();$('chg').textContent=n?n+' byte'+(n>1?'s':'')+' changed':'No changes';$('chg').className='tag '+(n?'warn':'');
+ const g=gaps(card,base);$('gaps').textContent=g?g+' empty slot'+(g>1?'s':'')+' between items. They are closed automatically when you add, remove or export.':'';}
+function nameCell(p,k){const id=card[p+0x1B],it=byId[id];
+ const n=document.createElement('span');n.className='n';n.textContent=recName(p)||'(no name)';
+ const base_=it?clean(it.disp):'';if(base_&&base_.toLowerCase()!==recName(p).toLowerCase()){const o=document.createElement('span');o.className='o';o.textContent=base_;n.append(o)}
+ const o=document.createElement('span');o.className='o';o.textContent='slot '+k;n.append(o);
+ if(card[p+0x1A]){const e=document.createElement('span');e.className='tag eq';e.textContent='equipped';e.title='Equipped (flag '+card[p+0x1A]+')';n.append(' ',e)}
+ return n}
+function counter(p,k,label,maxV,onset){const l=document.createElement('label');l.className='cnt';
+ const t=document.createElement('span');t.className='s m';t.textContent=label;
+ const i=document.createElement('input');i.type='number';i.min=0;i.max=maxV;i.value=card[p+0x68];i.dataset.k=k;i.setAttribute('aria-label',recName(p)+' '+label);
+ i.onchange=()=>{let v=Math.round(+i.value);if(!(v>=0))v=0;if(v>maxV)v=maxV;i.value=v;onset(v);status();msg((recName(p)||'Slot '+k)+' set to '+v+'. Click “Export edited memory card” to save.')};
+ l.append(t,i);return l}
+function row(p,k){const cat=card[p+0x18],id=card[p+0x1B],it=byId[id],pref=String.fromCharCode(card[p+0x1C],card[p+0x1D]);
+ const ghost=!id||!cat||(it&&it.cat!=cat);
+ const line=document.createElement('div');line.className='it';line.dataset.name=recName(p).toLowerCase();
+ const n=nameCell(p,k);
+ if(ghost){const w=document.createElement('span');w.className='bad';w.textContent=' ⚠ broken record';w.title='The category and item-ID bytes disagree. This is usually a damaged or duplicated record; removing it is safest.';n.append(w)}
+ const right=document.createElement('span');right.className='ctl';
+ const kd=ghost?null:kindOf2(cat,id,pref);
+ if(kd==='qty'){right.append(counter(p,k,'Quantity',99,v=>{const a=recAt(k);card[a+0x68]=v;if(v>card[a+0x69])card[a+0x69]=v}))}
+ else if(kd==='rounds'){const mag=card[p+0x69]||defMax(id)||30;const c=counter(p,k,'Rounds',Math.max(mag,card[p+0x68]>mag?0:mag),v=>{card[recAt(k)+0x68]=v});
+  const of=document.createElement('span');of.className='s m';of.textContent='of '+mag;c.append(of);
+  if(card[p+0x68]>mag){c.title='Currently '+card[p+0x68]+', more than the magazine holds';c.classList.add('over')}
+  right.append(c)}
+ else if(kd==='dur'){const cur=card[p+0x68],mx=card[p+0x69]||1;const pill=document.createElement('button');pill.className='pill'+(cur<mx/2?' low':'');pill.dataset.k=k;
+  pill.textContent='Durability '+cur+' / '+card[p+0x69];pill.title='Edit on the Durability tab';pill.onclick=()=>{show('dur');const r=document.querySelector('#p-dur [data-slot="'+k+'"]');if(r){r.scrollIntoView({block:'center'});r.classList.add('flash');setTimeout(()=>r.classList.remove('flash'),1200)}};right.append(pill)}
+ if(secOf(cat,id)==='key'&&!ghost){const t=document.createElement('span');t.className='m s';t.textContent='story item \u2013 not editable';t.title='Key items drive the story; adding or removing them can break progress.';right.append(t);line.append(n,right);return line}
+ const rb=document.createElement('button');rb.textContent='Remove';rb.dataset.k=k;rb.className='sm';
+ rb.onclick=()=>{const eq=card[p+0x1A];if(!confirm('Remove '+(recName(p)||'slot '+k)+'?'+(eq?'\nIt is currently equipped. Check equipment in game afterwards.':'')+'\nLater items move up one slot.'))return;removeSlot(card,base,k);renderAll();msg('Removed. Later items moved up one slot.')};
+ right.append(rb);line.append(n,right);return line}
+function renderInv(){const root=$('p-inv');root.replaceChildren();const grid=document.createElement('div');grid.className='grid';
+ const groups={};SECTIONS.forEach(([s])=>groups[s]=[]);
+ slots(card,base).forEach((p,k)=>{if(p==null)return;groups[secOf(card[p+0x18],card[p+0x1B])].push([p,k])});
+ SECTIONS.forEach(([s,title])=>{const g=document.createElement('section');g.className='grp wide';
+  const h=document.createElement('h3');h.textContent=title+' ('+groups[s].length+')';g.append(h);
+  if(!groups[s].length){const e=document.createElement('div');e.className='m s';e.textContent='None held.';g.append(e)}
+  groups[s].forEach(([p,k])=>g.append(row(p,k)));grid.append(g)});
+ root.append(grid);filter()}
+function renderDur(){const root=$('p-dur');root.replaceChildren();
+ const list=[];slots(card,base).forEach((p,k)=>{if(p==null)return;const cat=card[p+0x18],id=card[p+0x1B],it=byId[id];if(ITEMS.length&&(!it||it.cat!=cat))return;
+  if(kindOf2(cat,id,String.fromCharCode(card[p+0x1C],card[p+0x1D]))==='dur')list.push([p,k])});
+ const bar=document.createElement('div');bar.className='row s';bar.style.marginBottom='10px';
+ const ra=document.createElement('button');ra.id='repairAll';ra.textContent='Repair all to max';
+ ra.onclick=()=>{list.forEach(([p,k])=>{const a=recAt(k);card[a+0x68]=card[a+0x69]});renderAll();msg('Every weapon and armour piece repaired to its maximum.')};
+ const lab=document.createElement('span');lab.className='m';lab.textContent='Set every max to';const ms=maxSelect(255,30);ms.id='allMax';
+ const ap=document.createElement('button');ap.id='applyMax';ap.textContent='Apply and repair';
+ ap.onclick=()=>{const v=+ms.value;list.forEach(([p,k])=>{const a=recAt(k);card[a+0x69]=v;card[a+0x68]=v});renderAll();msg('Every weapon and armour piece set to '+v+' / '+v+'.')};
+ bar.append(ra,lab,ms,ap);root.append(bar);
+ const t=document.createElement('table');t.className='dur';
+ t.innerHTML='<thead><tr><th>Item</th><th>Durability</th><th>Max durability</th><th>Game default</th><th></th></tr></thead>';const tb=document.createElement('tbody');
+ if(!list.length){const tr=document.createElement('tr');tr.innerHTML='<td colspan="5" class="m">No weapons or armour with durability.</td>';tb.append(tr)}
+ list.forEach(([p,k])=>{const id=card[p+0x1B],tr=document.createElement('tr');tr.dataset.slot=k;
+  const td1=document.createElement('td');td1.append(nameCell(p,k));
+  const td2=document.createElement('td');const ci=document.createElement('input');ci.type='number';ci.min=0;ci.max=card[p+0x69];ci.value=card[p+0x68];ci.dataset.k=k;ci.setAttribute('aria-label',recName(p)+' durability');
+  ci.onchange=()=>{const a=recAt(k);let v=Math.round(+ci.value);if(!(v>=0))v=0;if(v>card[a+0x69])v=card[a+0x69];ci.value=v;card[a+0x68]=v;renderAll(true);msg(recName(p)+' durability set to '+v+'.')};
+  const bw=document.createElement('span');bw.className='bar';const fill=document.createElement('i');fill.style.width=Math.round(100*card[p+0x68]/Math.max(1,card[p+0x69]))+'%';bw.append(fill);td2.append(ci,bw);
+  const td3=document.createElement('td');const sel=maxSelect(card[p+0x69],defMax(id));sel.dataset.k=k;sel.setAttribute('aria-label',recName(p)+' max durability');
+  sel.onchange=()=>{const a=recAt(k),v=+sel.value;card[a+0x69]=v;if(card[a+0x68]>v)card[a+0x68]=v;renderAll(true);msg(recName(p)+' max durability set to '+v+'. Use Repair to fill it up.')};td3.append(sel);
+  const td4=document.createElement('td');td4.className='m';td4.textContent=defMax(id)==null?'\u2013':defMax(id);if(defMax(id)==null)td4.title='Load ITMTBL.ITM on the Add item tab to see the game default';
+  const td5=document.createElement('td');const rp=document.createElement('button');rp.className='sm';rp.textContent='Repair';rp.dataset.k=k;rp.disabled=card[p+0x68]>=card[p+0x69];
+  rp.onclick=()=>{const a=recAt(k);card[a+0x68]=card[a+0x69];renderAll(true);msg(recName(p)+' repaired.')};td5.append(rp);
+  tr.append(td1,td2,td3,td4,td5);tb.append(tr)});
+ t.append(tb);const wrap=document.createElement('div');wrap.className='tw';wrap.append(t);root.append(wrap)}
+function renderAll(keepScroll){const y=window.scrollY;renderInv();renderDur();chRender();status();if(keepScroll)window.scrollTo(0,y)}
+function filter(){const q=$('q').value.trim().toLowerCase();document.querySelectorAll('#p-inv .it').forEach(l=>l.classList.toggle('hidden',!!q&&!l.dataset.name.includes(q)))}
+const msg=t=>$('msg').textContent=t;
+const LEVEL_NOTE="Changing <b>Level</b> does not hand out the stat gains of levelling up, so set stats directly. <b>EXP</b> is the total earned. ";
+
+const CH={
+ chars:()=>["Koudelka","Edward","James"].map((name,r)=>({name,base:base+0x1A80+r*0x60,r})),
+ present:(d,b)=>d[b]===(b-base-0x1A80)/0x60&&d[b+1]===0&&d[b+0x20]>=1&&d[b+0x20]<=99&&chRead(d,b+6,2)>0,
+ note:'HP and MP set both the maximum and the current value. '+LEVEL_NOTE+'Weapon skill EXP is the experience for each weapon type (999 is the most the game counts).',
+ none:'The character records were not found where this editor expects them in this save, so the Characters tab is turned off for it.',
+ maxTip:'Max raises HP and MP to 9,999, every stat to 99 and every weapon skill to 999. It never lowers anything and leaves Level and EXP alone.',
+ fields:[
+  {label:'Level',w:[[0x20,1]],min:1,cap:99},
+  {label:'EXP',w:[[0x24,4]],min:0,cap:99999999},
+  {label:'HP',w:[[0x06,2],[0x04,2]],min:1,cap:9999,max:9999},
+  {label:'MP',w:[[0x0A,2],[0x08,2]],min:0,cap:9999,max:9999},
+  ...['STR','VIT','DEX','AGL','INT','PIE','MND','LUC'].map((label,k)=>({label,w:[[0x0C+k,1]],min:0,cap:99,max:99})),
+  {head:'Weapon skill EXP'},
+  ...['Fist','Club','Knife','Sabre','Two-handed sword','Axe','Spear','Bowgun','Rifle','Handgun'].map((label,k)=>({label,w:[[0x28+2*k,2]],min:0,cap:999,max:999}))]};
+const CH_API=()=>card&&base>=0?{data:()=>card,put:(o,v)=>{card[o]=v},done:()=>{status()},ok:()=>true,
+ msg:t=>msg(t+'Click “Export edited memory card” to save.')}:null;
+// ---- Characters tab (same renderer in every editor; CH holds this game's layout, CH_API how this editor reads and writes) ----
+const chRead=(d,o,n)=>{let v=0;for(let k=n-1;k>=0;k--)v=v*256+d[o+k];return v};
+function chSet(A,c,f,v){f.w.forEach(([o,n])=>{for(let k=0;k<n;k++)A.put(c.base+o+k,Math.floor(v/2**(8*k))&255)})}
+function chMaxChar(A,c){const D=A.data();let n=0;CH.fields.forEach(f=>{if(f.max===undefined)return;if(chRead(D,c.base+f.w[0][0],f.w[0][1])<f.max){chSet(A,c,f,f.max);n++}});return n}
+function chRender(){
+ const root=$('p-chr');if(!root)return;root.replaceChildren();
+ const A=CH_API();if(!A)return;const d=A.data(),ok=A.ok();
+ const note=document.createElement('div');note.className='note s';note.innerHTML=CH.note;root.append(note);
+ const chars=CH.chars(d).filter(c=>CH.present(d,c.base));
+ if(!chars.length){const p=document.createElement('p');p.className='m s';p.textContent=CH.none;root.append(p);return}
+ const bar=document.createElement('div');bar.className='row s';bar.style.margin='0 0 10px';
+ const all=document.createElement('button');all.id='chAll';all.dataset.dirty='1';all.textContent='Max everyone';all.title=CH.maxTip;all.disabled=!ok;
+ const tip=document.createElement('span');tip.className='m';tip.textContent=CH.maxTip;
+ bar.append(all,tip);root.append(bar);
+ all.onclick=()=>{let n=0;CH.chars(A.data()).filter(c=>CH.present(A.data(),c.base)).forEach(c=>n+=chMaxChar(A,c));A.done();chRender();A.msg(n?'Everyone maxed ('+n+' value'+(n>1?'s':'')+' raised). ':'Nothing to raise: everyone is already at or above the maximum. ')};
+ const grid=document.createElement('div');grid.className='grid';
+ chars.forEach(c=>{
+  const g=document.createElement('section');g.className='grp';
+  const h=document.createElement('div');h.className='row sp';h.style.marginBottom='6px';
+  const t=document.createElement('h3');t.style.margin='0';t.textContent=c.name;
+  const mb=document.createElement('button');mb.className='sm';mb.textContent='Max';mb.dataset.dirty='1';mb.title=CH.maxTip;mb.disabled=!ok;mb.setAttribute('aria-label','Max '+c.name);
+  mb.onclick=()=>{const n=chMaxChar(A,c);A.done();chRender();A.msg(n?c.name+' maxed. ':c.name+' is already at or above the maximum. ')};
+  h.append(t,mb);g.append(h);
+  CH.fields.forEach(f=>{
+   if(f.head){const s=document.createElement('div');s.className='chsub m s';s.textContent=f.head;g.append(s);return}
+   const line=document.createElement('div');line.className='cl';
+   const n=document.createElement('span');n.textContent=f.label;if(f.hint){const o=document.createElement('span');o.className='o';o.textContent=f.hint;n.append(o)}
+   const v0=chRead(d,c.base+f.w[0][0],f.w[0][1]);
+   const inp=document.createElement('input');inp.type='number';inp.min=f.min;inp.max=Math.max(f.cap,v0);inp.value=v0;inp.disabled=!ok;
+   if(f.cap>99999)inp.className='wide';
+   inp.setAttribute('aria-label',c.name+' '+f.label);
+   inp.onchange=()=>{const D=A.data(),now=chRead(D,c.base+f.w[0][0],f.w[0][1]),top=Math.max(f.cap,now);let v=Math.round(+inp.value);
+    if(!isFinite(v)||inp.value==='')v=now;v=Math.min(Math.max(v,f.min),top);inp.value=v;
+    chSet(A,c,f,v);A.done();A.msg(c.name+': '+f.label+' set to '+v.toLocaleString()+'. ')};
+   line.append(n,inp);g.append(line)});
+  grid.append(g)});
+ root.append(grid);
+}
+
+// ---------- add form ----------
+const STATN=['STR','VIT','AGL','DEX','PIE','MND','INT','LUC'];
+function statInputs(){const box=$('stats');box.replaceChildren();STATN.forEach((n,i)=>{const l=document.createElement('label');l.className='s';l.textContent=n+' ';const x=document.createElement('input');x.type='number';x.min=-128;x.max=127;x.id='st'+i;x.placeholder='–';l.append(x);box.append(l)})}
+function fillItems(){const s=$('cat').value,sel=$('w');sel.innerHTML='';ADD[s].forEach(a=>sel.add(new Option(a.label,a.key)));updFields()}
+function selected(){const v=$('w').value;if(!v||!ITEMS.length)return null;const it=ITEMS[+v.slice(1)];return it?{cat:it.cat,id:it.id,pref:it.pref,it}:null}
+function updFields(){const s=selected();if(!s)return;const kd=kindOf2(s.cat,s.id,s.pref),def=defMax(s.id);
+ $('qtyRow').classList.toggle('hidden',kd!=='qty'&&kd!=='rounds');$('durRow').classList.toggle('hidden',kd!=='dur');
+ $('statRow').classList.toggle('hidden',!(s.cat==1||s.cat==2||s.cat==3));
+ if(kd==='qty'){$('qT').textContent='Quantity';$('qty').max=99;$('qty').value=$('qty').value||1;$('qh').textContent='0–99. The game normally stacks '+s.it.disp+' up to '+def+'; a higher amount raises that limit.'}
+ if(kd==='rounds'){$('qT').textContent='Rounds loaded';$('qty').max=def;$('qty').value=def;$('qh').textContent='Magazine holds '+def+'.'}
+ if(kd==='dur'){const old=$('dmax');const ns=maxSelect(def,def);ns.id='dmax';ns.setAttribute('aria-label','Max durability');old.replaceWith(ns)}
+ $('fh').textContent=kd?'':(s.cat==4?'Story items have no amount.':s.cat==3?'Accessories have no amount or durability.':'')}
+function readStats(){const v=STATN.map((_,i)=>$('st'+i).value.trim());if(v.every(x=>x===''))return null;
+ return Uint8Array.from(v.map(x=>{const n=x===''?0:Math.round(+x);if(!(n>=-128&&n<=255))throw 'Stat values must be between -128 and 255';return n<0?256+n:n}))}
+function clearForm(){$('nm').value='';STATN.forEach((_,i)=>$('st'+i).value='');$('qty').value=''}
+function preset(name,weaponId,stats,dur){if(!byId[weaponId]){msg('Load ITMTBL.ITM first (Add item tab).');return}$('cat').value='wep';clearForm();fillItems();$('w').value='i'+byId[weaponId].idx;updFields();
+ $('nm').value=name;stats.forEach((v,i)=>$('st'+i).value=v>127?v-256:v);
+ const sel=$('dmax');if(![...sel.options].some(o=>+o.value===dur))sel.add(new Option(dur,dur));sel.value=dur;
+ msg('Form filled with '+name+'. Click “Add to inventory”.')}
+// ---------- wiring ----------
+function show(t){tab=t;['inv','dur','add','chr'].forEach(b=>{$('p-'+b).classList.toggle('hidden',b!==t);$('t-'+b).setAttribute('aria-selected',String(b===t))});$('filterRow').classList.toggle('hidden',t!=='inv')}
+$('t-inv').onclick=()=>show('inv');$('t-dur').onclick=()=>show('dur');$('t-add').onclick=()=>show('add');$('t-chr').onclick=()=>show('chr');$('q').oninput=filter;
+$('cat').onchange=()=>{clearForm();fillItems()};$('w').onchange=updFields;statInputs();
+function itmState(){const box=$('itmBox'),have=ITEMS.length>0;box.replaceChildren();$('addForm').classList.toggle('hidden',!have);
+ const t=document.createElement('span');
+ if(have)t.textContent='Item table: '+itmName+' ('+ITEMS.length+' entries) from your Koudelka disc files. ';
+ else t.innerHTML='Adding items needs Koudelka&rsquo;s item table, <b>ITMTBL.ITM</b>, from your own copy of the game. It is not included here. In a Shadow Hearts Nocturne install it is at <span class="mono">games\\koudelka\\disc_files\\shared\\MENU\\ITEMS\\ITMTBL.ITM</span>; the all-in-one editor loads it automatically when you open your games folder. Everything else on this page works without it. ';
+ const b=document.createElement('button');b.id='itmLoad';b.className='sm';b.textContent=have?'Load a different ITMTBL.ITM\u2026':'Load ITMTBL.ITM\u2026';
+ b.onclick=()=>{const i=document.createElement('input');i.type='file';i.accept='.itm,.ITM';i.onchange=async()=>{const f=i.files[0];if(f)setItemTable(await f.arrayBuffer(),f.name,true)};i.click()};
+ box.append(t,b)}
+function setItemTable(buf,name,user){try{useItemTable(parseItemTable(buf),name);buildAdd();clearForm();fillItems();itmState();if(card)renderAll(true);if(user)msg('Loaded '+itmName+' ('+ITEMS.length+' items). You can add items now.');return true}
+ catch(e){if(user)msg('Could not use '+(name||'that file')+': '+e);return false}}
+window.kdlItemTable=(buf,name)=>setItemTable(buf,name,false);
+fillItems();itmState();
+$('rog').onclick=()=>preset("Roger's Staff",18,[0,0,0,0,99,0,99,0],255);
+$('gar').onclick=()=>preset('Gargoyle Killer',36,[99,99,99,99,236,236,236,236],30);
+$('add').onclick=()=>{try{const s=selected();if(!s)return;const stats=readStats(),kd=kindOf2(s.cat,s.id,s.pref);let cur=null,mx=null;
+ if(kd==='qty'){cur=Math.round(+$('qty').value);if(!(cur>=1&&cur<=99))throw 'Quantity must be 1–99';mx=Math.max(cur,defMax(s.id))}
+ if(kd==='rounds'){cur=Math.round(+$('qty').value);const m=defMax(s.id);if(!(cur>=0&&cur<=m))throw 'Rounds must be 0–'+m;mx=m}
+ if(kd==='dur'){mx=+$('dmax').value;cur=mx}
+ const nm=$('nm').value.trim()||null;
+ const rec=makeFromItm(s.it,nm,cur,stats,mx);
+ const k=addRecord(card,base,rec);renderAll();msg('Added to slot '+k+' ('+recName(recAt(k))+'). Click “Export edited memory card” to save.')}catch(e){msg('Could not add: '+e)}};
+$('compact').onclick=()=>{compact(card,base);renderAll();msg('Gaps closed.')};
+$('reset').onclick=()=>{card.set(orig);renderAll();msg('Reset to the file you opened.')};
+function load(buf,name){const u=new Uint8Array(buf);$('err').textContent='';
+ if(u.length!==131072||u[0]!==0x4d||u[1]!==0x43){$('ed').classList.add('hidden');$('err').textContent='This is not a PS1 memory-card image (expected a 128 KB .mcr file).';return}
+ const sv=findSaves(u);if(!sv.length){$('ed').classList.add('hidden');$('err').textContent='No Koudelka (BASLUS-01051) save was found on this card.';return}
+ card=u;orig=u.slice();fileName=name||'memcard.mcr';base=sv[0].base;
+ $('sv').innerHTML='';sv.forEach(s=>$('sv').add(new Option(s.name,s.base)));$('sv').classList.toggle('hidden',sv.length<2);
+ $('info').textContent=fileName+' · '+sv.length+' save'+(sv.length>1?'s':'')+' found';$('ed').classList.remove('hidden');renderAll();msg('')}
+$('sv').onchange=()=>{base=+$('sv').value;renderAll()};
+$('open').onclick=()=>{const i=document.createElement('input');i.type='file';i.accept='.mcr,.mcd,.mc,.bin,application/octet-stream';i.onchange=async()=>{const f=i.files[0];if(f)load(await f.arrayBuffer(),f.name)};i.click()};
+$('exp').onclick=()=>{compact(card,base);renderAll();const m=fileName.match(/\.[^.]+$/),ext=m?m[0]:'.mcr',b=fileName.replace(/\.[^.]+$/,'');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([card],{type:'application/octet-stream'}));a.download=b+'_KDL_edited'+ext;document.body.append(a);a.click();a.remove();
+ msg('Downloaded '+b+'_KDL_edited'+ext+'. Your original file was not changed. Test the copy before replacing your card.')};
+}
+</script></body></html>
