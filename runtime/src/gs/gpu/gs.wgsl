@@ -376,19 +376,12 @@ fn copy_write(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (i >= w * h * n) {
         return;
     }
-    let dir = prm(7u);
+    // TRXPOS DIR is only the order the GS moves pixels in; copy_read already took the whole source, so every order gives this
+    // picture, never a mirrored one (gs.cpp local_copy)
     let k = i % n;
     let x = (i / n) % w;
     let y = (i / n) / w;
-    var sx = x;
-    var sy = y;
-    if ((dir & 1u) != 0u) {
-        sx = w - 1u - x;
-    }
-    if ((dir & 2u) != 0u) {
-        sy = h - 1u - y;
-    }
-    let src_at = (sy * w + sx) * n + k;
+    let src_at = i;
     if (src_at >= arrayLength(&scratch)) {
         return;
     }

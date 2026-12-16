@@ -5975,8 +5975,7 @@ void local_copy(const State &s) {
     const std::uint32_t read = push_params({static_cast<std::uint32_t>(buf) & 0x3FFFu, static_cast<std::uint32_t>(buf >> 16) & 0x3Fu, static_cast<std::uint32_t>(buf >> 24) & 0x3Fu,
                                             static_cast<std::uint32_t>(pos) & 0x7FFu, static_cast<std::uint32_t>(pos >> 16) & 0x7FFu, w, h});
     const std::uint32_t write = push_params({static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, static_cast<std::uint32_t>(buf >> 48) & 0x3Fu, static_cast<std::uint32_t>(buf >> 56) & 0x3Fu,
-                                             static_cast<std::uint32_t>(pos >> 32) & 0x7FFu, static_cast<std::uint32_t>(pos >> 48) & 0x7FFu, w, h,
-                                             static_cast<std::uint32_t>(pos >> 59) & 3u});
+                                             static_cast<std::uint32_t>(pos >> 32) & 0x7FFu, static_cast<std::uint32_t>(pos >> 48) & 0x7FFu, w, h});
     const std::uint64_t items64 = static_cast<std::uint64_t>(w) * h * g_scale * g_scale;
     const std::uint32_t items = static_cast<std::uint32_t>(std::min<std::uint64_t>(items64, 0xFFFFFFFFu));
     dispatch_linear(kCopyRead, items, read);
