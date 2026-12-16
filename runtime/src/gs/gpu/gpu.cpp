@@ -5842,7 +5842,9 @@ void draw(const State &st, const Vertex *v, int count) {
                 ++(cache.mip_top ? g_mip_setups : g_filter_setups);
             }
         }
-        b.setup_serial = (stream_dec_offset == 0xFFFFFFFFu) ? cache.serial : 0u;
+        // The entry stands for the cache's setup only when it holds those words unchanged: one with a streamed tile or the HUD
+        // Pillar-Anchor's narrowed scissor must not be reused by the next shape with the same registers (tests/gs_hud_scissor.cpp).
+        b.setup_serial = (stream_dec_offset == 0xFFFFFFFFu && eff_scissor_x == setup[10]) ? cache.serial : 0u;
     }
     if (cache.mip[0]) ++(cache.mip_top ? g_mip_shapes : g_filter_shapes);
     if ((flags & 2u) && stream_dec_offset == 0xFFFFFFFFu) {
