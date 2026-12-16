@@ -2725,6 +2725,25 @@ static void test_card_pack_deflate_bounded() {
     fs::remove_all(tmp, ec);
 }
 
+// save_settings must report a write it could not make, so the launcher can tell the player instead of showing
+// its usual confirmation. A folder where keys.ini.tmp should go stands in for a read-only or full disk.
+static void test_save_settings_reports_failure() {
+    namespace fs = std::filesystem;
+    const fs::path tmp = fs::temp_directory_path() / "nfg_save_settings_fail";
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    fs::create_directories(tmp / "keys.ini.tmp", ec);
+    const std::string original = "scale = 3\nup = w\n";
+    { std::ofstream(tmp / "keys.ini", std::ios::binary) << original; }
+    launcher::Settings st;
+    st.scale = 6;
+    check(!launcher::save_settings(tmp / "keys.ini", st), "save_settings reports a keys.ini it could not write");
+    std::ifstream in(tmp / "keys.ini", std::ios::binary);
+    const std::string after((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    check(after == original, "a failed save_settings leaves keys.ini as it was");
+    fs::remove_all(tmp, ec);
+}
+
 // The launcher scans texture packs, mods and the library at every start. A folder whose name the system code page
 // cannot hold (a Japanese pack name on a Western Windows) must not end the launcher.
 static void test_startup_scans_non_ascii_names() {
@@ -2813,6 +2832,7 @@ int main(int argc, char **argv) {
     test_setup_scan_non_ascii_folders();
     test_startup_scans_non_ascii_names();
     test_card_pack_deflate_bounded();
+    test_save_settings_reports_failure();
     test_headless_d2d_renders(dump_dir);
 
     if (SUCCEEDED(hr)) CoUninitialize();

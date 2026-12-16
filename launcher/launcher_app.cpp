@@ -1846,13 +1846,24 @@ void LauncherApp::render_frame(ID2D1RenderTarget *rt, float w, float h) {
     }
 }
 
+namespace {
+// Shown in place of a setting's usual confirmation when keys.ini could not be written.
+std::string settings_save_failed_text() {
+    return nocturne::i18n::tr("launcher.settings.save_failed",
+        "Could not save this setting to keys.ini. Check that the game folder is not read-only and the disk is not full.");
+}
+}  // namespace
+
 void LauncherApp::persist_settings(const std::string &toast_msg) {
     state_.settings.experimental_beta = global_cfg_.experimental_beta;
     if (!dragging_id_.empty()) {
         settings_save_dirty_ = true;
     } else {
         settings_save_dirty_ = false;
-        save_settings(state_.paths.keys_ini, state_.settings);
+        if (!save_settings(state_.paths.keys_ini, state_.settings)) {
+            show_toast(settings_save_failed_text());
+            return;
+        }
     }
     if (!toast_msg.empty()) show_toast(toast_msg);
 }
@@ -1861,7 +1872,7 @@ void LauncherApp::flush_pending_settings_save() {
     if (!settings_save_dirty_) return;
     settings_save_dirty_ = false;
     state_.settings.experimental_beta = global_cfg_.experimental_beta;
-    save_settings(state_.paths.keys_ini, state_.settings);
+    if (!save_settings(state_.paths.keys_ini, state_.settings)) show_toast(settings_save_failed_text());
 }
 
 void LauncherApp::show_toast(const std::string &msg) {

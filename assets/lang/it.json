@@ -1164,6 +1164,7 @@
     "launcher.updates.modal_retry": "Riprova",
     "launcher.updates.modal_retry_tip": "Riprova a scaricare e verificare l'aggiornamento.",
     "launcher.updates.game_running": "Un gioco è ancora aperto. Chiudilo, poi premi Riprova. Non è stato modificato nulla.",
+    "launcher.settings.save_failed": "Impossibile salvare questa impostazione in keys.ini. Controlla che la cartella del gioco non sia di sola lettura e che il disco non sia pieno.",
     "launcher.updates.modal_stage_apply": "Applicazione e riavvio",
     "launcher.updates.modal_stage_check": "Controllo GitHub",
     "launcher.updates.modal_stage_download": "Download aggiornamento motore",
