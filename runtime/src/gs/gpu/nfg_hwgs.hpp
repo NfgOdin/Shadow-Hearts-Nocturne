@@ -46,8 +46,12 @@ struct HwgsVertex {
     float r = 0.0f, g = 0.0f, b = 0.0f, a = 0.0f;
     float fog = 1.0f;
     std::uint32_t dec = 0xFFFFFFFFu;
+    // HD Crisp-AA for 2D art the game samples point by point (crisp_of in nfg_hwgs.cpp, as gs.wgsl's crisp_aa_sprite):
+    // bit 0 the shape is 2D art, bits 1 and 2 clamp the taps to its texel columns and rows, bits 3 and 4 the coverage mode.
+    // cu and cv: first and last texel column and row, as int16 pairs (low half first).
+    std::uint32_t crisp = 0, cu = 0, cv = 0, pad = 0;
 };
-static_assert(sizeof(HwgsVertex) == 48, "HwgsVertex must stay 48 bytes for WebGPU vertex layout");
+static_assert(sizeof(HwgsVertex) == 64, "HwgsVertex must stay 64 bytes for WebGPU vertex layout");
 
 struct Stats {
     std::uint64_t batches_total = 0;
@@ -115,7 +119,7 @@ Classification classify_batch(const std::uint32_t *prims,
                               const std::uint8_t *setup_overlaps_fb = nullptr) noexcept;
 
 // Pure CPU vertex unpacker: expands packed 28-word gpu.cpp prim records (triangles + sprites)
-// into 48-byte HwgsVertex lists. Appends to `out` and returns the number of vertices appended.
+// into 64-byte HwgsVertex lists. Appends to `out` and returns the number of vertices appended.
 // `sprite_shift` moves sprites (and their texture coordinates) by that many GS pixels; the renderer passes
 // -0.5/scale with MSAA on so sprite edges fall between output pixels, and 0 otherwise. `hd_scale` is the internal scale:
 // above 1, a sprite with an HD pack texture becomes up to nine quads, so its samples stay on its own part of the picture.

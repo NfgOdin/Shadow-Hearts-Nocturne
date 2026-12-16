@@ -737,17 +737,18 @@ WGPURenderPipeline create_pipeline(WGPUDevice device,
                                    bool depth_write,
                                    std::uint32_t msaa,
                                    WGPUColorWriteMask write_mask = WGPUColorWriteMask_All) {
-    WGPUVertexAttribute attrs[5]{};
+    WGPUVertexAttribute attrs[6]{};
     attrs[0].format = WGPUVertexFormat_Float32x3; attrs[0].offset = 0;  attrs[0].shaderLocation = 0;
     attrs[1].format = WGPUVertexFormat_Float32x3; attrs[1].offset = 12; attrs[1].shaderLocation = 1;
     attrs[2].format = WGPUVertexFormat_Float32x4; attrs[2].offset = 24; attrs[2].shaderLocation = 2;
     attrs[3].format = WGPUVertexFormat_Float32;   attrs[3].offset = 40; attrs[3].shaderLocation = 3;
     attrs[4].format = WGPUVertexFormat_Uint32;    attrs[4].offset = 44; attrs[4].shaderLocation = 4;
+    attrs[5].format = WGPUVertexFormat_Uint32x3;  attrs[5].offset = 48; attrs[5].shaderLocation = 5;  // crisp, cu, cv
 
     WGPUVertexBufferLayout vbl = WGPU_VERTEX_BUFFER_LAYOUT_INIT;
     vbl.stepMode = WGPUVertexStepMode_Vertex;
     vbl.arrayStride = sizeof(HwgsVertex);
-    vbl.attributeCount = 5;
+    vbl.attributeCount = 6;
     vbl.attributes = attrs;
 
     WGPUBlendState bs = WGPU_BLEND_STATE_INIT;
@@ -1121,6 +1122,54 @@ SpriteAxis hd_sprite_axis(float p0, float p1, float t0, float t1, std::uint32_t 
     return a;
 }
 
+// HD Crisp-AA's words for one shape (HwgsVertex::crisp, cu, cv), worked out as gs.wgsl does for crisp_aa_sprite: any
+// textured sprite, and a triangle with FST coordinates or one lying flat and axis aligned on the screen (tri_2d_clamp).
+// An HD pack texture is left alone (sample_hd). `u` and `v` are the corners' texture coordinates in texels. The taps
+// stay inside the texels the shape covers unless the texture repeats and the shape runs past it (a scrolling layer):
+// SH1 streams its rooms as 16x8 tiles through one 16x16 texture, and a tap past a tile reads the next one (#20). The
+// coverage mode is crisp_coverage's: 2 with the alpha test on, 1 for a blend by the texture's own alpha, else 0.
+struct CrispWords {
+    std::uint32_t crisp = 0, cu = 0, cv = 0;
+};
+
+CrispWords crisp_of(const std::uint32_t *st, std::uint32_t dec, const float *u, const float *v, int n) noexcept {
+    CrispWords w;
+    const std::uint32_t flags = st[0];
+    if ((flags & 2u) == 0u || (dec != 0xFFFFFFFFu && ((dec >> 28u) & 7u) != 0u)) return w;
+    float umin = u[0], umax = u[0], vmin = v[0], vmax = v[0];
+    for (int i = 1; i < n; ++i) {
+        umin = std::min(umin, u[i]); umax = std::max(umax, u[i]);
+        vmin = std::min(vmin, v[i]); vmax = std::max(vmax, v[i]);
+    }
+    if (!(umin > -32768.0f && umax < 32767.0f && vmin > -32768.0f && vmax < 32767.0f)) return w;
+    const int ulo = static_cast<int>(std::floor(umin)), vlo = static_cast<int>(std::floor(vmin));
+    const int uhi = std::max(ulo, static_cast<int>(std::ceil(umax - 1e-3f)) - 1);
+    const int vhi = std::max(vlo, static_cast<int>(std::ceil(vmax - 1e-3f)) - 1);
+    const float tw = static_cast<float>(1u << std::min(st[15] & 0xFFu, 10u));
+    const float th = static_cast<float>(1u << std::min((st[15] >> 8u) & 0xFFu, 10u));
+    const bool clamp_u = ((st[7] >> 24u) & 3u) != 0u || (umin >= -0.01f && umax <= tw + 0.01f);
+    const bool clamp_v = ((st[7] >> 26u) & 3u) != 0u || (vmin >= -0.01f && vmax <= th + 0.01f);
+    std::uint32_t coverage = 0u;
+    if ((flags & 8192u) != 0u && (flags & 16384u) == 0u) {
+        if ((flags & 64u) != 0u) coverage = 2u;
+        else if ((flags & 8u) != 0u && ((st[7] >> 16u) & 3u) == 0u) coverage = 1u;
+    }
+    w.crisp = 1u | (clamp_u ? 2u : 0u) | (clamp_v ? 4u : 0u) | (coverage << 3u);
+    const auto pair = [](int lo, int hi) {
+        return (static_cast<std::uint32_t>(lo) & 0xFFFFu) | ((static_cast<std::uint32_t>(hi) & 0xFFFFu) << 16u);
+    };
+    w.cu = pair(ulo, uhi);
+    w.cv = pair(vlo, vhi);
+    return w;
+}
+
+// The texel coordinate of a corner: FST coordinates are in 1/16 texels, STQ ones are s/q of the texture size (fs_main).
+float texel_coord(const std::uint32_t *st, float s, float q, bool vertical) noexcept {
+    if ((st[0] & 16u) != 0u) return s * 0.0625f;
+    const std::uint32_t lg = vertical ? ((st[15] >> 8u) & 0xFFu) : (st[15] & 0xFFu);
+    return s / (q == 0.0f ? 1.0f : q) * static_cast<float>(1u << std::min(lg, 10u));
+}
+
 }  // namespace
 
 bool is_high_bit_tex_psm(std::uint32_t tpsm) noexcept {
@@ -1242,6 +1291,20 @@ std::size_t unpack_batch_vertices(const std::uint32_t *prims,
                 static_cast<float>((z0_d + static_cast<double>(dz1)) * inv_zmax),
                 static_cast<float>((z0_d + static_cast<double>(dz2)) * inv_zmax),
             };
+            CrispWords cw;
+            if ((st[0] & 2u) != 0u) {
+                const float px[3] = {u2f(rec[4]), u2f(rec[6]), u2f(rec[8])}, py[3] = {u2f(rec[5]), u2f(rec[7]), u2f(rec[9])};
+                const bool flat = py[0] == py[1] || py[1] == py[2] || py[2] == py[0];
+                const bool upright = px[0] == px[1] || px[1] == px[2] || px[2] == px[0];
+                if ((st[0] & 16u) != 0u || (flat && upright && dz1 == 0.0f && dz2 == 0.0f)) {
+                    float tu[3], tv[3];
+                    for (int c = 0; c < 3; ++c) {
+                        tu[c] = texel_coord(st, u2f(rec[15 + c * 3]), u2f(rec[17 + c * 3]), false);
+                        tv[c] = texel_coord(st, u2f(rec[16 + c * 3]), u2f(rec[17 + c * 3]), true);
+                    }
+                    cw = crisp_of(st, dec, tu, tv, 3);
+                }
+            }
             for (int c = 0; c < 3; ++c) {
                 HwgsVertex v{};
                 v.x = u2f(rec[4 + c * 2]);
@@ -1253,6 +1316,7 @@ std::size_t unpack_batch_vertices(const std::uint32_t *prims,
                 unpack_rgba(rec[12 + c], v.r, v.g, v.b, v.a);
                 v.fog = static_cast<float>((rec[11] >> (8 * c)) & 0xFFu) / 255.0f;
                 v.dec = dec;
+                v.crisp = cw.crisp; v.cu = cw.cu; v.cv = cw.cv;
                 out.push_back(v);
             }
         } else if (kind == 1u) {
@@ -1263,6 +1327,12 @@ std::size_t unpack_batch_vertices(const std::uint32_t *prims,
             float u0 = u2f(rec[15]), v0 = u2f(rec[16]);
             float u1 = u2f(rec[18]), v1 = u2f(rec[19]);
             const float q1 = u2f(rec[20]);
+            CrispWords cw;
+            {
+                const float tu[2] = {texel_coord(st, u0, q1, false), texel_coord(st, u1, q1, false)};
+                const float tv[2] = {texel_coord(st, v0, q1, true), texel_coord(st, v1, q1, true)};
+                cw = crisp_of(st, dec, tu, tv, 2);
+            }
             // vs_main moves everything half an output pixel so pixel centres sit on the GS's, which puts a sprite edge
             // on a whole GS pixel right through the centre of the first output pixel. One sample counts that pixel as
             // covered; with MSAA only half its samples are, and the other half keep what was there before. Covenant
@@ -1292,6 +1362,7 @@ std::size_t unpack_batch_vertices(const std::uint32_t *prims,
                 v.r = r; v.g = g; v.b = b; v.a = a;
                 v.fog = fog;
                 v.dec = dec;
+                v.crisp = cw.crisp; v.cu = cw.cu; v.cv = cw.cv;
                 out.push_back(v);
             };
             if (hd_sprite) {

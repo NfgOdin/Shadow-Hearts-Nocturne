@@ -335,6 +335,44 @@ int main() {
         hd.clear();
         check(unpack_batch_vertices(sprite, 1u, st.data(), 40u, hd, -0.125f, 4u) == 6u, "A sprite without an HD texture is not cut");
 
+        // HD Crisp-AA words (HwgsVertex::crisp, cu, cv): a textured 2D sprite carries its texel rect and coverage mode.
+        {
+            auto st_c = make_setup();
+            st_c[0] = 2u | 16u | 64u | 8192u;  // TME, FST, ATE, TCC: coverage 2
+            st_c[7] = 0u;                      // REPEAT both ways
+            st_c[15] = 6u | (5u << 8u);        // 64 x 32 texels
+            st_c[24] = 0xFFFFFFFFu;
+            auto rec = prims;
+            rec[off + 15] = f2bits(0.0f);    rec[off + 16] = f2bits(0.0f);
+            rec[off + 18] = f2bits(1024.0f); rec[off + 19] = f2bits(512.0f);  // FST: 64 x 32 texels
+            std::vector<HwgsVertex> cv;
+            unpack_batch_vertices(rec.data() + off, 1u, st_c.data(), 40u, cv);
+            const auto lo = [](std::uint32_t w) { return static_cast<int>(static_cast<std::int16_t>(w & 0xFFFFu)); };
+            const auto hi = [](std::uint32_t w) { return static_cast<int>(static_cast<std::int16_t>(w >> 16u)); };
+            check(cv.size() == 6u && cv[0].crisp == (1u | 2u | 4u | (2u << 3u)) && cv[5].crisp == cv[0].crisp,
+                  "Crisp: a textured sprite inside its texture clamps both ways, coverage 2 with the alpha test");
+            check(lo(cv[0].cu) == 0 && hi(cv[0].cu) == 63 && lo(cv[0].cv) == 0 && hi(cv[0].cv) == 31, "Crisp: texel rect 0..63 x 0..31");
+            rec[off + 18] = f2bits(2048.0f);  // 128 texels across a 64 texel texture that repeats: a scrolling layer
+            cv.clear();
+            unpack_batch_vertices(rec.data() + off, 1u, st_c.data(), 40u, cv);
+            check(cv[0].crisp == (1u | 4u | (2u << 3u)), "Crisp: a repeating texture run past its width is not clamped across");
+            auto st_u = st_c;
+            st_u[0] = 16u;  // untextured
+            cv.clear();
+            unpack_batch_vertices(rec.data() + off, 1u, st_u.data(), 40u, cv);
+            check(cv[0].crisp == 0u, "Crisp: an untextured sprite gets nothing");
+            auto st_h = st_c;
+            st_h[24] = (2u << 28u) | 0x1000u;
+            cv.clear();
+            unpack_batch_vertices(rec.data() + off, 1u, st_h.data(), 40u, cv);
+            check(cv[0].crisp == 0u, "Crisp: an HD pack texture is left to sample_hd");
+            auto st_b = st_c;
+            st_b[0] = 2u | 16u | 8u | 8192u;  // ABE with C = As (st[7] bits 16..17 = 0), no alpha test
+            cv.clear();
+            unpack_batch_vertices(rec.data() + off, 1u, st_b.data(), 40u, cv);
+            check(((cv[0].crisp >> 3u) & 3u) == 1u, "Crisp: a blend by the texture's own alpha is coverage 1");
+        }
+
         // Line (kind=2) + Point (kind=3) each unpack 6 vertices
         std::array<std::uint32_t, 56> lp_prims{};
         lp_prims[0] = 0u; lp_prims[1] = 2u;

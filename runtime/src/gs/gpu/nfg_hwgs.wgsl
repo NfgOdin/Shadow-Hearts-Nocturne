@@ -35,6 +35,7 @@ struct VsIn {
     @location(2) color : vec4<f32>,
     @location(3) fog   : f32,
     @location(4) dec   : u32,
+    @location(5) crisp : vec3<u32>,  // HwgsVertex::crisp, cu, cv (HD Crisp-AA for point-sampled 2D art)
 };
 
 // stq is read at the centroid of the covered samples: with MSAA a pixel only partly inside a shape is otherwise shaded at
@@ -46,6 +47,7 @@ struct VsOut {
     @location(1) color                 : vec4<f32>,
     @location(2) fog                   : f32,
     @location(3) @interpolate(flat) dec : u32,
+    @location(4) @interpolate(flat) crisp : vec3<u32>,
 };
 
 @vertex
@@ -60,6 +62,7 @@ fn vs_main(in : VsIn) -> VsOut {
     out.color = in.color;
     out.fog = in.fog;
     out.dec = in.dec;
+    out.crisp = in.crisp;
     return out;
 }
 
@@ -234,12 +237,23 @@ fn sample_sub(hx : i32, hy : i32, scale_i : i32) -> vec4<f32> {
     return sample_texel_i(tx, ty, 0xFFFFFFFFu, k);
 }
 
+// coverage as gs.wgsl's crisp_coverage: 0 plain, 1 colour weighted by alpha (a blend by the texture's own alpha), 2 the same
+// and the nearest texel's alpha kept, so a pixel passes or fails the alpha test as point sampling would (SH1's shore over
+// the water, #20). Only art the game samples point by point gets 1 or 2: the smoothing is ours there.
 fn blend4_crisp_aa_f(c00 : vec4<f32>, c10 : vec4<f32>, c01 : vec4<f32>, c11 : vec4<f32>,
-                     fx : f32, fy : f32, sf : f32) -> vec4<f32> {
-    let a = vec4<f32>(c00.rgb * 255.0, c00.a * 128.0);
-    let b = vec4<f32>(c10.rgb * 255.0, c10.a * 128.0);
-    let c = vec4<f32>(c01.rgb * 255.0, c01.a * 128.0);
-    let d = vec4<f32>(c11.rgb * 255.0, c11.a * 128.0);
+                     fx : f32, fy : f32, sf : f32, coverage : u32) -> vec4<f32> {
+    var a = vec4<f32>(c00.rgb * 255.0, c00.a * 128.0);
+    var b = vec4<f32>(c10.rgb * 255.0, c10.a * 128.0);
+    var c = vec4<f32>(c01.rgb * 255.0, c01.a * 128.0);
+    var d = vec4<f32>(c11.rgb * 255.0, c11.a * 128.0);
+    let near = select(select(a, b, fx >= 0.5), select(c, d, fx >= 0.5), fy >= 0.5);
+    let premul = coverage != 0u;
+    if (premul) {
+        a = vec4<f32>(a.xyz * (a.w / 128.0), a.w);
+        b = vec4<f32>(b.xyz * (b.w / 128.0), b.w);
+        c = vec4<f32>(c.xyz * (c.w / 128.0), c.w);
+        d = vec4<f32>(d.xyz * (d.w / 128.0), d.w);
+    }
     let gain = max(sf * 1.20, 2.0);
     let sx = clamp((fx - 0.5) * gain + 0.5, 0.0, 1.0);
     let sy = clamp((fy - 0.5) * gain + 0.5, 0.0, 1.0);
@@ -271,7 +285,45 @@ fn blend4_crisp_aa_f(c00 : vec4<f32>, c10 : vec4<f32>, c01 : vec4<f32>, c11 : ve
         }
         res = mix(axis_col, diag_col, conf);
     }
+    if (premul) {
+        // (the diagonal pass can leave no weight on any covered texel: the nearest texel stands in)
+        res = vec4<f32>(select(near.xyz, res.xyz * (128.0 / res.w), res.w > 0.5), res.w);
+    }
+    if (coverage == 2u) {
+        res.w = near.w;
+    }
     return vec4<f32>(res.rgb / 255.0, res.a / 128.0);
+}
+
+fn crisp_lo(w : u32) -> i32 { return bitcast<i32>(w << 16u) >> 16u; }
+fn crisp_hi(w : u32) -> i32 { return bitcast<i32>(w) >> 16u; }
+
+// HD Crisp-AA on 2D art the game samples point by point (gs.wgsl: crisp_aa_sprite on a sprite or 2D triangle): the four
+// texels round the sample, kept inside the shape's own texels (crisp.y, crisp.z) unless the texture runs on past it.
+fn sample_crisp_point(su : f32, sv : f32, dec : u32, sf : f32, crisp : vec3<u32>) -> vec4<f32> {
+    let ux = su - 0.5;
+    let vy = sv - 0.5;
+    let x0 = i32(floor(ux));
+    let y0 = i32(floor(vy));
+    let fx = ux - f32(x0);
+    let fy = vy - f32(y0);
+    var ix0 = x0;
+    var ix1 = x0 + 1;
+    var iy0 = y0;
+    var iy1 = y0 + 1;
+    if ((crisp.x & 2u) != 0u) {
+        ix0 = clamp(ix0, crisp_lo(crisp.y), crisp_hi(crisp.y));
+        ix1 = clamp(ix1, crisp_lo(crisp.y), crisp_hi(crisp.y));
+    }
+    if ((crisp.x & 4u) != 0u) {
+        iy0 = clamp(iy0, crisp_lo(crisp.z), crisp_hi(crisp.z));
+        iy1 = clamp(iy1, crisp_lo(crisp.z), crisp_hi(crisp.z));
+    }
+    let c00 = sample_texel_i(ix0, iy0, dec, 0u);
+    let c10 = sample_texel_i(ix1, iy0, dec, 0u);
+    let c01 = sample_texel_i(ix0, iy1, dec, 0u);
+    let c11 = sample_texel_i(ix1, iy1, dec, 0u);
+    return blend4_crisp_aa_f(c00, c10, c01, c11, fx, fy, sf, (crisp.x >> 3u) & 3u);
 }
 
 fn sample_bilinear_base(u_px : f32, v_px : f32, dec : u32, sf : f32, sharp_2d : u32, sharp_3d : bool, fst : bool) -> vec4<f32> {
@@ -286,7 +338,7 @@ fn sample_bilinear_base(u_px : f32, v_px : f32, dec : u32, sf : f32, sharp_2d : 
     let c01 = sample_texel_i(x0, y0 + 1, dec, 0u);
     let c11 = sample_texel_i(x0 + 1, y0 + 1, dec, 0u);
     if (fst && sf > 1.5 && sharp_2d == 3u) {
-        return blend4_crisp_aa_f(c00, c10, c01, c11, fx, fy, sf);
+        return blend4_crisp_aa_f(c00, c10, c01, c11, fx, fy, sf, 0u);
     }
     if (fst && sf > 1.5 && sharp_2d > 0u) {
         fx = clamp((fx - 0.5) * sf * 0.5 * f32(sharp_2d) + 0.5, 0.0, 1.0);
@@ -434,7 +486,7 @@ fn sample_hd(u_px : f32, v_px : f32, linear : bool, fst : bool, dec : u32, hd : 
 
 fn sample_filtered(u_px : f32, v_px : f32, linear : bool, dec : u32, upscaled : bool, fst : bool,
                    sharp_2d : u32, sharp_3d : bool, aniso_max : u32, self_read : bool,
-                   duv_dx : vec2<f32>, duv_dy : vec2<f32>) -> vec4<f32> {
+                   duv_dx : vec2<f32>, duv_dy : vec2<f32>, crisp : vec3<u32>) -> vec4<f32> {
     let hd = hd_shift_of(dec);
     if (hd > 0u) {
         // No half-pixel shift here: unpack_batch_vertices already put it into an HD sprite's coordinates.
@@ -471,6 +523,11 @@ fn sample_filtered(u_px : f32, v_px : f32, linear : bool, dec : u32, upscaled : 
         return mix(mix(c00, c10, fx), mix(c01, c11, fx), fy);
     }
     if (!linear) {
+        if (sharp_2d == 3u && scale_i > 1 && (crisp.x & 1u) != 0u) {
+            // the sample sits where gs.wgsl's does (the linear shift above), not on the texel point sampling reads
+            let lin = 0.5 - 0.5 / sf;
+            return sample_crisp_point(u_px - lin, v_px - lin, dec, sf, crisp);
+        }
         return sample_texel_i(i32(floor(su)), i32(floor(sv)), dec, 0u);
     }
     if (aniso_max > 1u && !fst) {
@@ -537,7 +594,7 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
     var b = i32(clamp(round(in.color.b * 255.0), 0.0, 255.0));
     var a = i32(clamp(round(in.color.a * 128.0), 0.0, 255.0));
     if (tme) {
-        var tex = sample_filtered(u_px, v_px, linear, in.dec, upscaled, fst, sharp_2d, sharp_3d, aniso_max, self_read, duv_dx, duv_dy);
+        var tex = sample_filtered(u_px, v_px, linear, in.dec, upscaled, fst, sharp_2d, sharp_3d, aniso_max, self_read, duv_dx, duv_dy, in.crisp);
         // 2D art squeezed about 2:1 into a field (SH1's text: 18 texel rows over 9.5 lines) shows every other row per field and
         // the TV weaves the fields into the whole glyph. At 1x one line stands for both, so mix in the row the other field
         // reads, half a line further down, as gs.wgsl's rect case does: "Alicc" reads "Alice" (#20). With the texture's alpha
@@ -548,7 +605,7 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
             abs(abs(duv_dx.x) - 1.0) <= 0.05 && abs(duv_dx.y) < 0.01 && abs(duv_dy.x) < 0.01 &&
             abs(abs(duv_dy.y) - 2.0) <= 0.3) {
             let other = sample_filtered(u_px, v_px + 0.5 * duv_dy.y, linear, in.dec, upscaled, fst, sharp_2d, sharp_3d,
-                                        aniso_max, self_read, duv_dx, duv_dy);
+                                        aniso_max, self_read, duv_dx, duv_dy, in.crisp);
             var mixed = (tex + other) * 0.5;
             let wsum = tex.a + other.a;
             if (((flags0 >> 16u) & 7u) != 0u && (flags0 & 16u) == 0u && tcc && wsum > 0.0) {
