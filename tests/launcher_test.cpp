@@ -4,6 +4,7 @@
 #include "launcher_bugreport.hpp"
 #include "launcher_data.hpp"
 #include "launcher_gpu_probe.hpp"
+#include "launcher_setup_scan.hpp"
 #include "mod_engine.hpp"
 #include "nfg_card_packs.hpp"
 #include "achievements.hpp"
@@ -2633,6 +2634,41 @@ void test_wave3_save_settings_skip_and_nctp_card_packs() {
 
 }  // namespace
 
+// The Setup Wizard's built-in disc scan must work in folders named in any language: an accented name gave
+// ANSI bytes the builder could not decode, and a Japanese name made path::string() throw, ending the launcher.
+static void test_setup_scan_non_ascii_folders() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / L"nfg_setup_scan_Jeux vid\u00e9o";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const fs::path jp = root / L"\u30b2\u30fc\u30e0";
+    fs::create_directories(jp, ec);
+    // Plain text stand-ins: .cue files are matched by name, nothing is read from them.
+    { std::ofstream(root / L"Koudelka Disc 1.cue") << "stand-in\n"; }
+    { std::ofstream(jp / L"Shadow Hearts Covenant Disc 1.cue") << "stand-in\n"; }
+
+    bool threw = false;
+    launcher::NativeScanResult res;
+    try {
+        res = launcher::native_scan_folder_for_discs(root);
+    } catch (const std::exception &) {
+        threw = true;
+    }
+    check(!threw, "setup scan: a folder with a Japanese name does not throw");
+    auto exists_u8 = [](const std::string &u8) {
+        if (u8.empty()) return false;
+        const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, u8.data(), static_cast<int>(u8.size()), nullptr, 0);
+        if (n <= 0) return false;
+        std::wstring w(static_cast<std::size_t>(n), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, u8.data(), static_cast<int>(u8.size()), w.data(), n);
+        std::error_code e2;
+        return std::filesystem::exists(std::filesystem::path(w), e2);
+    };
+    check(exists_u8(res.koudelka_dir), "setup scan: an accented folder path comes back as UTF-8 that still opens");
+    check(exists_u8(res.sh2_d1), "setup scan: a disc under a Japanese folder comes back as UTF-8 that still opens");
+    fs::remove_all(root, ec);
+}
+
 int main(int argc, char **argv) {
     const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     std::string dump_dir;
@@ -2654,6 +2690,7 @@ int main(int argc, char **argv) {
     test_dev_branch_and_build_stamp_audit();
     test_dc_pack_v2_and_jp_native();
     test_wave3_save_settings_skip_and_nctp_card_packs();
+    test_setup_scan_non_ascii_folders();
     test_headless_d2d_renders(dump_dir);
 
     if (SUCCEEDED(hr)) CoUninitialize();

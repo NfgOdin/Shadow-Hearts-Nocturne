@@ -1,5 +1,6 @@
 // Written by NFG.
 #include "launcher_internal.hpp"
+#include "launcher_setup_scan.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -57,16 +58,22 @@ std::filesystem::path browse_for_folder_win32(HWND owner, const std::wstring &ti
 
 namespace {
 
-struct NativeScanResult {
-    std::string koudelka_dir;
-    std::string sh1;
-    std::string sh2_d1;
-    std::string sh2_d2;
-    std::string sh2_dc_d1;
-    std::string sh2_dc_d2;
-    std::string sh2_base_serial;
-    std::string sh3;
-};
+// UTF-8 text of a path. path::string() uses the ANSI code page: it gives bytes the builder's UTF-8 decode
+// cannot read for a folder like "Jeux vidéo", and throws for a name the code page cannot hold (Japanese on a
+// Western Windows). Disc paths are kept in UTF-8 and turned back into paths with path_from_utf8.
+std::string path_utf8(const std::filesystem::path &p) {
+    const std::wstring w = p.wstring();
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
+    std::string out(static_cast<std::size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+std::filesystem::path path_from_utf8(const std::string &s) {
+    return std::filesystem::path(utf8_to_wide(s));
+}
 
 static std::string to_lower_ascii(std::string s) {
     for (char &c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -273,7 +280,7 @@ static std::string probe_disc_serial_native(const std::filesystem::path &p) {
     return {};
 }
 
-static NativeScanResult native_scan_folder_for_discs(const std::filesystem::path &root) {
+NativeScanResult scan_folder_for_discs_impl(const std::filesystem::path &root) {
     NativeScanResult out;
     std::error_code ec;
     if (!std::filesystem::is_directory(root, ec)) return out;
@@ -281,23 +288,25 @@ static NativeScanResult native_scan_folder_for_discs(const std::filesystem::path
     auto walk_dir = [&](auto &self, const std::filesystem::path &dir, int depth) -> void {
         if (depth > 4) return;
         std::error_code iec;
-        for (const auto &ent : std::filesystem::directory_iterator(dir, std::filesystem::directory_options::skip_permission_denied, iec)) {
-            if (iec) break;
+        // Step with increment(ec): the range-for form throws if a folder fails partway through the listing.
+        std::filesystem::directory_iterator it(dir, std::filesystem::directory_options::skip_permission_denied, iec);
+        for (; !iec && it != std::filesystem::directory_iterator(); it.increment(iec)) {
+            const auto &ent = *it;
             const auto &p = ent.path();
             if (ent.is_directory(iec)) {
-                const std::string dn = to_lower_ascii(p.filename().string());
+                const std::string dn = to_lower_ascii(path_utf8(p.filename()));
                 if (!dn.empty() && dn[0] != '.' && dn != "$recycle.bin" && dn != "system volume information") {
                     self(self, p, depth + 1);
                 }
                 continue;
             }
             if (!ent.is_regular_file(iec)) continue;
-            const std::string ext = to_lower_ascii(p.extension().string());
+            const std::string ext = to_lower_ascii(path_utf8(p.extension()));
             if (ext != ".iso" && ext != ".bin" && ext != ".cue" && ext != ".chd" && ext != ".cso") continue;
 
-            const std::string full = p.string();
-            const std::string low_name = to_lower_ascii(p.filename().string());
-            const std::string low_parent = to_lower_ascii(p.parent_path().filename().string());
+            const std::string full = path_utf8(p);
+            const std::string low_name = to_lower_ascii(path_utf8(p.filename()));
+            const std::string low_parent = to_lower_ascii(path_utf8(p.parent_path().filename()));
 
             // 1. Binary serial probe on uncompressed .iso / .bin
             if (ext == ".iso" || ext == ".bin") {
@@ -309,7 +318,7 @@ static NativeScanResult native_scan_folder_for_discs(const std::filesystem::path
                         ser.rfind("SLES_029", 0) == 0 || ser.rfind("SLES_129", 0) == 0 ||
                         ser.rfind("SLES_229", 0) == 0 || ser.rfind("SLES_329", 0) == 0 ||
                         ser.rfind("SLPS_024.6", 0) == 0) {
-                        if (out.koudelka_dir.empty()) out.koudelka_dir = p.parent_path().string();
+                        if (out.koudelka_dir.empty()) out.koudelka_dir = path_utf8(p.parent_path());
                         continue;
                     }
                     if (ser == "SLUS_203.47" || ser == "SLES_506.77" || ser == "SLES_508.22" ||
@@ -345,7 +354,7 @@ static NativeScanResult native_scan_folder_for_discs(const std::filesystem::path
 
             // 2. Smart filename fallback (for .chd / .cso or patched discs)
             if (low_name.find("koudelka") != std::string::npos || low_parent.find("koudelka") != std::string::npos) {
-                if (out.koudelka_dir.empty()) out.koudelka_dir = p.parent_path().string();
+                if (out.koudelka_dir.empty()) out.koudelka_dir = path_utf8(p.parent_path());
             } else if (contains_any(low_name, {"20347", "203.47", "50677", "506.77", "50822", "508.22", "25041", "250.41", "73418", "734.18"})) {
                 if (out.sh1.empty()) out.sh1 = full;
             } else if (contains_any(low_name, {"21041", "210.41", "82030", "820.30", "25334", "253.34"})) {
@@ -524,6 +533,10 @@ static std::wstring escape_ps_single_quoted(const std::wstring &s) {
 
 }  // namespace
 
+NativeScanResult native_scan_folder_for_discs(const std::filesystem::path &root) {
+    return scan_folder_for_discs_impl(root);
+}
+
 void LauncherApp::open_setup_wizard(int focus_game_idx) {
     launcher_settings_open_ = false;
     lang_popup_open_ = false;
@@ -568,7 +581,7 @@ void LauncherApp::start_setup_rom_scan(const std::filesystem::path &folder) {
         }
         const std::filesystem::path portable_py = sr / "tools" / "portable" / "python" / "python.exe";
         if (std::filesystem::is_regular_file(portable_py, ec) && std::filesystem::is_regular_file(setup_py, ec)) {
-            const std::wstring cmd = L"\"" + portable_py.wstring() + L"\" \"" + setup_py.wstring() +
+            const std::wstring cmd = L"\"" + portable_py.wstring() + L"\" -X utf8 \"" + setup_py.wstring() +
                                      L"\" --scan-json \"" + clean_folder + L"\"";
             run_process_streaming(sr, cmd, [&](const std::string &line) {
                 const std::string prefix = "NOCTURNE_SCAN_JSON:";
@@ -845,7 +858,7 @@ void LauncherApp::start_setup_build() {
 
                 const std::filesystem::path script = sr / "scripts" / kBuildScripts[gidx];
                 if (!std::filesystem::is_regular_file(script, ec)) {
-                    push_log(std::string("[ERROR] Builder script missing: ") + script.string());
+                    push_log(std::string("[ERROR] Builder script missing: ") + path_utf8(script));
                     all_ok = false;
                     break;
                 }
@@ -856,7 +869,7 @@ void LauncherApp::start_setup_build() {
                     cmd += L" --source \"" + safe_win_arg_path(kpath) + L"\"";
                     // If the user/scanner pointed at a single-disc subfolder (e.g. ".../Koudelka (USA) (Disc 1)"),
                     // also pass its parent folder so koudelka_build.py discovers Discs 1-4 automatically.
-                    const std::string klow = to_lower_ascii(kpath.filename().string());
+                    const std::string klow = to_lower_ascii(path_utf8(kpath.filename()));
                     if ((klow.find("disc 1") != std::string::npos || klow.find("disc1") != std::string::npos) &&
                         kpath.has_parent_path()) {
                         cmd += L" --source \"" + safe_win_arg_path(kpath.parent_path()) + L"\"";
@@ -1102,9 +1115,9 @@ void LauncherApp::render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
             std::string sub;
             D2D1_COLOR_F sub_col = pal.text_dim;
             if (has_d1) {
-                sub = std::filesystem::path(setup_disc1_[i]).filename().string();
+                sub = path_utf8(path_from_utf8(setup_disc1_[i]).filename());
                 if (i == 2 && !setup_disc2_[2].empty()) {
-                    sub += "  +  " + std::filesystem::path(setup_disc2_[2]).filename().string();
+                    sub += "  +  " + path_utf8(path_from_utf8(setup_disc2_[2]).filename());
                 }
                 sub_col = pal.good;
             } else if (gs.ready_to_play) {
@@ -1126,9 +1139,9 @@ void LauncherApp::render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
                             pal.card_hover, pal.border, pal.text, false, [this]() {
                                 const auto p = browse_for_disc_win32(hwnd_, L"Select Shadow Hearts: Covenant Disc 1 (.iso / .chd / .cso)");
                                 if (!p.empty()) {
-                                    setup_disc1_[2] = p.string();
+                                    setup_disc1_[2] = path_utf8(p);
                                     setup_selected_[2] = true;
-                                    const std::string ext = to_lower_ascii(p.extension().string());
+                                    const std::string ext = to_lower_ascii(path_utf8(p.extension()));
                                     setup_sh2_base_serial_ = (ext == ".iso" || ext == ".bin") ? probe_disc_serial_native(p) : std::string{};
                                     if (!setup_sh2_base_serial_.empty() &&
                                         (setup_sh2_base_serial_.rfind("SLES_", 0) == 0 ||
@@ -1144,7 +1157,7 @@ void LauncherApp::render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
                             nocturne::i18n::tr("launcher.setup.disc2_btn", "Disc 2..."),
                             pal.card_hover, pal.border, pal.text, false, [this]() {
                                 const auto p = browse_for_disc_win32(hwnd_, L"Select Shadow Hearts: Covenant Disc 2 (.iso / .chd / .cso)");
-                                if (!p.empty()) { setup_disc2_[2] = p.string(); setup_selected_[2] = true; }
+                                if (!p.empty()) { setup_disc2_[2] = path_utf8(p); setup_selected_[2] = true; }
                             });
                 register_tooltip(b2, nocturne::i18n::tr("launcher.tooltip.setup_browse_d2", "Browse for Shadow Hearts: Covenant Disc 2 (optional, recommended)."));
             } else {
@@ -1156,7 +1169,7 @@ void LauncherApp::render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
                                 const auto p = (i == 0)
                                     ? browse_for_folder_win32(hwnd_, L"Select folder containing Koudelka Discs 1-4 (.chd or .bin/.cue)")
                                     : browse_for_disc_win32(hwnd_, L"Select retail PS2 disc image (.iso / .chd / .cso)");
-                                if (!p.empty()) { setup_disc1_[i] = p.string(); setup_selected_[i] = true; }
+                                if (!p.empty()) { setup_disc1_[i] = path_utf8(p); setup_selected_[i] = true; }
                             });
                 register_tooltip(b1, nocturne::i18n::tr("launcher.tooltip.setup_browse", "Browse for a retail disc image (.iso, .chd, .cso, .bin/.cue)."));
             }
@@ -1206,7 +1219,7 @@ void LauncherApp::render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
         for (int i = 0; i < 4; ++i) {
             if (!setup_selected_[i] || setup_disc1_[i].empty()) continue;
             const GameProfile &gp = game_profile(kOrder[i]);
-            const std::string line = std::string("•  ") + gp.full_title + "  —  " + std::filesystem::path(setup_disc1_[i]).filename().string();
+            const std::string line = std::string("•  ") + gp.full_title + "  —  " + path_utf8(path_from_utf8(setup_disc1_[i]).filename());
             draw_text(rt, line, fmt_small_, D2D1::RectF(sum_r.left + 20, qy, sum_r.right - 16, qy + 20), pal.text);
             qy += 22.0f;
         }
@@ -1282,7 +1295,7 @@ void LauncherApp::render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
                                 if ((next == 1 || next == 2) && setup_dc_d1_.empty()) {
                                     const auto p = browse_for_disc_win32(hwnd_, L"Select JP Shadow Hearts II: Director's Cut Disc 1");
                                     if (!p.empty()) {
-                                        setup_dc_d1_ = p.string();
+                                        setup_dc_d1_ = path_utf8(p);
                                     } else {
                                         next = 0;
                                     }
