@@ -2569,11 +2569,19 @@ int main(int argc, char **argv) {
             }
             qm.clear_slot_armed();
             std::error_code ec;
-            fs::remove(states_dir / ("slot_" + std::to_string(s) + ".state"), ec);
-            fs::remove(states_dir / ("slot_" + std::to_string(s) + ".meta"), ec);
-            fs::remove(states_dir / ("slot_" + std::to_string(s) + ".thumb"), ec);
+            const fs::path state_file = states_dir / ("slot_" + std::to_string(s) + ".state");
+            fs::remove(state_file, ec);
+            // The slot only counts as deleted when its state is gone (a file held open by another program stays); the
+            // .meta and .thumb go with it, and a failure says nothing it did not do, as the PS2 quick menu does.
+            const bool gone = !fs::exists(state_file, ec) && !ec;
             qm_slots_dirty = true;
             invalidate_slot_preview();
+            if (!gone) {
+                kdl_chimes.trigger(ui_chimes::Kind::Trouble);
+                break;
+            }
+            fs::remove(states_dir / ("slot_" + std::to_string(s) + ".meta"), ec);
+            fs::remove(states_dir / ("slot_" + std::to_string(s) + ".thumb"), ec);
             kdl_chimes.trigger(ui_chimes::Kind::Saved);
             show_toast("Deleted Slot " + std::to_string(s));
             break;
