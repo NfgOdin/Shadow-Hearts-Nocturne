@@ -17,6 +17,13 @@ local SPELLS = { "Heal", "Fortify STR", "Fortify VIT", "Fortify DEX", "Fortify A
 local WEAPON_CLASSES = 10     -- u16 array at actor +0x560, the icons on Status -> Weapon
 local EXP_PER_LEVEL = 1024    -- the game shows level exp / 1024 + 1 and exp % 1024 (checked up to level 64)
 
+-- Experience one use adds, so a gauge can say how many more uses reach the next level (issue #20 asked for uses, not
+-- points). Weapon attacks: 40, measured 2026-12-15 (four bare-handed hits in the first battle, 0 -> 160). Spells: the
+-- values players quote from the strategy guide, not measured yet; a gain seen in play replaces them (seen_gain).
+local WEAPON_GAIN = 40
+local SPELL_GAIN = { 30, 80, 80, 80, 80, 80, 80, 80, 80, 90, 40, 40, 40, 40, 180 }   -- same order as SPELLS
+local seen_gain = {}    -- "w:class" or "s:index" -> the last single gain seen
+
 local FRAME = "#463C40"
 local PARCHMENT = "#D49C68"
 local INK = "#3A2414"
@@ -110,17 +117,40 @@ local function panel(x, y, w, h, a)
     draw_rect(x + 3, y + 3, w - 6, h - 6, PARCHMENT, floor(250 * a))
 end
 
-local function row(x, y, label, exp, color, a)
-    local lv, cur = level_of(exp)
-    draw_text(x, y, label, 10, INK, floor(255 * a))
-    draw_bar(x + 104, y, 170, 13, cur / EXP_PER_LEVEL, color, BAR_BG,
-             string.format("LV %d   %d", lv, cur), floor(235 * a))
+-- `key` is "w:class" or "s:index". The gain one use of that skill adds.
+local function gain_of(key)
+    local g = seen_gain[key]
+    if g and g > 0 then return g end
+    local kind, idx = string.match(key, "^(%a):(%d+)$")
+    if kind == "w" then return WEAPON_GAIN end
+    return SPELL_GAIN[tonumber(idx)] or 0
 end
 
-local function gain_alpha(f)
+local function row(x, y, label, exp, key, color, a)
+    local lv, cur = level_of(exp)
+    draw_text(x, y, label, 10, INK, floor(255 * a))
+    local text
+    local g = gain_of(key)
+    if get_setting("mastery_points", 0) ~= 0 or g <= 0 then
+        text = string.format("LV %d   %d", lv, cur)
+    else
+        text = string.format("LV %d   %d more", lv, math.ceil((EXP_PER_LEVEL - cur) / g))
+    end
+    draw_bar(x + 104, y, 170, 13, cur / EXP_PER_LEVEL, color, BAR_BG, text, floor(235 * a))
+end
+
+-- The fade clock in seconds. Real time where the engine has seconds(), so Fast Forward doesn't shorten the hold
+-- (3x Turbo made 3 seconds last one, issue #20); game frames on an older engine.
+local function clock()
+    if seconds then return seconds() end
+    return frame() / FPS
+end
+
+-- `t_now` is clock().
+local function gain_alpha(t_now)
     if not gained_at then return 0 end
-    if f < gained_at then gained_at = nil return 0 end
-    local t = (f - gained_at) / FPS
+    if t_now < gained_at then gained_at = nil return 0 end   -- the clock went back (a state load, on frames)
+    local t = t_now - gained_at
     local hold = clamp(get_setting("change_seconds", 3), 1, 10)
     if t < FADE_IN then return t / FADE_IN end
     if t < hold then return 1 end
@@ -130,17 +160,17 @@ local function gain_alpha(f)
     return 0
 end
 
-local function note_gain(f, g)
+local function note_gain(t_now, g)
     for i = #gains, 1, -1 do
         if gains[i].slot == g.slot and gains[i].label == g.label then table.remove(gains, i) end
     end
     table.insert(gains, 1, g)
     while #gains > MAX_GAIN_ROWS do table.remove(gains) end
-    local a = gain_alpha(f)
-    if a > 0 then gained_at = f - floor(FADE_IN * FPS) else gained_at = f end
+    local a = gain_alpha(t_now)
+    if a > 0 then gained_at = t_now - FADE_IN else gained_at = t_now end
 end
 
-local function track(f, now, key)
+local function track(t_now, now, key)
     if key ~= actor_key or baseline == nil then
         -- A load or a new party: start over without calling that a gain.
         actor_key = key
@@ -153,7 +183,8 @@ local function track(f, now, key)
             local k = slot .. ":w:" .. i
             local old = baseline[k]
             if old and h.weapons[i] > old then
-                note_gain(f, { slot = slot, label = weapon_label(h, i), exp = h.weapons[i], weapon = true })
+                if h.weapons[i] - old <= 200 then seen_gain["w:" .. i] = h.weapons[i] - old end
+                note_gain(t_now, { slot = slot, label = weapon_label(h, i), exp = h.weapons[i], weapon = true, key = "w:" .. i })
             end
             baseline[k] = h.weapons[i]
         end
@@ -161,7 +192,8 @@ local function track(f, now, key)
             local k = slot .. ":s:" .. i
             local old = baseline[k]
             if old and h.spells[i] > old then
-                note_gain(f, { slot = slot, label = SPELLS[i], exp = h.spells[i], weapon = false })
+                if h.spells[i] - old <= 200 then seen_gain["s:" .. i] = h.spells[i] - old end
+                note_gain(t_now, { slot = slot, label = SPELLS[i], exp = h.spells[i], weapon = false, key = "s:" .. i })
             end
             baseline[k] = h.spells[i]
         end
@@ -213,13 +245,13 @@ local function draw_menu(a)
             y = y + 18
             local cls = h.weapon_class
             if cls >= 0 then
-                row(px + 20, y, h.weapon_name or "Bare Hands", h.weapons[cls], BAR_WEAPON, a)
+                row(px + 20, y, h.weapon_name or "Bare Hands", h.weapons[cls], "w:" .. cls, BAR_WEAPON, a)
             else
                 draw_text(px + 20, y, h.weapon_name or "-", 10, INK, floor(255 * a))
             end
             y = y + 18
             for _, i in ipairs(lists[slot]) do
-                row(px + 20, y, SPELLS[i], h.spells[i], BAR_SPELL, a)
+                row(px + 20, y, SPELLS[i], h.spells[i], "s:" .. i, BAR_SPELL, a)
                 y = y + 18
             end
         end
@@ -236,7 +268,7 @@ local function draw_gains(a)
     local y = py + 26
     for _, g in ipairs(gains) do
         local who = HERO_NAMES[g.slot] or ""
-        row(px + 12, y, string.sub(who, 1, 1) .. "  " .. g.label, g.exp, g.weapon and BAR_WEAPON or BAR_SPELL, a)
+        row(px + 12, y, string.sub(who, 1, 1) .. "  " .. g.label, g.exp, g.key, g.weapon and BAR_WEAPON or BAR_SPELL, a)
         y = y + 18
     end
 end
@@ -258,17 +290,18 @@ end
 function on_frame()
     if not visible or not is_in_game() then return end
     local f = frame()
+    local t_now = clock()
     if f < last_poll or (f - last_poll) >= 4 then
         last_poll = f
         local now, key = poll()
         party = now
-        if get_setting("show_mastery_gain", 1) ~= 0 then track(f, now, key) end
+        if get_setting("show_mastery_gain", 1) ~= 0 then track(t_now, now, key) end
     end
 
     if in_main_menu() then
         if get_setting("show_mastery_menu", 1) ~= 0 then draw_menu(1) end
         return
     end
-    local a = gain_alpha(f)
+    local a = gain_alpha(t_now)
     if a > 0 then draw_gains(a) end
 end

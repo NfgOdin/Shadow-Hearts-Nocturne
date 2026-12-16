@@ -1,7 +1,7 @@
 {
   "id": "kdl_nocturne_durability",
   "name": "Nocturne Durability Mod",
-  "version": "1.2.1",
+  "version": "1.2.3",
   "author": "Nocturne",
   "game": "koudelka",
   "coop_safe": true,
@@ -52,6 +52,13 @@
       "description": "Fade in a gauge for a few seconds when a weapon skill or spell gains experience",
       "type": "bool",
       "default": true
+    },
+    {
+      "key": "mastery_points",
+      "label": "Mastery as Points",
+      "description": "Show the game's raw experience points toward the next level instead of how many more uses it takes",
+      "type": "bool",
+      "default": false
     },
     {
       "key": "low_durability_warn",

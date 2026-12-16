@@ -1015,7 +1015,7 @@ int main(int argc, char **argv) {
             }
             sys.run_frame();
             if (!ram_watch.empty()) report_ram_watch(f + 1, f == 0);
-            if (const kdl_save_hint::Event sh = headless_save_hint.update(sys.mem.ram); sh != kdl_save_hint::Event::None) {
+            if (const kdl_save_hint::Event sh = headless_save_hint.update(sys.mem.ram, psx::kRamSize); sh != kdl_save_hint::Event::None) {
                 std::fprintf(stderr, "[kdl-save-hint] f=%d banner %s\n", f + 1, sh == kdl_save_hint::Event::Show ? "up" : "gone");
             }
             if (const bool ex = kdl_examine_hint::examinable(sys.mem.ram, psx::kRamSize); ex != headless_examine) {
@@ -4232,7 +4232,7 @@ int main(int argc, char **argv) {
             // Circle and Cross trade places on the controller (psx_host_ui.cpp); keys never swap.
             {
                 const bool want = cfg.experimental_beta != 0 && vex.kdl_save_hint;
-                if (want) kdl_save_tracker.update(sys.mem.ram);
+                if (want) kdl_save_tracker.update(sys.mem.ram, psx::kRamSize);
                 else kdl_save_tracker.reset();
                 const bool on = want && kdl_save_tracker.banner_up();
                 kdl_save_hint::Prompt np;

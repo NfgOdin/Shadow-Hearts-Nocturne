@@ -3391,8 +3391,18 @@ void save_setting(const char *key, const std::string &value, const char *what) {
     rewrite_keys_file([&](const std::string &t) { return keymap::with_setting(t, key, value); }, what);
 }
 
+// The game waits while the quick menu is open, so the picture behind it stays the last frame drawn at the old scale
+// until the menu closes (#21). One frame on, with the pad held neutral by the menu, draws it again at the new scale,
+// the same single step Photo Mode takes when it freezes.
+void redraw_behind_menu(int scale_before) {
+    if (g_scale_now == scale_before || !g_menu.is_open()) return;
+    if (!g_menu_hold.load(std::memory_order_acquire)) return;  // co-op keeps the game running: it redraws anyway
+    g_photo_step_once.store(true, std::memory_order_release);
+}
+
 void apply_new_scale(int new_scale) {
     const int max_s = max_scale_limit();
+    const int scale_before = g_scale_now;
     g_scale_next = std::clamp(new_scale, 1, max_s);
     g_keys.scale = g_scale_next;
     rewrite_keys_file([](const std::string &t) { return keymap::with_scale(t, g_scale_next); }, "resolution");
@@ -3402,6 +3412,7 @@ void apply_new_scale(int new_scale) {
             g_scale_now = static_cast<int>(ps2::gs::gpu::active_scale());
     }
 #endif
+    redraw_behind_menu(scale_before);
     set_notice("Resolution " + std::to_string(g_scale_next) + "x (~" + quickmenu::Menu::format_bytes(estimate_scale_vram(g_scale_next)) + ")" +
                (g_scale_next == g_scale_now ? " (active now)" : " - applies on next start"));
     std::fprintf(stderr, "[menu] resolution %dx (this run: %dx, GPU safe max: %dx)\n", g_scale_next, g_scale_now, max_s);
@@ -3509,6 +3520,7 @@ void apply_graphics_preset(int idx) {
     const bool beta_on = g_experimental_beta.load(std::memory_order_relaxed);
     const int target_scale = std::clamp(p.scale, 1, max_scale_limit());
     if (!g_scale_locked) {
+        const int scale_before = g_scale_now;
         g_scale_next = target_scale;
         g_keys.scale = g_scale_next;
 #ifdef PS2_GPU
@@ -3517,6 +3529,7 @@ void apply_graphics_preset(int idx) {
                 g_scale_now = static_cast<int>(ps2::gs::gpu::active_scale());
         }
 #endif
+        redraw_behind_menu(scale_before);
     }
     if (!g_gpu_api_locked) {
         g_gpu_api_next = p.gpu_api;

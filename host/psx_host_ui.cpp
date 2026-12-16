@@ -799,6 +799,7 @@ void update_pad_from_inputs(psx::PadState &pad, const keymap::Config &cfg,
     }
 
     g_psx_raw_pad_mask = pressed;
+    const std::uint16_t held = pressed;  // every button down, before any chord is taken out
     const bool combo = nocturne::hotkeys::pad_chord_active(pressed, g_psx_hotkeys.menu_pad);
     f1_combo_latch = combo;
 
@@ -814,8 +815,10 @@ void update_pad_from_inputs(psx::PadState &pad, const keymap::Config &cfg,
     if (nocturne::hotkeys::pad_chord_active(pressed, g_psx_hotkeys.ffw_hold_pad)) {
         pressed &= static_cast<std::uint16_t>(~g_psx_hotkeys.ffw_hold_pad);
     }
+    // Held until every button is up. Testing what is left after the chord was taken out ended the block while
+    // Start and Select were still down, so whichever was let go last reached the game.
     if (g_psx_block_pad_until_release) {
-        if (pressed == 0u) g_psx_block_pad_until_release = false;
+        if (held == 0u) g_psx_block_pad_until_release = false;
         pressed = 0u;
     }
 

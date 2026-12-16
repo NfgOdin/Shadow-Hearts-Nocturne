@@ -220,37 +220,69 @@ int main(int argc, char **argv) {
     }
     check(pages, "every page draws for every device and language");
 
-    // Save Point Hint (host/kdl_save_hint.hpp): Show once when the banner byte turns 1, Hide when it leaves 1 (2 and 3
-    // are the save screen opening), and Show again after reset() if the banner is still up.
+    // Save Point Hint (host/kdl_save_hint.hpp): Show once when the banner byte turns 1 with a save point's window up,
+    // Hide when it leaves 1 (2 and 3 are the save screen opening), and Show again after reset() if the banner is still up.
     {
         using SH = kdl_save_hint::Event;
         std::vector<std::uint8_t> ram(0x200000u, 0u);
+        const std::size_t n = ram.size();
         std::uint8_t &banner = ram[kdl_save_hint::kStateOffset];
         std::uint8_t &size = ram[kdl_save_hint::kBannerSizeOffset];
+        const auto w32 = [&](std::uint32_t o, std::uint32_t v) {
+            for (int i = 0; i < 4; ++i) ram[o + i] = static_cast<std::uint8_t>(v >> (8 * i));
+        };
+        // A name banner window as measured (disc 4): tag, position, text pointer, length. Save points' text starts
+        // with the circled S, character 0x0F ("4F 40"); plain banners' with the name ("Chapel": 'C' is "43 44").
+        const std::uint32_t win = 0x0017E8B0u, save_text = 0x0019B998u, plain_text = 0x001BB624u;
+        ram[save_text] = 0x4F, ram[save_text + 1] = 0x40;
+        ram[plain_text] = 0x43, ram[plain_text + 1] = 0x44;
+        const auto window = [&](std::uint32_t text) {
+            w32(win + 4u, kdl_save_hint::kWindowTag);
+            w32(win + 8u, kdl_save_hint::kWindowPos);
+            w32(win + 0x0Cu, 0x80000000u | text);
+            w32(win + 0x10u, 42u);
+        };
+        window(save_text);
         kdl_save_hint::Tracker t;
-        bool ok = t.update(ram.data()) == SH::None && !t.banner_up();
+        bool ok = t.update(ram.data(), n) == SH::None && !t.banner_up();
         // The main menu opened with Circle also sets the state byte to 1, with the size at 0x08: no hint.
         banner = 1;
         size = 0x08;
-        ok = ok && t.update(ram.data()) == SH::None && !t.banner_up();
+        ok = ok && t.update(ram.data(), n) == SH::None && !t.banner_up();
         size = 0x10;
         banner = 0;
-        ok = ok && t.update(ram.data()) == SH::None;
+        ok = ok && t.update(ram.data(), n) == SH::None;
         banner = 1;
-        ok = ok && t.update(ram.data()) == SH::Show && t.update(ram.data()) == SH::None && t.banner_up();
+        ok = ok && t.update(ram.data(), n) == SH::Show && t.update(ram.data(), n) == SH::None && t.banner_up();
         banner = 2;
-        ok = ok && t.update(ram.data()) == SH::Hide;
+        ok = ok && t.update(ram.data(), n) == SH::Hide;
         banner = 3;
-        ok = ok && t.update(ram.data()) == SH::None;
+        ok = ok && t.update(ram.data(), n) == SH::None;
         banner = 1;
-        ok = ok && t.update(ram.data()) == SH::Show;
+        ok = ok && t.update(ram.data(), n) == SH::Show;
         t.reset();
-        ok = ok && t.update(ram.data()) == SH::Show && t.update(nullptr) == SH::Hide;
+        ok = ok && t.update(ram.data(), n) == SH::Show && t.update(nullptr, 0) == SH::Hide;
         check(ok, "save point hint follows the game's banner, not the main menu");
+
+        // Same two bytes under a plain room name ("Chapel", issue #20), or with no banner window at all: no hint.
+        kdl_save_hint::Tracker p;
+        window(plain_text);
+        bool plain = p.update(ram.data(), n) == SH::None && !p.banner_up();
+        w32(win + 4u, 0u);
+        plain = plain && p.update(ram.data(), n) == SH::None && !p.banner_up();
+        // A save banner that closes while the bytes stay up hides the hint; the next save window shows it again.
+        window(save_text);
+        plain = plain && p.update(ram.data(), n) == SH::Show;
+        w32(win + 4u, 0u);
+        plain = plain && p.update(ram.data(), n) == SH::Hide;
+        window(save_text);
+        plain = plain && p.update(ram.data(), n) == SH::Show;
+        check(plain, "save point hint stays off under a plain room name and when the save window is gone");
     }
 
-    // The game's menu button from its Config table (Run/Close, Menu, Look/Open, Unassigned; Triangle 0x4000, Circle 0x1000,
-    // Cross 0x2000, Square 0x8000), kept twice; anything that isn't a clean, matching table reads as Circle.
+    // The game's menu button from its Config table, kept twice: a remap table where entry i is the physical Triangle,
+    // Circle, Cross, Square and holds the default button it stands for (Triangle 0x4000, Circle 0x1000, Cross 0x2000,
+    // Square 0x8000). Anything that isn't a clean, matching table reads as Circle.
     {
         using Face = kdl_save_hint::Face;
         std::vector<std::uint8_t> ram(0x200000u, 0u);
@@ -277,6 +309,25 @@ int main(int argc, char **argv) {
         ok = ok && kdl_save_hint::menu_button(ram.data(), ram.size()) == Face::Circle;
         ok = ok && kdl_save_hint::menu_button(nullptr, 0) == Face::Circle;
         check(ok, "save point hint names the menu button set in the game's Config");
+
+        // Three actions moved at once (issue #20, 2026-12-15): Menu on Triangle, Look/Open on Circle, Run/Close on
+        // Cross. Physical Triangle now means the default Circle (Menu), Circle means Cross (Look/Open), Cross means
+        // Triangle (Run/Close). A single swap reads the same whichever way the table goes; this layout does not.
+        both({0x1000, 0x2000, 0x4000, 0x8000});
+        bool cyc = kdl_save_hint::menu_button(ram.data(), ram.size()) == Face::Triangle;
+        cyc = cyc && kdl_save_hint::config_button(ram.data(), ram.size(), 2, Face::Cross) == Face::Circle;
+        cyc = cyc && kdl_save_hint::config_button(ram.data(), ram.size(), 0, Face::Triangle) == Face::Cross;
+        cyc = cyc && kdl_save_hint::config_button(ram.data(), ram.size(), 3, Face::Square) == Face::Square;
+        // The other direction round: Menu on Cross, Look/Open on Triangle, Run/Close on Circle.
+        both({0x2000, 0x4000, 0x1000, 0x8000});
+        cyc = cyc && kdl_save_hint::menu_button(ram.data(), ram.size()) == Face::Cross;
+        cyc = cyc && kdl_save_hint::config_button(ram.data(), ram.size(), 2, Face::Cross) == Face::Triangle;
+        cyc = cyc && kdl_save_hint::config_button(ram.data(), ram.size(), 0, Face::Triangle) == Face::Circle;
+        // Default: every action on its own button.
+        both({0x4000, 0x1000, 0x2000, 0x8000});
+        cyc = cyc && kdl_save_hint::config_button(ram.data(), ram.size(), 0, Face::Cross) == Face::Triangle;
+        cyc = cyc && kdl_save_hint::config_button(ram.data(), ram.size(), 2, Face::Circle) == Face::Cross;
+        check(cyc, "Config with three actions moved names each action's own button (Menu, Look/Open, Run/Close)");
     }
 
     // Save Point Hint prompt: draws something for a key cap and for each pad family; with a folder it is also saved as
@@ -486,8 +537,9 @@ int main(int argc, char **argv) {
         m.update(ram.data(), ram.size(), false, true);
         check(m.step() == qm::Macro::Step::Idle, "quick map: done once the game is back in the field");
 
-        // Menu on Square, Run/Close on Circle: the macro uses the player's buttons.
-        const std::uint16_t moved[4] = {0x1000u, 0x8000u, 0x2000u, 0x4000u};
+        // Menu on Square, Run/Close on Circle (Unassigned on Triangle): the macro uses the player's buttons. The table
+        // is a remap by physical button (Triangle, Circle, Cross, Square), each holding its action's default button.
+        const std::uint16_t moved[4] = {0x8000u, 0x4000u, 0x2000u, 0x1000u};
         for (int i = 0; i < 4; ++i) { w16(0x001D94B8u + 2u * i, moved[i]); w16(0x001FF9A0u + 2u * i, moved[i]); }
         qm::Macro m2;
         const bool opens_sq = m2.update(ram.data(), ram.size(), true, true) == qm::kPadSquare;
@@ -687,6 +739,40 @@ int main(int argc, char **argv) {
         w16(floor + 44u, 1); w16(floor + 24u, 0);  // first edge now rejects points with z > 0
         check(!ex::examinable(ram.data(), ram.size()) && ex::area_at(ram.data(), ram.size(), 0, 0, 3300) == 0,
               "examine hint: off when standing outside the triangle");
+        w16(floor + 44u, 0);  // back inside
+
+        // Item pickup, as in the attic: area 0x61 has no list entry; the room program hands it to the pickup routine
+        // with flag 310 (the Monastery Map). A stale copy of another room's program sits outside the live span.
+        const std::uint32_t ctx = 0x80108000u, prog = 0x80109000u, stale = 0x8010A000u, flags = 0x8010B000u;
+        const std::uint8_t pickup[] = {0x1C, 0x17, 0x61, 0, 0, 0, 0x52, 0x05, 0xF2, 0x07, 0x16, 0x80, 0x17, 0x36, 0x01, 0, 0,
+                                       0x17, 0x61, 0, 0, 0, 0x17, 0xC8, 0, 0, 0, 0x23, 0x10, 0x00, 0x13};
+        std::memcpy(&ram[(prog + 0x40u) & 0x1FFFFFu], pickup, sizeof(pickup));
+        std::uint8_t old_room[sizeof(pickup)];
+        std::memcpy(old_room, pickup, sizeof(pickup));
+        old_room[13] = 0x20; old_room[14] = 0x00;  // flag 32, never set
+        std::memcpy(&ram[stale & 0x1FFFFFu], old_room, sizeof(old_room));
+        w32(ex::kRoomProgramCtx, ctx); w32(ctx + 0x14u, prog); w32(ctx + 0x24u, prog + 0x100u);
+        w32(gm + 0x498u, flags); w32(gm + 0x49Cu, 1024u);
+        w32(floor + 0x44u, 0x00400061u);
+        w32(script + 0x150u, 0u);
+        w16(model + 0x2Eu, 0);
+        check(ex::examinable(ram.data(), ram.size()), "examine hint: on over an item still lying there (no list entry)");
+        w16(model + 0x2Eu, 2048);
+        check(ex::examinable(ram.data(), ram.size()), "examine hint: an item is picked up facing any way");
+        ram[(flags + (310u >> 3)) & 0x1FFFFFu] |= static_cast<std::uint8_t>(1u << (310u & 7u));
+        check(!ex::examinable(ram.data(), ram.size()), "examine hint: off once the item is taken (its flag is set)");
+        ram[(flags + (310u >> 3)) & 0x1FFFFFu] = 0u;
+        w32(ctx + 0x24u, prog + 0x50u);  // the live program ends before the pickup; only the stale copy is left
+        check(!ex::examinable(ram.data(), ram.size()), "examine hint: a stale program of an earlier room is not read");
+        w32(ctx + 0x24u, prog + 0x100u);
+        w32(floor + 0x44u, 0x00400062u);
+        check(!ex::examinable(ram.data(), ram.size()), "examine hint: off over an area the room program does not pick up from");
+        w32(floor + 0x44u, 0x00400061u);
+        ram[ex::kScreenState & 0x1FFFFFu] = 1u;
+        check(!ex::examinable(ram.data(), ram.size()), "examine hint: item prompt off while a menu is up");
+        ram[ex::kScreenState & 0x1FFFFFu] = 0u;
+        w32(ex::kRoomProgramCtx, 0u);
+        check(!ex::examinable(ram.data(), ram.size()), "examine hint: off with no room program");
         check(!ex::examinable(nullptr, 0) && !ex::examinable(ram.data(), 0x1000u), "examine hint: safe on missing or short RAM");
     }
 

@@ -1,5 +1,5 @@
 -- ============================================================================
--- Nocturne Durability Mod v1.2.1: Koudelka (PS1) weapon durability
+-- Nocturne Durability Mod v1.2.2: Koudelka (PS1) weapon durability
 -- Co-op Safe (client-side, read-only HUD and callouts)
 --   - Live durability for whichever weapon is highlighted in Equip,
 --     Items -> Weapon and Battle -> Action -> Weapon.
@@ -33,7 +33,7 @@ local cached_menu_cur = -1
 local cached_menu_max = 0
 local cached_menu_name = ""
 local last_seen = {}        -- slot -> "cur/max" seen last frame
-local changed_at = nil      -- frame of the last durability change
+local changed_at = nil      -- clock() of the last durability change
 
 local function durability_color(ratio)
     if ratio <= 0.20 then return "#E03C48" end
@@ -58,11 +58,18 @@ local function panel(x, y, w, h, a)
     draw_rect(x + 3, y + 3, w - 6, h - 6, PARCHMENT, floor(250 * a))
 end
 
--- Opacity of the equipped gauges outside the menu: fade in, hold, fade out after a change.
-local function change_alpha(f)
+-- The fade clock in seconds. Real time where the engine has seconds(), so Fast Forward doesn't shorten the hold
+-- (3x Turbo made 3 seconds last one, issue #20); game frames on an older engine.
+local function clock()
+    if seconds then return seconds() end
+    return frame() / FPS
+end
+
+-- Opacity of the equipped gauges outside the menu: fade in, hold, fade out after a change. `now` is clock().
+local function change_alpha(now)
     if not changed_at then return 0 end
-    if f < changed_at then changed_at = nil return 0 end   -- a state load moved the clock back
-    local t = (f - changed_at) / FPS
+    if now < changed_at then changed_at = nil return 0 end   -- the clock went back (a state load, on frames)
+    local t = now - changed_at
     local hold = clamp(get_setting("change_seconds", 3), 1, 10)
     if t < FADE_IN then return t / FADE_IN end
     if t < hold then return 1 end
@@ -76,7 +83,7 @@ function on_boot()
 end
 
 function on_game_ready()
-    log("Nocturne Durability Mod v1.2.1 ready (Co-op Safe)")
+    log("Nocturne Durability Mod v1.2.2 ready (Co-op Safe)")
 end
 
 function on_battle_start()
@@ -157,10 +164,11 @@ function on_frame()
             end
         end
     end
+    local now = clock()
     if changed then
         -- Already up: keep it up from here without fading in again.
-        local a = change_alpha(f)
-        if a > 0 then changed_at = f - floor(FADE_IN * FPS) else changed_at = f end
+        local a = change_alpha(now)
+        if a > 0 then changed_at = now - FADE_IN else changed_at = now end
     end
 
     if #items == 0 then return end
@@ -168,7 +176,7 @@ function on_frame()
     if drew_menu_card and ovl == 5 then return end
 
     local a = 1
-    if not in_menu and get_setting("equipped_on_change", 1) ~= 0 then a = change_alpha(f) end
+    if not in_menu and get_setting("equipped_on_change", 1) ~= 0 then a = change_alpha(now) end
     if a <= 0 then return end
 
     local panel_w = 220

@@ -26,20 +26,29 @@ inline constexpr std::uint8_t kBannerUp = 1u;
 inline constexpr std::uint32_t kBannerSizeOffset = 0x000B4DA8u;  // main RAM offset of 0x800B4DA8 (u16)
 inline constexpr std::uint16_t kBannerSize = 0x10u;
 
-// The game's own button setup (Config in the main menu: which face button runs, opens the menu, looks). Four u16, in the
-// order Run/Close, Menu, Look/Open, Unassigned, each the button in the game's own bits: Triangle 0x4000, Circle 0x1000,
-// Cross 0x2000, Square 0x8000. The same table sits at 0x801D94B8 and 0x801FF9A0. Measured 2026-12-14 from slot 1: the
-// default, Menu moved to Square and Menu moved to Triangle, read in Config and again in the field after leaving it; all
-// ten of the maintainer's slots (discs 1 to 4) hold the default in both places. A player who moved Menu saw the hint name
-// Circle while Circle no longer saved (issue #20).
+// The game's own button setup (Config in the main menu: which face button runs, opens the menu, looks). Four u16 in
+// the game's own bits (Triangle 0x4000, Circle 0x1000, Cross 0x2000, Square 0x8000), kept at 0x801D94B8 and again at
+// 0x801FF9A0. All ten of the maintainer's slots (discs 1 to 4) hold the default, 0x4000 0x1000 0x2000 0x8000.
+//
+// It is a remap table, not a list of actions: entry i is the physical button Triangle, Circle, Cross, Square (in that
+// order) and holds the default-layout button the game treats a press of it as. The game's actions sit on the default
+// layout's buttons: Run/Close on Triangle, Menu on Circle, Look/Open on Cross, Square unassigned. So the button that
+// does an action is the entry holding that action's default button.
+//
+// The first reading (2026-12-14) took entry i as action i's button. Its measurements (Menu moved to Square, Menu moved
+// to Triangle) were single swaps, which read the same both ways. A player's layout with three actions moved
+// (Menu on Triangle, Look/Open on Circle, Run/Close on Cross; issue #20, 2026-12-15) separates them: the first
+// reading named Cross for Menu and Triangle for Look/Open, exactly the wrong prompts in the player's screenshots,
+// and sent Quick Map's and Take From Party's presses to the wrong buttons.
 inline constexpr std::uint32_t kButtonTableOffset = 0x001D94B8u, kButtonTableCopyOffset = 0x001FF9A0u;
 enum class Face { Cross, Circle, Square, Triangle };
 
-// The face button on one entry of the game's Config table: 0 Run/Close, 1 Menu, 2 Look/Open, 3 unassigned.
-// `fallback` (the default layout's button) when the table can't be read: both copies must agree and hold each of the
-// four buttons once.
+// The physical face button that does an action: 0 Run/Close, 1 Menu, 2 Look/Open, 3 unassigned. `fallback` (the
+// default layout's button) when the table can't be read: both copies must agree and hold each of the four buttons once.
 inline Face config_button(const std::uint8_t *ram, std::size_t size, int entry, Face fallback) {
     if (!ram || size < kButtonTableCopyOffset + 8u || entry < 0 || entry > 3) return fallback;
+    static constexpr std::uint16_t kDefault[4] = {0x4000u, 0x1000u, 0x2000u, 0x8000u};  // Triangle, Circle, Cross, Square
+    static constexpr Face kPhysical[4] = {Face::Triangle, Face::Circle, Face::Cross, Face::Square};
     const auto u16 = [&](std::uint32_t o) { return static_cast<std::uint16_t>(ram[o] | (ram[o + 1u] << 8)); };
     std::uint16_t seen = 0;
     for (std::uint32_t i = 0; i < 4u; ++i) {
@@ -47,25 +56,68 @@ inline Face config_button(const std::uint8_t *ram, std::size_t size, int entry, 
         if (v != u16(kButtonTableCopyOffset + 2u * i) || (v != 0x1000u && v != 0x2000u && v != 0x4000u && v != 0x8000u) || (seen & v)) return fallback;
         seen = static_cast<std::uint16_t>(seen | v);
     }
-    switch (u16(kButtonTableOffset + 2u * static_cast<std::uint32_t>(entry))) {
-    case 0x4000u: return Face::Triangle;
-    case 0x2000u: return Face::Cross;
-    case 0x8000u: return Face::Square;
-    default: return Face::Circle;
+    const std::uint16_t want = kDefault[entry];
+    for (std::uint32_t i = 0; i < 4u; ++i) {
+        if (u16(kButtonTableOffset + 2u * i) == want) return kPhysical[i];
     }
+    return fallback;  // unreachable: the check above makes the table a permutation of the four buttons
 }
 
 // The face button that opens the menu (and the save screen at a save point). Circle when the table can't be read.
 inline Face menu_button(const std::uint8_t *ram, std::size_t size) { return config_button(ram, size, 1, Face::Circle); }
 
+// The two bytes above are also 1 and 0x10 under a room's plain name banner ("Chapel", no circled S), measured
+// 2026-12-15 walking through a door on slot 3, and a player saw the prompt over an examine text after a save room
+// (issue #20). What tells a save point apart is the banner's own text window. Measured on disc 4 (slots 0, 2, 4 and the
+// Sanctuary reached from slot 0; the Chapel from slot 3): one heap object per banner with +0x04 = 0x801F1590,
+// +0x08 = 0x00E0201E, +0x0C the text and +0x10 its length. The text is the game's 2-byte characters (byte 0 = 0x40 +
+// low nibble, byte 1 = 0x40 + high nibble); a save point's starts with character 0x0F, the circled S ("4F 40", then
+// two spaces and the name), a plain banner's with the name. The object is gone once the banner closes (no match after
+// leaving the Vestry banner, nor while walking on slot 3). The other discs were not sampled (every slot is on disc 4).
+inline constexpr std::uint32_t kWindowTag = 0x801F1590u, kWindowPos = 0x00E0201Eu;
+inline constexpr std::uint32_t kHeapLo = 0x00100000u, kHeapHi = 0x001F0000u;
+
+namespace detail {
+inline std::uint32_t rd32(const std::uint8_t *ram, std::size_t size, std::uint32_t off) {
+    if (off + 4u > size) return 0u;
+    return static_cast<std::uint32_t>(ram[off]) | (static_cast<std::uint32_t>(ram[off + 1u]) << 8) |
+           (static_cast<std::uint32_t>(ram[off + 2u]) << 16) | (static_cast<std::uint32_t>(ram[off + 3u]) << 24);
+}
+// True when the object at main RAM offset `off` is a name banner window whose text starts with the circled S.
+inline bool save_window_at(const std::uint8_t *ram, std::size_t size, std::uint32_t off) {
+    if (off < kHeapLo || off + 0x14u > size) return false;
+    if (rd32(ram, size, off + 4u) != kWindowTag || rd32(ram, size, off + 8u) != kWindowPos) return false;
+    const std::uint32_t text = rd32(ram, size, off + 0x0Cu);
+    if (text < 0x80000000u || text >= 0x80200000u) return false;
+    const std::uint32_t t = text & 0x001FFFFFu;
+    return t + 2u <= size && ram[t] == 0x4Fu && ram[t + 1u] == 0x40u;
+}
+}  // namespace detail
+
+// Main RAM offset of the save point's banner window, or 0 when none is up.
+inline std::uint32_t find_save_window(const std::uint8_t *ram, std::size_t size) {
+    if (!ram) return 0u;
+    for (std::uint32_t off = kHeapLo; off < kHeapHi && off + 0x14u <= size; off += 4u) {
+        if (detail::rd32(ram, size, off + 4u) == kWindowTag && detail::save_window_at(ram, size, off)) return off;
+    }
+    return 0u;
+}
+
 enum class Event { None, Show, Hide };
 
 class Tracker {
 public:
-    // Once per emulated frame. Show when the banner comes up, Hide when it goes away.
-    Event update(const std::uint8_t *ram) {
-        const bool up = ram != nullptr && ram[kStateOffset] == kBannerUp &&
-                        (ram[kBannerSizeOffset] | (ram[kBannerSizeOffset + 1u] << 8)) == kBannerSize;
+    // Once per emulated frame. Show when a save point's banner comes up, Hide when it goes away. The heap is only
+    // searched while the two banner bytes say a banner is up, and the window found is kept until it stops matching.
+    Event update(const std::uint8_t *ram, std::size_t size) {
+        const bool bytes = ram != nullptr && size > kBannerSizeOffset + 1u && ram[kStateOffset] == kBannerUp &&
+                           (ram[kBannerSizeOffset] | (ram[kBannerSizeOffset + 1u] << 8)) == kBannerSize;
+        if (!bytes) {
+            win_ = 0u;
+        } else if (win_ == 0u || !detail::save_window_at(ram, size, win_)) {
+            win_ = find_save_window(ram, size);
+        }
+        const bool up = bytes && win_ != 0u;
         Event e = Event::None;
         if (up && !up_) e = Event::Show;
         else if (!up && up_) e = Event::Hide;
@@ -73,11 +125,12 @@ public:
         return e;
     }
     // Setting switched off, a state loaded, co-op started: forget the banner so the next one shows again.
-    void reset() { up_ = false; }
+    void reset() { up_ = false; win_ = 0u; }
     bool banner_up() const { return up_; }
 
 private:
     bool up_ = false;
+    std::uint32_t win_ = 0u;
 };
 
 // What the prompt shows. `text` is the translated line with "{0}" where the button goes.

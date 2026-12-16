@@ -109,7 +109,7 @@ The four layers are covered in the [player guide](PLAYER_GUIDE.md#mods-beta) and
 
 - `NFG-ModelOverhauls` (2.0.0): for swapping in your own `.glb` for Koudelka, Edward or James (off by default).
 - `NemetonLantern` (Nocturne Item Glow Mod 1.2.4, WIP): makes pickups glow. `*` toggles it. Koudelka. It stays off in battles and scripted scenes. Some small room objects that aren't items may still glow.
-- `NocturneDurabilityMod` (1.2.1): shows weapon durability and warns when it's low, plus weapon skill and spell levels with progress to the next level. The main menu shows them all; elsewhere a gauge fades in for a few seconds when a value changes. `8` toggles it. Koudelka.
+- `NocturneDurabilityMod` (1.2.2): shows weapon durability and warns when it's low, plus weapon skill and spell levels with progress to the next level. The main menu shows them all; elsewhere a gauge fades in for a few seconds when a value changes. `8` toggles it. Koudelka.
 - `Judgment Ring Assist` (`trilogy_judgment_ring_assist` 1.0.0): optional timing help for the ring in all three PS2 games.
 
 `assets/mods/` also has some experimental and older mods you can import by hand: `DirectorsCutWarpQA`, `NemetonTracker`, `ChronicleUnleashed`, `CrimsonFlow`, `EclipseChallenge`, `PartyVitalsHUD` and `NocturneQoL`.
