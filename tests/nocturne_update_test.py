@@ -766,6 +766,71 @@ def test_stage_update_refuses_while_a_game_runs() -> None:
     print("PASS: Quick Update stops in the Launcher while a game is open, before downloading or swapping")
 
 
+def test_staged_apply_is_all_or_nothing() -> None:
+    """A swap that cannot replace one binary puts back every binary it already replaced and leaves no temp files."""
+    from unittest import mock
+
+    if os.name != "nt":
+        print("SKIP: all-or-nothing swap test needs Windows file locking")
+        return
+    with tempfile.TemporaryDirectory(prefix="nocturne_swap_lock_") as td:
+        root = Path(td)
+        extract = root / "extract"
+        install = root / "install"
+        (extract / "engine").mkdir(parents=True)
+        (install / "engine").mkdir(parents=True)
+        for rel, tag in (("Shadow Hearts Nocturne.exe", "LAUNCHER"), ("engine/nfg_ps2.exe", "PS2"), ("engine/nfg_psx.exe", "PSX")):
+            (extract / rel).write_bytes(b"NEW_" + tag.encode())
+            (install / rel).write_bytes(b"OLD_" + tag.encode())
+        # An open handle without delete sharing stands in for a running engine EXE.
+        with open(install / "engine" / "nfg_psx.exe", "rb"), mock.patch.object(upd.time, "sleep"):
+            ok = upd._apply_staged_extract(str(extract), str(install))
+        assert ok is False, "a swap that hit a locked binary must report failure"
+        assert (install / "Shadow Hearts Nocturne.exe").read_bytes() == b"OLD_LAUNCHER", "launcher was not rolled back"
+        assert (install / "engine" / "nfg_ps2.exe").read_bytes() == b"OLD_PS2", "PS2 engine was not rolled back"
+        assert (install / "engine" / "nfg_psx.exe").read_bytes() == b"OLD_PSX"
+        leftovers = [p.name for p in install.rglob("*") if p.name.endswith((".upd_tmp", ".upd_bak"))]
+        assert not leftovers, f"swap left temp files behind: {leftovers}"
+
+        # With nothing locked the same swap goes through and cleans up after itself.
+        assert upd._apply_staged_extract(str(extract), str(install)) is True
+        assert (install / "engine" / "nfg_psx.exe").read_bytes() == b"NEW_PSX"
+        assert (install / "Shadow Hearts Nocturne.exe").read_bytes() == b"NEW_LAUNCHER"
+        leftovers = [p.name for p in install.rglob("*") if p.name.endswith((".upd_tmp", ".upd_bak"))]
+        assert not leftovers, f"swap left temp files behind: {leftovers}"
+    print("PASS: staged swap is all-or-nothing and rolls back on a locked binary")
+
+
+def test_failed_staged_apply_relaunches_launcher() -> None:
+    """When the staged swap fails, the player gets the Launcher back instead of a console that exits on its own."""
+    from unittest import mock
+
+    with tempfile.TemporaryDirectory(prefix="nocturne_swap_fail_") as td:
+        stage_dir = Path(td) / "stage"
+        (stage_dir / "extract").mkdir(parents=True)
+        (stage_dir / "stage_meta.json").write_text(json.dumps({
+            "channel": "nightly", "remote": {}, "prebuilt_ok": True, "needs_console": False,
+            "clean_build": False, "extract_dir": str(stage_dir / "extract"),
+        }), encoding="utf-8")
+        spawned: list[list[str]] = []
+        relaunched: list[str] = []
+        with (
+            mock.patch.object(upd, "_wait_for_pid_exit"),
+            mock.patch.object(upd.ui, "load_install_config", return_value={"update_channel": "nightly"}),
+            mock.patch.object(upd.ui, "resolve_install_dir", return_value=td),
+            mock.patch.object(upd, "detect_local_version", return_value={"channel": "nightly", "sha": "df28933", "short_sha": "df28933"}),
+            mock.patch.object(upd, "_apply_staged_extract", return_value=False),
+            mock.patch.object(upd, "_relaunch_launcher", side_effect=lambda d, exe=None: relaunched.append(d) or True),
+            mock.patch.object(upd.subprocess, "Popen", side_effect=lambda cmd, **kw: spawned.append(list(cmd))),
+        ):
+            rc = upd.run_self_update("nightly", wait_pid=0, relaunch=True, staged_dir=str(stage_dir))
+        assert relaunched, "the Launcher must come back after a failed swap"
+        assert not spawned, f"no console fallback after a failed swap: {spawned}"
+        assert rc != 0
+        assert not stage_dir.exists(), "the stage folder is removed after a failed swap"
+    print("PASS: a failed staged swap relaunches the Launcher")
+
+
 if __name__ == "__main__":
     test_parse_semver()
     test_sync_bundled_mods_uses_slugs()
@@ -774,6 +839,8 @@ if __name__ == "__main__":
     test_prebuilt_matches_target_docs_only()
     test_run_stage_update_schema_and_abi_handoff()
     test_stage_update_refuses_while_a_game_runs()
+    test_staged_apply_is_all_or_nothing()
+    test_failed_staged_apply_relaunches_launcher()
     test_dev_channels_soft_clean_and_clean_build()
     test_game_dll_sync_rebuilds_stale_modules()
     test_game_dll_sync_match_message_only_for_checked_modules()

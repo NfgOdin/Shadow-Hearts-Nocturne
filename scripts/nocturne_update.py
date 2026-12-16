@@ -397,6 +397,85 @@ def _atomic_replace_with_retry(src: str, dst: str, retries: int = 12, delay_s: f
         raise last_err
 
 
+def _rename_with_retry(src: str, dst: str, retries: int = 12, delay_s: float = 0.25) -> bool:
+    for attempt in range(max(1, retries)):
+        try:
+            os.replace(src, dst)
+            return True
+        except OSError:
+            if attempt + 1 < retries:
+                time.sleep(delay_s)
+    return False
+
+
+def _swap_all_or_nothing(pairs: list[tuple[str, str]]) -> bool:
+    """Replace every dst with its src, or leave every dst as it was.
+
+    Each new file is copied next to its target first. Each existing target is then renamed to .upd_bak and the new
+    file moved into place. If any step fails, every target already swapped gets its .upd_bak back, so the Launcher
+    and both engines always come from one build.
+    """
+    staged: list[tuple[str, str]] = []
+    try:
+        for src, dst in pairs:
+            tmp = dst + ".upd_tmp"
+            shutil.copy2(src, tmp)
+            staged.append((tmp, dst))
+    except OSError:
+        for tmp, _dst in staged:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        return False
+
+    done: list[tuple[str, str | None]] = []  # (dst, backup or None when the target did not exist)
+    ok = True
+    for tmp, dst in staged:
+        bak: str | None = None
+        if os.path.exists(dst):
+            bak = dst + ".upd_bak"
+            if os.path.exists(bak):
+                try:
+                    os.remove(bak)
+                except OSError:
+                    pass
+            if not _rename_with_retry(dst, bak):
+                ok = False
+                break
+        if not _rename_with_retry(tmp, dst):
+            if bak is not None:
+                _rename_with_retry(bak, dst)
+            ok = False
+            break
+        done.append((dst, bak))
+
+    if not ok:
+        for dst, bak in reversed(done):
+            if bak is not None:
+                _rename_with_retry(bak, dst)
+            else:
+                try:
+                    os.remove(dst)
+                except OSError:
+                    pass
+    for tmp, _dst in staged:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    if ok:
+        # A backup that cannot be deleted yet (still in use) is removed before the next update reuses its name.
+        for _dst, bak in done:
+            if bak is not None:
+                try:
+                    os.remove(bak)
+                except OSError:
+                    pass
+    return ok
+
+
 def _relaunch_launcher(install_dir: str, launcher_exe_override: str | None = None) -> bool:
     candidates: list[str] = []
     if launcher_exe_override:
@@ -491,11 +570,12 @@ def _apply_staged_extract(extract_dir: str, install_dir: str) -> bool:
     for rel_src, _dst in expected:
         if not os.path.isfile(os.path.join(extract_dir, rel_src)):
             return False
-    for rel_src, dst in expected:
-        _atomic_replace_with_retry(os.path.join(extract_dir, rel_src), dst)
+    pairs = [(os.path.join(extract_dir, rel_src), dst) for rel_src, dst in expected]
     opt_texconv = os.path.join(extract_dir, "engine", "nfg_texconv.exe")
     if os.path.isfile(opt_texconv):
-        _atomic_replace_with_retry(opt_texconv, os.path.join(install_dir, "engine", "nfg_texconv.exe"))
+        pairs.append((opt_texconv, os.path.join(install_dir, "engine", "nfg_texconv.exe")))
+    if not _swap_all_or_nothing(pairs):
+        return False
     # Clean up pre-rebrand legacy engine binaries so stale EXEs do not linger
     for legacy_exe in ("nocturne_ps2.exe", "nocturne_psx.exe", "nocturne_texconv.exe"):
         legacy_path = os.path.join(install_dir, "engine", legacy_exe)
@@ -1309,7 +1389,14 @@ def run_self_update(
                 remote = meta.get("remote") or {}
                 extract_dir = str(meta.get("extract_dir") or os.path.join(staged_dir, "extract"))
                 if meta.get("prebuilt_ok") and os.path.isdir(extract_dir):
-                    if _apply_staged_extract(extract_dir, install_dir):
+                    if not _apply_staged_extract(extract_dir, install_dir):
+                        # Nothing was changed (the swap rolls itself back). Give the player the Launcher back,
+                        # where Quick Update can be retried; the console fallback would exit on its own here.
+                        shutil.rmtree(staged_dir, ignore_errors=True)
+                        if relaunch:
+                            _relaunch_launcher(install_dir, launcher_exe)
+                        return 1
+                    else:
                         engine_already_applied = True
                         installed_games = detect_installed_games(install_dir)
                         if not meta.get("needs_console"):
