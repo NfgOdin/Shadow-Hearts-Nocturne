@@ -2,6 +2,9 @@
 
 1 ICON "../assets/icons/nocturne_launcher.ico"
 
+// UTF-8 code page, shared with the engines (24 is RT_MANIFEST).
+1 24 "../host/utf8.manifest"
+
 1 VERSIONINFO
 FILEVERSION     1,0,0,0
 PRODUCTVERSION  1,0,0,0

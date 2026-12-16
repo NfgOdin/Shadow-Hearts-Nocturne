@@ -2,6 +2,9 @@
 
 1 ICON "../assets/icons/covenant_game.ico"
 
+// UTF-8 code page (24 is RT_MANIFEST).
+1 24 "utf8.manifest"
+
 1 VERSIONINFO
 FILEVERSION     1,0,0,0
 PRODUCTVERSION  1,0,0,0

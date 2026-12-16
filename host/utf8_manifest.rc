@@ -1,0 +1,2 @@
+// The UTF-8 code page manifest alone, for test programs that run launcher or engine code.
+1 24 "utf8.manifest"

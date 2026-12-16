@@ -868,6 +868,7 @@ if(PS2_GENERATED)
                 # Launcher data, keys.ini, save-slot, backup & headless Direct2D render test: ninja -C build/native-<game> nocturne_launcher_test
                 add_executable(nocturne_launcher_test EXCLUDE_FROM_ALL
                     tests/launcher_test.cpp
+                    host/utf8_manifest.rc
                     ${NOCTURNE_LAUNCHER_CORE_SOURCES})
                 target_include_directories(nocturne_launcher_test PRIVATE host launcher)
                 target_compile_options(nocturne_launcher_test PRIVATE -Wall -Wextra)
@@ -1003,6 +1004,7 @@ if(PSX_GENERATED AND NOT EMSCRIPTEN)
                 if(NOCTURNE_HAS_TESTS)
                     add_executable(nocturne_launcher_test EXCLUDE_FROM_ALL
                         tests/launcher_test.cpp
+                        host/utf8_manifest.rc
                         ${NOCTURNE_LAUNCHER_CORE_SOURCES})
                     target_include_directories(nocturne_launcher_test PRIVATE host launcher)
                     target_compile_options(nocturne_launcher_test PRIVATE -Wall -Wextra)
@@ -1087,6 +1089,7 @@ if(NOT EMSCRIPTEN)
         if(NOCTURNE_HAS_TESTS)
             add_executable(nocturne_launcher_test EXCLUDE_FROM_ALL
                 tests/launcher_test.cpp
+                host/utf8_manifest.rc
                 ${NOCTURNE_LAUNCHER_CORE_SOURCES})
             target_include_directories(nocturne_launcher_test PRIVATE host launcher)
             target_compile_options(nocturne_launcher_test PRIVATE -Wall -Wextra)

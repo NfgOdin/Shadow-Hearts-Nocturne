@@ -2634,6 +2634,35 @@ void test_wave3_save_settings_skip_and_nctp_card_packs() {
 
 }  // namespace
 
+// The launcher scans texture packs, mods and the library at every start. A folder whose name the system code page
+// cannot hold (a Japanese pack name on a Western Windows) must not end the launcher.
+static void test_startup_scans_non_ascii_names() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / L"nfg_scan_names_root";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    launcher::LauncherState st;
+    st.game_id = launcher::GameId::Covenant;
+    st.paths = launcher::resolve_paths(root, launcher::GameId::Covenant);
+    const fs::path pack = st.paths.texture_packs_dir / L"\u30c6\u30af\u30b9\u30c1\u30e3 Pack";
+    fs::create_directories(pack, ec);
+    { std::ofstream(pack / L"a.png") << "x"; }
+    const fs::path mod = st.paths.mods_dir / L"Mod \u0444\u0438\u043a\u0441";
+    fs::create_directories(mod, ec);
+    bool threw = false;
+    try {
+        launcher::load_texture_packs(st);
+        launcher::load_mods(st);
+    } catch (const std::exception &) {
+        threw = true;
+    }
+    check(!threw, "startup scans: pack and mod folders named outside the code page do not throw");
+    bool pack_seen = false;
+    for (const auto &tp : st.texture_packs) pack_seen = pack_seen || tp.png_count == 1;
+    check(!threw && pack_seen, "startup scans: the pack is listed with its image");
+    fs::remove_all(root, ec);
+}
+
 // The Setup Wizard's built-in disc scan must work in folders named in any language: an accented name gave
 // ANSI bytes the builder could not decode, and a Japanese name made path::string() throw, ending the launcher.
 static void test_setup_scan_non_ascii_folders() {
@@ -2691,6 +2720,7 @@ int main(int argc, char **argv) {
     test_dc_pack_v2_and_jp_native();
     test_wave3_save_settings_skip_and_nctp_card_packs();
     test_setup_scan_non_ascii_folders();
+    test_startup_scans_non_ascii_names();
     test_headless_d2d_renders(dump_dir);
 
     if (SUCCEEDED(hr)) CoUninitialize();
