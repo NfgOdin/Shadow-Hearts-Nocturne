@@ -5,7 +5,9 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -666,6 +668,41 @@ void test_automation() {
     check(a.pad_override() == nullptr && !a.set_override(&up, 5) && !a.request_picture(64, 64), "nothing works in co-op");
 }
 
+
+// A mod folder with a subfolder the scan may not open (a locked folder, a cloud placeholder) must not stop the game.
+// The walk used to throw on its next step, and nothing catches it, so the game ended at start.
+void test_scan_survives_locked_subfolder() {
+#ifdef _WIN32
+    const auto root = std::filesystem::temp_directory_path() / "nocturne_mod_locked_test";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    const auto game_dir = root / "games" / "sh1";
+    const auto mod = game_dir / "mods" / "LockedMod";
+    write_text(mod / "mod.json", R"({"id":"locked","name":"LockedMod","version":"1.0.0","game":"sh1"})");
+    write_text(mod / "files" / "a.bin", "a");
+    write_text(mod / "files" / "locked" / "b.bin", "b");
+    write_text(mod / "files" / "z.bin", "z");
+    write_text(mod / "textures" / "locked" / "t.png", "t");
+    const std::string lock1 = (mod / "files" / "locked").string();
+    const std::string lock2 = (mod / "textures" / "locked").string();
+    const std::string deny = "icacls \"%s\" /deny *S-1-1-0:(RD) >nul 2>&1";
+    const std::string undo = "icacls \"%s\" /remove:d *S-1-1-0 >nul 2>&1";
+    char cmd[1024];
+    for (const auto *d : {&lock1, &lock2}) { std::snprintf(cmd, sizeof cmd, deny.c_str(), d->c_str()); std::system(cmd); }
+    bool threw = false;
+    mod_engine::Engine eng;
+    eng.set_game_slug("sh1");
+    try {
+        eng.load_from_game_dir(game_dir, "LockedMod", true);
+    } catch (const std::exception &) {
+        threw = true;
+    }
+    for (const auto *d : {&lock1, &lock2}) { std::snprintf(cmd, sizeof cmd, undo.c_str(), d->c_str()); std::system(cmd); }
+    std::filesystem::remove_all(root, ec);
+    check(!threw, "a mod with a folder the scan cannot open does not throw");
+    check(eng.active_mod_count() == 1, "the mod with a locked folder is still found");
+#endif
+}
 }  // namespace
 
 int main() {
@@ -680,6 +717,7 @@ int main() {
     test_all_bundled_mods_load_in_lua54();
     test_kdl_mastery_uses();
     test_cheat_engine_ps2_and_ps1();
+    test_scan_survives_locked_subfolder();
     if (g_fails == 0) {
         std::printf("ALL MOD ENGINE TESTS PASSED!\n");
     } else {

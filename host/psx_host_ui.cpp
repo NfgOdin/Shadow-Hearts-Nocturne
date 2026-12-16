@@ -27,9 +27,29 @@ std::string read_text_file(const fs::path &p) {
     return std::string((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
 }
 
+// Writes to "<file>.tmp" and then swaps it in, so a crash or a full disk mid-write never leaves keys.ini half written.
+// A file that cannot be written is logged; the caller keeps the change in memory for this run, as the PS2 host does.
 void write_text_file(const fs::path &p, const std::string &text) {
-    std::ofstream ofs(p, std::ios::binary | std::ios::trunc);
-    if (ofs.is_open()) ofs.write(text.data(), static_cast<std::streamsize>(text.size()));
+    fs::path tmp = p;
+    tmp += ".tmp";
+    bool ok = false;
+    {
+        std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
+        ok = ofs.is_open() && ofs.write(text.data(), static_cast<std::streamsize>(text.size())) && ofs.flush();
+    }
+    std::error_code ec;
+    if (ok) {
+#ifdef _WIN32
+        ok = MoveFileExW(tmp.wstring().c_str(), p.wstring().c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+        fs::rename(tmp, p, ec);
+        ok = !ec;
+#endif
+    }
+    if (!ok) {
+        fs::remove(tmp, ec);
+        std::fprintf(stderr, "[psx-host] cannot write %s; the change is kept until the game closes\n", p.string().c_str());
+    }
 }
 
 std::string now_display_timestamp() {

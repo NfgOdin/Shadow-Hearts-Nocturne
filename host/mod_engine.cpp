@@ -4,6 +4,25 @@
 
 namespace mod_engine {
 
+namespace {
+
+// The entries of a folder (and its subfolders when recursive). A folder that cannot be opened partway, such as a locked
+// or not yet downloaded one, is skipped: a range-for over the iterator would throw on its next step instead.
+std::vector<std::filesystem::directory_entry> walk_dir(const std::filesystem::path &dir, bool recursive) {
+    std::vector<std::filesystem::directory_entry> out;
+    std::error_code ec;
+    if (recursive) {
+        std::filesystem::recursive_directory_iterator it(dir, std::filesystem::directory_options::skip_permission_denied, ec), end;
+        for (; !ec && it != end; it.increment(ec)) out.push_back(*it);
+    } else {
+        std::filesystem::directory_iterator it(dir, std::filesystem::directory_options::skip_permission_denied, ec), end;
+        for (; !ec && it != end; it.increment(ec)) out.push_back(*it);
+    }
+    return out;
+}
+
+}  // namespace
+
 Engine::Engine() = default;
 Engine::~Engine() { unload_native_plugins(); }
 
@@ -342,7 +361,7 @@ std::vector<InstalledMod> Engine::scan_installed_mods(const std::filesystem::pat
     std::vector<std::string> discovered_keys;
     auto scan_dir = [&](const std::filesystem::path &root_dir, bool is_shared_root) {
         if (!std::filesystem::is_directory(root_dir, ec)) return;
-        for (const auto &entry : std::filesystem::directory_iterator(root_dir, ec)) {
+        for (const auto &entry : walk_dir(root_dir, false)) {
             if (!entry.is_directory(ec)) continue;
             const std::filesystem::path mdir = entry.path();
             const std::string folder = mdir.filename().string();
@@ -390,44 +409,44 @@ std::vector<InstalledMod> Engine::scan_installed_mods(const std::filesystem::pat
             m.enabled = (sit == spec_enabled.end()) ? default_enabled : sit->second;
             const std::filesystem::path files_dir = mdir / "files";
             if (std::filesystem::is_directory(files_dir, ec)) {
-                for (const auto &fe : std::filesystem::recursive_directory_iterator(files_dir, ec)) {
+                for (const auto &fe : walk_dir(files_dir, true)) {
                     if (fe.is_regular_file(ec)) ++m.file_count;
                 }
             }
             const std::filesystem::path tex_dir = mdir / "textures";
             if (std::filesystem::is_directory(tex_dir, ec)) {
-                for (const auto &te : std::filesystem::recursive_directory_iterator(tex_dir, ec)) {
+                for (const auto &te : walk_dir(tex_dir, true)) {
                     if (te.is_regular_file(ec)) ++m.texture_count;
                 }
             }
             const std::filesystem::path vid_dir = mdir / "video";
             if (std::filesystem::is_directory(vid_dir, ec)) {
-                for (const auto &ve : std::filesystem::directory_iterator(vid_dir, ec)) {
+                for (const auto &ve : walk_dir(vid_dir, false)) {
                     if (ve.is_regular_file(ec)) ++m.video_count;
                 }
             }
             const std::filesystem::path mdl_dir = mdir / "models";
             if (std::filesystem::is_directory(mdl_dir, ec)) {
-                for (const auto &me : std::filesystem::directory_iterator(mdl_dir, ec)) {
+                for (const auto &me : walk_dir(mdl_dir, false)) {
                     const std::string ext = to_lower_str(me.path().extension().string());
                     if (me.is_regular_file(ec) && (ext == ".glb" || ext == ".gltf")) ++m.model_count;
                 }
             }
             const std::filesystem::path patch_dir = mdir / "patches";
             if (std::filesystem::is_directory(patch_dir, ec)) {
-                for (const auto &pe : std::filesystem::directory_iterator(patch_dir, ec)) {
+                for (const auto &pe : walk_dir(patch_dir, false)) {
                     if (pe.is_regular_file(ec) && to_lower_str(pe.path().extension().string()) == ".pnach") ++m.patch_count;
                 }
             }
             const std::filesystem::path script_dir = mdir / "scripts";
             if (std::filesystem::is_directory(script_dir, ec)) {
-                for (const auto &se : std::filesystem::directory_iterator(script_dir, ec)) {
+                for (const auto &se : walk_dir(script_dir, false)) {
                     if (se.is_regular_file(ec) && to_lower_str(se.path().extension().string()) == ".lua") ++m.script_count;
                 }
             }
             const std::filesystem::path plug_dir = mdir / "plugins";
             if (std::filesystem::is_directory(plug_dir, ec)) {
-                for (const auto &de : std::filesystem::directory_iterator(plug_dir, ec)) {
+                for (const auto &de : walk_dir(plug_dir, false)) {
                     if (de.is_regular_file(ec) && to_lower_str(de.path().extension().string()) == ".dll") ++m.plugin_count;
                 }
             }
@@ -551,7 +570,7 @@ void Engine::load_from_game_dir(const std::filesystem::path &game_dir, const std
         // Layer 1a: Virtual Disc File Overrides (top priority mod wins)
         const std::filesystem::path files_dir = mdir / "files";
         if (std::filesystem::is_directory(files_dir, ec)) {
-            for (const auto &fe : std::filesystem::recursive_directory_iterator(files_dir, ec)) {
+            for (const auto &fe : walk_dir(files_dir, true)) {
                 if (!fe.is_regular_file(ec)) continue;
                 std::string rel = std::filesystem::relative(fe.path(), files_dir, ec).generic_string();
                 std::string key = to_lower_str(rel);
@@ -569,7 +588,7 @@ void Engine::load_from_game_dir(const std::filesystem::path &game_dir, const std
         const std::filesystem::path tex_dir = mdir / "textures";
         if (std::filesystem::is_directory(tex_dir, ec)) {
             texture_override_dirs_.push_back(tex_dir);
-            for (const auto &te : std::filesystem::recursive_directory_iterator(tex_dir, ec)) {
+            for (const auto &te : walk_dir(tex_dir, true)) {
                 if (!te.is_regular_file(ec)) continue;
                 std::string fname = te.path().filename().string();
                 std::string key = to_lower_str(fname);
@@ -587,7 +606,7 @@ void Engine::load_from_game_dir(const std::filesystem::path &game_dir, const std
         const std::filesystem::path vid_dir = mdir / "video";
         if (std::filesystem::is_directory(vid_dir, ec)) {
             video_override_dirs_.push_back(vid_dir);
-            for (const auto &ve : std::filesystem::directory_iterator(vid_dir, ec)) {
+            for (const auto &ve : walk_dir(vid_dir, false)) {
                 if (!ve.is_regular_file(ec)) continue;
                 std::string fname = ve.path().filename().string();
                 std::string key = to_lower_str(fname);
@@ -604,7 +623,7 @@ void Engine::load_from_game_dir(const std::filesystem::path &game_dir, const std
         // Layer 1d: High-Poly 3D Model Overrides (mods/<mod>/models/*.glb)
         const std::filesystem::path mdl_dir = mdir / "models";
         if (std::filesystem::is_directory(mdl_dir, ec)) {
-            for (const auto &me : std::filesystem::directory_iterator(mdl_dir, ec)) {
+            for (const auto &me : walk_dir(mdl_dir, false)) {
                 if (!me.is_regular_file(ec)) continue;
                 const std::string ext = to_lower_str(me.path().extension().string());
                 if (ext != ".glb" && ext != ".gltf") continue;
@@ -624,7 +643,7 @@ void Engine::load_from_game_dir(const std::filesystem::path &game_dir, const std
         const std::filesystem::path patch_dir = mdir / "patches";
         if (std::filesystem::is_directory(patch_dir, ec)) {
             std::vector<std::filesystem::path> pfiles;
-            for (const auto &pe : std::filesystem::directory_iterator(patch_dir, ec)) {
+            for (const auto &pe : walk_dir(patch_dir, false)) {
                 if (pe.is_regular_file(ec) && to_lower_str(pe.path().extension().string()) == ".pnach") {
                     pfiles.push_back(pe.path());
                 }
@@ -640,7 +659,7 @@ void Engine::load_from_game_dir(const std::filesystem::path &game_dir, const std
         const std::filesystem::path script_dir = mdir / "scripts";
         if (std::filesystem::is_directory(script_dir, ec)) {
             std::vector<std::filesystem::path> sfiles;
-            for (const auto &se : std::filesystem::directory_iterator(script_dir, ec)) {
+            for (const auto &se : walk_dir(script_dir, false)) {
                 if (se.is_regular_file(ec) && to_lower_str(se.path().extension().string()) == ".lua") {
                     sfiles.push_back(se.path());
                 }
@@ -676,7 +695,7 @@ void Engine::load_from_game_dir(const std::filesystem::path &game_dir, const std
         const std::filesystem::path plug_dir = mdir / "plugins";
         if (std::filesystem::is_directory(plug_dir, ec)) {
             std::vector<std::filesystem::path> dfiles;
-            for (const auto &de : std::filesystem::directory_iterator(plug_dir, ec)) {
+            for (const auto &de : walk_dir(plug_dir, false)) {
                 if (de.is_regular_file(ec) && to_lower_str(de.path().extension().string()) == ".dll") {
                     dfiles.push_back(de.path());
                 }
