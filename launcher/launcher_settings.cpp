@@ -1990,7 +1990,11 @@ void LauncherApp::start_quick_update() {
             const std::string det = rest.substr(p2 + 1);
 
             std::lock_guard<std::mutex> lk(quick_upd_mu_);
-            if (pct < 0 || st == "error") {
+            if (st == "game_running") {
+                quick_upd_failed_ = true;
+                quick_upd_error_ = nocturne::i18n::tr("launcher.updates.game_running",
+                    "A game is still open. Close it, then press Retry Update. Nothing was changed.");
+            } else if (pct < 0 || st == "error") {
                 quick_upd_failed_ = true;
                 quick_upd_error_ = det.empty() ? "Update failed." : det;
             } else {

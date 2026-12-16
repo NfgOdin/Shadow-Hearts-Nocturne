@@ -1163,6 +1163,7 @@
     "launcher.updates.modal_restarting": "Swapping verified files & relaunching...",
     "launcher.updates.modal_retry": "Retry Update",
     "launcher.updates.modal_retry_tip": "Retry downloading and verifying the update.",
+    "launcher.updates.game_running": "A game is still open. Close it, then press Retry Update. Nothing was changed.",
     "launcher.updates.modal_stage_apply": "Applying & Restarting",
     "launcher.updates.modal_stage_check": "Checking GitHub",
     "launcher.updates.modal_stage_download": "Downloading Engine Update",

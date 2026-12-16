@@ -1163,6 +1163,7 @@
     "launcher.updates.modal_restarting": "Substituindo arquivos verificados e reiniciando...",
     "launcher.updates.modal_retry": "Tentar novamente",
     "launcher.updates.modal_retry_tip": "Tentar baixar e verificar a atualização novamente.",
+    "launcher.updates.game_running": "Um jogo ainda está aberto. Feche-o e pressione Tentar novamente. Nada foi alterado.",
     "launcher.updates.modal_stage_apply": "Aplicando e reiniciando",
     "launcher.updates.modal_stage_check": "Verificando GitHub",
     "launcher.updates.modal_stage_download": "Baixando atualização do motor",

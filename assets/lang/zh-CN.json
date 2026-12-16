@@ -1163,6 +1163,7 @@
     "launcher.updates.modal_restarting": "正在替换已校验文件并重新启动...",
     "launcher.updates.modal_retry": "重试更新",
     "launcher.updates.modal_retry_tip": "重新尝试下载并校验本次更新。",
+    "launcher.updates.game_running": "仍有游戏处于打开状态。请先关闭游戏，再点击“重试更新”。未做任何更改。",
     "launcher.updates.modal_stage_apply": "正在应用并重启",
     "launcher.updates.modal_stage_check": "正在检查 GitHub",
     "launcher.updates.modal_stage_download": "正在下载引擎更新",

@@ -1214,6 +1214,16 @@ def run_stage_update(channel_override: str | None, stage_dir: str, clean_build: 
     channel = canonical_channel(channel_override or local["channel"])
     install_dir = ui.resolve_install_dir()
 
+    # The swap step only waits for the Launcher to exit. A game left open keeps its engine EXE locked, so the swap
+    # would replace the Launcher, fail on the engine, and the console fallback would refuse without relaunching.
+    # Stop here instead, while the Launcher is still open to say so.
+    launcher_exes = {"shadow hearts nocturne.exe", "nocturne_launcher.exe", "sh2launcher.exe"}
+    open_games = ui.find_running_exes([n for n in ui.ALL_NOCTURNE_EXES if n.lower() not in launcher_exes])
+    if open_games:
+        labels = ", ".join(ui.EXE_LABELS.get(n, n) for n in open_games)
+        emit(-1, "game_running", f"Close the game before updating ({labels}).")
+        return 1
+
     os.makedirs(stage_dir, exist_ok=True)
     extract_dir = os.path.join(stage_dir, "extract")
     meta_path = os.path.join(stage_dir, "stage_meta.json")

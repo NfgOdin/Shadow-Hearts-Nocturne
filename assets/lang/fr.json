@@ -1163,6 +1163,7 @@
     "launcher.updates.modal_restarting": "Remplacement des fichiers vérifiés et redémarrage...",
     "launcher.updates.modal_retry": "Réessayer",
     "launcher.updates.modal_retry_tip": "Réessayer le téléchargement et la vérification.",
+    "launcher.updates.game_running": "Un jeu est encore ouvert. Fermez-le, puis appuyez sur Réessayer. Rien n'a été modifié.",
     "launcher.updates.modal_stage_apply": "Application et redémarrage",
     "launcher.updates.modal_stage_check": "Vérification sur GitHub",
     "launcher.updates.modal_stage_download": "Téléchargement du moteur",

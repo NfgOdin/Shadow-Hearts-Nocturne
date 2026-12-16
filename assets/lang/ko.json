@@ -1163,6 +1163,7 @@
     "launcher.updates.modal_restarting": "검증된 파일 교체 및 재실행 중...",
     "launcher.updates.modal_retry": "업데이트 재시도",
     "launcher.updates.modal_retry_tip": "업데이트 다운로드 및 검증을 다시 시도합니다.",
+    "launcher.updates.game_running": "게임이 아직 실행 중입니다. 게임을 닫은 뒤 업데이트 재시도를 누르세요. 아무것도 변경되지 않았습니다.",
     "launcher.updates.modal_stage_apply": "적용 및 재시작 중",
     "launcher.updates.modal_stage_check": "GitHub 확인 중",
     "launcher.updates.modal_stage_download": "엔진 업데이트 다운로드 중",

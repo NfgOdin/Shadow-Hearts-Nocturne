@@ -1163,6 +1163,7 @@
     "launcher.updates.modal_restarting": "Sostituzione file verificati e riavvio...",
     "launcher.updates.modal_retry": "Riprova",
     "launcher.updates.modal_retry_tip": "Riprova a scaricare e verificare l'aggiornamento.",
+    "launcher.updates.game_running": "Un gioco è ancora aperto. Chiudilo, poi premi Riprova. Non è stato modificato nulla.",
     "launcher.updates.modal_stage_apply": "Applicazione e riavvio",
     "launcher.updates.modal_stage_check": "Controllo GitHub",
     "launcher.updates.modal_stage_download": "Download aggiornamento motore",

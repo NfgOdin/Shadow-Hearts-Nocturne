@@ -723,6 +723,49 @@ def test_fetch_changes_lists_whats_new() -> None:
     print("PASS: fetch_changes lists the commits an update brings, newest first, with player notes, and fails quietly")
 
 
+def test_stage_update_refuses_while_a_game_runs() -> None:
+    """A Quick Update started with a game open must stop in the Launcher, before anything is fetched or swapped.
+
+    The swap step can only wait for the Launcher to exit. With a game open it replaced the Launcher, failed on the
+    locked engine EXE, and the console fallback then refused (apps open) without relaunching anything.
+    """
+    import contextlib
+    import io
+    from unittest import mock
+
+    with tempfile.TemporaryDirectory(prefix="nocturne_stage_busy_") as td:
+        stage_dir = Path(td) / "stage"
+        buf = io.StringIO()
+        with (
+            mock.patch.object(upd.ui, "load_install_config", return_value={"update_channel": "nightly"}),
+            mock.patch.object(upd.ui, "resolve_install_dir", return_value=td),
+            mock.patch.object(upd, "detect_local_version", return_value={"channel": "nightly", "sha": "df28933", "short_sha": "df28933"}),
+            mock.patch.object(upd.ui, "find_running_exes", return_value=["nfg_ps2.exe"]),
+            mock.patch.object(upd, "fetch_github_latest", side_effect=AssertionError("must not check GitHub")),
+            mock.patch.object(upd, "update_repo_source", side_effect=AssertionError("must not sync source")),
+            mock.patch.object(upd, "_stage_prebuilt_engine", side_effect=AssertionError("must not download")),
+            contextlib.redirect_stdout(buf),
+        ):
+            rc = upd.run_stage_update("nightly", str(stage_dir))
+        out = buf.getvalue()
+        assert rc != 0, f"stage must fail while a game runs: {out}"
+        assert "NOCTURNE_UPD|-1|game_running|" in out, f"expected a game_running error line: {out}"
+        assert not (stage_dir / "stage_meta.json").exists(), "nothing may be staged while a game runs"
+
+        # The Launcher's own EXE being open is expected (it started the update) and must not block it.
+        with (
+            mock.patch.object(upd.ui, "load_install_config", return_value={"update_channel": "nightly"}),
+            mock.patch.object(upd.ui, "resolve_install_dir", return_value=td),
+            mock.patch.object(upd, "detect_local_version", return_value={"channel": "nightly", "sha": "df28933", "short_sha": "df28933"}),
+            mock.patch.object(upd.ui, "find_running_exes", side_effect=lambda names: [n for n in ["Shadow Hearts Nocturne.exe"] if n in names]),
+            mock.patch.object(upd, "fetch_github_latest", side_effect=RuntimeError("offline")),
+            contextlib.redirect_stdout(io.StringIO()) as out2,
+        ):
+            upd.run_stage_update("nightly", str(stage_dir))
+        assert "game_running" not in out2.getvalue(), out2.getvalue()
+    print("PASS: Quick Update stops in the Launcher while a game is open, before downloading or swapping")
+
+
 if __name__ == "__main__":
     test_parse_semver()
     test_sync_bundled_mods_uses_slugs()
@@ -730,6 +773,7 @@ if __name__ == "__main__":
     test_staged_update_apply_and_cleanup()
     test_prebuilt_matches_target_docs_only()
     test_run_stage_update_schema_and_abi_handoff()
+    test_stage_update_refuses_while_a_game_runs()
     test_dev_channels_soft_clean_and_clean_build()
     test_game_dll_sync_rebuilds_stale_modules()
     test_game_dll_sync_match_message_only_for_checked_modules()
