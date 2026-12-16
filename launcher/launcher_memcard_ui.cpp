@@ -6,6 +6,7 @@
 #ifdef _WIN32
 #include <commdlg.h>
 #include <cwctype>
+#include <exception>
 #include <shlobj.h>
 
 namespace launcher {
@@ -519,13 +520,23 @@ void LauncherApp::run_memcard_async(std::function<bool(const nfg::memcard::Progr
     if (mc_thread_.joinable()) mc_thread_.join();
     mc_thread_ = std::thread([this, fn = std::move(task)]() {
         std::string msg;
-        const bool ok = fn(
-            [this](float p, const std::string &step) {
-                std::lock_guard<std::mutex> lk(mc_mu_);
-                mc_progress_ = std::clamp(p, 0.0f, 1.0f);
-                mc_stage_ = step;
-            },
-            &msg);
+        bool ok = false;
+        // A job that throws (out of memory, a filesystem error) is a failed job, not the end of the launcher.
+        try {
+            ok = fn(
+                [this](float p, const std::string &step) {
+                    std::lock_guard<std::mutex> lk(mc_mu_);
+                    mc_progress_ = std::clamp(p, 0.0f, 1.0f);
+                    mc_stage_ = step;
+                },
+                &msg);
+        } catch (const std::exception &e) {
+            ok = false;
+            msg = e.what();
+        } catch (...) {
+            ok = false;
+            msg = "The memory card task stopped with an error.";
+        }
         {
             std::lock_guard<std::mutex> lk(mc_mu_);
             mc_busy_ = false;

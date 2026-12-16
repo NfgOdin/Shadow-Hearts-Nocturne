@@ -45,6 +45,13 @@ bool read_all_bytes(const fs::path &p, std::vector<std::uint8_t> &out, std::stri
         if (err) *err = "Could not determine size of: " + p.string();
         return false;
     }
+    // Every file the suite reads (a whole card, .gme, .mcs, .psu or a file of a folder save) fits in one 8 MB PS2 card.
+    // Anything much bigger, such as a disc image picked under "All Files", is refused before it is loaded into memory.
+    constexpr std::streamoff kMaxInputBytes = static_cast<std::streamoff>(16) << 20;
+    if (static_cast<std::streamoff>(sz) > kMaxInputBytes) {
+        if (err) *err = "This file is too big to be a memory card or a save: " + p.filename().string();
+        return false;
+    }
     out.resize(static_cast<std::size_t>(sz));
     ifs.seekg(0, std::ios::beg);
     if (sz > 0 && !ifs.read(reinterpret_cast<char *>(out.data()), sz)) {

@@ -541,6 +541,34 @@ void test_transfer_ps2(const fs::path &tmp) {
 
 }  // namespace
 
+// A file far bigger than any card (a disc image picked by mistake under "All Files") is refused before it is read,
+// and the card it was meant to replace is left as it was.
+void test_oversized_input_refused(const fs::path &tmp) {
+    const fs::path big = tmp / "not_a_card.iso";
+    {
+        std::ofstream ofs(big, std::ios::binary | std::ios::trunc);
+        ofs.seekp(static_cast<std::streamoff>(64) << 20);
+        ofs.put('\0');
+    }
+    const fs::path card = tmp / "oversize_dst" / "memcard.mcr";
+    std::vector<std::uint8_t> blank;
+    mc::format_ps1_card(blank);
+    fs::create_directories(card.parent_path());
+    {
+        std::ofstream ofs(card, std::ios::binary | std::ios::trunc);
+        ofs.write(reinterpret_cast<const char *>(blank.data()), static_cast<std::streamsize>(blank.size()));
+    }
+    std::string msg;
+    const bool ok1 = mc::import_ps1_full_card(big, card, tmp / "oversize_bak", nullptr, &msg);
+    check(!ok1 && msg.find("too big") != std::string::npos, "a 64 MB file is refused as too big for a PS1 card");
+    msg.clear();
+    const bool ok2 = mc::import_ps2_full_card(big, tmp / "oversize_dst" / "memcard.ps2", tmp / "oversize_bak", nullptr, &msg);
+    check(!ok2 && msg.find("too big") != std::string::npos, "a 64 MB file is refused as too big for a PS2 card");
+    std::error_code ec;
+    check(fs::file_size(card, ec) == mc::kPs1CardBytes, "the card it would have replaced is untouched");
+    check(!fs::exists(tmp / "oversize_bak", ec), "no backup is made for a refused file");
+}
+
 int main() {
     const fs::path tmp = fs::temp_directory_path() / "nfg_memcard_suite_test";
     std::error_code ec;
@@ -553,6 +581,7 @@ int main() {
     test_card_placement(tmp);
     test_transfer_ps1(tmp);
     test_transfer_ps2(tmp);
+    test_oversized_input_refused(tmp);
 
     fs::remove_all(tmp, ec);
     if (g_fails != 0) {
