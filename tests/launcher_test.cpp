@@ -2634,6 +2634,97 @@ void test_wave3_save_settings_skip_and_nctp_card_packs() {
 
 }  // namespace
 
+// Raw deflate (fixed Huffman) for card pack tests: the given text as literals, then `repeat` copies of
+// 258 bytes repeating its last byte. No compressor is vendored, so the stream is built bit by bit.
+static std::vector<std::uint8_t> deflate_fixed_literals_then_repeat(const std::string &text, std::size_t repeat) {
+    std::vector<std::uint8_t> out;
+    std::uint32_t acc = 0;
+    int nbits = 0;
+    auto put = [&](std::uint32_t v, int n) {  // LSB first
+        acc |= v << nbits;
+        nbits += n;
+        while (nbits >= 8) { out.push_back(static_cast<std::uint8_t>(acc & 0xFF)); acc >>= 8; nbits -= 8; }
+    };
+    auto put_code = [&](std::uint32_t code, int n) {  // Huffman codes go MSB first
+        std::uint32_t r = 0;
+        for (int i = 0; i < n; ++i) r |= ((code >> i) & 1u) << (n - 1 - i);
+        put(r, n);
+    };
+    put(1, 1);  // BFINAL
+    put(1, 2);  // BTYPE 01, fixed Huffman
+    for (unsigned char c : text) {
+        if (c < 144) put_code(0x30u + c, 8);
+        else put_code(0x190u + (c - 144u), 9);
+    }
+    for (std::size_t i = 0; i < repeat; ++i) {
+        put_code(0xC0u + (285u - 280u), 8);  // length 258
+        put_code(0, 5);                      // distance 1
+    }
+    put_code(0, 7);  // end of block
+    if (nbits > 0) out.push_back(static_cast<std::uint8_t>(acc & 0xFF));
+    return out;
+}
+
+static std::uint32_t test_crc32(const std::string &s) {
+    std::uint32_t c = 0xFFFFFFFFu;
+    for (unsigned char b : s) {
+        c ^= b;
+        for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+
+// One-entry zip whose entry is already deflated, with sizes and CRC as given.
+static void write_deflate_zip(const std::filesystem::path &zip_path, const std::string &name,
+                              const std::vector<std::uint8_t> &comp, std::uint32_t uncomp_size, std::uint32_t crc) {
+    std::vector<std::uint8_t> b;
+    auto le16 = [&](std::uint16_t v) { b.push_back(v & 0xFF); b.push_back(v >> 8); };
+    auto le32 = [&](std::uint32_t v) { for (int i = 0; i < 4; ++i) b.push_back((v >> (8 * i)) & 0xFF); };
+    le32(0x04034b50u); le16(20); le16(0); le16(8); le16(0); le16(0);
+    le32(crc); le32(static_cast<std::uint32_t>(comp.size())); le32(uncomp_size);
+    le16(static_cast<std::uint16_t>(name.size())); le16(0);
+    b.insert(b.end(), name.begin(), name.end());
+    b.insert(b.end(), comp.begin(), comp.end());
+    const std::uint32_t cd_off = static_cast<std::uint32_t>(b.size());
+    le32(0x02014b50u); le16(20); le16(20); le16(0); le16(8); le16(0); le16(0);
+    le32(crc); le32(static_cast<std::uint32_t>(comp.size())); le32(uncomp_size);
+    le16(static_cast<std::uint16_t>(name.size())); le16(0); le16(0); le16(0); le16(0); le32(0); le32(0);
+    b.insert(b.end(), name.begin(), name.end());
+    const std::uint32_t cd_size = static_cast<std::uint32_t>(b.size()) - cd_off;
+    le32(0x06054b50u); le16(0); le16(0); le16(1); le16(1); le32(cd_size); le32(cd_off); le16(0);
+    std::ofstream(zip_path, std::ios::binary).write(reinterpret_cast<const char *>(b.data()), static_cast<std::streamsize>(b.size()));
+}
+
+// A deflated pack entry must inflate to exactly its declared size: the 32 MB entry cap only checked the sizes the
+// archive declares, so an entry claiming a few bytes could inflate to gigabytes while the launcher scanned packs.
+static void test_card_pack_deflate_bounded() {
+    namespace fs = std::filesystem;
+    const fs::path tmp = fs::temp_directory_path() / "nfg_card_pack_deflate_test";
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    const fs::path packs = tmp / "assets" / "cards" / "packs";
+    fs::create_directories(packs, ec);
+
+    const std::string good = R"({"name":"Deflated Good"})";
+    write_deflate_zip(packs / "good.nctp", "pack.json", deflate_fixed_literals_then_repeat(good, 0),
+                      static_cast<std::uint32_t>(good.size()), test_crc32(good));
+    const std::string liar = R"({"name":"Liar"} )";
+    // 160,000 x 258 bytes = about 41 MB of spaces after the JSON, past the 32 MB cap, declared as 16 bytes.
+    write_deflate_zip(packs / "liar.nctp", "pack.json", deflate_fixed_literals_then_repeat(liar, 160000),
+                      static_cast<std::uint32_t>(liar.size()), test_crc32(liar));
+
+    nfg::card_packs::PackManager mgr;
+    mgr.scan(tmp);
+    std::string good_name, liar_name;
+    for (const auto &p : mgr.packs()) {
+        if (p.id == "good.nctp") good_name = p.name;
+        if (p.id == "liar.nctp") liar_name = p.name;
+    }
+    check(good_name == "Deflated Good", "card packs: a well-formed deflated pack.json is read");
+    check(liar_name == "liar", "card packs: a deflated entry that inflates past its declared size is refused");
+    fs::remove_all(tmp, ec);
+}
+
 // The launcher scans texture packs, mods and the library at every start. A folder whose name the system code page
 // cannot hold (a Japanese pack name on a Western Windows) must not end the launcher.
 static void test_startup_scans_non_ascii_names() {
@@ -2721,6 +2812,7 @@ int main(int argc, char **argv) {
     test_wave3_save_settings_skip_and_nctp_card_packs();
     test_setup_scan_non_ascii_folders();
     test_startup_scans_non_ascii_names();
+    test_card_pack_deflate_bounded();
     test_headless_d2d_renders(dump_dir);
 
     if (SUCCEEDED(hr)) CoUninitialize();

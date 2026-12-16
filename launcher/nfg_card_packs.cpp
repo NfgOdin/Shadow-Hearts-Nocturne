@@ -410,15 +410,17 @@ bool read_zip_entry(const std::filesystem::path &zip_path, const ZipEntryMeta &m
             in.seekg(static_cast<std::streamoff>(data_off), std::ios::beg);
             if (!in.read(comp.data(), static_cast<std::streamsize>(meta.comp_size))) return false;
         }
-        int out_len = 0;
-        char *dec = stbi_zlib_decode_noheader_malloc(comp.data(), static_cast<int>(comp.size()), &out_len);
-        if (!dec || out_len < 0) {
-            if (dec) std::free(dec);
+        // Inflate into a buffer of exactly the declared size (already capped above). The growing decoder this
+        // replaces had no limit, so an entry declaring a few bytes could inflate to gigabytes.
+        out.assign(static_cast<std::size_t>(meta.uncomp_size) + 1u, 0u);
+        const int got = stbi_zlib_decode_noheader_buffer(reinterpret_cast<char *>(out.data()), static_cast<int>(out.size()),
+                                                         comp.data(), static_cast<int>(comp.size()));
+        if (got < 0 || static_cast<std::uint32_t>(got) != meta.uncomp_size ||
+            crc32_ieee(out.data(), meta.uncomp_size) != meta.crc) {
+            out.clear();
             return false;
         }
-        out.assign(reinterpret_cast<const std::uint8_t *>(dec),
-                   reinterpret_cast<const std::uint8_t *>(dec) + out_len);
-        std::free(dec);
+        out.resize(meta.uncomp_size);
         return true;
     }
     return false;
