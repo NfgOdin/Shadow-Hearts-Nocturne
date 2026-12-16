@@ -285,7 +285,10 @@ void test_loopback_turn_authority_session() {
     const fs::path guest_mc = tmp / "guest" / "coop_saves" / "test_run" / "memcard.ps2";
     {
         std::ofstream ofs(host_mc, std::ios::binary);
-        std::vector<std::uint8_t> dummy_mc(32768, 0x5C);
+        // A whole PS2 card (header and size), since a mirror only replaces the campaign card with a real card.
+        std::vector<std::uint8_t> dummy_mc(8650752u, 0x5C);
+        const char magic[] = "Sony PS2 Memory Card Format ";
+        std::memcpy(dummy_mc.data(), magic, sizeof(magic) - 1u);
         ofs.write(reinterpret_cast<const char *>(dummy_mc.data()), static_cast<std::streamsize>(dummy_mc.size()));
     }
     guest.mirror_memcard_file(guest_mc.string()); // registers guest target path
@@ -297,7 +300,7 @@ void test_loopback_turn_authority_session() {
     }
 
     check(guest_shared_trophy == "sh2_perfect", "Shared Trophy broadcast received by partner");
-    check(guest_mc_mirrored && fs::exists(guest_mc) && fs::file_size(guest_mc) == 32768u,
+    check(guest_mc_mirrored && fs::exists(guest_mc) && fs::file_size(guest_mc) == 8650752u,
           "Isolated Co-op Memory Card mirrored reliably to partner");
 
     host.stop();
@@ -1008,7 +1011,30 @@ void test_chat_and_kick_semantics() {
 
 } // namespace
 
+// A mirrored card replaces the guest's campaign card file, so only a whole card of the session's kind is accepted.
+void test_memcard_mirror_validation() {
+    std::vector<std::uint8_t> ps1(131072u, 0u);
+    ps1[0] = 'M'; ps1[1] = 'C';
+    check(coop::is_whole_memcard(coop::GameKind::Koudelka, ps1), "a whole PS1 card is accepted for Koudelka");
+    check(!coop::is_whole_memcard(coop::GameKind::SH2, ps1), "a PS1 card is refused for a PS2 game");
+    auto short_ps1 = ps1;
+    short_ps1.resize(1000u);
+    check(!coop::is_whole_memcard(coop::GameKind::Koudelka, short_ps1), "a short PS1 card is refused");
+    auto bad_ps1 = ps1;
+    bad_ps1[0] = 0u;
+    check(!coop::is_whole_memcard(coop::GameKind::Koudelka, bad_ps1), "a PS1 card without MC is refused");
+    std::vector<std::uint8_t> ps2(8650752u, 0u);
+    const char magic[] = "Sony PS2 Memory Card Format ";
+    std::memcpy(ps2.data(), magic, sizeof(magic) - 1u);
+    check(coop::is_whole_memcard(coop::GameKind::SH3, ps2), "a whole PS2 card is accepted for a PS2 game");
+    check(!coop::is_whole_memcard(coop::GameKind::Koudelka, ps2), "a PS2 card is refused for Koudelka");
+    ps2[0] = 'X';
+    check(!coop::is_whole_memcard(coop::GameKind::SH1, ps2), "a PS2 card with the wrong header is refused");
+    check(!coop::is_whole_memcard(coop::GameKind::SH1, {}), "an empty payload is refused");
+}
+
 int main() {
+    test_memcard_mirror_validation();
     test_delta_compression();
     test_room_codes_and_cli();
     test_loopback_turn_authority_session();

@@ -200,6 +200,15 @@ void CoopSession::pump_compressed_blob() {
     }
 }
 
+bool is_whole_memcard(GameKind game, const std::vector<std::uint8_t> &raw) {
+    if (game == GameKind::Koudelka) {
+        return raw.size() == 131072u && raw[0] == 'M' && raw[1] == 'C';
+    }
+    static constexpr char kPs2Magic[] = "Sony PS2 Memory Card Format ";
+    constexpr std::size_t kPs2MagicLen = sizeof(kPs2Magic) - 1u;
+    return raw.size() == 8650752u && std::memcmp(raw.data(), kPs2Magic, kPs2MagicLen) == 0;
+}
+
 std::string CoopSession::coop_memcard_path(const std::string &filename) const {
     if (coop_save_dir_.empty()) return filename;
     return (std::filesystem::path(coop_save_dir_) / filename).string();
@@ -466,6 +475,10 @@ void CoopSession::setup_callbacks() {
         if (sender == transport_.local_slot() || !settings_.mirror_memcard || memcard_path_.empty()) return;
         std::vector<std::uint8_t> raw;
         if (!decompress_delta(compressed_mc, {}, raw)) return;
+        if (!is_whole_memcard(settings_.game, raw)) {
+            log_debug_event("MC_MIRROR_REJECT bytes=" + std::to_string(raw.size()));
+            return;
+        }
         const std::filesystem::path dst(memcard_path_);
         const std::filesystem::path tmp = dst.string() + ".tmp";
         std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);

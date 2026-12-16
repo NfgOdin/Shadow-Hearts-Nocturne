@@ -318,6 +318,10 @@ private:
     mutable std::uint32_t catchup_phase_ = 0u;
 };
 
+// True when `raw` is a whole memory card for `game`: 131,072 bytes starting "MC" for Koudelka, 8,650,752 bytes starting
+// "Sony PS2 Memory Card Format " for the PS2 games. A mirrored card that is anything else is not written over the campaign card.
+bool is_whole_memcard(GameKind game, const std::vector<std::uint8_t> &raw);
+
 // Returns number of value arguments consumed by a --coop-* CLI flag (0 or 1), or -1 if not a co-op flag.
 int cli_arg_arity(std::string_view flag);
 
