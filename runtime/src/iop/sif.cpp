@@ -716,7 +716,11 @@ void command(std::uint32_t src, std::uint32_t size) {
             }
             break;
         }
-        std::memcpy(iop::ram_ptr(kCmdBuffer), packet, std::min<std::uint32_t>(size, 0x400u));
+        // Only the header's 56 bytes were checked above: the copy also stops at the end of the scratchpad or of main RAM, so a packet
+        // the EE keeps near either end is not read past it.
+        const std::uint32_t room = (src >> 14) == (kScratchpadBase >> 14) ? kScratchpadSize - (src & (kScratchpadSize - 1))
+                                                                          : kRamSize - (phys & (kRamSize - 1u));
+        std::memcpy(iop::ram_ptr(kCmdBuffer), packet, std::min({size, 0x400u, room}));
         const bool prev_defer = g_defer_pump;
         g_defer_pump = true;
         iop::kernel::call_guest(it->second.handler, kCmdBuffer, it->second.data);
@@ -2051,6 +2055,11 @@ void state(ps2::state::Stream &s) {
             s.vec(r.data);
         });
         s.map(g_exec_return);
+        // g_next_handle is not in the state: start past every handle the state holds, so a new sceSifGetNextRequest cannot hand out
+        // the handle of a request that was taken before the save and has not run yet.
+        if (s.loading())
+            for (const auto &[handle, request] : g_taken)
+                g_next_handle = std::max(g_next_handle, (handle - 0x00100000u) / 0x40u);
     } else if (s.loading()) {
         g_taken.clear();
         g_exec_return.clear();

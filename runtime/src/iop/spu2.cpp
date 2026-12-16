@@ -1207,7 +1207,9 @@ void state(ps2::state::Stream &s) {
             k.active_mask = 0;
             for (unsigned vi = 0; vi < 24; ++vi) {
                 Voice &v = k.voices[vi];
-                if (v.position >= (55u << 12)) v.position = 0;
+                // render_voice reads up to buffer[index + 2] before it moves on to the next block, and a running voice always
+                // leaves index under 28, so anything past that only comes from a damaged file
+                if (v.position >= (28u << 12)) v.position = 0;
                 for (int i = 0; i < 2; ++i) block_end(v)[i] = (g_ram[v.block[i] & kRamMask] >> 8) & 1u;
                 if (v.key_on || v.phase != kOff) k.active_mask |= (1u << vi);
             }

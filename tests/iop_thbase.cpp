@@ -25,9 +25,11 @@ void check_eq(std::int64_t got, std::int64_t want, const char *message) {
     if (got != want) { ++failed; std::fprintf(stderr, "FAIL: %s (got %lld, want %lld)\n", message, static_cast<long long>(got), static_cast<long long>(want)); }
 }
 
-// Import tables inside the loaded image: thbase at 0x000, thsemap at 0x100. Code: 0x1C0 spins (b .), 0x1E0 is the module start (jr ra).
-const std::vector<unsigned> kThbase{22, 24, 25, 29, 30, 31, 32, 42, 44, 45, 46, 47};
-const std::vector<unsigned> kThsemap{4, 8};
+// Import tables inside the loaded image: thbase at 0x000, vblank at 0x080, thsemap at 0x100. Code: 0x140 and 0x160 are vblank handlers,
+// 0x1C0 spins (b .), 0x1E0 is the module start (jr ra).
+const std::vector<unsigned> kThbase{10, 22, 24, 25, 29, 30, 31, 32, 42, 44, 45, 46, 47};
+const std::vector<unsigned> kThsemap{4, 6, 8, 11};
+const std::vector<unsigned> kVblank{8};  // at 0x080: RegisterVblankHandler
 
 std::vector<std::uint8_t> module() {
     std::vector<std::uint8_t> elf(0x300);
@@ -47,13 +49,20 @@ std::vector<std::uint8_t> module() {
         }
     };
     table(0x000, "thbase", kThbase);
+    table(0x080, "vblank", kVblank);
     table(0x100, "thsemap", kThsemap);
+    // 0x140 and 0x160 in the image: vblank handlers that count their calls in the word at a0 and return 0 (0x140) or 1 (0x160):
+    // lw t0, 0(a0); addiu t0, t0, 1; sw t0, 0(a0); jr ra; addiu v0, zero, 0 or 1 (in the delay slot)
+    for (std::uint32_t at : {0x240u, 0x260u}) {
+        put(at, 0x8C880000u); put(at + 4, 0x25080001u); put(at + 8, 0xAC880000u); put(at + 12, 0x03E00008u);
+        put(at + 16, at == 0x240u ? 0x24020000u : 0x24020001u);
+    }
     put(0x2C0, 0x1000FFFFu);  // 0x1C0 in the image: beq zero, zero, .   (the delay slot is a nop)
     put(0x2E0, 0x03E00008u);  // 0x1E0: jr ra; nop
     return elf;
 }
 
-std::map<unsigned, std::uint32_t> g_thbase, g_thsemap;
+std::map<unsigned, std::uint32_t> g_thbase, g_thsemap, g_vblank;
 std::uint32_t g_base = 0, g_scratch = 0;
 
 std::uint32_t call(std::map<unsigned, std::uint32_t> &library, unsigned index, std::uint32_t a0 = 0, std::uint32_t a1 = 0, std::uint32_t a2 = 0, std::uint32_t a3 = 0) {
@@ -97,6 +106,7 @@ int main() {
         g_thbase[index] = op & 0x03FFFFFFu;
     }
     for (unsigned index : kThsemap) g_thsemap[index] = iop::ram32(stub_address(kThsemap, index, 0x100)) & 0x03FFFFFFu;
+    for (unsigned index : kVblank) g_vblank[index] = iop::ram32(stub_address(kVblank, index, 0x080)) & 0x03FFFFFFu;
     run();  // finish the module's start thread
     g_scratch = kernel::alloc(0x1000);
 
@@ -218,6 +228,29 @@ int main() {
     check_eq(iop::ram32(g_scratch + 0x1F0), 10, "GetThreadmanIdList still counts all objects");
     check_eq(th(47, 2, g_scratch + 0x100, 3, 0), 3, "GetThreadmanIdList accepts a NULL count");
     check_eq(th(47, 12345, g_scratch + 0x100, 4, 0), -431, "GetThreadmanIdList: an id that is no object");
+
+    // 10 TerminateThread on a semaphore waiter takes it out of the semaphore's queue (ps2sdk thbase.c TerminateThread: list_remove of
+    // the thread's wait queue). Left in the queue, the next SignalSema went to the dormant thread and the signal was lost.
+    check_eq(th(10, W), 0, "TerminateThread of a semaphore waiter");
+    check_eq(status(W), kernel::kDormant, "the terminated waiter is dormant");
+    check_eq(static_cast<std::int32_t>(call(g_thsemap, 6, static_cast<std::uint32_t>(sema))), 0, "SignalSema after the waiter was terminated");
+    check_eq(static_cast<std::int32_t>(call(g_thsemap, 11, static_cast<std::uint32_t>(sema), g_scratch)), 0, "ReferSemaStatus");
+    check_eq(iop::ram32(g_scratch + 16), 1, "the signal is kept in the count, not lost to the terminated thread");
+    check_eq(iop::ram32(g_scratch + 20), 0, "no waiter is left on the semaphore");
+    kernel::start_thread(W, static_cast<std::uint32_t>(sema));
+    run();
+    check_eq(status(W), kernel::kDormant, "the restarted thread takes the kept signal and runs to its end");
+
+    // vblank handlers: one that returns 0 is taken off the list after that call, one that returns 1 stays (ps2sdk vblank.c,
+    // irq_vblank_interrupt_handler). Before, a handler meant to run once ran on every vblank.
+    const std::uint32_t once = g_scratch + 0x200, every = g_scratch + 0x204;
+    iop::set_ram32(once, 0);
+    iop::set_ram32(every, 0);
+    check_eq(static_cast<std::int32_t>(call(g_vblank, 8, 0, 0, g_base + 0x140, once)), 0, "RegisterVblankHandler (returns 0)");
+    check_eq(static_cast<std::int32_t>(call(g_vblank, 8, 0, 0, g_base + 0x160, every)), 0, "RegisterVblankHandler (returns 1)");
+    for (int i = 0; i < 3; ++i) iop::vblank(true);
+    check_eq(iop::ram32(once), 1, "a vblank handler that returns 0 runs once");
+    check_eq(iop::ram32(every), 3, "a vblank handler that returns 1 runs on every vblank start");
 
     std::printf("thbase: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;

@@ -467,6 +467,20 @@ int sdk_wait_type(WaitKind kind) {
 
 bool waiting(const Thread &t) { return t.status == kWait || t.status == kWaitSuspend; }
 
+// Takes a thread out of every wait queue of the thread manager's objects and of the vblank waits.
+void leave_wait_queues(int thread_id) {
+    const auto drop = [thread_id](auto &queue) { queue.erase(std::remove(queue.begin(), queue.end(), thread_id), queue.end()); };
+    for (auto &[id, s] : g_semas) drop(s.waiters);
+    for (auto &[id, e] : g_events) drop(e.waiters);
+    for (auto &[id, m] : g_mbxs) drop(m.waiters);
+    for (auto &[id, f] : g_fpls) drop(f.waiters);
+    for (auto &[id, v] : g_vpls)
+        v.waiters.erase(std::remove_if(v.waiters.begin(), v.waiters.end(), [thread_id](const VplWaiter &w) { return w.thread == thread_id; }),
+                        v.waiters.end());
+    drop(g_vblank_start_waiters);
+    drop(g_vblank_end_waiters);
+}
+
 void install_thbase() {
     register_hle_library("thbase", 0x0101);
     def("thbase", 4, "CreateThread", [](Cpu &c) {
@@ -507,9 +521,13 @@ void install_thbase() {
         exit_thread(c);
         if (id) schedule(now() + 1, Job{kJobDeleteThread, static_cast<std::uint32_t>(id)});
     });
+    // A thread that ends while it waits leaves the wait queue it was in (ps2sdk thbase.c TerminateThread: list_remove of the thread's
+    // queue). Left there, the next SignalSema, SetEventFlag, SendMbx or FreeFpl was handed to the dormant thread, whose wake does nothing,
+    // so the signal, message or block was lost and the next waiter waited for good.
     auto terminate = [](Cpu &c) {
         Thread *t = thread(static_cast<int>(arg(c, 0)));
         if (t && t != current()) {
+            if (waiting(*t)) leave_wait_queues(t->id);
             t->status = kDormant;
             t->wait = kWaitNone;
         }
@@ -543,14 +561,7 @@ void install_thbase() {
     auto release_wait = [](Cpu &c) {
         Thread *t = thread(static_cast<int>(arg(c, 0)));
         if (t) {
-            for (auto &[id, s] : g_semas) s.waiters.erase(std::remove(s.waiters.begin(), s.waiters.end(), t->id), s.waiters.end());
-            for (auto &[id, e] : g_events) e.waiters.erase(std::remove(e.waiters.begin(), e.waiters.end(), t->id), e.waiters.end());
-            for (auto &[id, m] : g_mbxs) m.waiters.erase(std::remove(m.waiters.begin(), m.waiters.end(), t->id), m.waiters.end());
-            for (auto &[id, f] : g_fpls) f.waiters.erase(std::remove(f.waiters.begin(), f.waiters.end(), t->id), f.waiters.end());
-            for (auto &[id, v] : g_vpls)
-                v.waiters.erase(std::remove_if(v.waiters.begin(), v.waiters.end(), [&](const VplWaiter &w) { return w.thread == t->id; }), v.waiters.end());
-            g_vblank_start_waiters.erase(std::remove(g_vblank_start_waiters.begin(), g_vblank_start_waiters.end(), t->id), g_vblank_start_waiters.end());
-            g_vblank_end_waiters.erase(std::remove(g_vblank_end_waiters.begin(), g_vblank_end_waiters.end(), t->id), g_vblank_end_waiters.end());
+            leave_wait_queues(t->id);
             wake(*t, static_cast<std::uint32_t>(-418));
             reschedule();
         }
@@ -1628,8 +1639,15 @@ void vblank_edge(bool start) {
         if (Thread *t = thread(id)) wake(*t, 0);
     if (!waiters.empty()) reschedule();
     waiters.clear();
-    for (const VblankHandler h : std::vector<VblankHandler>(g_vblank_handlers))
-        if ((h.edge == 0) == start) call_guest(h.handler, h.arg);
+    // A handler that returns 0 is taken off the list after this call (ps2sdk vblank.c, irq_vblank_interrupt_handler and
+    // irq_evblank_interrupt_handler); one that returns anything else runs again on the next edge.
+    for (const VblankHandler h : std::vector<VblankHandler>(g_vblank_handlers)) {
+        if ((h.edge == 0) != start || call_guest(h.handler, h.arg) != 0) continue;
+        const auto it = std::find_if(g_vblank_handlers.begin(), g_vblank_handlers.end(), [&h](const VblankHandler &v) {
+            return v.edge == h.edge && v.handler == h.handler && v.arg == h.arg;
+        });
+        if (it != g_vblank_handlers.end()) g_vblank_handlers.erase(it);
+    }
 }
 
 void install_libraries() {
