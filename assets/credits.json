@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-02",
+  "updated": "2026-12-15",
   "active_poll": {
     "title": "",
     "subtitle": "",
@@ -427,6 +427,29 @@
     }
   ],
   "feature_architects": [
+    {
+      "name": "Zarukyun",
+      "role": "Grand Visionary",
+      "note": "Their Koudelka wishlist (Discussion #44) led to 5 shipped features: Item Descriptions, Quick Map, Examine Hint, Take From Party and the mastery gauges.",
+      "url": "https://github.com/Zarukyun",
+      "added": "2026-12-15",
+      "count": 5,
+      "tier": 3,
+      "stargazer": false,
+      "manual": true,
+      "evidence": [
+        {
+          "ref": "Discussion #44",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/discussions/44",
+          "quote": "Map the area map to a dedicated button during exploration"
+        },
+        {
+          "ref": "Issue #20",
+          "url": "https://github.com/NfgOdin/Shadow-Hearts-Nocturne/issues/20",
+          "quote": "Another thing I noticed is that the mastery values do not translates into uses, which can be confusing."
+        }
+      ]
+    },
     {
       "name": "vdlex0",
       "role": "Idea Architect",
