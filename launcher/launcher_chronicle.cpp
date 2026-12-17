@@ -358,7 +358,7 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                 animus_selected_idx_ = idx_i;
                 active_game_ = gid;
                 global_cfg_.last_game = gid;
-                save_global_config(state_.paths.root_dir, global_cfg_);
+                persist_global_config();
             }
         }, nullptr, false});
 

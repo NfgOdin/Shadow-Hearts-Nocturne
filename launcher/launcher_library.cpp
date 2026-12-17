@@ -188,7 +188,7 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                 global_cfg_.library_hide_unshelved ? pal.border_hi : pal.border,
                 global_cfg_.library_hide_unshelved ? pal.text : pal.text_dim, false, [this]() {
                     global_cfg_.library_hide_unshelved = !global_cfg_.library_hide_unshelved;
-                    save_global_config(state_.paths.root_dir, global_cfg_);
+                    persist_global_config();
                     library_scroll_ = 0.0f;
                     show_toast(global_cfg_.library_hide_unshelved ? "Hiding unshelved books & empty categories" : "Showing all library categories & slots");
                 });
@@ -201,7 +201,7 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                 global_cfg_.library_animations ? pal.border_hi : pal.border,
                 global_cfg_.library_animations ? pal.text : pal.text_dim, false, [this]() {
                     global_cfg_.library_animations = !global_cfg_.library_animations;
-                    save_global_config(state_.paths.root_dir, global_cfg_);
+                    persist_global_config();
                     show_toast(global_cfg_.library_animations ? "Book & page-turn animations: ON" : "Book & page-turn animations: OFF (Instant)");
                 });
     bx_bar += b_w2 + bar_gap;
@@ -609,7 +609,7 @@ void LauncherApp::render_reader_overlay(ID2D1RenderTarget *rt, float w, float h,
     bar_btn("rdr_anim", 86, global_cfg_.library_animations ? "Anim: ON" : "Anim: OFF", global_cfg_.library_animations, [this]() {
         global_cfg_.library_animations = !global_cfg_.library_animations;
         if (!global_cfg_.library_animations) reader_flipping_ = false;
-        save_global_config(state_.paths.root_dir, global_cfg_);
+        persist_global_config();
     });
     bar_btn("rdr_ext", 104, "Open External", false, [this]() {
         ShellExecuteW(nullptr, L"open", reader_file_path_.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);

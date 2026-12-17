@@ -1165,6 +1165,7 @@
     "launcher.updates.modal_retry_tip": "Download und Prüfung des Updates erneut starten.",
     "launcher.updates.game_running": "Ein Spiel ist noch geöffnet. Schließe es und drücke dann „Erneut versuchen“. Es wurde nichts geändert.",
     "launcher.settings.save_failed": "Diese Einstellung konnte nicht in keys.ini gespeichert werden. Prüfe, dass der Spielordner nicht schreibgeschützt und die Festplatte nicht voll ist.",
+    "launcher.settings.global_save_failed": "Diese Einstellung konnte nicht in launcher.ini gespeichert werden. Prüfe, dass der Installationsordner nicht schreibgeschützt und die Festplatte nicht voll ist.",
     "launcher.updates.modal_stage_apply": "Anwenden & Neustart",
     "launcher.updates.modal_stage_check": "Prüfe GitHub",
     "launcher.updates.modal_stage_download": "Engine-Update wird geladen",

@@ -270,7 +270,11 @@ private:
     void ensure_valid_focus();
     void persist_settings(const std::string &toast_msg = {});
     void flush_pending_settings_save();
+    // Saves launcher.ini (global_cfg_) and says so when it could not be written.
+    void persist_global_config();
     void show_toast(const std::string &msg);
+    // A save that failed: shown, and kept up over a confirmation the same click shows right after it.
+    void show_save_failed(const std::string &msg);
     void open_in_explorer(const std::filesystem::path &path);
     void start_update_check();
     void start_quick_update();
@@ -536,6 +540,7 @@ private:
     // Bottom status toast & universal hover tooltip
     std::string status_toast_;
     float status_toast_until_ = 0.0f;
+    std::string save_failed_toast_;  // the save failure on screen (show_save_failed), empty once it has gone
     std::string hover_tooltip_text_;
 
     // Wave E: Co-op Lobby state

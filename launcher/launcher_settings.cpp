@@ -63,7 +63,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                         // A full reset: compare with what keys.ini holds now, so a value changed in the game is reset too.
                         state_.settings_baseline = load_settings(state_.paths.keys_ini);
                         global_cfg_.experimental_beta = false;
-                        save_global_config(state_.paths.root_dir, global_cfg_);
+                        persist_global_config();
                         persist_settings();
                         show_toast(nocturne::i18n::tr("launcher.settings.original_hw_toast",
                                                       "Applied authentic Original Hardware preset (1x, Nearest, 1x AF, 4:3, Beta OFF)."));
@@ -96,7 +96,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                         // A full reset: compare with what keys.ini holds now, so a value changed in the game is reset too.
                         state_.settings_baseline = load_settings(state_.paths.keys_ini);
                         global_cfg_.experimental_beta = false;
-                        save_global_config(state_.paths.root_dir, global_cfg_);
+                        persist_global_config();
                         persist_settings();
                         show_toast(nocturne::i18n::tr("launcher.settings.reset_toast",
                                                       "All settings & Beta toggles reset to clean defaults."));
@@ -119,7 +119,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                         audio_.play(SoundCue::Click);
                         global_cfg_.experimental_beta = !global_cfg_.experimental_beta;
                         state_.settings.experimental_beta = global_cfg_.experimental_beta;
-                        save_global_config(state_.paths.root_dir, global_cfg_);
+                        persist_global_config();
                         persist_settings();
                         show_toast(global_cfg_.experimental_beta
                             ? nocturne::i18n::tr("launcher.beta.toast_on", "Experimental / Beta Features: ON (Use at your own risk)")
@@ -1311,7 +1311,7 @@ void LauncherApp::render_launcher_settings_modal(ID2D1RenderTarget *rt, float w,
             global_cfg_.chimes = !global_cfg_.chimes;
             state_.settings.launcher_chimes = global_cfg_.chimes;
             audio_.set_enabled(global_cfg_.chimes);
-            save_global_config(state_.paths.root_dir, global_cfg_);
+            persist_global_config();
             if (page_ != Page::Trilogy) persist_settings();
             show_toast(global_cfg_.chimes
                 ? nocturne::i18n::tr("launcher.chimes_enabled_toast", "Launcher chimes enabled")
@@ -1361,7 +1361,7 @@ void LauncherApp::render_launcher_settings_modal(ID2D1RenderTarget *rt, float w,
                     nocturne::i18n::tr("launcher.settings.auto_enter_sub", "OFF always greets you with the Soul Chronicle Hub"),
                     global_cfg_.auto_enter_last_game, pal, [this](bool v) {
                         global_cfg_.auto_enter_last_game = v;
-                        save_global_config(state_.paths.root_dir, global_cfg_);
+                        persist_global_config();
                     });
     cy += 48.0f * row_scale;
 
@@ -1433,7 +1433,7 @@ void LauncherApp::render_launcher_settings_modal(ID2D1RenderTarget *rt, float w,
                         if (!v && nocturne::build_stamp::is_local_build_channel(global_cfg_.update_channel)) {
                             apply_update_channel("main", false);
                         }
-                        save_global_config(state_.paths.root_dir, global_cfg_);
+                        persist_global_config();
                         if (page_ != Page::Trilogy) persist_settings();
                         if (!v && (page_ == Page::Tools || page_ == Page::Coop)) {
                             page_ = Page::Home;
@@ -1454,7 +1454,7 @@ void LauncherApp::apply_update_channel(const std::string &next_channel, bool sho
     const std::string next = nocturne::build_stamp::canonical_channel(next_channel);
     if (global_cfg_.update_channel == next) return;
     global_cfg_.update_channel = next;
-    save_global_config(state_.paths.root_dir, global_cfg_);
+    persist_global_config();
     std::error_code ec;
     const std::filesystem::path sr = state_.paths.scripts_root.empty() ? state_.paths.root_dir : state_.paths.scripts_root;
     if (std::filesystem::is_regular_file(state_.paths.update_script, ec)) {

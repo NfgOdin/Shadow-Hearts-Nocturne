@@ -1165,6 +1165,7 @@
     "launcher.updates.modal_retry_tip": "업데이트 다운로드 및 검증을 다시 시도합니다.",
     "launcher.updates.game_running": "게임이 아직 실행 중입니다. 게임을 닫은 뒤 업데이트 재시도를 누르세요. 아무것도 변경되지 않았습니다.",
     "launcher.settings.save_failed": "이 설정을 keys.ini에 저장하지 못했습니다. 게임 폴더가 읽기 전용이 아닌지, 디스크 공간이 남아 있는지 확인하세요.",
+    "launcher.settings.global_save_failed": "이 설정을 launcher.ini에 저장하지 못했습니다. 설치 폴더가 읽기 전용이 아닌지, 디스크 공간이 남아 있는지 확인하세요.",
     "launcher.updates.modal_stage_apply": "적용 및 재시작 중",
     "launcher.updates.modal_stage_check": "GitHub 확인 중",
     "launcher.updates.modal_stage_download": "엔진 업데이트 다운로드 중",

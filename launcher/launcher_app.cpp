@@ -547,7 +547,7 @@ void LauncherApp::select_game(GameId id, bool enter_hub) {
     }
     if (global_cfg_.last_game != id) {
         global_cfg_.last_game = id;
-        save_global_config(state_.paths.root_dir, global_cfg_);
+        persist_global_config();
     }
     if (enter_hub) {
         page_ = Page::Home;
@@ -1711,7 +1711,7 @@ void LauncherApp::render_lang_popup(ID2D1RenderTarget *rt, float w, float h, con
             audio_.play(SoundCue::Click);
             global_cfg_.ui_language = code;
             nocturne::i18n::set_language(code);
-            save_global_config(state_.paths.root_dir, global_cfg_);
+            persist_global_config();
             lang_popup_open_ = false;
             show_toast(nocturne::i18n::tr_fmt("launcher.lang_changed_toast", "Language: {0}", {nname}));
         }, nullptr, false});
@@ -1861,7 +1861,7 @@ void LauncherApp::persist_settings(const std::string &toast_msg) {
     } else {
         settings_save_dirty_ = false;
         if (!save_settings(state_.paths.keys_ini, state_.settings, &state_.settings_baseline)) {
-            show_toast(settings_save_failed_text());
+            show_save_failed(settings_save_failed_text());
             return;
         }
         state_.settings_baseline = state_.settings;
@@ -1876,13 +1876,31 @@ void LauncherApp::flush_pending_settings_save() {
     if (save_settings(state_.paths.keys_ini, state_.settings, &state_.settings_baseline)) {
         state_.settings_baseline = state_.settings;
     } else {
-        show_toast(settings_save_failed_text());
+        show_save_failed(settings_save_failed_text());
+    }
+}
+
+void LauncherApp::persist_global_config() {
+    if (!save_global_config(state_.paths.root_dir, global_cfg_)) {
+        show_save_failed(nocturne::i18n::tr("launcher.settings.global_save_failed",
+            "Could not save this setting to launcher.ini. Check that the install folder is not read-only and the disk is not full."));
     }
 }
 
 void LauncherApp::show_toast(const std::string &msg) {
+    if (!save_failed_toast_.empty() && status_toast_ == save_failed_toast_ && time_sec_ < status_toast_until_ &&
+        msg != save_failed_toast_) {
+        return;  // the failure stays readable; the confirmation would say the opposite
+    }
+    save_failed_toast_.clear();
     status_toast_ = msg;
     status_toast_until_ = time_sec_ + 3.4f;
+}
+
+void LauncherApp::show_save_failed(const std::string &msg) {
+    save_failed_toast_.clear();
+    show_toast(msg);
+    save_failed_toast_ = msg;
 }
 
 void LauncherApp::open_in_explorer(const std::filesystem::path &path) {
@@ -2186,7 +2204,7 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (IsWindowVisible(hwnd) && (wp == SIZE_MAXIMIZED || wp == SIZE_RESTORED) &&
                 global_cfg_.launcher_maximized != now_max) {
                 global_cfg_.launcher_maximized = now_max;
-                save_global_config(state_.paths.root_dir, global_cfg_);
+                persist_global_config();
             }
             start_anim_timer();
             InvalidateRect(hwnd, nullptr, FALSE);
@@ -2321,11 +2339,11 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                             coop_net_.set_room_public(true, coop_room_note_);
                         }
                         coop_edit_field_ = 0;
-                        save_global_config(state_.paths.root_dir, global_cfg_);
+                        persist_global_config();
                     }
                 } else if (ch == 27) {
                     coop_edit_field_ = 0;
-                    save_global_config(state_.paths.root_dir, global_cfg_);
+                    persist_global_config();
                 } else if (ch >= 32 && ch < 127 && target->size() < max_len) {
                     target->push_back(static_cast<char>(ch));
                 }
@@ -2693,7 +2711,7 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (page_ == Page::Coop && coop_edit_field_ != 0) {
             if (wp == VK_ESCAPE) {
                 coop_edit_field_ = 0;
-                save_global_config(state_.paths.root_dir, global_cfg_);
+                persist_global_config();
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;  // Let WM_CHAR handle typing (Enter, Space, letters, Backspace) without triggering navigation
@@ -2746,7 +2764,7 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         refresh_all(state_);
         if (state_.settings.experimental_beta != global_cfg_.experimental_beta) {
             global_cfg_.experimental_beta = state_.settings.experimental_beta;
-            save_global_config(state_.paths.root_dir, global_cfg_);
+            persist_global_config();
         }
         trilogy_summaries_ = load_trilogy_summaries(state_.paths.root_dir);
         audio_.set_enabled(global_cfg_.chimes);

@@ -302,7 +302,7 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                   DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
         hits_.push_back({id, box, [this, field_idx]() {
             coop_edit_field_ = (coop_edit_field_ == field_idx) ? 0 : field_idx;
-            if (coop_edit_field_ == 0) save_global_config(state_.paths.root_dir, global_cfg_);
+            if (coop_edit_field_ == 0) persist_global_config();
         }, nullptr, false});
         const char *ftip = (field_idx == 2) ? "Click to edit your display name shown to Co-op partners."
                          : (field_idx == 4) ? "Save folder name for isolated Co-op memory cards and states."
@@ -345,7 +345,7 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
         coop_btn("coop_host_btn", nocturne::i18n::tr("launcher.coop.host_btn", "Host Co-op Room"),
                  D2D1::RectF(x0 + 16, conn_btn_y, x0 + 16 + btn_w, conn_btn_y + conn_btn_h), true,
                  [this, bind_coop_callbacks]() {
-                     save_global_config(state_.paths.root_dir, global_cfg_);
+                     persist_global_config();
                      bind_coop_callbacks();
                      coop_settings_.room_note = coop_room_note_;
                      coop_lobby_chat_.clear();
@@ -361,7 +361,7 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
         coop_btn("coop_join_btn", nocturne::i18n::tr("launcher.coop.join_btn", "Join Room / IP"),
                  D2D1::RectF(x0 + 28 + btn_w, conn_btn_y, conn_card.right - 16, conn_btn_y + conn_btn_h), false,
                  [this, bind_coop_callbacks]() {
-                     save_global_config(state_.paths.root_dir, global_cfg_);
+                     persist_global_config();
                      bind_coop_callbacks();
                      coop_lobby_chat_.clear();
                      const std::string norm = coop::normalize_room_code(coop_join_input_);
@@ -675,7 +675,7 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                  launch_r, true,
                  [this]() {
                      if (game_running_ || coop_pending_relay_launch_) return;
-                     save_global_config(state_.paths.root_dir, global_cfg_);
+                     persist_global_config();
                      const bool in_hosted_lobby = (coop_in_lobby_ && coop_hosting_);
                      const bool relay_mode = in_hosted_lobby ? coop_net_.using_relay()
                                                              : !global_cfg_.coop_relay_url.empty();

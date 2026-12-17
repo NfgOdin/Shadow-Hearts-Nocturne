@@ -1165,6 +1165,7 @@
     "launcher.updates.modal_retry_tip": "Réessayer le téléchargement et la vérification.",
     "launcher.updates.game_running": "Un jeu est encore ouvert. Fermez-le, puis appuyez sur Réessayer. Rien n'a été modifié.",
     "launcher.settings.save_failed": "Impossible d'enregistrer ce réglage dans keys.ini. Vérifiez que le dossier du jeu n'est pas en lecture seule et que le disque n'est pas plein.",
+    "launcher.settings.global_save_failed": "Impossible d'enregistrer ce réglage dans launcher.ini. Vérifiez que le dossier d'installation n'est pas en lecture seule et que le disque n'est pas plein.",
     "launcher.updates.modal_stage_apply": "Application et redémarrage",
     "launcher.updates.modal_stage_check": "Vérification sur GitHub",
     "launcher.updates.modal_stage_download": "Téléchargement du moteur",

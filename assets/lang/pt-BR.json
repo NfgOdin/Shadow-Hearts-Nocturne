@@ -1165,6 +1165,7 @@
     "launcher.updates.modal_retry_tip": "Tentar baixar e verificar a atualização novamente.",
     "launcher.updates.game_running": "Um jogo ainda está aberto. Feche-o e pressione Tentar novamente. Nada foi alterado.",
     "launcher.settings.save_failed": "Não foi possível salvar esta configuração em keys.ini. Verifique se a pasta do jogo não está como somente leitura e se o disco não está cheio.",
+    "launcher.settings.global_save_failed": "Não foi possível salvar esta configuração em launcher.ini. Verifique se a pasta de instalação não está como somente leitura e se o disco não está cheio.",
     "launcher.updates.modal_stage_apply": "Aplicando e reiniciando",
     "launcher.updates.modal_stage_check": "Verificando GitHub",
     "launcher.updates.modal_stage_download": "Baixando atualização do motor",

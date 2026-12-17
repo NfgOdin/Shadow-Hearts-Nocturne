@@ -23,7 +23,7 @@ void LauncherApp::trigger_ring_dojo_press() {
         ring_dojo_.best_perfect_streak() > global_cfg_.dojo_best_perfect) {
         global_cfg_.dojo_best_streak = std::max(global_cfg_.dojo_best_streak, ring_dojo_.best_streak());
         global_cfg_.dojo_best_perfect = std::max(global_cfg_.dojo_best_perfect, ring_dojo_.best_perfect_streak());
-        save_global_config(state_.paths.root_dir, global_cfg_);
+        persist_global_config();
     }
 }
 

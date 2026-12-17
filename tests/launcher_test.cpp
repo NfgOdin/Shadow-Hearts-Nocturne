@@ -2775,6 +2775,25 @@ static void test_save_settings_keeps_game_changes() {
     fs::remove_all(tmp, ec);
 }
 
+// save_global_config must report a launcher.ini it could not write (the launcher shows that instead of its usual
+// confirmation) and leave the file as it was. A folder where launcher.ini.tmp should go blocks the write.
+static void test_save_global_config_reports_failure() {
+    namespace fs = std::filesystem;
+    const fs::path tmp = fs::temp_directory_path() / "nfg_save_global_fail";
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    fs::create_directories(tmp / "launcher.ini.tmp", ec);
+    const std::string original = "update_channel = nightly\ninstall_dir = D:/Games/Nocturne\n";
+    { std::ofstream(tmp / "launcher.ini", std::ios::binary) << original; }
+    launcher::GlobalLauncherConfig cfg;
+    cfg.chimes = false;
+    check(!launcher::save_global_config(tmp, cfg), "save_global_config reports a launcher.ini it could not write");
+    std::ifstream in(tmp / "launcher.ini", std::ios::binary);
+    const std::string after((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    check(after == original, "a failed save_global_config leaves launcher.ini as it was");
+    fs::remove_all(tmp, ec);
+}
+
 // save_settings must report a write it could not make, so the launcher can tell the player instead of showing
 // its usual confirmation. A folder where keys.ini.tmp should go stands in for a read-only or full disk.
 static void test_save_settings_reports_failure() {
@@ -2883,6 +2902,7 @@ int main(int argc, char **argv) {
     test_startup_scans_non_ascii_names();
     test_card_pack_deflate_bounded();
     test_save_settings_reports_failure();
+    test_save_global_config_reports_failure();
     test_save_settings_keeps_game_changes();
     test_headless_d2d_renders(dump_dir);
 

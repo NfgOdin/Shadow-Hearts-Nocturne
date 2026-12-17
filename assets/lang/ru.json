@@ -1165,6 +1165,7 @@
     "launcher.updates.modal_retry_tip": "Повторить загрузку и проверку обновления.",
     "launcher.updates.game_running": "Игра всё ещё открыта. Закройте её и нажмите «Повторить обновление». Ничего не изменено.",
     "launcher.settings.save_failed": "Не удалось сохранить эту настройку в keys.ini. Проверьте, что папка игры не только для чтения и на диске есть место.",
+    "launcher.settings.global_save_failed": "Не удалось сохранить эту настройку в launcher.ini. Проверьте, что папка установки не только для чтения и на диске есть место.",
     "launcher.updates.modal_stage_apply": "Применение и перезапуск",
     "launcher.updates.modal_stage_check": "Проверка GitHub",
     "launcher.updates.modal_stage_download": "Загрузка обновления движка",

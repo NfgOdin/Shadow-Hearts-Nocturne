@@ -1165,6 +1165,7 @@
     "launcher.updates.modal_retry_tip": "更新のダウンロードと検証を再試行します。",
     "launcher.updates.game_running": "ゲームがまだ開いています。閉じてから「再試行」を押してください。何も変更されていません。",
     "launcher.settings.save_failed": "この設定を keys.ini に保存できませんでした。ゲームフォルダーが読み取り専用でないこと、ディスクに空きがあることを確認してください。",
+    "launcher.settings.global_save_failed": "この設定を launcher.ini に保存できませんでした。インストールフォルダーが読み取り専用でないこと、ディスクに空きがあることを確認してください。",
     "launcher.updates.modal_stage_apply": "適用して再起動中",
     "launcher.updates.modal_stage_check": "GitHubを確認中",
     "launcher.updates.modal_stage_download": "エンジン更新をダウンロード中",
