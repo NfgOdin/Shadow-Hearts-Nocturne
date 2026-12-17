@@ -147,6 +147,40 @@ void refresh_sh1_2d_field_state() {
 std::uint64_t g_last_ipu_cmds = 0;
 int g_fmv_hold_frames = 0;
 
+// Shadow Hearts: Covenant (SLUS-21041/21044) [BETA] 60 FPS gameplay: the game's frame divisor at gp - 0x7DC4 (0x0043FC2C)
+// is forced to 1 by the recompiled setter at 0x002208EC while 60 FPS is on (recomp/codegen.cpp). A movie sets the stock 2
+// on its first frame, before the FMV check has seen any decoding and the host has turned 60 FPS off, so the setter still
+// writes 1 and the movie plays with it. The boot logo movie's reader then cannot keep its stream buffer filled: its data
+// callback sleeps in a loop waiting for data that the same thread would read, and the picture hangs (2026-12-17 F9
+// report). The recomp guard at 0x003C8478 does not run for that movie. So while a movie that began with 60 FPS on plays,
+// the divisor goes back to 2, and back to 1 once the movie is over and 60 FPS is on again.
+bool g_cov_movie_from_60 = false;
+bool g_cov_divisor_forced = false;
+
+}  // namespace
+
+void guard_covenant_movie_divisor(bool fmv_was, bool fmv_now) {
+    constexpr std::uint32_t kDivisor = 0x0043FC2Cu;
+    if (load<std::uint32_t>(g_ram + 0x00335C84u) != 0x3C023D08u || load<std::uint32_t>(g_ram + 0x002208ECu) != 0xA786823Cu) {
+        g_cov_movie_from_60 = g_cov_divisor_forced = false;
+        return;
+    }
+    if (fmv_now) {
+        if (!fmv_was) g_cov_movie_from_60 = gameplay_60fps_active();  // the host turns 60 FPS off after this, in on_vblank
+        if (g_cov_movie_from_60 && load<std::uint16_t>(g_ram + kDivisor) == 1u) {
+            store<std::uint16_t>(g_ram + kDivisor, 2u);
+            g_cov_divisor_forced = true;
+        }
+        return;
+    }
+    g_cov_movie_from_60 = false;
+    if (!g_cov_divisor_forced || fmv_was) return;  // the host turns 60 FPS back on after the frame the movie ended
+    if (gameplay_60fps_active() && load<std::uint16_t>(g_ram + kDivisor) == 2u) store<std::uint16_t>(g_ram + kDivisor, 1u);
+    g_cov_divisor_forced = false;
+}
+
+namespace {
+
 std::uint64_t next_event_time() {
     std::uint64_t t = UINT64_MAX;
     for (const Event &e : g_events) t = std::min(t, e.at);
@@ -431,7 +465,9 @@ void vblank() {
             --g_fmv_hold_frames;
             if (g_fmv_hold_frames == 0) ipu::on_fmv_idle();
         }
-        g_fmv_active.store(g_fmv_hold_frames > 0, std::memory_order_relaxed);
+        const bool fmv_was = g_fmv_active.load(std::memory_order_relaxed), fmv_now = g_fmv_hold_frames > 0;
+        g_fmv_active.store(fmv_now, std::memory_order_relaxed);
+        guard_covenant_movie_divisor(fmv_was, fmv_now);
     }
     refresh_sh1_2d_field_state();
     apply_presses();

@@ -197,5 +197,39 @@ int main() {
         ps2::set_video_params(fmv_vp);
     }
 
+    // Covenant 60 FPS: a movie that starts while 60 FPS is on keeps the stock divisor 2 (the boot logo movie hung with 1).
+    {
+        constexpr std::uint32_t kDiv = 0x0043FC2Cu;
+        auto put32 = [](std::uint32_t a, std::uint32_t v) { std::memcpy(ps2::g_ram + a, &v, 4); };
+        auto put16 = [](std::uint32_t a, std::uint16_t v) { std::memcpy(ps2::g_ram + a, &v, 2); };
+        auto div = [] { std::uint16_t v = 0; std::memcpy(&v, ps2::g_ram + kDiv, 2); return v; };
+        put16(kDiv, 1);
+        ps2::set_gameplay_60fps_active(true);
+        ps2::guard_covenant_movie_divisor(false, true);
+        check(div() == 1, "Covenant divisor: other games' RAM is not touched");
+        put32(0x00335C84u, 0x3C023D08u);
+        put32(0x002208ECu, 0xA786823Cu);
+        ps2::guard_covenant_movie_divisor(false, false);
+        check(div() == 1, "Covenant divisor: untouched outside a movie");
+        ps2::guard_covenant_movie_divisor(false, true);
+        check(div() == 2, "Covenant divisor: movie that began with 60 FPS on gets 2");
+        ps2::set_gameplay_60fps_active(false);  // the host turns 60 FPS off once it sees the movie
+        put16(kDiv, 1);
+        ps2::guard_covenant_movie_divisor(true, true);
+        check(div() == 2, "Covenant divisor: stays 2 for the whole movie");
+        ps2::guard_covenant_movie_divisor(true, false);
+        check(div() == 2, "Covenant divisor: kept on the frame the movie ends");
+        ps2::set_gameplay_60fps_active(true);
+        ps2::guard_covenant_movie_divisor(false, false);
+        check(div() == 1, "Covenant divisor: back to 1 once 60 FPS is on again");
+        ps2::set_gameplay_60fps_active(false);
+        ps2::guard_covenant_movie_divisor(false, true);
+        check(div() == 1, "Covenant divisor: a movie that began with 60 FPS off keeps the game's own value");
+        ps2::guard_covenant_movie_divisor(true, false);
+        put32(0x00335C84u, 0u);
+        put32(0x002208ECu, 0u);
+        put16(kDiv, 0);
+    }
+
     return g_failed ? 1 : 0;
 }

@@ -85,6 +85,9 @@ std::uint32_t video_filter_generation();
 
 // True while IPU/FMV video decoding is active (auto-holds 60 Hz so movies never desync).
 bool fmv_active();
+// Covenant 60 FPS: keeps the stock frame divisor during a movie that began with 60 FPS on. The frame tick calls it with
+// the FMV flag of the previous and this frame; tests call it directly (runtime/src/system.cpp).
+void guard_covenant_movie_divisor(bool fmv_was, bool fmv_now);
 struct FmvStreamInfo {
     bool active = false;
     std::uint64_t stream_hash = 0;  // 64-bit hash of first 4 KiB starting at MPEG-2 sequence header (00 00 01 B3)
