@@ -35,7 +35,7 @@ struct VsIn {
     @location(2) color : vec4<f32>,
     @location(3) fog   : f32,
     @location(4) dec   : u32,
-    @location(5) crisp : vec3<u32>,  // HwgsVertex::crisp, cu, cv (HD Crisp-AA for point-sampled 2D art)
+    @location(5) crisp : vec4<u32>,  // HwgsVertex::crisp, cu, cv, edge (HD Crisp-AA for point-sampled 2D art)
 };
 
 // stq is read at the centroid of the covered samples: with MSAA a pixel only partly inside a shape is otherwise shaded at
@@ -47,7 +47,7 @@ struct VsOut {
     @location(1) color                 : vec4<f32>,
     @location(2) fog                   : f32,
     @location(3) @interpolate(flat) dec : u32,
-    @location(4) @interpolate(flat) crisp : vec3<u32>,
+    @location(4) @interpolate(flat) crisp : vec4<u32>,
 };
 
 @vertex
@@ -300,7 +300,7 @@ fn crisp_hi(w : u32) -> i32 { return bitcast<i32>(w) >> 16u; }
 
 // HD Crisp-AA on 2D art the game samples point by point (gs.wgsl: crisp_aa_sprite on a sprite or 2D triangle): the four
 // texels round the sample, kept inside the shape's own texels (crisp.y, crisp.z) unless the texture runs on past it.
-fn sample_crisp_point(su : f32, sv : f32, dec : u32, sf : f32, crisp : vec3<u32>) -> vec4<f32> {
+fn sample_crisp_point(su : f32, sv : f32, dec : u32, sf : f32, crisp : vec4<u32>) -> vec4<f32> {
     let ux = su - 0.5;
     let vy = sv - 0.5;
     let x0 = i32(floor(ux));
@@ -486,7 +486,7 @@ fn sample_hd(u_px : f32, v_px : f32, linear : bool, fst : bool, dec : u32, hd : 
 
 fn sample_filtered(u_px : f32, v_px : f32, linear : bool, dec : u32, upscaled : bool, fst : bool,
                    sharp_2d : u32, sharp_3d : bool, aniso_max : u32, self_read : bool,
-                   duv_dx : vec2<f32>, duv_dy : vec2<f32>, crisp : vec3<u32>) -> vec4<f32> {
+                   duv_dx : vec2<f32>, duv_dy : vec2<f32>, crisp : vec4<u32>) -> vec4<f32> {
     let hd = hd_shift_of(dec);
     if (hd > 0u) {
         // No half-pixel shift here: unpack_batch_vertices already put it into an HD sprite's coordinates.
@@ -524,9 +524,23 @@ fn sample_filtered(u_px : f32, v_px : f32, linear : bool, dec : u32, upscaled : 
     }
     if (!linear) {
         if (sharp_2d == 3u && scale_i > 1 && (crisp.x & 1u) != 0u) {
-            // the sample sits where gs.wgsl's does (the linear shift above), not on the texel point sampling reads
+            // the sample sits where gs.wgsl's does: its shift is in screen pixels (centre in crisp sprites), so in texels it is
+            // that many pixels' worth of texels; art drawn two texel rows to a line (SH1's rooms) moves twice as far
             let lin = 0.5 - 0.5 / sf;
-            return sample_crisp_point(u_px - lin, v_px - lin, dec, sf, crisp);
+            let tpx = abs(duv_dx.x) * sf;
+            let tpy = abs(duv_dy.y) * sf;
+            var cu = u_px - lin * tpx;
+            var cv = v_px - lin * tpy;
+            if ((crisp.x & 32u) != 0u) {
+                // a sprite's sample stays on its last native pixel column and row, as gs.wgsl keeps it (HwgsVertex::edge)
+                let e = vec4<f32>(f32(crisp.w & 0xFFu), f32((crisp.w >> 8u) & 0xFFu),
+                                  f32((crisp.w >> 16u) & 0xFFu), f32(crisp.w >> 24u)) / 64.0;
+                let ua = f32(crisp_lo(crisp.y)) + e.x;
+                let va = f32(crisp_lo(crisp.z)) + e.z;
+                cu = clamp(cu, ua, max(ua, f32(crisp_hi(crisp.y) + 1) - e.y));
+                cv = clamp(cv, va, max(va, f32(crisp_hi(crisp.z) + 1) - e.w));
+            }
+            return sample_crisp_point(cu, cv, dec, sf, crisp);
         }
         return sample_texel_i(i32(floor(su)), i32(floor(sv)), dec, 0u);
     }

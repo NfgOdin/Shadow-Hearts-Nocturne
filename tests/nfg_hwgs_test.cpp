@@ -349,13 +349,13 @@ int main() {
             unpack_batch_vertices(rec.data() + off, 1u, st_c.data(), 40u, cv);
             const auto lo = [](std::uint32_t w) { return static_cast<int>(static_cast<std::int16_t>(w & 0xFFFFu)); };
             const auto hi = [](std::uint32_t w) { return static_cast<int>(static_cast<std::int16_t>(w >> 16u)); };
-            check(cv.size() == 6u && cv[0].crisp == (1u | 2u | 4u | (2u << 3u)) && cv[5].crisp == cv[0].crisp,
+            check(cv.size() == 6u && cv[0].crisp == (1u | 2u | 4u | (2u << 3u) | 32u) && cv[5].crisp == cv[0].crisp,
                   "Crisp: a textured sprite inside its texture clamps both ways, coverage 2 with the alpha test");
             check(lo(cv[0].cu) == 0 && hi(cv[0].cu) == 63 && lo(cv[0].cv) == 0 && hi(cv[0].cv) == 31, "Crisp: texel rect 0..63 x 0..31");
             rec[off + 18] = f2bits(2048.0f);  // 128 texels across a 64 texel texture that repeats: a scrolling layer
             cv.clear();
             unpack_batch_vertices(rec.data() + off, 1u, st_c.data(), 40u, cv);
-            check(cv[0].crisp == (1u | 4u | (2u << 3u)), "Crisp: a repeating texture run past its width is not clamped across");
+            check(cv[0].crisp == (1u | 4u | (2u << 3u) | 32u), "Crisp: a repeating texture run past its width is not clamped across");
             auto st_u = st_c;
             st_u[0] = 16u;  // untextured
             cv.clear();
@@ -371,6 +371,19 @@ int main() {
             cv.clear();
             unpack_batch_vertices(rec.data() + off, 1u, st_b.data(), 40u, cv);
             check(((cv[0].crisp >> 3u) & 3u) == 1u, "Crisp: a blend by the texture's own alpha is coverage 1");
+
+            // Edge limits: 64 x 32 texels over 32 x 16 pixels from (10, 20), two texels to a pixel each way. gs.wgsl keeps
+            // the sample on the last native pixel (41, 35), which reads texel 62 across and 30 down: 2 texels (128/64)
+            // inside the far ends, none inside the near ones.
+            rec[off + 4] = f2bits(10.0f); rec[off + 5] = f2bits(20.0f);
+            rec[off + 6] = f2bits(32.0f); rec[off + 7] = f2bits(16.0f);
+            rec[off + 18] = f2bits(1024.0f); rec[off + 19] = f2bits(512.0f);
+            cv.clear();
+            unpack_batch_vertices(rec.data() + off, 1u, st_c.data(), 40u, cv);
+            check((cv[0].crisp & 32u) != 0u && cv[5].edge == cv[0].edge, "Crisp: a sprite carries its edge limits");
+            check((cv[0].edge & 0xFFu) == 0u && ((cv[0].edge >> 8u) & 0xFFu) == 128u &&
+                  ((cv[0].edge >> 16u) & 0xFFu) == 0u && (cv[0].edge >> 24u) == 128u,
+                  "Crisp: the sample stops on the last native pixel, 2 texels inside the far ends");
         }
 
         // Line (kind=2) + Point (kind=3) each unpack 6 vertices

@@ -743,7 +743,7 @@ WGPURenderPipeline create_pipeline(WGPUDevice device,
     attrs[2].format = WGPUVertexFormat_Float32x4; attrs[2].offset = 24; attrs[2].shaderLocation = 2;
     attrs[3].format = WGPUVertexFormat_Float32;   attrs[3].offset = 40; attrs[3].shaderLocation = 3;
     attrs[4].format = WGPUVertexFormat_Uint32;    attrs[4].offset = 44; attrs[4].shaderLocation = 4;
-    attrs[5].format = WGPUVertexFormat_Uint32x3;  attrs[5].offset = 48; attrs[5].shaderLocation = 5;  // crisp, cu, cv
+    attrs[5].format = WGPUVertexFormat_Uint32x4;  attrs[5].offset = 48; attrs[5].shaderLocation = 5;  // crisp, cu, cv, edge
 
     WGPUVertexBufferLayout vbl = WGPU_VERTEX_BUFFER_LAYOUT_INIT;
     vbl.stepMode = WGPUVertexStepMode_Vertex;
@@ -1129,8 +1129,24 @@ SpriteAxis hd_sprite_axis(float p0, float p1, float t0, float t1, std::uint32_t 
 // SH1 streams its rooms as 16x8 tiles through one 16x16 texture, and a tap past a tile reads the next one (#20). The
 // coverage mode is crisp_coverage's: 2 with the alpha test on, 1 for a blend by the texture's own alpha, else 0.
 struct CrispWords {
-    std::uint32_t crisp = 0, cu = 0, cv = 0;
+    std::uint32_t crisp = 0, cu = 0, cv = 0, edge = 0;
 };
+
+// gs.wgsl keeps an upscaled sprite's sample inside the native pixels it covers: a sample past the last native pixel
+// column or row is moved back onto it. In texels that is a range inside [lo, hi + 1]; this is how far inside each end
+// it sits, in 1/64 texels (one byte, so at most about 4 texels in: looser than gs.wgsl only for art shrunk past that).
+std::uint32_t sprite_edge_bytes(float p0, float p1, float t0, float t1, int lo, int hi) noexcept {
+    if (p1 == p0) return 0u;
+    const float pa = std::ceil(std::min(p0, p1));
+    const float pb = std::max(pa, std::ceil(std::max(p0, p1)) - 1.0f);
+    const auto at = [&](float p) { return t0 + (p - p0) / (p1 - p0) * (t1 - t0); };
+    const float ta = at(pa), tb = at(pb);
+    const float tmin = std::min(ta, tb), tmax = std::max(ta, tb);
+    const auto byte = [](float d) {
+        return static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::lround(d * 64.0f)), 0, 255));
+    };
+    return byte(tmin - static_cast<float>(lo)) | (byte(static_cast<float>(hi + 1) - tmax) << 8u);
+}
 
 CrispWords crisp_of(const std::uint32_t *st, std::uint32_t dec, const float *u, const float *v, int n) noexcept {
     CrispWords w;
@@ -1332,6 +1348,13 @@ std::size_t unpack_batch_vertices(const std::uint32_t *prims,
                 const float tu[2] = {texel_coord(st, u0, q1, false), texel_coord(st, u1, q1, false)};
                 const float tv[2] = {texel_coord(st, v0, q1, true), texel_coord(st, v1, q1, true)};
                 cw = crisp_of(st, dec, tu, tv, 2);
+                if (cw.crisp != 0u) {
+                    const auto lo16 = [](std::uint32_t w) { return static_cast<int>(static_cast<std::int16_t>(w & 0xFFFFu)); };
+                    const auto hi16 = [](std::uint32_t w) { return static_cast<int>(static_cast<std::int16_t>(w >> 16u)); };
+                    cw.edge = sprite_edge_bytes(x0, x1, tu[0], tu[1], lo16(cw.cu), hi16(cw.cu)) |
+                              (sprite_edge_bytes(y0, y1, tv[0], tv[1], lo16(cw.cv), hi16(cw.cv)) << 16u);
+                    cw.crisp |= 32u;
+                }
             }
             // vs_main moves everything half an output pixel so pixel centres sit on the GS's, which puts a sprite edge
             // on a whole GS pixel right through the centre of the first output pixel. One sample counts that pixel as
@@ -1362,7 +1385,7 @@ std::size_t unpack_batch_vertices(const std::uint32_t *prims,
                 v.r = r; v.g = g; v.b = b; v.a = a;
                 v.fog = fog;
                 v.dec = dec;
-                v.crisp = cw.crisp; v.cu = cw.cu; v.cv = cw.cv;
+                v.crisp = cw.crisp; v.cu = cw.cu; v.cv = cw.cv; v.edge = cw.edge;
                 out.push_back(v);
             };
             if (hd_sprite) {

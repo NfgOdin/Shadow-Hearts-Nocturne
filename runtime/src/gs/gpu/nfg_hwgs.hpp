@@ -48,8 +48,10 @@ struct HwgsVertex {
     std::uint32_t dec = 0xFFFFFFFFu;
     // HD Crisp-AA for 2D art the game samples point by point (crisp_of in nfg_hwgs.cpp, as gs.wgsl's crisp_aa_sprite):
     // bit 0 the shape is 2D art, bits 1 and 2 clamp the taps to its texel columns and rows, bits 3 and 4 the coverage mode.
-    // cu and cv: first and last texel column and row, as int16 pairs (low half first).
-    std::uint32_t crisp = 0, cu = 0, cv = 0, pad = 0;
+    // cu and cv: first and last texel column and row, as int16 pairs (low half first). Bit 5 (sprites only): edge holds
+    // how far inside those texels gs.wgsl keeps a sprite's sample (its last native pixel column and row), in 1/64 texels,
+    // one byte each: from the first column, from past the last column, from the first row, from past the last row.
+    std::uint32_t crisp = 0, cu = 0, cv = 0, edge = 0;
 };
 static_assert(sizeof(HwgsVertex) == 64, "HwgsVertex must stay 64 bytes for WebGPU vertex layout");
 
