@@ -9,6 +9,7 @@
 #include "psx/backdrop_canvas.hpp"
 #include "psx/spu.hpp"
 #include "psx/state.hpp"
+#include "../host/psx_rewind.hpp"
 #include "psx/system.hpp"
 
 #include <algorithm>
@@ -1321,6 +1322,57 @@ void test_gpu_thread_matches_direct() {
 
 }  // namespace
 
+// Rewind ring (host/psx_rewind.hpp): real PS1 states go in, each comes back out byte for byte, newest first.
+void test_rewind_ring() {
+    auto sys = std::make_unique<psx::System>();
+    auto gpu = std::make_unique<psx::Gpu>();
+    psx::Mdec mdec;
+    psx::Spu spu;
+    sys->gpu = gpu.get();
+    sys->mdec = &mdec;
+    sys->spu = &spu;
+    psx_rewind::Ring ring(4);
+    std::vector<std::vector<std::uint8_t>> states;
+    for (int i = 0; i < 6; ++i) {
+        sys->cpu.r[16] = 0x1000u + static_cast<std::uint32_t>(i);
+        sys->mem.ram[0x2000 + i * 3] = static_cast<std::uint8_t>(0x40 + i);
+        for (int k = 0; k < 64; ++k) gpu->vram[5000 + i * 97 + k] = static_cast<std::uint16_t>(i * 7 + k);
+        std::vector<std::uint8_t> st;
+        psx::save_state_to_memory(st, *sys, *gpu, mdec, spu);
+        states.push_back(st);
+        ring.push(std::move(st));
+    }
+    check_eq("Rewind: ring keeps only its four newest points", static_cast<std::uint32_t>(ring.points()), 4u);
+    check_eq("Rewind: differences are far smaller than whole states", ring.bytes() < states[5].size() + states[5].size() / 4 ? 1u : 0u, 1u);
+    std::vector<std::uint8_t> out;
+    bool exact = true;
+    for (int i = 5; i >= 2; --i) {
+        if (!ring.pop(out) || out != states[static_cast<std::size_t>(i)]) exact = false;
+    }
+    check_eq("Rewind: points 5, 4, 3, 2 come back byte for byte", exact ? 1u : 0u, 1u);
+    check_eq("Rewind: empty after the last point", ring.pop(out) ? 1u : 0u, 0u);
+
+    if (psx::load_state_from_memory(states[3].data(), states[3].size(), *sys, *gpu, mdec, spu)) {
+        check_eq("Rewind: a popped state loads", sys->cpu.r[16], 0x1003u);
+    } else {
+        check_eq("Rewind: a popped state loads", 0u, 1u);
+    }
+
+    psx_rewind::Ring sized(8);
+    sized.push(std::vector<std::uint8_t>{1, 2, 3});
+    sized.push(std::vector<std::uint8_t>{9, 9, 9, 9, 9});
+    sized.push(std::vector<std::uint8_t>{9, 9, 7, 9, 9});
+    std::vector<std::uint8_t> a, b, c;
+    sized.pop(a);
+    sized.pop(b);
+    sized.pop(c);
+    check_eq("Rewind: a size change between points still rebuilds", (a == std::vector<std::uint8_t>{9, 9, 7, 9, 9} &&
+              b == std::vector<std::uint8_t>{9, 9, 9, 9, 9} && c == std::vector<std::uint8_t>{1, 2, 3}) ? 1u : 0u, 1u);
+    std::vector<std::uint8_t> junk{0, 0xFF, 0xFF, 0xFF, 0x7F, 0x01, 0, 0, 0, 0x55};
+    std::vector<std::uint8_t> to;
+    check_eq("Rewind: a difference that runs past its base is refused", psx_rewind::Ring::apply(std::vector<std::uint8_t>(8, 0), junk, to) ? 1u : 0u, 0u);
+}
+
 int main() {
     test_gpu_stream_tracker();
     test_gpu_thread_matches_direct();
@@ -1350,6 +1402,7 @@ int main() {
     test_state_load_rollback();
     test_memcard_unopenable_kept();
     test_memcard_slot2();
+    test_rewind_ring();
 
     if (g_failures != 0) {
         std::fprintf(stderr, "nfg_psxgpuspu_test FAILED (%d failure(s))\n", g_failures);

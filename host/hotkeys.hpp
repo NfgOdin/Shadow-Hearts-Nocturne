@@ -46,6 +46,7 @@ struct HotkeyConfig {
     std::uint16_t quickload_pad  = 0u;
     std::uint16_t photo_pad      = 0u;
     std::uint16_t screenshot_pad = 0u;
+    std::uint16_t rewind_pad     = 0u;  // Koudelka only: hold to rewind
 
     // Keyboard chords (human-readable chord strings, e.g. "F1", "F3", "Tab", "Ctrl+Shift+A", "" = unbound)
     // Note: F5-F8 are reserved for Lua Mods & Co-op; built-in direct-slot quick-save/load uses Ctrl/Shift+Numpad 0-9.
@@ -57,6 +58,7 @@ struct HotkeyConfig {
     std::string quickload_kb;
     std::string photo_kb      = "F4";
     std::string screenshot_kb = "F12";
+    std::string rewind_kb;              // Koudelka only: hold to rewind; unbound until the player sets it
 };
 
 namespace detail {
@@ -286,6 +288,7 @@ inline void apply_ini_setting(HotkeyConfig &cfg, std::string_view key_raw, std::
     else if (k == "hotkey_quickload_pad") cfg.quickload_pad = parse_pad_chord(v, cfg.quickload_pad);
     else if (k == "hotkey_photo_pad") cfg.photo_pad = parse_pad_chord(v, cfg.photo_pad);
     else if (k == "hotkey_screenshot_pad") cfg.screenshot_pad = parse_pad_chord(v, cfg.screenshot_pad);
+    else if (k == "hotkey_rewind_pad") cfg.rewind_pad = parse_pad_chord(v, cfg.rewind_pad);
     else if (k == "hotkey_menu_kb") cfg.menu_kb = (detail::to_lower_ascii(v) == "none") ? "" : v;
     else if (k == "hotkey_ffw_toggle_kb") cfg.ffw_toggle_kb = (detail::to_lower_ascii(v) == "none") ? "" : v;
     else if (k == "hotkey_ffw_hold_kb") cfg.ffw_hold_kb = (detail::to_lower_ascii(v) == "none") ? "" : v;
@@ -293,6 +296,7 @@ inline void apply_ini_setting(HotkeyConfig &cfg, std::string_view key_raw, std::
     else if (k == "hotkey_quickload_kb") cfg.quickload_kb = (detail::to_lower_ascii(v) == "none") ? "" : v;
     else if (k == "hotkey_photo_kb") cfg.photo_kb = (detail::to_lower_ascii(v) == "none") ? "" : v;
     else if (k == "hotkey_screenshot_kb") cfg.screenshot_kb = (detail::to_lower_ascii(v) == "none") ? "" : v;
+    else if (k == "hotkey_rewind_kb") cfg.rewind_kb = (detail::to_lower_ascii(v) == "none") ? "" : v;
 }
 
 inline void parse_ini_text(std::string_view text, HotkeyConfig &cfg) {

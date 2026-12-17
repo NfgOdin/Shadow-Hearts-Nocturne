@@ -268,8 +268,9 @@ constexpr int kPsxBindActions[] = {
 constexpr int kPsxBindCount = static_cast<int>(std::size(kPsxBindActions));
 constexpr int kPsxQuickSaveKbRow = kPsxBindCount + 0;
 constexpr int kPsxQuickLoadKbRow = kPsxBindCount + 1;
-constexpr int kPsxResetKeysRow = kPsxBindCount + 2;
-constexpr int kPsxControlsRowCount = kPsxBindCount + 3;
+constexpr int kPsxRewindKbRow = kPsxBindCount + 2;
+constexpr int kPsxResetKeysRow = kPsxBindCount + 3;
+constexpr int kPsxControlsRowCount = kPsxBindCount + 4;
 constexpr int kPsxTrophiesRowCount = 50;
 
 inline bool psx_video_row_is_beta(int orig_row) noexcept {

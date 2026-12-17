@@ -24,6 +24,8 @@ int main() {
     CHECK(cfg.quickload_pad == 0u);
     CHECK(cfg.quicksave_kb.empty());
     CHECK(cfg.quickload_kb.empty());
+    CHECK(cfg.rewind_pad == 0u);  // Koudelka rewind: unbound until the player sets it
+    CHECK(cfg.rewind_kb.empty());
     CHECK(format_pad_chord(cfg.menu_pad) == "Start+Select");
     CHECK(format_pad_chord(cfg.ffw_toggle_pad) == "L3");
     CHECK(format_pad_chord(cfg.ffw_hold_pad) == "R3");
@@ -87,6 +89,13 @@ int main() {
     CHECK(from_ini.menu_pad == (kL1 | kL2 | kR1 | kR2 | kStart | kSelect));
     CHECK(from_ini.ffw_toggle_pad == kR3);
     CHECK(from_ini.ffw_hold_pad == kL3);
+    HotkeyConfig rewind_ini;
+    parse_ini_text("hotkey_rewind_kb = Backspace\nhotkey_rewind_pad = L2+Select\n", rewind_ini);
+    CHECK(rewind_ini.rewind_kb == "Backspace");
+    CHECK(rewind_ini.rewind_pad == (kL2 | kSelect));
+    parse_ini_text("hotkey_rewind_kb = none\nhotkey_rewind_pad = none\n", rewind_ini);
+    CHECK(rewind_ini.rewind_kb.empty());
+    CHECK(rewind_ini.rewind_pad == 0u);
 
     // 6. Keyboard chord formatting & reservation helpers
     CHECK(is_modifier_key_name("Left Ctrl"));

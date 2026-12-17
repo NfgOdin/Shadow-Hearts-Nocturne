@@ -30,6 +30,7 @@
 #include "achievements.hpp"
 #include "psx_game_state.hpp"
 #include "psx_mod_pad.hpp"
+#include "psx_rewind.hpp"
 #include "psx_model_swap.hpp"
 #include "ra_engine.hpp"
 #include "ra_memory.hpp"
@@ -1217,6 +1218,13 @@ int main(int argc, char **argv) {
     };
 
     SDL_GameController *controller = nullptr;
+    // Rewind (host/psx_rewind.hpp): a point every 30 frames while a rewind key is bound; holding it steps back.
+    psx_rewind::Ring rewind_ring;
+    SDL_Scancode rewind_kb_scancode = SDL_SCANCODE_UNKNOWN;
+    bool rewind_was_held = false;
+    bool rewind_refresh = false;  // one silent frame after a step back so the picture shows the restored point
+    double rewind_next_pop = 0.0;
+    std::uint64_t rewind_last_frame = 0;
     for (int i = 0; i < SDL_NumJoysticks(); ++i) {
         if (SDL_IsGameController(i)) {
             controller = SDL_GameControllerOpen(i);
@@ -2232,6 +2240,9 @@ int main(int argc, char **argv) {
                 show_toast(std::string("Press key/chord for ") +
                            (row == kPsxQuickSaveKbRow ? "Quick Save" : "Quick Load") +
                            " (Backspace/Del clears, Esc cancels)");
+            } else if (row == kPsxRewindKbRow) {
+                capturing_key_row = row;
+                show_toast(nocturne::i18n::tr("qm.keys.rewind_capture", "Press a key for Rewind (Backspace or Delete clears, Esc cancels)"));
             } else if (row == kPsxResetKeysRow) {
                 capturing_key_row = -1;
                 std::vector<int> changed;
@@ -2241,9 +2252,11 @@ int main(int argc, char **argv) {
                 }
                 vex.hotkeys.quicksave_kb.clear();
                 vex.hotkeys.quickload_kb.clear();
+                vex.hotkeys.rewind_kb.clear();
                 g_psx_hotkeys = vex.hotkeys;
                 keys_text = keymap::with_setting(keys_text, "hotkey_quicksave_kb", "none");
                 keys_text = keymap::with_setting(keys_text, "hotkey_quickload_kb", "none");
+                keys_text = keymap::with_setting(keys_text, "hotkey_rewind_kb", "none");
                 persist_keys();
                 show_toast("Restored Default Keyboard Bindings");
             }
@@ -2423,8 +2436,11 @@ int main(int argc, char **argv) {
                               vex.hotkeys.quicksave_kb.empty() ? nocturne::i18n::tr("qm.keys.unbound", "Unbound") : vex.hotkeys.quicksave_kb});
         v.key_rows.push_back({nocturne::i18n::tr("qm.keys.quickload_kb", "Quick Load Hotkey"),
                               vex.hotkeys.quickload_kb.empty() ? nocturne::i18n::tr("qm.keys.unbound", "Unbound") : vex.hotkeys.quickload_kb});
+        v.key_rows.push_back({nocturne::i18n::tr("qm.keys.rewind_kb", "Rewind Hotkey (hold)"),
+                              vex.hotkeys.rewind_kb.empty() ? nocturne::i18n::tr("qm.keys.unbound", "Unbound") : vex.hotkeys.rewind_kb});
         if (capturing_key_row >= 0) {
-            v.key_note = (capturing_key_row == kPsxQuickSaveKbRow || capturing_key_row == kPsxQuickLoadKbRow)
+            v.key_note = (capturing_key_row == kPsxQuickSaveKbRow || capturing_key_row == kPsxQuickLoadKbRow ||
+                          capturing_key_row == kPsxRewindKbRow)
                 ? "Press any key or chord (Backspace/Del to clear, Esc to cancel)..."
                 : "Press a new key to bind (Esc to cancel)...";
         }
@@ -3354,11 +3370,14 @@ int main(int argc, char **argv) {
                         capturing_key_row = -1;
                         qm.stop_capture();
                         show_toast("Rebind Cancelled");
-                    } else if (capturing_key_row == kPsxQuickSaveKbRow || capturing_key_row == kPsxQuickLoadKbRow) {
+                    } else if (capturing_key_row == kPsxQuickSaveKbRow || capturing_key_row == kPsxQuickLoadKbRow ||
+                               capturing_key_row == kPsxRewindKbRow) {
                         const bool is_qs = (capturing_key_row == kPsxQuickSaveKbRow);
-                        const char *ini_key = is_qs ? "hotkey_quicksave_kb" : "hotkey_quickload_kb";
-                        const char *label = is_qs ? "Quick Save Hotkey" : "Quick Load Hotkey";
-                        std::string &target = is_qs ? vex.hotkeys.quicksave_kb : vex.hotkeys.quickload_kb;
+                        const bool is_rw = (capturing_key_row == kPsxRewindKbRow);
+                        const char *ini_key = is_rw ? "hotkey_rewind_kb" : is_qs ? "hotkey_quicksave_kb" : "hotkey_quickload_kb";
+                        const std::string rw_label = nocturne::i18n::tr("qm.keys.rewind_kb", "Rewind Hotkey (hold)");
+                        const char *label = is_rw ? rw_label.c_str() : is_qs ? "Quick Save Hotkey" : "Quick Load Hotkey";
+                        std::string &target = is_rw ? vex.hotkeys.rewind_kb : is_qs ? vex.hotkeys.quicksave_kb : vex.hotkeys.quickload_kb;
                         if (sym == SDLK_BACKSPACE || sym == SDLK_DELETE) {
                             target.clear();
                             g_psx_hotkeys = vex.hotkeys;
@@ -3450,6 +3469,13 @@ int main(int argc, char **argv) {
                         kdl_chimes.trigger(ui_chimes::Kind::Trouble);
                         show_toast(slot_load_failed_text(cfg.save_slot));
                     }
+                } else if (!menu_open && !photo_mode && !vex.hotkeys.rewind_kb.empty() &&
+                           nocturne::hotkeys::kb_chord_matches(
+                               vex.hotkeys.rewind_kb, SDL_GetScancodeName(ev.key.keysym.scancode),
+                               (ev.key.keysym.mod & KMOD_CTRL) != 0,
+                               (ev.key.keysym.mod & KMOD_SHIFT) != 0,
+                               (ev.key.keysym.mod & KMOD_ALT) != 0)) {
+                    rewind_kb_scancode = ev.key.keysym.scancode;  // held until this key comes up
                 } else if (sym == SDLK_F11 || (alt && sym == SDLK_RETURN)) {
                     cfg.fullscreen = !cfg.fullscreen;
                     SDL_SetWindowFullscreen(window, cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
@@ -3893,13 +3919,48 @@ int main(int argc, char **argv) {
             }
         }
 
+        // Rewind: while the key is held, step back one point (half a second) every 0.1 s.
+        const bool rewind_bound = !vex.hotkeys.rewind_kb.empty() || vex.hotkeys.rewind_pad != 0u;
+        if (rewind_kb_scancode != SDL_SCANCODE_UNKNOWN && !kb[rewind_kb_scancode]) rewind_kb_scancode = SDL_SCANCODE_UNKNOWN;
+        // PSX_TEST_REWIND=<from>-<to> holds rewind for those display frames (counted from launch), for scripted runs.
+        static const auto rewind_test = []() {
+            std::pair<long, long> r{-1, -1};
+            if (const char *e = std::getenv("PSX_TEST_REWIND")) std::sscanf(e, "%ld-%ld", &r.first, &r.second);
+            return r;
+        }();
+        static long rewind_loop = 0;
+        const bool rewind_test_held = rewind_test.first >= 0 && rewind_loop >= rewind_test.first && rewind_loop < rewind_test.second;
+        ++rewind_loop;
+        const bool rewind_held = (rewind_bound || rewind_test.first >= 0) && !menu_open && !photo_mode &&
+            (rewind_test_held || rewind_kb_scancode != SDL_SCANCODE_UNKNOWN ||
+             nocturne::hotkeys::pad_chord_active(g_psx_raw_pad_mask, vex.hotkeys.rewind_pad));
+        if (rewind_held && !rewind_was_held) {
+            if (coop_session.active()) {
+                show_toast(nocturne::i18n::tr("qs.rewind_coop", "Rewind is off in co-op"));
+            } else if (rewind_ring.points() == 0) {
+                show_toast(nocturne::i18n::tr("qs.rewind_none", "Nothing to rewind to yet"));
+            }
+        }
+        rewind_was_held = rewind_held;
+        const bool rewinding = rewind_held && !coop_session.active();
+        if (rewinding && !rewind_refresh && steady_seconds() >= rewind_next_pop) {
+            std::vector<std::uint8_t> point;
+            if (rewind_ring.pop(point) && psx::load_state_from_memory(point.data(), point.size(), sys, gpu, mdec, spu)) {
+                sound_pipe.flush();
+                rewind_refresh = true;
+                rewind_last_frame = sys.frame_count;
+                std::fprintf(stderr, "[rewind] back to frame %llu (%zu points left, %zu KB)\n",
+                             static_cast<unsigned long long>(sys.frame_count), rewind_ring.points(), rewind_ring.bytes() / 1024u);
+            }
+            rewind_next_pop = steady_seconds() + 0.1;
+        }
         const bool psave_on = (cfg.power_save != 0) && !coop_session.active();
         const bool idle_minimized = psave_on && win_minimized;
         const bool idle_unfocused = psave_on && !win_minimized && !win_focused;
         const bool coop_holding = coop_session.active() && coop_session.hold_emulation_frame();
         const bool emu_paused = (!coop_session.active() && menu_open) || idle_minimized ||
                                 (!coop_session.active() && photo_mode && photo_frozen && !photo_step_once) ||
-                                coop_holding;
+                                coop_holding || (rewinding && !rewind_refresh);
         if (coop_session.active()) {
             static bool prev_coop_holding = false;
             if (coop_holding != prev_coop_holding) {
@@ -3910,7 +3971,9 @@ int main(int argc, char **argv) {
         bool did_coop_catchup = false;
         if (!emu_paused) {
             int steps = 1;
-            if (photo_mode && photo_step_once) {
+            if (rewind_refresh) {
+                steps = 1;
+            } else if (photo_mode && photo_step_once) {
                 steps = 1;
                 photo_step_once = false;
             } else if (coop_session.active() && coop_session.wants_catchup_step()) {
@@ -3956,7 +4019,7 @@ int main(int argc, char **argv) {
                         kdl_take.reset();
                     }
                 }
-                suppress_catchup_audio = did_coop_catchup && (s + 1 < steps);
+                suppress_catchup_audio = (did_coop_catchup && (s + 1 < steps)) || rewind_refresh;
                 if (s > 0 && coop_session.active()) {
                     coop::PadSample lp2{};
                     lp2.frame = static_cast<std::uint32_t>(sys.frame_count);
@@ -4051,6 +4114,18 @@ int main(int argc, char **argv) {
             }
             gpu_link.sync();
             suppress_catchup_audio = false;
+            if (rewind_refresh) {
+                rewind_refresh = false;
+            } else if ((rewind_bound || rewind_test.first >= 0) && !coop_session.active()) {
+                if (sys.frame_count < rewind_last_frame) rewind_last_frame = sys.frame_count;  // a state load went back
+                if (sys.frame_count >= rewind_last_frame + 30u) {
+                    std::vector<std::uint8_t> point;
+                    if (psx::save_state_to_memory(point, sys, gpu, mdec, spu)) rewind_ring.push(std::move(point));
+                    rewind_last_frame = sys.frame_count;
+                }
+            } else if (rewind_ring.points() != 0) {
+                rewind_ring.clear();  // unbound or co-op: no memory held for it
+            }
             {
                 // A disc change (automatic at a disc break, or the F1 "Active Disc" row) shows which disc went in.
                 static bool lid_was_open = false;
