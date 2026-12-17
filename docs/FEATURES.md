@@ -70,7 +70,7 @@ What real hardware does better: it's accurate by definition, with no recompilati
 - The UI comes in 10 languages: English, Spanish, Italian, French, German, Brazilian Portuguese, Japanese, Russian, Korean and Simplified Chinese. Switch with the flag button in the title bar; the `F1` menu and trophy pop-ups follow. To fix or add a language, see [LOCALIZATION.md](LOCALIZATION.md).
 - The library shelves your own PDFs and CBZs (manga, guides, novels, anything) from `library\`, plus manuals on each game's page, with a built-in reader.
 - Soul Tarot (Beta) has 602 cards: 69 from Koudelka, 150 from SH1, 235 from Covenant and 148 from FTNW, covering the main cast, NPCs, monsters and bosses, plus 12 crest spells. The art is drawn in code by default, and card art packs can replace it. There's a card viewer, a 20-card Judgment Ring duel in the launcher, NPC duels in game (`Square`), and cards that drop from battles and trophies in all four games.
-- **Updates** (the `↻` icon) switches between Stable, Nightly and Dev. **Settings -> Advanced & Maintenance** has disc health and repair tools. **Mods & Packs** (shown with Beta on) has HD packs, the mod catalog, texture extraction and upscaling, the Director's Cut audio switch, save bundle export and a screenshot viewer.
+- **Updates** (the `↻` icon) switches between Stable, Nightly and Dev, and with Beta on and an NVIDIA RTX card it can build the NFG-RTX special build. **Settings -> Advanced & Maintenance** has disc health and repair tools. **Mods & Packs** (shown with Beta on) has HD packs, the mod catalog, texture extraction and upscaling, the Director's Cut audio switch, save bundle export and a screenshot viewer.
 
 ### Koudelka
 
@@ -78,7 +78,7 @@ What real hardware does better: it's accurate by definition, with no recompilati
 - **F1 -> Settings -> Graphics** and **Post-FX** have FXAA, AMD FSR 1.0, AMD CAS, bloom, vignette, 24-bit de-dithering, scanlines, and five presets (Raw PS1, Gothic Noir, Crisp Classic, Vibrant HD, Candlelight).
 - Model swaps (Beta) take a glTF 2.0 `.glb` with up to 96 bones and drive it from the game's 16-bone skeleton. They use the game's camera and room lighting, find Koudelka, Edward and James by their palettes even in battles, and draw battle weapons at the right depth. Koudelka only, D3D11 only, safe in co-op.
 - More Beta options: GPU Thread draws on a second CPU core for a much faster Turbo, Background Upscaling smooths the painted rooms above 1x, Save Point Hint tells you which button saves in a save room, Examine Hint shows when the spot you face can be examined, Item Descriptions shows what the highlighted item does right in the item list, read from your disc, Quick Map opens the map with a tap of R3 while you walk, and Take From Party lets you equip an item another character has on.
-- The SPU runs at its native 44.1 kHz with the hardware Gaussian interpolation, pitch modulation, the noise generator, and the reverb unit driven by the game's own presets. XA voice survives co-op checkpoints. Time-stretching is there for frame drops. There are 50 trophies and 10 save state slots, the memory card is written safely in the background, and disc swaps happen on their own.
+- The SPU runs at its native 44.1 kHz with the hardware Gaussian interpolation, pitch modulation, the noise generator, and the reverb unit driven by the game's own presets. XA voice survives co-op checkpoints. Time-stretching is there for frame drops. There are 50 trophies and 10 save state slots, a Rewind Hotkey (hold it to step back up to 20 seconds), the memory card is written safely in the background, and disc swaps happen on their own.
 
 ### Shadow Hearts, Covenant and From the New World
 
@@ -122,7 +122,7 @@ Mod Studio (`Launch Mod Studio.cmd`) is a separate desktop tool with 8 tabs: rul
 - The `F1` menu (or `Start+Select`, or `Guide`) works the same on PS1 and PS2: graphics, audio (master, BGM, SFX, chimes, output device, time-stretch), controls and co-op, mods, a save state browser with thumbnails, photo mode and the RetroAchievements list. On Koudelka the menu buttons don't reach the game, so `Start+Select` doesn't soft-reset it.
 - Achievements come from [RetroAchievements](https://retroachievements.org), in casual mode only (Beta, off in co-op). Log in once on the launcher's RetroAchievements page; the password goes to RetroAchievements and only the login token is kept, encrypted on your PC. Koudelka, Shadow Hearts and Covenant have sets; From the New World has none yet. Unlocks pop up in game with a chime and a screenshot, and the launcher shows your list with RetroAchievements' badges and points. If one doesn't unlock the way it should, report it on our GitHub, not to RetroAchievements: their set makers can't fix problems in this port.
 - **Button Icons** (Beta) shows Xbox, PlayStation, Nintendo or generic buttons in our in-game menus, depending on the controller you use.
-- Every game has 10 save state slots. `F12` saves a PNG of just the game to `games\<slug>\screenshots\`.
+- Every game has 10 save state slots, and **Undo Last Load** in the `F1` menu puts the game back as it was before a load. `F12` saves a PNG of just the game to `games\<slug>\screenshots\`.
 
 ## Background
 

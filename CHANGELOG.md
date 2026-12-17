@@ -4,6 +4,64 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Undo Last Load, and rewind in Koudelka
+
+- **Undo Last Load** is a new row in the `F1` main menu, in all four games. Loaded the wrong save state? It puts the game back as it was just before the load. Use it again to go back to the state you loaded. It's off during co-op.
+- **Koudelka can rewind.** Bind **Rewind Hotkey (hold)** under **F1 -> Settings -> Controls & Disc -> Remap Keyboard & Mouse Controls**, then hold the key to step back up to 20 seconds. It has no key until you set one.
+
+### Koudelka (Beta): Quick Map, Examine Hint, Take From Party and mastery gauges
+
+- **Quick Map**: tap R3 while you walk and the map opens; tap again to go back. Holding R3 still fast-forwards.
+- **Examine Hint**: a prompt shows when the spot you face can be examined or opened, and over items still lying in the room until you take them.
+- **Take From Party**: in Equip, pick a greyed item another character has on and it moves over.
+- The Durability Mod shows spell and weapon mastery: how many more attacks or casts reach the next level (**Mastery as Points** in the mod's settings brings back raw points). Its gauges now show for the whole party in the menu, fade in for a few seconds when durability changes, and stay up for their full time with Fast Forward on.
+- Key items such as the Mask and Daniel's arm show their own descriptions.
+- The prompts, Quick Map and Take From Party follow the buttons you set in the game's own Config. The Save Point Hint only shows in save rooms now, not under every room name.
+- All off by default. Turn them on under **F1 -> Settings -> Controls & Disc** or in the launcher's Koudelka settings, with Beta on.
+- Beta card drops and the level in save info work again on the later discs.
+
+### Hardware GS (Beta)
+
+- With **HD Crisp-AA** on, Shadow Hearts' pre-rendered rooms are smoothed the way the software renderer does it, instead of showing blocky texels, and without a faint grid along the tile edges.
+- From the New World keeps its contrast pass on the graphics card instead of handing it back every frame: 9 to 13% less GPU time per frame at 4x with MSAA 4x on an RTX 2050 laptop, with the same picture.
+- From the New World also stops preparing two textures again every frame.
+
+### PS2 fixes
+
+- Rare IOP hangs and out of range reads found in an audit of the PS2 thread, vblank, SIF and sound code are fixed. No game is known to have hit them.
+- A picture a game copies inside video memory with a different copy order no longer comes out mirrored.
+- In widescreen with the HUD kept in the 4:3 area, window backgrounds and other full-screen shapes are no longer cut short at both sides.
+- Changing the resolution scale in the `F1` menu shows right away, not after the menu closes.
+- Opening the menu with `Start+Select` no longer lets a stray Start or Select reach the game when you let go.
+
+### Koudelka fixes
+
+- A graphics driver reset or a laptop GPU switch no longer crashes the game; it carries on.
+- Deleting a save slot only says it worked when the save is really gone.
+- `keys.ini` is written to a new file and swapped in, so a crash or a full disk can't leave it half written.
+
+### Launcher, Updater and setup
+
+- **Quick Update** with a game still open now asks you to close the game first, instead of closing the launcher and leaving the update half done.
+- If an update can't replace the engine files, it puts everything back as it was and reopens the launcher so you can try again.
+- Setup finds and builds your discs in folders with accented or non-English names, and mods, texture packs, books and install folders named in any language no longer stop the launcher from opening.
+- A setting that can't be saved (read-only folder or full disk) now says so instead of showing as saved, for both `keys.ini` and `launcher.ini`.
+- Changing a setting in the launcher while a game is open no longer resets what you changed in the game's `F1` menu.
+- Picking a file that isn't a memory card in the Memory Card Suite gives a clear message instead of freezing or closing the launcher, and a damaged card pack can no longer make the launcher use huge amounts of memory.
+- Co-op only replaces your campaign memory card with a real, whole memory card.
+- A mod with a locked or not yet downloaded folder no longer closes the game at start.
+- Updating to a dev branch no longer leaves the PS2 games on the software renderer. If F10 shows "Software" after updating to NfgOdin, update again.
+- **Special Builds** (Beta, NVIDIA RTX cards): Launcher Settings and Updates can build NFG-RTX (DLSS, Reflex, ray tracing) on your PC. NVIDIA Streamline and Microsoft's shader compiler are downloaded only if you pick it. Set it to Off to go back to Nightly.
+
+### Credits
+
+- Zarukyun joins Feature & Idea Architects for the Koudelka ideas behind Item Descriptions, Quick Map, Examine Hint, Take From Party and the mastery gauges.
+
+### For contributors
+
+- Input recordings now note the widescreen camera and 60 FPS gameplay, so headless replays play the same game, and a replay uses the recording's own memory card in memory only, never writing the player's card. Recordings also note mods and cheats that change the game, and a replay says when they're the likely reason it went another way.
+- AI Player: plugin pictures no longer stall Koudelka, and the bridge has watch, press and picture commands.
+
 ### Covenant: Foliage Sway
 
 - **Foliage Sway (Beta)**: a slow, gentle breeze moves the leaves, ferns and branch sprigs in Covenant's forests. Everything else stays still, rocks included. It covers the leaf textures found so far.
