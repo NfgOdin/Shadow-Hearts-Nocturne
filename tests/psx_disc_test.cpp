@@ -222,6 +222,28 @@ void test_4disc_manifest_commands_and_autoswap() {
     sys.cdrom.tick(sys, 1500000u);
     check_eq("Auto-swapped to Disc 3 after DISK/DISK3.TX8 + Stop", static_cast<std::uint32_t>(sys.cdrom.active_disc()), 3u);
 
+    // Init sets mode 20h (psx-spx "Init - Command 0Ah"), whatever Setmode said before.
+    const auto command = [&](std::uint8_t cmd, std::initializer_list<std::uint8_t> params) {
+        std::vector<std::vector<std::uint8_t>> replies;
+        sys.cdrom.write_reg(sys, 0, 0);
+        for (std::uint8_t p : params) sys.cdrom.write_reg(sys, 2, p);
+        sys.cdrom.write_reg(sys, 1, cmd);
+        for (int step = 0; step < 20; ++step) {
+            sys.cdrom.tick(sys, 10000u);
+            std::vector<std::uint8_t> r;
+            sys.cdrom.write_reg(sys, 0, 0);
+            while (sys.cdrom.read_reg(0) & 0x20u) r.push_back(sys.cdrom.read_reg(1));
+            if (!r.empty()) replies.push_back(r);
+            sys.cdrom.write_reg(sys, 0, 1); sys.cdrom.write_reg(sys, 3, 0x1Fu);
+        }
+        return replies;
+    };
+    (void)command(0x0Eu, {0xA0u});        // Setmode(A0h)
+    (void)command(0x0Au, {});             // Init
+    const auto gp = command(0x0Fu, {});   // Getparam: stat, mode, 0, file, channel
+    check_eq("Getparam replies once after Init", static_cast<std::uint32_t>(gp.size()), 1u);
+    check_eq("Init sets mode 20h", gp.empty() || gp[0].size() < 2 ? 0xFFu : gp[0][1], 0x20u);
+
     fs::remove_all(tmp_dir, ec);
 }
 

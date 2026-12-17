@@ -1186,7 +1186,9 @@ void Cdrom::execute_command(System &sys, std::uint8_t cmd) {
         playing_cdda_ = false;
         realtime_av_reading_ = false;
         active_str_ = {};
-        mode_ = 0;
+        // psx-spx, cdromdrive.md "Init - Command 0Ah": Sets mode=20h. Koudelka's battle load retry sends no
+        // Setmode and only recovers with the 20h bit set; left in mode 0 it re-reads the same files forever.
+        mode_ = 0x20u;
         motor_on_ = true;
         queue_irq(3, {st}, kCmdAckDelay);
         queue_irq(2, {status_byte()}, kSeekCompleteDelay);
