@@ -567,6 +567,8 @@ std::uint32_t video_options() { return g_video_options.load(std::memory_order_re
 std::atomic<bool> g_true_widescreen_active{false};
 std::atomic<std::uint32_t> g_true_widescreen_scale_bits{0x3F800000u};  // S = (4/3) / A_target (1.0f when inactive)
 std::atomic<std::uint32_t> g_true_widescreen_clip_bits{0x40000000u};   // 2.0f * S (2.0f at 4:3, 1.5f at 16:9, ~1.143f at 21:9, 0.75f at 32:9)
+// A replay sets the widescreen camera and 60 FPS gameplay as the recording holds them (quick_keys.inc); the host's own settings wait.
+std::atomic<bool> g_replay_sets_video{false};
 std::atomic<bool> g_photo_hide_hud{false};
 std::atomic<std::uint32_t> g_hud_pillar_scale_bits{0x3F800000u};
 std::atomic<bool> g_fmv_keep_43_active{false};
@@ -638,6 +640,7 @@ void set_video_params(const VideoParams &params) {
     g_hud_pillar_scale_bits.store(std::bit_cast<std::uint32_t>(hud_scale), std::memory_order_relaxed);
     const float clamped_lod = std::clamp(params.lod_bias, -2.0f, 2.0f);
     g_lod_bias_fixed.store(static_cast<std::int32_t>(std::lround(clamped_lod * 16.0f)), std::memory_order_relaxed);
+    if (g_replay_sets_video.load(std::memory_order_relaxed)) return;
     const float target_a = effective_target_aspect(params, params.window_aspect);
     const bool wide_mode = params.true_widescreen && params.aspect_mode != 0 && target_a > (4.0f / 3.0f + 0.01f);
     if (!wide_mode) {
@@ -726,12 +729,17 @@ void bind_game_dll_60fps_flag(volatile std::uint8_t *flag) {
     if (flag) *flag = g_gameplay_60fps_active.load(std::memory_order_relaxed) ? 1u : 0u;
 }
 
-void set_gameplay_60fps_active(bool on) {
+void apply_gameplay_60fps(bool on) {
     g_gameplay_60fps_active.store(on, std::memory_order_relaxed);
     ee::live::set_gameplay_60fps_flag(on);
     if (volatile std::uint8_t *flag = g_game_dll_60fps_flag.load(std::memory_order_acquire)) {
         *flag = on ? 1u : 0u;
     }
+}
+
+void set_gameplay_60fps_active(bool on) {
+    if (g_replay_sets_video.load(std::memory_order_relaxed)) return;
+    apply_gameplay_60fps(on);
 }
 
 bool true_widescreen_active() {

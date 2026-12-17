@@ -189,6 +189,9 @@ void flush_memory_card(bool hurry = false);
 // A copy of the memory card as the game sees it now (the file may be up to 50 frames behind). false when no card is in use. With
 // wait false the card is given up after a moment if a card command holds it. slot 0 is memory card slot 1, slot 1 is slot 2.
 bool memory_card_image(std::vector<std::uint8_t> &out, bool wait, int slot = 0);
+// For a replay: the card in `slot` stays in memory only and its file is never written. `image`, when it is a whole card, replaces
+// what the game sees (the recording's copy of the card); null keeps the card in the slot as it is now.
+void memory_card_in_memory(int slot, const std::vector<std::uint8_t> *image);
 // For a crash handler (runtime/src/iop/sio2.cpp): the newest card goes to "<card>.crash.ps2" beside the card file, never over it.
 // Returns 0 when the card had not changed since it was last written, 1 when the copy was written (`where`, if not null, names it),
 // 2 when the card was busy, 3 when the copy could not be written. It prints nothing.

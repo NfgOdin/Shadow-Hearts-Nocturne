@@ -1030,6 +1030,23 @@ int save_card_after_crash(int slot, const char **where) {
 
 // A copy of the card as the game sees it now: the file is written 50 frames after a change, so it can be behind. With wait false the
 // card is given up after a moment when a card command holds it (the report of a hanging game must not hang too).
+// A replay must not change the player's card on disk (the game may save in it), and it needs the card the recording began with, not
+// the one in the slot now. The card is kept in memory only: write_card never writes a card with no file name.
+void card_in_memory(int slot, const std::vector<std::uint8_t> *image) {
+    if (slot < 0 || slot >= kCardSlots) return;
+    load_card(slot);  // the card in the slot now, if this run has not looked at it yet
+    Card &c = g_cards[slot];
+    std::lock_guard<std::mutex> hold(c.lock);
+    c.looked = true;
+    if (image && image->size() == kCardBytes) {
+        c.data = *image;
+        c.present = true;
+    }
+    c.file.clear();
+    c.crash_file.clear();
+    c.dirty = false;
+}
+
 bool card_image(int slot, std::vector<std::uint8_t> &out, bool wait) {
     if (slot < 0 || slot >= kCardSlots) return false;
     Card &c = g_cards[slot];
@@ -1157,6 +1174,8 @@ namespace ps2 {
 void flush_memory_card(bool hurry) { iop::sio2::flush_cards_now(hurry); }
 
 bool memory_card_image(std::vector<std::uint8_t> &out, bool wait, int slot) { return iop::sio2::card_image(slot, out, wait); }
+
+void memory_card_in_memory(int slot, const std::vector<std::uint8_t> *image) { iop::sio2::card_in_memory(slot, image); }
 
 // The crash path of the host (host/main.cpp declares it; see save_card_after_crash above for what it does and returns).
 int save_memory_card_after_crash(const char **where, int slot) { return iop::sio2::save_card_after_crash(slot, where); }

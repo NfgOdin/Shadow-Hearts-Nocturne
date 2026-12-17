@@ -297,8 +297,29 @@ std::uint64_t frame_digest() {
     return mix(d, g_frames);
 }
 
+// What the host changes inside the game's own code: the true widescreen camera (recomp/codegen.cpp scales the game's projection by
+// it) and 60 FPS gameplay. Both change what the game computes, so a recording notes them whenever they change
+// ("v <frame> <widescreen> <scale bits> <clip bits> <60 fps>") and a replay sets them at the same frames.
+struct VideoState {
+    bool widescreen = false;
+    std::uint32_t scale = 0x3F800000u, clip = 0x40000000u;
+    bool sixty = false;
+    bool operator==(const VideoState &) const = default;
+};
+VideoState video_now() {
+    return {g_true_widescreen_active.load(std::memory_order_relaxed), g_true_widescreen_scale_bits.load(std::memory_order_relaxed),
+            g_true_widescreen_clip_bits.load(std::memory_order_relaxed), g_gameplay_60fps_active.load(std::memory_order_relaxed)};
+}
+void video_apply(const VideoState &v) {
+    g_true_widescreen_scale_bits.store(v.scale, std::memory_order_relaxed);
+    g_true_widescreen_clip_bits.store(v.clip, std::memory_order_relaxed);
+    g_true_widescreen_active.store(v.widescreen, std::memory_order_relaxed);
+    apply_gameplay_60fps(v.sixty);
+}
+
 struct Recorder {
     std::FILE *file = nullptr;
+    VideoState video;
     std::string buffer;
     fs::path path;
     fs::path state;  // the quick save it began from, empty for the power-on
@@ -394,6 +415,7 @@ struct Replay {
     std::uint64_t chain = 0;
     std::map<std::uint64_t, std::vector<std::pair<int, PadSample>>> pads;
     std::map<std::uint64_t, std::uint32_t> checks;
+    std::map<std::uint64_t, VideoState> video;
 };
 Replay g_rep;
 
@@ -417,6 +439,7 @@ void pads_hook(PadSample (&pads)[2], unsigned &apply) {
             }
         }
         apply = 0;
+        if (const auto v = g_rep.video.find(g_frames); v != g_rep.video.end()) video_apply(v->second);
         const auto it = g_rep.pads.find(g_frames);
         if (it != g_rep.pads.end())
             for (const auto &entry : it->second) {
@@ -434,6 +457,13 @@ void pads_hook(PadSample (&pads)[2], unsigned &apply) {
         const PadSample &s = pads[p];
         std::snprintf(line, sizeof line, "p%d %llu %04X %u %u %u %u %u %u %d\n", p + 1, static_cast<unsigned long long>(g_frames), s.buttons, s.axes[0], s.axes[1],
                       s.axes[2], s.axes[3], s.l2, s.r2, s.connected ? 1 : 0);
+        g_rec.buffer += line;
+    }
+    const VideoState v = video_now();
+    if (g_rec.first || !(v == g_rec.video)) {
+        g_rec.video = v;
+        std::snprintf(line, sizeof line, "v %llu %d %08X %08X %d\n", static_cast<unsigned long long>(g_frames), v.widescreen ? 1 : 0, v.scale, v.clip,
+                      v.sixty ? 1 : 0);
         g_rec.buffer += line;
     }
     g_rec.first = false;
@@ -1305,6 +1335,7 @@ bool replay_begin() {
     quick::Replay &r = quick::g_rep;
     char line[256];
     bool magic = false;
+    std::string card_kind = "none";  // a recording made before the card line was written: the card in the slot now
     unsigned pace_every = 1;  // a recording without a 'pace' line was made before the picture pace existed: off
     while (std::fgets(line, sizeof line, f)) {
         unsigned long long frame = 0, begin = 0;
@@ -1331,6 +1362,12 @@ bool replay_begin() {
             r.end = std::max<std::uint64_t>(r.end, frame);
         } else if (std::sscanf(line, "start state %199s frame %llu", name, &begin) == 2 || std::sscanf(line, "start power-on frame %llu", &begin) == 1) {
             r.began = begin;
+        } else if (std::sscanf(line, "v %llu %u %x %x %u", &frame, &a0, &a1, &a2, &a3) == 5) {
+            r.video[frame] = quick::VideoState{a0 != 0, a1, a2, a3 != 0};
+        } else if (std::strncmp(line, "card state", 10) == 0) {
+            card_kind = "state";
+        } else if (std::strncmp(line, "card file", 9) == 0) {
+            card_kind = "file";
         } else if (std::sscanf(line, "pace %u", &a0) == 1 && a0 >= 1 && a0 <= 8) {
             pace_every = a0;
         } else if (std::sscanf(line, "rtc %llu", &begin) == 1) {
@@ -1346,6 +1383,22 @@ bool replay_begin() {
         return false;
     }
     r.active = true;
+    if (!r.video.empty()) g_replay_sets_video.store(true, std::memory_order_relaxed);  // older recordings have no 'v' lines: the host's settings stay
+    // The card: the copy the recording began with (F5 writes <state>.ps2; a run or a quick load writes <recording>.ps2), in memory only,
+    // so a save the game makes during the replay never reaches the player's card file.
+    std::filesystem::path card_from;
+    if (card_kind == "state" && !g_options.load_state_path.empty()) card_from = quick::with_suffix(os::path(g_options.load_state_path), ".ps2");
+    else if (card_kind == "file") card_from = quick::with_suffix(os::path(g_options.replay_path), ".ps2");
+    std::vector<std::uint8_t> card;
+    if (!card_from.empty() && quick::read_whole(card_from, card)) {
+        memory_card_in_memory(0, &card);
+        std::fprintf(stderr, "[replay] memory card: %s as the recording began, in memory only\n", os::utf8(card_from).c_str());
+    } else {
+        memory_card_in_memory(0, nullptr);
+        std::fprintf(stderr, "[replay] memory card: the one in slot 1 now, in memory only%s\n",
+                     card_kind == "none" ? "" : " (the recording's copy of the card is missing; the replay may go another way where the game reads it)");
+    }
+    memory_card_in_memory(1, nullptr);
     if (static_cast<int>(pace_every) != kernel::pace_every()) kernel::pace_setup(static_cast<int>(pace_every), "as the recording was made");
     std::fprintf(stderr, "[replay] %s: frames %llu to %llu, %zu checkpoints\n", g_options.replay_path.c_str(), static_cast<unsigned long long>(r.began),
                  static_cast<unsigned long long>(r.end), r.checks.size());
