@@ -17,11 +17,14 @@ namespace ps2::gs {
 void init();
 void swizzle_tables(std::vector<std::uint32_t> &out);
 }
+#ifdef PS2_GPU  // the block numbering lives in the graphics card renderer; a build without wgpu-native (CI) checks the tables only
 namespace ps2::gs::gpu {
 std::vector<std::uint64_t> test_partial_writes(const std::vector<std::pair<std::uint64_t, std::array<std::uint8_t, 9>>> &writes);
 }
+#endif
 
 namespace {
+#ifdef PS2_GPU
 using Write = std::pair<std::uint64_t, std::array<std::uint8_t, 9>>;
 // chunk, format, then the box written and the box of whole rows (x0, y0, x1, y1, cell-relative)
 Write w(std::uint64_t chunk, std::uint8_t psm, std::uint8_t x0, std::uint8_t y0, std::uint8_t x1, std::uint8_t y1, bool rows_whole = true) {
@@ -61,6 +64,7 @@ int partial_writes() {
     if (!bad) std::printf("ok: partial writes keep their number when repeated, and change it when the bytes can differ\n");
     return bad;
 }
+#endif
 }  // namespace
 
 int main() {
@@ -101,6 +105,10 @@ int main() {
         }
     }
     std::printf(bad ? "FAIL: %d\n" : "ok: every cell is one block, every page 32 blocks, in all 8 tables\n", bad);
+#ifdef PS2_GPU
     bad += partial_writes();
+#else
+    std::printf("partial writes: built without the graphics card renderer, not checked\n");
+#endif
     return bad ? 1 : 0;
 }

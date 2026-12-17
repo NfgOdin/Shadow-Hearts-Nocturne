@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#ifdef PS2_GPU  // a build without wgpu-native (CI) has no graphics card renderer to test
 namespace {
 int failed = 0, checks = 0;
 
@@ -80,3 +81,9 @@ int main() {
     std::printf("%d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }
+#else
+int main() {
+    std::printf("hud scissor test: built without the graphics card renderer, skipped\n");
+    return 77;
+}
+#endif
