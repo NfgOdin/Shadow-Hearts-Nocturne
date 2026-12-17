@@ -236,6 +236,7 @@ def test_run_stage_update_schema_and_abi_handoff() -> None:
 
         buf = io.StringIO()
         with (
+            mock.patch.object(upd.ui, "find_running_exes", return_value=[]),  # no game open on the test machine either
             mock.patch.object(upd.ui, "load_install_config", return_value={"update_channel": "nightly"}),
             mock.patch.object(upd.ui, "resolve_install_dir", return_value=str(install_dir)),
             mock.patch.object(upd, "detect_local_version", return_value={"channel": "nightly", "sha": "df28933", "short_sha": "df28933"}),
@@ -375,6 +376,7 @@ def test_dev_channels_soft_clean_and_clean_build() -> None:
         install_dir.mkdir(parents=True)
         buf = io.StringIO()
         with (
+            mock.patch.object(upd.ui, "find_running_exes", return_value=[]),  # no game open on the test machine either
             mock.patch.object(upd.ui, "load_install_config", return_value={"update_channel": "NfgOdin"}),
             mock.patch.object(upd.ui, "resolve_install_dir", return_value=str(install_dir)),
             mock.patch.object(upd, "detect_local_version", return_value={"channel": "NfgOdin", "sha": "1111111", "short_sha": "1111111"}),

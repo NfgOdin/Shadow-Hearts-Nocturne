@@ -10,6 +10,7 @@
 #include "psx/spu.hpp"
 #include "psx/state.hpp"
 #include "../host/psx_rewind.hpp"
+#include "../host/kdl_no_battles.hpp"
 #include "psx/system.hpp"
 
 #include <algorithm>
@@ -1322,6 +1323,36 @@ void test_gpu_thread_matches_direct() {
 
 }  // namespace
 
+// No Random Battles (host/kdl_no_battles.hpp): only the armed party actor's countdown, and only when it gets low.
+void test_kdl_no_battles() {
+    std::vector<std::uint8_t> ram(psx::kRamSize, 0);
+    const auto put32 = [&](std::uint32_t a, std::uint32_t v) { std::memcpy(&ram[a & 0x1FFFFFu], &v, 4); };
+    const auto get32 = [&](std::uint32_t a) { std::int32_t v; std::memcpy(&v, &ram[a & 0x1FFFFFu], 4); return v; };
+    check_eq("No Random Battles: nothing loaded, nothing written", kdl_no_battles::apply(ram.data(), ram.size()) ? 1u : 0u, 0u);
+    const std::uint32_t gm = 0x801F1590u, table = 0x8015F070u, lead = 0x801D0FB8u, other = 0x801CF5C0u;
+    put32(kdl_no_battles::kGameManagerPtr, gm);
+    put32(gm + kdl_no_battles::kPartyTable, table);
+    put32(table + 4, lead);
+    put32(table + 8, other);
+    ram[(lead + kdl_no_battles::kName) & 0x1FFFFFu] = 'K';
+    ram[(other + kdl_no_battles::kName) & 0x1FFFFFu] = 'E';
+    ram[(lead + kdl_no_battles::kArmed) & 0x1FFFFFu] = 1;
+    put32(lead + kdl_no_battles::kCountdown, 857u);
+    put32(other + kdl_no_battles::kCountdown, 5u);
+    check_eq("No Random Battles: a high countdown is left alone", kdl_no_battles::apply(ram.data(), ram.size()) ? 1u : 0u, 0u);
+    check_eq("No Random Battles: still 857", static_cast<std::uint32_t>(get32(lead + kdl_no_battles::kCountdown)), 857u);
+    put32(lead + kdl_no_battles::kCountdown, 7u);
+    check_eq("No Random Battles: a low countdown is topped up", kdl_no_battles::apply(ram.data(), ram.size()) ? 1u : 0u, 1u);
+    check_eq("No Random Battles: back to 900", static_cast<std::uint32_t>(get32(lead + kdl_no_battles::kCountdown)), 900u);
+    check_eq("No Random Battles: the unarmed actor is untouched", static_cast<std::uint32_t>(get32(other + kdl_no_battles::kCountdown)), 5u);
+    ram[(lead + kdl_no_battles::kArmed) & 0x1FFFFFu] = 0;
+    put32(lead + kdl_no_battles::kCountdown, 3u);
+    check_eq("No Random Battles: not armed, not written", kdl_no_battles::apply(ram.data(), ram.size()) ? 1u : 0u, 0u);
+    ram[(lead + kdl_no_battles::kArmed) & 0x1FFFFFu] = 1;
+    ram[(lead + kdl_no_battles::kName) & 0x1FFFFFu] = 0;
+    check_eq("No Random Battles: not a party actor, not written", kdl_no_battles::apply(ram.data(), ram.size()) ? 1u : 0u, 0u);
+}
+
 // Rewind ring (host/psx_rewind.hpp): real PS1 states go in, each comes back out byte for byte, newest first.
 void test_rewind_ring() {
     auto sys = std::make_unique<psx::System>();
@@ -1387,6 +1418,7 @@ int main() {
     test_pgxp_watertight_snap();
     test_seam_fill_expand();
     test_backdrop_canvas();
+    test_kdl_no_battles();
     {
         auto g = std::make_unique<psx::Gpu>();
         g->set_pgxp_enabled(false);

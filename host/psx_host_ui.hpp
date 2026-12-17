@@ -94,6 +94,7 @@ struct PsxVideoExtras {
     bool kdl_item_desc = false;   // [BETA] highlighted item's description next to the item list (kdl_item_desc.hpp)
     bool kdl_quick_map = false;   // [BETA] an R3 tap while walking opens the game's map (kdl_quick_map.hpp)
     bool kdl_equip_swap = false;  // [BETA] Equip: confirm on another character's item takes it (kdl_equip_swap.hpp)
+    bool kdl_no_battles = false;  // [BETA] walking never starts a random battle (kdl_no_battles.hpp)
     bool vsync = false;   // false = DXGI ALLOW_TEARING unlocked FPS (safe on 30Hz TVs)
     int hdr_mode = 0;     // 0=Off, 1=Auto (Windows HDR), 2=On (scRGB R16G16B16A16F)
     int hdr_peak_nits = psx::hdr::kAuto;    // 0 = Auto (display peak), else 200..1600 nits (psx/hdr_levels.hpp)
@@ -148,6 +149,7 @@ inline void parse_psx_video_extras(const std::string &text, const keymap::Config
     vex.kdl_item_desc = false;
     vex.kdl_quick_map = false;
     vex.kdl_equip_swap = false;
+    vex.kdl_no_battles = false;
     vex.kdl_examine_hint = false;
     vex.kdl_cpu_clock = 0;
     vex.vsync = false;
@@ -205,6 +207,8 @@ inline void parse_psx_video_extras(const std::string &text, const keymap::Config
             vex.kdl_quick_map = (v == "1" || v == "on" || v == "true");
         } else if (k == "kdl_equip_swap") {
             vex.kdl_equip_swap = (v == "1" || v == "on" || v == "true");
+        } else if (k == "kdl_no_random_battles") {
+            vex.kdl_no_battles = (v == "1" || v == "on" || v == "true");
         } else if (k == "kdl_examine_hint") {
             vex.kdl_examine_hint = (v == "1" || v == "on" || v == "true");
         } else if (k == "kdl_pad_modern") {

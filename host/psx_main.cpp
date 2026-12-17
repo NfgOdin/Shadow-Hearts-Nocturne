@@ -15,6 +15,7 @@
 #include "kdl_save_hint.hpp"
 #include "kdl_equip_swap.hpp"
 #include "kdl_examine_hint.hpp"
+#include "kdl_no_battles.hpp"
 #include "kdl_quick_map.hpp"
 #include "coop_overlay.hpp"
 #include "coop_session.hpp"
@@ -318,6 +319,7 @@ int main(int argc, char **argv) {
     int telemetry_interval = 0;
     bool headless = false;
     bool no_aot = false;
+    bool cli_no_battles = false;  // --no-random-battles: No Random Battles on for a headless run
     bool aot_dll_mismatch = false;
     std::string dump_frame_path;
     std::string photo_cam_arg;  // --photo-cam yaw_deg,pitch_deg,dolly,strafe,rise[,end] (headless free camera check)
@@ -409,6 +411,8 @@ int main(int argc, char **argv) {
             headless = true;
         } else if (std::strcmp(argv[i], "--no-aot") == 0) {
             no_aot = true;
+        } else if (std::strcmp(argv[i], "--no-random-battles") == 0) {
+            cli_no_battles = true;
         } else if (std::strcmp(argv[i], "--dump-frame") == 0 && i + 1 < argc) {
             dump_frame_path = argv[++i];
         } else if (std::strcmp(argv[i], "--photo-cam") == 0 && i + 1 < argc) {
@@ -966,6 +970,9 @@ int main(int argc, char **argv) {
             } else {
                 gpu_link.set_item_glow_strength(0.0f);
             }
+            if (cli_no_battles || (cfg.experimental_beta != 0 && vex.kdl_no_battles)) {
+                if (kdl_no_battles::apply(sys.mem.ram, psx::kRamSize)) std::fprintf(stderr, "[kdl-no-battles] f=%d countdown topped up\n", f + 1);
+            }
             sys.run_frame();
             if (!ram_watch.empty()) report_ram_watch(f + 1, f == 0);
             if (const kdl_save_hint::Event sh = headless_save_hint.update(sys.mem.ram, psx::kRamSize); sh != kdl_save_hint::Event::None) {
@@ -1347,6 +1354,8 @@ int main(int argc, char **argv) {
     bool kdl_item_desc_on = false;
     bool kdl_save_prompt_on = false;
     kdl_save_hint::Prompt kdl_examine_prompt;  // [BETA] Examine Hint (host/kdl_examine_hint.hpp)
+    // [BETA] No Random Battles (host/kdl_no_battles.hpp). Off in co-op: a RAM write on one side only would split the game.
+    const auto kdl_no_battles_on = [&]() { return cfg.experimental_beta != 0 && vex.kdl_no_battles && !coop_session.active(); };
     bool kdl_examine_prompt_on = false;
     // [BETA] Quick Map (host/kdl_quick_map.hpp): an R3 tap while walking opens the game's map, another closes it.
     kdl_quick_map::Tap kdl_map_tap;
@@ -2407,6 +2416,7 @@ int main(int argc, char **argv) {
         v.ps1_item_desc = (cfg.experimental_beta != 0) && vex.kdl_item_desc;
         v.ps1_quick_map = (cfg.experimental_beta != 0) && vex.kdl_quick_map;
         v.ps1_equip_swap = (cfg.experimental_beta != 0) && vex.kdl_equip_swap;
+        v.ps1_no_battles = (cfg.experimental_beta != 0) && vex.kdl_no_battles;
         v.coop_active = coop_session.active();
         v.coop_is_host = coop_session.is_host();
         v.coop_room_code = coop::format_room_code_pretty(coop_session.room_code());
@@ -2457,8 +2467,9 @@ int main(int argc, char **argv) {
         v.ach_user = kdl_list.user();
         v.ach_ra_on = cfg.experimental_beta != 0 && !coop_session.active();
         // Same rule and wording as the PS2 page: what kdl_ra->frame() is told to pause on.
-        v.ach_paused = kdl_mod_engine.achievements_paused() || kdl_cheat_engine.achievements_paused();
-        v.ach_paused_by = kdl_cheat_engine.achievements_paused() ? ("Cheats: " + kdl_cheat_engine.active_summary())
+        v.ach_paused = kdl_mod_engine.achievements_paused() || kdl_cheat_engine.achievements_paused() || kdl_no_battles_on();
+        v.ach_paused_by = kdl_no_battles_on() ? nocturne::i18n::tr("qm.ps1.no_battles", "No Random Battles")
+                        : kdl_cheat_engine.achievements_paused() ? ("Cheats: " + kdl_cheat_engine.active_summary())
                         : kdl_mod_engine.achievements_paused_by();
         // Mods page
         v.mod_rows.reserve(kdl_installed_mods.size());
@@ -2767,6 +2778,14 @@ int main(int argc, char **argv) {
             persist_keys();
             show_toast("[BETA] " + (vex.kdl_item_desc ? nocturne::i18n::tr("qm.toast.item_desc_on", "Item Descriptions: ON")
                                                        : nocturne::i18n::tr("qm.toast.item_desc_off", "Item Descriptions: OFF")));
+            break;
+        }
+        case C::ps1_no_battles: {
+            vex.kdl_no_battles = !vex.kdl_no_battles;  // the frame loop follows it from the next frame
+            keys_text = keymap::with_setting(keys_text, "kdl_no_random_battles", vex.kdl_no_battles ? "on" : "off");
+            persist_keys();
+            show_toast("[BETA] " + (vex.kdl_no_battles ? nocturne::i18n::tr("qm.toast.no_battles_on", "No Random Battles: ON")
+                                                        : nocturne::i18n::tr("qm.toast.no_battles_off", "No Random Battles: OFF")));
             break;
         }
         case C::ps1_equip_swap: {
@@ -4106,6 +4125,7 @@ int main(int argc, char **argv) {
                     kdl_cheat_boot_done = true;
                     kdl_cheat_engine.apply(sys.mem.ram, psx::kRamSize, cboot);
                 }
+                if (kdl_no_battles_on()) kdl_no_battles::apply(sys.mem.ram, psx::kRamSize);  // [BETA] No Random Battles
                 sys.run_frame();
                 if (psx_mod_pad::picture_needs_gpu(kdl_mod_engine, gpu)) {
                     gpu_link.sync();
@@ -4163,7 +4183,7 @@ int main(int argc, char **argv) {
             }
             const double now_poll = steady_seconds();
             sound_pipe.frame(now_poll);
-            const bool kdl_ach_paused = kdl_mod_engine.achievements_paused() || kdl_cheat_engine.achievements_paused();
+            const bool kdl_ach_paused = kdl_mod_engine.achievements_paused() || kdl_cheat_engine.achievements_paused() || kdl_no_battles_on();
             {
                 // RetroAchievements: every frame, on this (the game's) thread. Off without [BETA] and in co-op.
                 const bool want_ra = cfg.experimental_beta != 0 && !coop_session.active();

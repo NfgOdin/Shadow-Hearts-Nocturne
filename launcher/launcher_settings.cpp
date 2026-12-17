@@ -187,7 +187,8 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
     const bool fmv_sliders = beta_on && state_.settings.fmv_upscale > 0;
     const float content_h = (settings_subtab_ == 0) ? (is_ps1 ? (beta_on ? (fmv_sliders ? 638.0f : 538.0f) : 282.0f) : (beta_on ? (fmv_sliders ? 1038.0f : 938.0f) : 640.0f))
                           : (settings_subtab_ == 1) ? (is_ps1 ? 474.0f : 680.0f)
-                          : (settings_subtab_ == 2) ? (beta_on ? (is_ps1 ? 494.0f : 448.0f) : 380.0f)
+                          // Koudelka with [BETA]: the left column ends with Power Save at 608 + 46 (No Random Battles) + 44
+                          : (settings_subtab_ == 2) ? (beta_on ? (is_ps1 ? 700.0f : 448.0f) : 380.0f)
                           : (is_ps1 ? std::max(260.0f, 64.0f + static_cast<float>(version_content_button_count() + 1) * 44.0f) : 440.0f);
     settings_max_scroll_ = std::max(0.0f, content_h - view_h);
     settings_scroll_ = std::clamp(settings_scroll_, 0.0f, settings_max_scroll_);
@@ -990,6 +991,11 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                                 "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_equip_swap", "Take From Party"),
                                 nocturne::i18n::tr("launcher.settings.kdl_equip_swap_sub", "In Equip, pick a greyed item another character has on to move it over"),
                                 state_.settings.kdl_equip_swap, pal, [this](bool v) { state_.settings.kdl_equip_swap = v; persist_settings(); });
+                cy += 46.0f;
+                draw_toggle_row(rt, "set_kdl_no_battles", lx + 6, cy, cw - 12,
+                                "[BETA] " + nocturne::i18n::tr("launcher.settings.kdl_no_battles", "No Random Battles"),
+                                nocturne::i18n::tr("launcher.settings.kdl_no_battles_sub", "Walking never starts a random battle; story battles still happen"),
+                                state_.settings.kdl_no_battles, pal, [this](bool v) { state_.settings.kdl_no_battles = v; persist_settings(); });
                 cy += 46.0f;
             }
             std::vector<std::string> icon_modes;
