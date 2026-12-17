@@ -106,6 +106,10 @@ Classification classify_setup(const std::uint32_t *setup, std::uint32_t prim_kin
 // 1 = (Cs-Cd)*C+Cd, 2 = Cs*C+Cd, 3 = Cd-Cs*C, 4 = Cd*(1-C), 5 = Cs*C. fs_main reads it from cfg0.w bits 16..18 and
 // does the GS's truncating product itself for slots 2, 3 and 5.
 std::uint32_t blend_mode_for(std::uint32_t flags, std::uint32_t w7) noexcept;
+// True when a setup blends in a way the GPU blender has no form for (FTNW's full-screen (Cd - Cs)*As + Cd, for one) but
+// fs_main can do from a copy of the frame: C is As or FIX, never Ad. classify_batch only takes such a batch when it is one
+// shape, because shapes later in the batch would read the copy from before the earlier ones drew.
+bool needs_dst_read(const std::uint32_t *setup) noexcept;
 
 // A batch the classifier sent to the card stays in software when a shape reaches x >= fbw * 64: there the GS address
 // wraps into pixels further down the buffer, which a card target cannot show, and StoreColor stops at that width.

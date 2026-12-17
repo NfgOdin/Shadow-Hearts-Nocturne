@@ -223,9 +223,21 @@ int main() {
         const auto w_zbonly = make_setup(0x01u, 0x13u, true, true, 0x44u, true, 5u, /*ZB_ONLY*/2u);
         check(classify_setup(w_zbonly.data(), 0u, false).reason == FallbackReason::AlphaFailZbOnly, "ZB_ONLY falls back");
 
-        // (Cd - Cs) * C + Cd (a=1,b=0,d=2 => 0x81) is not representable on fixed HW blend; must fall back
-        const auto w_inv_sub = make_setup(0x00u, 0x13u, true, true, 0x81u, false);
-        check(classify_setup(w_inv_sub.data(), 0u, false).reason == FallbackReason::Blend, "Cd-Cs blend falls back");
+        // (Cd - Cs)*As + Cd (FTNW's full-screen effect, 0x41) has no GPU blender form: fs_main does it from a copy of the
+        // frame, which is only right while the batch is one shape. C = Ad (0x54 above) still falls back.
+        const auto w_inv_sub = make_setup(0x00u, 0x13u, false, true, 0x41u, false);
+        check(needs_dst_read(w_inv_sub.data()), "(Cd - Cs)*As + Cd needs the frame copy");
+        check(classify_setup(w_inv_sub.data(), 0u, false).route == Route::HwSinglePass, "(Cd - Cs)*As + Cd routes HW per setup");
+        check(!needs_dst_read(w_ad.data()), "an Ad blend never takes the frame copy route");
+        check(!needs_dst_read(make_setup(0x00u, 0x13u, true, true, 0x44u, false).data()), "a GPU blender blend needs no frame copy");
+        check(!needs_dst_read(make_setup(0x00u, 0x13u, true, false, 0x41u, false).data()), "ABE off needs no frame copy");
+        std::array<std::uint32_t, 56> dst_prims{};
+        dst_prims[28] = 0u;
+        check(classify_batch(dst_prims.data(), 1u, w_inv_sub.data(), 1u, 40u, false, nullptr).route == Route::HwSinglePass,
+              "a one-shape batch with that blend routes HW");
+        const auto two = classify_batch(dst_prims.data(), 2u, w_inv_sub.data(), 1u, 40u, false, nullptr);
+        check(two.route == Route::PainterFallback && two.reason == FallbackReason::Blend,
+              "two shapes with that blend fall back (the second would read the copy from before the first)");
 
         // (0 - Cd) * C + Cd (a=2,b=1,d=1 => 0x46) is (1 - C) * Cd; stays HW
         const auto w_fade = make_setup(0x00u, 0x13u, true, true, 0x46u, false);

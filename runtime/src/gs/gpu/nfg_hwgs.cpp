@@ -1058,6 +1058,12 @@ bool setups_compatible_for_merge(const std::uint32_t *a, const std::uint32_t *b)
 
 }  // namespace
 
+bool needs_dst_read(const std::uint32_t *setup) noexcept {
+    if (!setup || (setup[0] & 8u) == 0u) return false;
+    const std::uint32_t alpha_word = (setup[7] >> 12u) & 0xFFu;
+    return !blend_supported(alpha_word) && ((alpha_word >> 4u) & 3u) != 1u;
+}
+
 bool enabled() {
     static const bool on = []() {
         const std::string val = os::env("NFG_HWGS");
@@ -1222,7 +1228,7 @@ Classification classify_setup(const std::uint32_t *setup, std::uint32_t prim_kin
     if (abe) {
         if ((flags & 1024u) != 0u) return {Route::PainterFallback, FallbackReason::Blend};
         const std::uint32_t alpha_word = (w7 >> 12) & 0xFFu;
-        if (!blend_supported(alpha_word)) return {Route::PainterFallback, FallbackReason::Blend};
+        if (!blend_supported(alpha_word) && ((alpha_word >> 4u) & 3u) == 1u) return {Route::PainterFallback, FallbackReason::Blend};
         if (((alpha_word >> 4u) & 3u) == 2u && setup[9] > 128u) {
             return {Route::PainterFallback, FallbackReason::Blend};
         }
@@ -1261,7 +1267,9 @@ Classification classify_batch(const std::uint32_t *prims,
     bool any_single = false;
     bool any_twopass = false;
     bool any_color = false;
+    bool any_dst_read = false;
     for (std::uint32_t s = 0; s < setup_count; ++s) {
+        if (needs_dst_read(setups + static_cast<std::size_t>(s) * setup_words)) any_dst_read = true;
         const bool ov = setup_overlaps_fb ? (setup_overlaps_fb[s] != 0u) : overlaps_color_fb;
         const Classification c = classify_setup(setups + static_cast<std::size_t>(s) * setup_words, 0u, ov);
         if (c.route == Route::PainterFallback) return c;
@@ -1274,6 +1282,7 @@ Classification classify_batch(const std::uint32_t *prims,
         if ((rec[1] & kKindMask) > 3u) return {Route::PainterFallback, FallbackReason::PrimType};
         if (rec[0] >= setup_count) return {Route::PainterFallback, FallbackReason::Format};
     }
+    if (any_dst_read && prim_count != 1u) return {Route::PainterFallback, FallbackReason::Blend};
     if (any_twopass) return {Route::HwTwoPassRgbOnly, FallbackReason::None};
     if (any_color && !any_single) return {Route::HwColorOnly, FallbackReason::None};
     return {Route::HwSinglePass, FallbackReason::None};
@@ -2031,6 +2040,10 @@ bool enqueue_batch(const Classification &cls,
     DepthEntry *dep = get_or_create_depth(zbp, target_w_px, target_h_px);
     if (!dep) return false;
     const bool take = takeover_enabled();
+    // A blend done in fs_main reads the frame from a copy made just before the shape; without that copy the painter draws it.
+    for (std::uint32_t s = 0; s < setup_count; ++s) {
+        if (needs_dst_read(setups + static_cast<std::size_t>(s) * setup_words) && (!take || !ensure_self_copy(*tgt))) return false;
+    }
 
     // Flush only other dirty HW targets whose VRAM range is read by a texture in this batch.
     if (take) {
@@ -2131,6 +2144,7 @@ bool enqueue_batch(const Classification &cls,
         const bool run_self_read = take && ((flags & 2u) != 0u) && (st[24] == 0xFFFFFFFFu) &&
                                    (st[14] == 0x00u || st[14] == 0x01u) && (st[12] == fbp && st[13] == fbw) &&
                                    ensure_self_copy(*tgt);
+        const bool run_dst_read = needs_dst_read(st);
 
         HwgsParams base{};
         base.vp_scale[0] = 2.0f * static_cast<float>(g_gpu.scale) / static_cast<float>(target_w_px);
@@ -2155,7 +2169,7 @@ bool enqueue_batch(const Classification &cls,
                        (g_gpu.sharp_3d ? (1u << 9u) : 0u) |
                        (aniso_max << 10u) |
                        (run_self_read ? (1u << 15u) : 0u) |
-                       (blend_mode_for(flags, w7) << 16u);
+                       (run_dst_read ? ((6u << 16u) | (((w7 >> 12u) & 0xFFu) << 20u)) : (blend_mode_for(flags, w7) << 16u));
         base.cfg1[0] = (w7 >> 20u) & 3u;
         base.cfg1[1] = (flags & 4u) ? 1u : 0u;
         base.cfg1[2] = st[21];
@@ -2174,7 +2188,7 @@ bool enqueue_batch(const Classification &cls,
         fbmsk_to_write_mask(st[4], st[3], run_wm);
         if (run_wm != 0u) any_color_write = true;
 
-        if (run_self_read) {
+        if (run_self_read || run_dst_read) {
             g_gpu.staged_ops.push_back({cmd_pos, OpKind::CopySelfColor, 0u, fbp, target_w_px, target_h_px});
         }
 
@@ -2194,7 +2208,7 @@ bool enqueue_batch(const Classification &cls,
             loaded_now = false;
             pd.clear_depth_before_draw = clear_depth_now;
             clear_depth_now = false;
-            pd.self_read_tex = run_self_read;
+            pd.self_read_tex = run_self_read || run_dst_read;
             pd.params = base;
             pd.params.cfg0[0] = pass_mode;
             const std::uint32_t d_idx = static_cast<std::uint32_t>(g_gpu.staged_draws.size());

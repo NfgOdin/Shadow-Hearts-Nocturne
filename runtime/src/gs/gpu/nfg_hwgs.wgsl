@@ -694,6 +694,24 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
     let blend_slot = (flags0 >> 16u) & 7u;
     let fix_alpha = (flags0 & 16u) != 0u;
     var rgb_i = vec3<i32>(clamp(r, 0, 255), clamp(g, 0, 255), clamp(b, 0, 255));
+    if (blend_slot == 6u) {
+        // A blend the GPU blender has no form for (needs_dst_read), done here as gs.wgsl does it: ((A - B)*C >> 7) + D,
+        // clamped. The batch is one shape and the pipeline does not blend, so the copy of the frame made just before it
+        // holds this pixel's Cd. ALPHA word in bits 20..27: A, B, D are 0 = Cs, 1 = Cd, 2 = zero; C is As or FIX.
+        let aw = (flags0 >> 20u) & 0xFFu;
+        let dims = vec2<i32>(textureDimensions(self_tex, 0));
+        let p = clamp(vec2<i32>(floor(in.pos.xy)), vec2<i32>(0), dims - vec2<i32>(1));
+        let cd = vec3<i32>(clamp(round(textureLoad(self_tex, p, 0).rgb * 255.0), vec3<f32>(0.0), vec3<f32>(255.0)));
+        let c = select(a & 0xFF, i32(round(params.vp_scale.w * 128.0)), ((aw >> 4u) & 3u) == 2u);
+        let fa = aw & 3u;
+        let fb = (aw >> 2u) & 3u;
+        let fd = (aw >> 6u) & 3u;
+        let av = select(select(vec3<i32>(0), cd, fa == 1u), rgb_i, fa == 0u);
+        let bv = select(select(vec3<i32>(0), cd, fb == 1u), rgb_i, fb == 0u);
+        let dv = select(select(vec3<i32>(0), cd, fd == 1u), rgb_i, fd == 0u);
+        let o = clamp((((av - bv) * c) >> vec3<u32>(7u)) + dv, vec3<i32>(0), vec3<i32>(255));
+        return vec4<f32>(vec3<f32>(o) / 255.0, clamp(f32(out_a_i) / 128.0, 0.0, 1.0));
+    }
     if (blend_slot == 2u || blend_slot == 3u || blend_slot == 5u) {
         // Cs*C + Cd, Cd - Cs*C, Cs*C: the pipeline takes this source as it is (factor One), so do the GS's integer
         // product here, C being As (any value up to 255) or FIX. The subtraction rounds the product up, which is what
