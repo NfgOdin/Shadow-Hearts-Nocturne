@@ -1860,10 +1860,11 @@ void LauncherApp::persist_settings(const std::string &toast_msg) {
         settings_save_dirty_ = true;
     } else {
         settings_save_dirty_ = false;
-        if (!save_settings(state_.paths.keys_ini, state_.settings)) {
+        if (!save_settings(state_.paths.keys_ini, state_.settings, &state_.settings_baseline)) {
             show_toast(settings_save_failed_text());
             return;
         }
+        state_.settings_baseline = state_.settings;
     }
     if (!toast_msg.empty()) show_toast(toast_msg);
 }
@@ -1872,7 +1873,11 @@ void LauncherApp::flush_pending_settings_save() {
     if (!settings_save_dirty_) return;
     settings_save_dirty_ = false;
     state_.settings.experimental_beta = global_cfg_.experimental_beta;
-    if (!save_settings(state_.paths.keys_ini, state_.settings)) show_toast(settings_save_failed_text());
+    if (save_settings(state_.paths.keys_ini, state_.settings, &state_.settings_baseline)) {
+        state_.settings_baseline = state_.settings;
+    } else {
+        show_toast(settings_save_failed_text());
+    }
 }
 
 void LauncherApp::show_toast(const std::string &msg) {

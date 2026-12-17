@@ -2725,6 +2725,56 @@ static void test_card_pack_deflate_bounded() {
     fs::remove_all(tmp, ec);
 }
 
+// A game running beside the launcher writes keys.ini from its F1 menu. A later launcher save must keep that change
+// and only write the settings the launcher itself changed since it last read the file.
+static void test_save_settings_keeps_game_changes() {
+    namespace fs = std::filesystem;
+    const fs::path tmp = fs::temp_directory_path() / "nfg_save_settings_baseline";
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    fs::create_directories(tmp, ec);
+    const fs::path ini = tmp / "keys.ini";
+    auto read_all = [&]() {
+        std::ifstream in(ini, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    launcher::Settings first;
+    first.scale = 2;
+    first.mute = false;
+    first.brightness = 0;
+    check(launcher::save_settings(ini, first), "baseline keys.ini written");
+    launcher::Settings launcher_copy = launcher::load_settings(ini);
+    const launcher::Settings baseline = launcher_copy;
+
+    // The game's F1 menu changes scale and brightness while the launcher is open.
+    std::string text = read_all();
+    text = launcher::upsert_ini_setting(text, "scale", "4");
+    text = launcher::upsert_ini_setting(text, "brightness", "10");
+    { std::ofstream(ini, std::ios::binary) << text; }
+
+    // The launcher then changes mute and, as it happens, brightness too.
+    launcher_copy.mute = true;
+    launcher_copy.brightness = -5;
+    check(launcher::save_settings(ini, launcher_copy, &baseline), "launcher save with a baseline succeeds");
+    const launcher::Settings after = launcher::load_settings(ini);
+    check(after.scale == 4, "a setting only the game changed keeps the game's value");
+    check(after.mute, "a setting the launcher changed is saved");
+    check(after.brightness == -5, "a setting both changed takes the launcher's newer value");
+
+    // A key missing from the file is still added even when the launcher did not change it.
+    text = read_all();
+    const std::size_t at = text.find("\nvignette");
+    check(at != std::string::npos, "vignette is in keys.ini");
+    if (at != std::string::npos) {
+        const std::size_t end = text.find('\n', at + 1);
+        text.erase(at, end == std::string::npos ? std::string::npos : end - at);
+        { std::ofstream(ini, std::ios::binary) << text; }
+    }
+    check(launcher::save_settings(ini, after, &after), "save with nothing changed succeeds");
+    check(read_all().find("vignette = ") != std::string::npos, "a missing key is written back");
+    fs::remove_all(tmp, ec);
+}
+
 // save_settings must report a write it could not make, so the launcher can tell the player instead of showing
 // its usual confirmation. A folder where keys.ini.tmp should go stands in for a read-only or full disk.
 static void test_save_settings_reports_failure() {
@@ -2833,6 +2883,7 @@ int main(int argc, char **argv) {
     test_startup_scans_non_ascii_names();
     test_card_pack_deflate_bounded();
     test_save_settings_reports_failure();
+    test_save_settings_keeps_game_changes();
     test_headless_d2d_renders(dump_dir);
 
     if (SUCCEEDED(hr)) CoUninitialize();

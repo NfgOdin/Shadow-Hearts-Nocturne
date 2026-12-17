@@ -60,6 +60,8 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                         stock.chime_volume = state_.settings.chime_volume;
                         stock.cover_mode = state_.settings.cover_mode;
                         state_.settings = stock;
+                        // A full reset: compare with what keys.ini holds now, so a value changed in the game is reset too.
+                        state_.settings_baseline = load_settings(state_.paths.keys_ini);
                         global_cfg_.experimental_beta = false;
                         save_global_config(state_.paths.root_dir, global_cfg_);
                         persist_settings();
@@ -91,6 +93,8 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                         stock.chime_volume = state_.settings.chime_volume;
                         stock.cover_mode = state_.settings.cover_mode;
                         state_.settings = stock;
+                        // A full reset: compare with what keys.ini holds now, so a value changed in the game is reset too.
+                        state_.settings_baseline = load_settings(state_.paths.keys_ini);
                         global_cfg_.experimental_beta = false;
                         save_global_config(state_.paths.root_dir, global_cfg_);
                         persist_settings();

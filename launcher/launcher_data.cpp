@@ -1090,9 +1090,8 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
     return s;
 }
 
-bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s) {
-    const std::string orig_text = read_text_file(keys_ini_path);
-    const std::string base_text = orig_text.empty() ? default_keys_ini_template() : orig_text;
+namespace {
+std::vector<std::pair<std::string, std::string>> settings_pairs(const Settings &s) {
     static const char *const kAspectWords[7] = {"4:3", "16:9", "stretch", "auto", "16:10", "21:9", "32:9"};
     std::vector<std::pair<std::string, std::string>> pairs;
     pairs.reserve(72);
@@ -1212,6 +1211,43 @@ bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s
     set("launcher_hero_screenshot", s.launcher_hero_screenshot ? "on" : "off");
     set("launcher_fullscreen", s.launcher_fullscreen ? "on" : "off");
     set("cover_mode", (s.cover_mode == "auto") ? "auto" : "crest");
+    return pairs;
+}
+
+// The lowercased keys of every setting line in an ini text.
+std::unordered_set<std::string> ini_keys_present(const std::string &text) {
+    std::unordered_set<std::string> keys;
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        std::size_t nl = text.find('\n', pos);
+        if (nl == std::string::npos) nl = text.size();
+        const std::string t = trim(text.substr(pos, nl - pos));
+        if (!t.empty() && t[0] != '#' && t[0] != ';') {
+            const std::size_t eq = t.find('=');
+            if (eq != std::string::npos) keys.insert(to_lower(trim(t.substr(0, eq))));
+        }
+        pos = nl + 1;
+    }
+    return keys;
+}
+}  // namespace
+
+bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s, const Settings *baseline) {
+    const std::string orig_text = read_text_file(keys_ini_path);
+    const std::string base_text = orig_text.empty() ? default_keys_ini_template() : orig_text;
+    std::vector<std::pair<std::string, std::string>> pairs = settings_pairs(s);
+    if (baseline && !orig_text.empty()) {
+        const auto before = settings_pairs(*baseline);
+        const auto present = ini_keys_present(orig_text);
+        std::vector<std::pair<std::string, std::string>> changed;
+        changed.reserve(pairs.size());
+        for (std::size_t i = 0; i < pairs.size(); ++i) {
+            if (pairs[i].second != before[i].second || !present.count(to_lower(pairs[i].first))) {
+                changed.push_back(std::move(pairs[i]));
+            }
+        }
+        pairs = std::move(changed);
+    }
 
     const std::string text = upsert_ini_settings_batch(base_text, pairs);
     std::error_code ec;
@@ -1749,6 +1785,7 @@ std::uint32_t crc32_bytes(const std::uint8_t *data, std::size_t len) noexcept {
 void refresh_all(LauncherState &state) {
     state.paths = resolve_paths(state.paths.root_dir, state.game_id);
     state.settings = load_settings(state.paths.keys_ini);
+    state.settings_baseline = state.settings;
     load_screenshots(state);  // First so load_trophies can match captured achievement screenshots
     load_trophies(state);
     load_save_slots(state);

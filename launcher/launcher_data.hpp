@@ -438,6 +438,7 @@ struct LauncherState {
     GameId game_id = GameId::Covenant;
     LauncherPaths paths;
     Settings settings;
+    Settings settings_baseline;  // settings as last read from or written to keys.ini, for save_settings
     std::vector<TrophyEntry> trophies;
     int trophies_unlocked = 0;
     int tier_unlocked[static_cast<int>(achievements::Tier::Count)] = {};
@@ -491,7 +492,10 @@ bool restore_default_cover(const LauncherPaths &paths, std::string *msg = nullpt
 
 // Load / save keys.ini preserving existing comments and keybindings
 Settings load_settings(const std::filesystem::path &keys_ini_path);
-bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s);
+// Writes s into keys.ini. With baseline (the settings as the launcher last read or wrote them), only keys whose
+// value differs from baseline are written, plus any key missing from the file, so a change a running game made to
+// keys.ini in the meantime (its F1 menu) is kept instead of being put back to the launcher's older copy.
+bool save_settings(const std::filesystem::path &keys_ini_path, const Settings &s, const Settings *baseline = nullptr);
 std::string upsert_ini_setting(const std::string &text, const std::string &key, const std::string &value);
 
 // Reload all launcher data (settings, trophies, save slots, screenshots, packs, mods, playtime, health)
