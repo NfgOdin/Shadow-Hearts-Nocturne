@@ -1551,6 +1551,7 @@ void LauncherApp::start_update_check() {
         if (target_hwnd && IsWindow(target_hwnd)) {
             PostMessageW(target_hwnd, WM_PAINT, 0, 0);
             InvalidateRect(target_hwnd, nullptr, FALSE);
+            PostMessageW(target_hwnd, kWmAutoUpdate, 0, 0);
         }
     });
 }
@@ -2017,7 +2018,7 @@ void LauncherApp::launch_game_with_args(int load_slot, const std::string &extra_
 
     if (!state_.settings.launcher_hide_on_play) {
         CloseHandle(pi.hProcess);
-        if (hwnd_) PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+        close_for_handoff();
         return;
     }
 
@@ -2751,6 +2752,9 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return 0;
+    case kWmAutoUpdate:
+        on_auto_update_message(wp);
+        return 0;
     case kWmGameExited: {
         game_running_ = false;
         if (game_launch_time_sec_ > 0.0) {
@@ -2802,6 +2806,7 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DESTROY:
         flush_pending_settings_save();
+        apply_auto_update_on_close();
         stop_anim_timer();
         release_device_resources();
         PostQuitMessage(0);
@@ -2881,6 +2886,7 @@ int LauncherApp::run(HINSTANCE hinst, int show_cmd) {
         build_audit_mismatch_ = hud_info.mismatch;
     }
     start_anim_timer();
+    show_auto_update_result();
     start_update_check();
 
     MSG msg{};

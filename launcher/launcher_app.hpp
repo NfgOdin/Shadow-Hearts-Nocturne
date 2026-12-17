@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <functional>
 #include <list>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -277,6 +278,14 @@ private:
     void show_save_failed(const std::string &msg);
     void open_in_explorer(const std::filesystem::path &path);
     void start_update_check();
+    // Auto Update (launcher_auto_update.cpp): download at start, install on close.
+    static constexpr UINT kWmAutoUpdate = WM_APP + 102;  // wParam 0: check finished, 1: download finished
+    void on_auto_update_message(WPARAM wp);
+    void start_auto_update_stage();
+    void apply_auto_update_on_close();
+    void show_auto_update_result();
+    void set_auto_update(bool on);
+    void close_for_handoff();
     void start_quick_update();
     void apply_update_channel(const std::string &next_channel, bool show_feedback = true);
     void request_dev_branch_switch(const std::string &branch);
@@ -511,6 +520,15 @@ private:
     int dev_branch_modal_step_ = 0;      // 0 = closed, 1 = caution warning, 2 = final "are you really sure?"
     std::string dev_branch_pending_;     // "NfgOdin" or "NfgAnarchy"
     bool clean_build_on_update_ = false; // Opt-in: wipe build/engine before local compile
+    // Auto Update: shared with the detached download thread, which can outlive the window.
+    struct AutoUpdateShared {
+        std::atomic<int> state{0};  // 0 idle, 1 downloading, 2 ready to install on close, 3 needs Quick Update
+        std::mutex mu;
+        std::string short_sha;
+    };
+    std::shared_ptr<AutoUpdateShared> auto_upd_ = std::make_shared<AutoUpdateShared>();
+    // Set when the Launcher closes to hand over to a game, builder or updater; Auto Update then waits.
+    std::atomic<bool> handoff_close_{false};
     bool build_audit_mismatch_ = false;
     std::string build_header_badge_;
 

@@ -39,7 +39,7 @@ _CHANNEL_MAP = {c.lower(): c for c in VALID_CHANNELS}
 _SYNC_MANIFEST_NAME = ".nocturne_sync_manifest.json"
 _PROTECTED_TOP_ENTRIES = {
     "games", "tools", "third_party", "build", "generated", "bug_reports",
-    "screenshots", "saves", "backups", "mods", "dumps", "isos", "cache",
+    "screenshots", "saves", "backups", "mods", "dumps", "isos", "cache", "updates",
     ".git", ".agents", "install_config.json", "launcher.ini", "keys.ini",
     "achievements.json", "cards_collection.json",
 }
@@ -1358,6 +1358,151 @@ def run_stage_update(channel_override: str | None, stage_dir: str, clean_build: 
         return 1
 
 
+AUTO_READY_DIR = "ready"
+AUTO_RESULT_NAME = "auto_update_result.json"
+
+
+def _auto_ready_meta(stage_root: str) -> dict | None:
+    """The finished Auto Update download in `stage_root`, or None when there is none (or it is incomplete)."""
+    ready = os.path.join(stage_root, AUTO_READY_DIR)
+    meta_path = os.path.join(ready, "stage_meta.json")
+    try:
+        with open(meta_path, "r", encoding="utf-8") as mf:
+            meta = json.load(mf)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(meta, dict) or not (meta.get("remote") or {}).get("sha"):
+        return None
+    if meta.get("prebuilt_ok"):
+        extract_dir = os.path.join(ready, "extract")
+        for rel_src in ("Shadow Hearts Nocturne.exe", os.path.join("engine", "nfg_ps2.exe"), os.path.join("engine", "nfg_psx.exe")):
+            if not os.path.isfile(os.path.join(extract_dir, rel_src)):
+                return None
+    return meta
+
+
+def run_auto_stage(channel_override: str | None, stage_root: str) -> int:
+    """Auto Update, step 1, run by the Launcher in the background when it starts and finds an update.
+    Downloads and verifies the prebuilt engine into `stage_root`/ready and touches nothing else: the source sync
+    waits for the install step, so a game started in the meantime runs on a consistent install. Prints the same
+    NOCTURNE_UPD lines as --stage-update; the last one is `ready` (installs on close) or `fallback` (needs a build).
+    """
+    def emit(pct: int, stage: str, detail: str) -> None:
+        clean = str(detail).replace("\r", " ").replace("\n", " ").replace("|", "/")
+        print(f"NOCTURNE_UPD|{pct}|{stage}|{clean}", flush=True)
+
+    cfg = ui.load_install_config()
+    local = detect_local_version(cfg)
+    channel = canonical_channel(channel_override or local["channel"])
+    install_dir = ui.resolve_install_dir()
+    os.makedirs(stage_root, exist_ok=True)
+    work = os.path.join(stage_root, f"tmp-{os.getpid()}")
+    try:
+        # Leftovers from a download that never finished (PC shut down, launcher killed).
+        for name in os.listdir(stage_root):
+            path = os.path.join(stage_root, name)
+            if name.startswith("tmp-") and os.path.isdir(path) and time.time() - os.path.getmtime(path) > 6 * 3600:
+                shutil.rmtree(path, ignore_errors=True)
+
+        emit(5, "check", f"Checking GitHub ({channel}) for latest build...")
+        remote = fetch_github_latest(channel)
+        short_sha = remote.get("short_sha") or str(remote.get("sha") or "")[:7]
+        have = _auto_ready_meta(stage_root)
+        if have and str(have["remote"]["sha"]) == str(remote["sha"]) and canonical_channel(str(have.get("channel") or "")) == channel:
+            emit(95, "fallback" if have.get("needs_console") else "ready", f"{short_sha} already downloaded.")
+            return 0
+
+        extract_dir = os.path.join(work, "extract")
+        if is_local_build_channel(channel):
+            prebuilt_ok = False
+            note = f"{'Special build' if is_special_channel(channel) else 'Dev branch'} ({channel}) builds locally on your PC."
+        else:
+            prebuilt_ok, note = _stage_prebuilt_engine(channel, remote["sha"], extract_dir, emit=emit)
+        needs_game_build = (
+            plan_game_dll_updates(install_dir, detect_installed_games(install_dir), force=False, engine_root=extract_dir)
+            if prebuilt_ok
+            else [("engine", note)]
+        )
+        ready = os.path.join(stage_root, AUTO_READY_DIR)
+        meta = {
+            "channel": channel,
+            "remote": remote,
+            "prebuilt_ok": bool(prebuilt_ok),
+            "needs_console": bool((not prebuilt_ok) or bool(needs_game_build)),
+            "clean_build": False,
+            "extract_dir": os.path.join(ready, "extract"),
+            "source_deferred": True,
+            "note": note,
+        }
+        os.makedirs(work, exist_ok=True)
+        with open(os.path.join(work, "stage_meta.json"), "w", encoding="utf-8") as mf:
+            json.dump(meta, mf, indent=2)
+        shutil.rmtree(ready, ignore_errors=True)
+        os.replace(work, ready)
+        if meta["needs_console"]:
+            emit(95, "fallback", f"{short_sha} needs a local build: {note}")
+        else:
+            emit(95, "ready", f"Verified {short_sha}; installs when the Launcher closes.")
+        return 0
+    except Exception as exc:
+        shutil.rmtree(work, ignore_errors=True)
+        emit(-1, "error", str(exc))
+        return 1
+
+
+def _write_auto_result(stage_root: str, result: dict) -> None:
+    path = os.path.join(os.path.dirname(os.path.abspath(stage_root)), AUTO_RESULT_NAME)
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as rf:
+            json.dump(result, rf, indent=2)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def run_auto_apply(stage_root: str, wait_pid: int) -> int:
+    """Auto Update, step 2, run hidden by the Launcher as it closes. Installs the download from run_auto_stage
+    only when nothing of ours is running, the download is still the latest commit on its branch, and it needs no
+    local build. Anything else leaves the install alone (the download stays for the next close, or is dropped when
+    the branch has moved on). The outcome goes to updates/auto_update_result.json for the next Launcher start.
+    Never relaunches and never opens a console.
+    """
+    _wait_for_pid_exit(wait_pid, timeout_s=12.0)
+    meta = _auto_ready_meta(stage_root)
+    if not meta or not meta.get("prebuilt_ok") or meta.get("needs_console"):
+        return 0
+    if ui.find_running_exes(list(ui.ALL_NOCTURNE_EXES)):
+        return 0  # a game or a new Launcher is open; try again on the next close
+    ready = os.path.join(stage_root, AUTO_READY_DIR)
+    channel = canonical_channel(str(meta.get("channel") or ""))
+    remote = meta.get("remote") or {}
+    short_sha = str(remote.get("short_sha") or str(remote.get("sha") or "")[:7])
+    try:
+        latest = fetch_github_latest(channel)
+    except Exception:
+        return 1  # offline: keep the download
+    if str(latest.get("sha")) != str(remote.get("sha")):
+        shutil.rmtree(ready, ignore_errors=True)  # the branch moved on; the next start downloads the new one
+        return 0
+    install_dir = ui.resolve_install_dir()
+    try:
+        update_repo_source(channel)
+    except Exception as exc:
+        _write_auto_result(stage_root, {"ok": False, "short_sha": short_sha, "channel": channel, "error": str(exc)})
+        return 1
+    if not _apply_staged_extract(os.path.join(ready, "extract"), install_dir):
+        _write_auto_result(stage_root, {"ok": False, "short_sha": short_sha, "channel": channel, "error": "file swap failed"})
+        return 1
+    installed_games = detect_installed_games(install_dir)
+    if installed_games:
+        sync_bundled_mods(Path(install_dir), installed_games)
+    stamp_installed_version(ui.load_install_config(), channel, remote)
+    shutil.rmtree(ready, ignore_errors=True)
+    _write_auto_result(stage_root, {"ok": True, "short_sha": short_sha, "channel": channel, "subject": str(remote.get("subject") or "")})
+    return 0
+
+
 def run_self_update(
     channel_override: str | None,
     wait_pid: int,
@@ -1481,6 +1626,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--relaunch", action="store_true", help="Relaunch Shadow Hearts Nocturne.exe after updating")
     ap.add_argument("--launcher-exe", default=None, help="Explicit Shadow Hearts Nocturne.exe path to relaunch after updating")
     ap.add_argument("--wait-pid", type=int, default=0, help="Wait for this PID to exit before swapping executables")
+    ap.add_argument("--auto-stage", action="store_true", help="Auto Update: download & verify into --stage-dir/ready in the background, change nothing else")
+    ap.add_argument("--auto-apply", action="store_true", help="Auto Update: install --staged-dir/ready after --wait-pid exits, if nothing of ours is running")
     args = ap.parse_args(argv)
 
     cfg = ui.load_install_config()
@@ -1528,6 +1675,16 @@ def main(argv: list[str] | None = None) -> int:
             print(ui.paint(f"[ERROR] {exc}", ui.Style.CRIMSON), file=sys.stderr)
             return 1
 
+    if args.auto_stage:
+        if not args.stage_dir:
+            print("--auto-stage needs --stage-dir", file=sys.stderr)
+            return 2
+        return run_auto_stage(args.channel, args.stage_dir)
+    if args.auto_apply:
+        if not args.staged_dir:
+            print("--auto-apply needs --staged-dir", file=sys.stderr)
+            return 2
+        return run_auto_apply(args.staged_dir, args.wait_pid)
     if args.stage_update:
         sdir = args.stage_dir or tempfile.mkdtemp(prefix="nocturne_upd_stage_")
         return run_stage_update(args.channel, stage_dir=sdir, clean_build=args.clean_build)

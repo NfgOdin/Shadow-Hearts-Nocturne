@@ -79,7 +79,7 @@ void LauncherApp::launch_dc_upgrade() {
     }
     if (self_exe[0] != L'\0') params += L" --launcher-exe \"" + std::wstring(self_exe) + L"\"";
     ShellExecuteW(nullptr, L"open", py_exe.c_str(), params.c_str(), sr.c_str(), SW_SHOWNORMAL);
-    if (hwnd_) PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+    close_for_handoff();
 }
 
 float LauncherApp::draw_version_content_buttons(ID2D1RenderTarget *rt, float left, float y, float width, float btn_h,

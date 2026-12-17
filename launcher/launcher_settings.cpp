@@ -1210,7 +1210,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                         const std::filesystem::path sr = state_.paths.scripts_root.empty() ? state_.paths.root_dir : state_.paths.scripts_root;
                         const std::wstring params = L"/c \"timeout /t 1 /nobreak >nul & call \"" + state_.paths.build_cmd.wstring() + L"\" " + build_arg + L"\"";
                         ShellExecuteW(nullptr, L"open", L"cmd.exe", params.c_str(), sr.c_str(), SW_SHOWNORMAL);
-                        if (hwnd_) PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+                        close_for_handoff();
                     });
     }
 
@@ -1837,6 +1837,17 @@ void LauncherApp::render_updates_view(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
                 });
     ay += 52.0f;
 
+    draw_toggle_row(rt, "upd_auto_update", ac.left + 16, ay, bw,
+                    nocturne::i18n::tr("launcher.updates.auto_label", "Auto Update"),
+                    nocturne::i18n::tr("launcher.updates.auto_sub", "Downloads updates when the launcher opens, installs them when you close it"),
+                    global_cfg_.auto_update, pal, [this](bool v) {
+                        set_auto_update(v);
+                    });
+    register_tooltip(D2D1::RectF(ac.left + 16, ay, ac.left + 16 + bw, ay + 44.0f),
+                     nocturne::i18n::tr("launcher.updates.auto_tip",
+                         "When the launcher starts and finds an update for your branch, it downloads and checks it in the background. The new files go in after you close the launcher, when no game is running. Updates that need a local build are left for Quick Update. Saves, memory cards and settings are never touched."));
+    ay += 52.0f;
+
     if (global_cfg_.experimental_beta) {
         draw_toggle_row(rt, "upd_clean_build", ac.left + 16, ay, bw,
                         nocturne::i18n::tr("launcher.updates.clean_build_label", "Clean Build Cache on Update (Opt-In)"),
@@ -1866,7 +1877,7 @@ void LauncherApp::start_quick_update() {
         const std::wstring params = L"/c \"timeout /t 1 /nobreak >nul & call \"" +
                                     state_.paths.build_cmd.wstring() + L"\" update --non-interactive --relaunch --channel " + wch + L"\"";
         ShellExecuteW(nullptr, L"open", L"cmd.exe", params.c_str(), sr.c_str(), SW_SHOWNORMAL);
-        if (hwnd_) PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+        close_for_handoff();
         return;
     }
 
@@ -2079,6 +2090,7 @@ void LauncherApp::start_quick_update() {
             swap_params += L" --launcher-exe \"" + self_exe + L"\"";
         }
         ShellExecuteW(nullptr, L"open", py_exe.c_str(), swap_params.c_str(), sr.c_str(), SW_HIDE);
+        handoff_close_ = true;
         if (target_hwnd && IsWindow(target_hwnd)) {
             PostMessageW(target_hwnd, WM_CLOSE, 0, 0);
         }
@@ -2201,7 +2213,7 @@ void LauncherApp::render_quick_update_modal(ID2D1RenderTarget *rt, float w, floa
                             }
                             params += L"\"";
                             ShellExecuteW(nullptr, L"open", L"cmd.exe", params.c_str(), sr.c_str(), SW_SHOWNORMAL);
-                            if (hwnd_) PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+                            close_for_handoff();
                         } else if (!state_.paths.update_script.empty() && std::filesystem::is_regular_file(state_.paths.update_script, ec)) {
                             const std::filesystem::path py = sr / "tools" / "portable" / "python" / "python.exe";
                             const std::wstring py_exe = std::filesystem::is_regular_file(py, ec) ? py.wstring() : L"python.exe";
@@ -2211,7 +2223,7 @@ void LauncherApp::render_quick_update_modal(ID2D1RenderTarget *rt, float w, floa
                                 params += L" --launcher-exe \"" + self_exe + L"\"";
                             }
                             ShellExecuteW(nullptr, L"open", py_exe.c_str(), params.c_str(), sr.c_str(), SW_SHOWNORMAL);
-                            if (hwnd_) PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+                            close_for_handoff();
                         } else {
                             show_toast(nocturne::i18n::tr("launcher.updates.missing_toast",
                                 "Updater script not found — re-run Install Shadow Hearts Nocturne.cmd (saves preserved) or check launcher.ini."));

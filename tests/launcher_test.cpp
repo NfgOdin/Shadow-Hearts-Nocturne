@@ -302,6 +302,13 @@ void test_slots_backup_and_launch_cmd() {
         check(launcher::save_global_config(tmp_root, gcfg), "save_global_config writes update_channel");
         const auto gread = launcher::load_global_config(tmp_root);
         check(gread.update_channel == "nightly", "load_global_config reads update_channel=nightly");
+        check(!gread.auto_update, "Auto Update is off by default");
+        gcfg.auto_update = true;
+        check(launcher::save_global_config(tmp_root, gcfg), "save_global_config writes auto_update");
+        check(launcher::load_global_config(tmp_root).auto_update, "load_global_config reads auto_update=on");
+        gcfg.auto_update = false;
+        check(launcher::save_global_config(tmp_root, gcfg) && !launcher::load_global_config(tmp_root).auto_update,
+              "auto_update=off round-trips");
 
         const auto parsed = launcher::parse_update_check_json(
             R"({"ok": true, "channel": "nightly", "local_short": "78421ca", "local_date": "2026-11-21", "remote_short": "d53129e", "remote_date": "2026-11-21", "remote_subject": "Add standalone installer", "update_available": true})");

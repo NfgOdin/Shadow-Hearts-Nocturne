@@ -70,6 +70,8 @@ struct GlobalLauncherConfig {
     std::string ui_language = "en";
     // Experimental / Beta Feature Gate ("Use at your own risk", default OFF)
     bool experimental_beta = false;
+    // Auto Update: download updates for update_channel at start, install them when the Launcher closes (default OFF)
+    bool auto_update = false;
 };
 
 struct UpdateCheckResult {

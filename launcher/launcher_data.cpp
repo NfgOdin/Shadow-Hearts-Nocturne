@@ -480,6 +480,8 @@ GlobalLauncherConfig load_global_config(const std::filesystem::path &root_dir) {
                 cfg.ui_language = to_lower(v);
             } else if (k == "experimental_beta") {
                 cfg.experimental_beta = parse_bool(v, cfg.experimental_beta);
+            } else if (k == "auto_update") {
+                cfg.auto_update = parse_bool(v, cfg.auto_update);
             }
         }
     }
@@ -537,6 +539,7 @@ bool save_global_config(const std::filesystem::path &root_dir, const GlobalLaunc
     text = upsert_ini_setting(text, "dojo_best_perfect", std::to_string(std::max(0, cfg.dojo_best_perfect)));
     text = upsert_ini_setting(text, "ui_language", cfg.ui_language.empty() ? "en" : cfg.ui_language);
     text = upsert_ini_setting(text, "experimental_beta", cfg.experimental_beta ? "on" : "off");
+    text = upsert_ini_setting(text, "auto_update", cfg.auto_update ? "on" : "off");
     return write_text_atomic(path, text);
 }
 

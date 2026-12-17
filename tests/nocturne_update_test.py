@@ -833,6 +833,110 @@ def test_failed_staged_apply_relaunches_launcher() -> None:
     print("PASS: a failed staged swap relaunches the Launcher")
 
 
+def test_auto_update_stage_and_apply() -> None:
+    """Auto Update: download in the background without touching the install, reuse a finished download, leave
+    builds to Quick Update, and install on close only when nothing runs and the branch has not moved on."""
+    import contextlib
+    import io
+    from unittest import mock
+
+    remote = {"channel": "nightly", "sha": "a" * 40, "short_sha": "aaaaaaa", "date": "2026-12-17", "subject": "Fix things"}
+    newer = dict(remote, sha="b" * 40, short_sha="bbbbbbb")
+
+    with tempfile.TemporaryDirectory(prefix="nocturne_auto_") as td:
+        root = Path(td)
+        install_dir = root / "install"
+        install_dir.mkdir()
+        stage_root = install_dir / "updates" / "auto"
+        result_path = install_dir / "updates" / "auto_update_result.json"
+        downloads: list[str] = []
+
+        def _fake_stage_prebuilt(channel, target_sha, extract_dir, emit=None):
+            downloads.append(target_sha)
+            ex = Path(extract_dir)
+            (ex / "engine").mkdir(parents=True, exist_ok=True)
+            for rel in ("Shadow Hearts Nocturne.exe", "engine/nfg_ps2.exe", "engine/nfg_psx.exe"):
+                (ex / rel).write_bytes(b"NEW")
+            return True, "ok"
+
+        def stage(channel, latest, plan=()):
+            buf = io.StringIO()
+            with (
+                contextlib.redirect_stdout(buf),
+                mock.patch.object(upd.ui, "load_install_config", return_value={"update_channel": channel}),
+                mock.patch.object(upd.ui, "resolve_install_dir", return_value=str(install_dir)),
+                mock.patch.object(upd, "detect_local_version", return_value={"channel": channel, "sha": "1234567", "short_sha": "1234567"}),
+                mock.patch.object(upd, "fetch_github_latest", return_value=latest),
+                mock.patch.object(upd, "update_repo_source", side_effect=AssertionError("stage must not sync source")),
+                mock.patch.object(upd, "_stage_prebuilt_engine", side_effect=_fake_stage_prebuilt),
+                mock.patch.object(upd, "detect_installed_games", return_value=["koudelka"]),
+                mock.patch.object(upd, "plan_game_dll_updates", return_value=list(plan)),
+            ):
+                rc = upd.run_auto_stage(channel, str(stage_root))
+            lines = [ln for ln in buf.getvalue().splitlines() if ln.startswith("NOCTURNE_UPD|")]
+            return rc, (lines[-1].split("|")[2] if lines else "")
+
+        # A plain download ends ready, and nothing outside updates/ changed.
+        rc, last = stage("nightly", remote)
+        assert rc == 0 and last == "ready", (rc, last)
+        assert (stage_root / "ready" / "extract" / "engine" / "nfg_ps2.exe").is_file()
+        assert sorted(p.name for p in install_dir.iterdir()) == ["updates"]
+        # A second start for the same commit reuses it.
+        rc, last = stage("nightly", remote)
+        assert rc == 0 and last == "ready" and downloads == ["a" * 40], downloads
+
+        applied: list[str] = []
+        synced: list[str] = []
+
+        def apply(running=(), latest=remote, swap_ok=True):
+            with (
+                mock.patch.object(upd, "_wait_for_pid_exit"),
+                mock.patch.object(upd.ui, "find_running_exes", return_value=list(running)),
+                mock.patch.object(upd.ui, "load_install_config", return_value={"update_channel": "nightly"}),
+                mock.patch.object(upd.ui, "save_install_config"),
+                mock.patch.object(upd.ui, "resolve_install_dir", return_value=str(install_dir)),
+                mock.patch.object(upd, "fetch_github_latest", return_value=latest),
+                mock.patch.object(upd, "update_repo_source", side_effect=lambda ch: synced.append(ch) or "zip"),
+                mock.patch.object(upd, "_apply_staged_extract", side_effect=lambda ex, inst: applied.append(ex) or swap_ok),
+                mock.patch.object(upd, "detect_installed_games", return_value=[]),
+                mock.patch.object(upd.subprocess, "Popen", side_effect=AssertionError("Auto Update never opens a console")),
+            ):
+                return upd.run_auto_apply(str(stage_root), wait_pid=0)
+
+        # A game is open: nothing happens and the download stays.
+        assert apply(running=["nfg_psx.exe"]) == 0
+        assert not applied and not synced and (stage_root / "ready").is_dir() and not result_path.exists()
+        # The swap fails: the download stays and the next start is told.
+        assert apply(swap_ok=False) == 1
+        assert (stage_root / "ready").is_dir()
+        assert json.loads(result_path.read_text(encoding="utf-8"))["ok"] is False
+        result_path.unlink()
+        # Clean close: source synced, files swapped, result written, download removed.
+        applied.clear(); synced.clear()
+        assert apply() == 0
+        assert synced == ["nightly"] and len(applied) == 1
+        res = json.loads(result_path.read_text(encoding="utf-8"))
+        assert res["ok"] is True and res["short_sha"] == "aaaaaaa" and res["subject"] == "Fix things", res
+        assert not (stage_root / "ready").exists()
+
+        # The branch moved on before the close: the old download is dropped, nothing installed.
+        stage("nightly", remote)
+        applied.clear(); synced.clear(); result_path.unlink()
+        assert apply(latest=newer) == 0
+        assert not applied and not synced and not (stage_root / "ready").exists() and not result_path.exists()
+
+        # A game module rebuild is needed: the download is kept for Quick Update and never installed on close.
+        rc, last = stage("nightly", newer, plan=[("koudelka", "ABI changed")])
+        assert rc == 0 and last == "fallback", last
+        assert apply(latest=newer) == 0 and not applied
+
+        # Dev branches build locally: nothing is downloaded and the launcher is told to use Quick Update.
+        downloads.clear()
+        rc, last = stage("NfgOdin", dict(remote, channel="NfgOdin", sha="c" * 40, short_sha="ccccccc"))
+        assert rc == 0 and last == "fallback" and not downloads, (last, downloads)
+    print("PASS: Auto Update downloads quietly and installs only on a clean close")
+
+
 if __name__ == "__main__":
     test_parse_semver()
     test_sync_bundled_mods_uses_slugs()
@@ -849,4 +953,5 @@ if __name__ == "__main__":
     test_builders_reset_build_dirs_from_other_checkouts()
     test_zip_install_knows_its_commit()
     test_fetch_changes_lists_whats_new()
+    test_auto_update_stage_and_apply()
     print("ALL NOCTURNE UPDATER TESTS PASSED!")
