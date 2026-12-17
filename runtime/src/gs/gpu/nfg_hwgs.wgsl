@@ -326,7 +326,19 @@ fn sample_crisp_point(su : f32, sv : f32, dec : u32, sf : f32, crisp : vec4<u32>
     return blend4_crisp_aa_f(c00, c10, c01, c11, fx, fy, sf, (crisp.x >> 3u) & 3u);
 }
 
-fn sample_bilinear_base(u_px : f32, v_px : f32, dec : u32, sf : f32, sharp_2d : u32, sharp_3d : bool, fst : bool) -> vec4<f32> {
+// How much of Sharp 3D a pixel gets, from texels per console pixel along its most stretched direction (duv is per
+// internal pixel): all of it while a texel covers a console pixel or less, none from two console pixels a texel on. The
+// sharpening is for textures shown near their own size; on a texture the game stretches over many pixels (SH1's battle
+// floors) it turned every texel into a flat square (#21).
+fn sharp3d_weight(duv_dx : vec2<f32>, duv_dy : vec2<f32>, sf : f32) -> f32 {
+    let k = min(length(duv_dx), length(duv_dy)) * sf;
+    if (!(k >= 0.0)) {
+        return 1.0;
+    }
+    return clamp(2.0 * k - 1.0, 0.0, 1.0);
+}
+
+fn sample_bilinear_base(u_px : f32, v_px : f32, dec : u32, sf : f32, sharp_2d : u32, s3w : f32, fst : bool) -> vec4<f32> {
     let ux = u_px - 0.5;
     let vy = v_px - 0.5;
     let x0 = i32(floor(ux));
@@ -343,12 +355,12 @@ fn sample_bilinear_base(u_px : f32, v_px : f32, dec : u32, sf : f32, sharp_2d : 
     if (fst && sf > 1.5 && sharp_2d > 0u) {
         fx = clamp((fx - 0.5) * sf * 0.5 * f32(sharp_2d) + 0.5, 0.0, 1.0);
         fy = clamp((fy - 0.5) * sf * 0.5 * f32(sharp_2d) + 0.5, 0.0, 1.0);
-    } else if (!fst && sf > 1.5 && sharp_3d) {
+    } else if (!fst && sf > 1.5 && s3w > 0.0) {
         let gain = min(sf, 3.0);
         let sx = clamp((fx - 0.5) * gain + 0.5, 0.0, 1.0);
         let sy = clamp((fy - 0.5) * gain + 0.5, 0.0, 1.0);
-        fx = sx * sx * (3.0 - 2.0 * sx);
-        fy = sy * sy * (3.0 - 2.0 * sy);
+        fx = mix(fx, sx * sx * (3.0 - 2.0 * sx), s3w);
+        fy = mix(fy, sy * sy * (3.0 - 2.0 * sy), s3w);
     }
     return mix(mix(c00, c10, fx), mix(c01, c11, fx), fy);
 }
@@ -544,6 +556,7 @@ fn sample_filtered(u_px : f32, v_px : f32, linear : bool, dec : u32, upscaled : 
         }
         return sample_texel_i(i32(floor(su)), i32(floor(sv)), dec, 0u);
     }
+    let s3w = select(0.0, sharp3d_weight(duv_dx, duv_dy, sf), sharp_3d && !fst);
     if (aniso_max > 1u && !fst) {
         let lx = length(duv_dx);
         let ly = length(duv_dy);
@@ -559,12 +572,12 @@ fn sample_filtered(u_px : f32, v_px : f32, linear : bool, dec : u32, upscaled : 
             var acc = vec4<f32>(0.0);
             for (var tap = 0u; tap < taps; tap = tap + 1u) {
                 let p_uv = start_uv + step_uv * f32(tap);
-                acc = acc + sample_bilinear_base(p_uv.x, p_uv.y, dec, sf, sharp_2d, sharp_3d, false);
+                acc = acc + sample_bilinear_base(p_uv.x, p_uv.y, dec, sf, sharp_2d, s3w, false);
             }
             return acc / f32(taps);
         }
     }
-    return sample_bilinear_base(su, sv, dec, sf, sharp_2d, sharp_3d, fst);
+    return sample_bilinear_base(su, sv, dec, sf, sharp_2d, s3w, fst);
 }
 
 fn eval_alpha_test(alpha_byte : u32) -> bool {

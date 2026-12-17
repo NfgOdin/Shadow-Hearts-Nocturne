@@ -917,6 +917,8 @@ var<private> upscaled_source: bool = false;
 var<private> field_pair: f32 = 0.0;
 var<private> tri_aniso_on: bool = false;
 var<private> tri_duv_dx: vec2<f32> = vec2<f32>(0.0, 0.0);
+// How much of Sharp 3D this pixel gets (sharp3d_weight); 1 where no texel footprint was worked out.
+var<private> sharp3d_w: f32 = 1.0;
 var<private> tri_duv_dy: vec2<f32> = vec2<f32>(0.0, 0.0);
 
 fn sharpen(f: f32) -> f32 {
@@ -1035,6 +1037,18 @@ fn crisp_coverage(s: Setup) -> u32 {
     return select(0u, 1u, has(s, F_ABE) && mode(s, 16u, 2u) == 0u);
 }
 
+// How much of Sharp 3D a pixel gets, from texels per console pixel along its most stretched direction (duv is per
+// internal pixel): all of it while a texel covers a console pixel or less, none from two console pixels a texel on. The
+// sharpening is for textures shown near their own size; on a texture the game stretches over many pixels (SH1's battle
+// floors) it turned every texel into a flat square (#21). nfg_hwgs.wgsl has the same rule.
+fn sharp3d_weight(dx: vec2<f32>, dy: vec2<f32>) -> f32 {
+    let k = min(length(dx), length(dy)) * f32(SCALE);
+    if (!(k >= 0.0)) {
+        return 1.0;
+    }
+    return clamp(2.0 * k - 1.0, 0.0, 1.0);
+}
+
 fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
     if (rt_copy) {
         return sample_scaled(s, uin, vin);
@@ -1106,8 +1120,8 @@ fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
             let gain = min(f32(SCALE), 3.0);
             let sx = clamp((fx - 0.5) * gain + 0.5, 0.0, 1.0);
             let sy = clamp((fy - 0.5) * gain + 0.5, 0.0, 1.0);
-            fx = sx * sx * (3.0 - 2.0 * sx);
-            fy = sy * sy * (3.0 - 2.0 * sy);
+            fx = mix(fx, sx * sx * (3.0 - 2.0 * sx), sharp3d_w);
+            fy = mix(fy, sy * sy * (3.0 - 2.0 * sy), sharp3d_w);
         }
     }
     let xa = texel_x(s, ix0);
@@ -1674,6 +1688,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
     sprite_clamp_v = false;
     field_pair = 0.0;
     tri_aniso_on = false;
+    sharp3d_w = 1.0;
     switch kind {
         case 0u {
             let x0 = fat(p + 4u);
@@ -1789,7 +1804,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
                 sprite_clamp_u = (mode(s, 24u, 2u) != 0u) || u_nonwrap;
                 sprite_clamp_v = (mode(s, 26u, 2u) != 0u) || v_nonwrap;
                 crisp_aa_sprite = (SHARP == 3u);
-            } else if (((s.flags >> 16u) & 31u) > 1u && has(s, F_TME) && !has(s, F_FST) && !rect && !upscaled_source) {
+            } else if ((((s.flags >> 16u) & 31u) > 1u || SHARP_3D) && has(s, F_TME) && !has(s, F_FST) && !rect && !upscaled_source) {
                 // Analytical texel-space Jacobian per output pixel for 3D Anisotropic Filtering.
                 let q_cur = select(t.z, 1.0, abs(t.z) < 1e-6);
                 let inv_s = inv / f32(SCALE);
@@ -1812,7 +1827,8 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
                 let thf = f32(1u << s.th);
                 tri_duv_dx = vec2<f32>((ds_dx - s_over_q * dq_dx) / q_cur * twf, (dt_dx - t_over_q * dq_dx) / q_cur * thf);
                 tri_duv_dy = vec2<f32>((ds_dy - s_over_q * dq_dy) / q_cur * twf, (dt_dy - t_over_q * dq_dy) / q_cur * thf);
-                tri_aniso_on = true;
+                tri_aniso_on = ((s.flags >> 16u) & 31u) > 1u;
+                sharp3d_w = sharp3d_weight(tri_duv_dx, tri_duv_dy);
             }
             at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, z_at(p, sum2(fat(p + 25u), fat(p + 26u), w1, w2)));
         }
