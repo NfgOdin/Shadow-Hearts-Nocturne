@@ -173,6 +173,9 @@ public:
 
     // Rebuild hires canvas (and D3D11 RT) from current 1x VRAM (used after scale change or save-state load).
     void sync_hires_from_vram();
+    // Sizes the software canvas for the current scale (refilled from VRAM) before a software draw. The D3D11 path
+    // never resizes it, so it can be the wrong size when software drawing takes over after a lost device.
+    void ensure_sw_canvas();
 
     // [BETA] Texture dumper (non-owning; nullptr = off, which costs one pointer test per textured
     // primitive and per VRAM write). Seeds the dumper with the current drawing area.

@@ -51,6 +51,7 @@ bool Gpu::is_hw_renderer_active() const noexcept {
         if (!hw_->init(scale)) {
             return false;
         }
+        hw_->sync_full_vram(vram.data());  // a rebuilt device starts empty; put back what VRAM holds now
     }
     return hw_->is_available();
 }
@@ -190,11 +191,17 @@ void Gpu::sync_hires_from_vram() {
     }
 }
 
+void Gpu::ensure_sw_canvas() {
+    const int s = std::clamp(scale, 1, 4);
+    if (hires.size() != static_cast<std::size_t>(kVramWidth * s * kVramHeight * s)) sync_hires_from_vram();
+}
+
 void Gpu::put_vram_pixel(int x, int y, std::uint16_t pix) {
     const int vx = x & 1023;
     const int vy = y & 511;
     vram[vy * kVramWidth + vx] = pix;
     if (is_hw_renderer_active()) return;
+    ensure_sw_canvas();
     const std::uint32_t c32 = rgb555_to_rgba8888(pix);
     const int s = std::clamp(scale, 1, 4);
     const int hw = kVramWidth * s;
@@ -802,6 +809,7 @@ void Gpu::draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2,
     }
 
     // Software mode: rasterize at full 1x..4x scale with PGXP.
+    ensure_sw_canvas();
     const int s = std::clamp(scale, 1, 4);
     const int hw = kVramWidth * s;
     const float fs = static_cast<float>(s);
@@ -933,6 +941,7 @@ void Gpu::draw_line_segment(const Vertex &v0, const Vertex &v1, bool shaded, boo
     if (check_mask_before_draw) ++mask_check_draws;
     if (std::abs(v1.x - v0.x) >= 1024 || std::abs(v1.y - v0.y) >= 512) return;
     const bool use_hw = is_hw_renderer_active();
+    if (!use_hw) ensure_sw_canvas();
     const int s = use_hw ? 1 : std::clamp(scale, 1, 4);
     const int hw = kVramWidth * s;
     const int x0 = v0.x * s, y0 = v0.y * s;
@@ -1011,6 +1020,7 @@ void Gpu::draw_rectangle(const Vertex &v0, int w, int h, bool textured, bool sem
     const int tex_depth = static_cast<int>((draw_mode >> 7) & 3u);
     const std::uint16_t mask_or = force_set_mask ? 0x8000u : 0u;
     const bool use_hw = is_hw_renderer_active();
+    if (!use_hw) ensure_sw_canvas();
     const int s = std::clamp(scale, 1, 4);
     const int hw = kVramWidth * s;
 
@@ -1933,8 +1943,10 @@ void Gpu::present_rgba8888(std::vector<std::uint32_t> &out_rgba, int &out_w, int
     }
 
     if (!read_ok) {
-        // Software fallback: output from hires (1x..4x scaled RGBA8888 canvas)
-        const int s = std::clamp(scale, 1, 4);
+        // Software fallback: output from hires (1x..4x scaled RGBA8888 canvas). A canvas not yet sized for this
+        // scale (the frame right after a lost D3D11 device) is read at the scale it has, never past its end.
+        int s = std::clamp(scale, 1, 4);
+        while (s > 1 && hires.size() < static_cast<std::size_t>(kVramWidth * s * kVramHeight * s)) --s;
         const int hw = kVramWidth * s;
         out_w = base_w * s;
         out_h = base_h * s;
@@ -2078,7 +2090,10 @@ void Gpu::present_rgba8888(std::vector<std::uint32_t> &out_rgba, int &out_w, int
 
 bool Gpu::init_direct_present(void *hwnd, int win_w, int win_h) {
     if (!hw_) return false;
-    if (!hw_->is_available() && !hw_->init(scale)) return false;
+    if (!hw_->is_available()) {
+        if (!hw_->init(scale)) return false;
+        hw_->sync_full_vram(vram.data());
+    }
     return hw_->init_swapchain(hwnd, win_w, win_h);
 }
 

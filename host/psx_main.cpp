@@ -1140,6 +1140,7 @@ int main(int argc, char **argv) {
     }
 
     bool direct_d3d11 = false;
+    void *direct_hwnd = nullptr;  // kept so a lost D3D11 device can get its swap chain back
 #ifdef _WIN32
     {
         SDL_SysWMinfo wmi{};
@@ -1147,6 +1148,7 @@ int main(int argc, char **argv) {
         if (SDL_GetWindowWMInfo(window, &wmi) && wmi.subsystem == SDL_SYSWM_WINDOWS) {
             int init_w = 960, init_h = 720;
             SDL_GetWindowSizeInPixels(window, &init_w, &init_h);
+            direct_hwnd = wmi.info.win.window;
             direct_d3d11 = gpu.init_direct_present(wmi.info.win.window, std::max(1, init_w), std::max(1, init_h));
             if (direct_d3d11) {
                 std::fprintf(stderr, "[koudelka] D3D11 DXGI Flip-Model direct present active (zero CPU readback)\n");
@@ -4447,6 +4449,21 @@ int main(int argc, char **argv) {
             const auto &cur_str = sys.cdrom.active_str_stream();
             hd_fmv_frame = fmvplayer::poll_frame_by_name(cur_str.active && gpu.is_24bit && !gpu.display_disabled,
                                                            cur_str.iso_path, cur_str.disc_num, cur_str.elapsed_sec);
+        }
+        if (direct_d3d11 && !gpu.direct_present_active()) {
+            // The D3D11 device was lost (driver reset or update, GPU timeout, GPU switch). Build the swap chain again
+            // once; if that fails, draw through an SDL renderer from now on, as when D3D11 is not available at start.
+            int rw = 0, rh = 0;
+            SDL_GetWindowSizeInPixels(window, &rw, &rh);
+            if (gpu.init_direct_present(direct_hwnd, std::max(1, rw), std::max(1, rh))) {
+                std::fprintf(stderr, "[koudelka] D3D11 device lost; direct present rebuilt\n");
+            } else {
+                direct_d3d11 = false;
+                if (!renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
+                if (!renderer) renderer = SDL_CreateRenderer(window, -1, 0);
+                std::fprintf(stderr, "[koudelka] D3D11 device lost; drawing through SDL from now on%s\n",
+                             renderer ? "" : " (SDL renderer failed too)");
+            }
         }
         if (!skip_blit && gpu.direct_present_active()) {
             int win_w = 0, win_h = 0;

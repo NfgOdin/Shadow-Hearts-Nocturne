@@ -2648,8 +2648,18 @@ bool GpuHwBackend::present_direct(const std::uint16_t *vram_1x, const PresentPar
                            p_eff, impl_->ui_tex, impl_->ui_srv, impl_->ui_tex_w, impl_->ui_tex_h,
                            ui_rgba, ui_w, ui_h, ui_dst_h, ui_dirty);
     impl_->invalidate_draw_state();
-    if (!ok) {
+    // PSX_TEST_DEVICE_LOST=<n> treats the n-th direct present as a lost device, to exercise the recovery path.
+    static const long test_lost_at = []() {
+        const char *e = std::getenv("PSX_TEST_DEVICE_LOST");
+        return e ? std::atol(e) : -1L;
+    }();
+    static long present_count = 0;
+    const bool test_lost = test_lost_at >= 0 && ++present_count == test_lost_at;
+    if (test_lost) std::fprintf(stderr, "[psx-gpu-hw] test: treating this present as a lost device\n");
+    if (!ok || test_lost) {
         impl_->reset_device_resources();
+        impl_->init_attempted = false;  // one fresh start is allowed after a lost device; init() sets it again
+        return false;
     }
     return ok;
 #endif
