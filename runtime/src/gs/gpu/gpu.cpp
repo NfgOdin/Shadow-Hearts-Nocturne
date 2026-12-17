@@ -197,6 +197,9 @@ struct FmvLayer {
     bool on = false;
 } g_fmv;
 std::uint32_t g_field = 0, g_last_width = 0, g_last_height = 0;
+// The last picture shown was one field with each of its lines shown twice (SMODE2 field mode; DisplaySource::halved). Sharp 3D
+// reads it to count a texel of such a frame as twice as tall as the buffer has it (F_HALVED in gs.wgsl).
+std::atomic<bool> g_shown_halved{false};
 std::uint32_t g_last_field_base = 0, g_last_prev_base = 0;
 bool g_last_blend = false;
 bool g_have_previous = false;
@@ -4486,6 +4489,7 @@ std::uint32_t make_setup(const State &st, std::uint64_t attr, std::uint32_t *w) 
     if ((c.tex0 >> 34) & 1u) flags |= 8192u;
     if ((c.tex1 >> 5) & 1u) flags |= 16384u;
     const bool is_3d_textured = (flags & 2u) != 0u && (attr & 7u) != 6u && !(attr & 0x100u);
+    if (is_3d_textured && g_shown_halved.load(std::memory_order_relaxed)) flags |= 1u << 21;
     // [BETA] Optional Forced Bilinear on 3D textured triangles (keeps 2D sprites/FST UI crisp)
     if (is_3d_textured && !(flags & 16384u) && ps2::force_bilinear_3d_active()) {
         flags |= 16384u;
@@ -4976,10 +4980,12 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
     if (supported.maxTextureDimension2D >= 2048u) limits.maxTextureDimension2D = supported.maxTextureDimension2D;
     WGPUDeviceDescriptor dd = WGPU_DEVICE_DESCRIPTOR_INIT;
     dd.requiredLimits = &limits;
-    WGPUFeatureName features[3];
+    WGPUFeatureName features[4];
     g_timestamps = wgpuAdapterHasFeature(adapter, WGPUFeatureName_TimestampQuery);
     if (g_timestamps) features[dd.requiredFeatureCount++] = WGPUFeatureName_TimestampQuery;
     if (hw::enabled() && wgpuAdapterHasFeature(adapter, WGPUFeatureName_DualSourceBlending)) features[dd.requiredFeatureCount++] = WGPUFeatureName_DualSourceBlending;  // stored alpha in one draw; asked for only when the card path is on and the adapter offers it
+    // NFG-HWGS's overlay mask for SSAO and SSGI (depth_mask in nfg_hwgs.cpp); without it those effects work as before.
+    if (nfg_hwgs::enabled() && wgpuAdapterHasFeature(adapter, WGPUFeatureName_Depth32FloatStencil8)) features[dd.requiredFeatureCount++] = WGPUFeatureName_Depth32FloatStencil8;
 #ifndef __EMSCRIPTEN__
     // 2x MSAA for NFG-HWGS needs the adapter's own format features (WebGPU alone allows 1 and 4). Asked for only when 2x
     // was picked, so every other setting gets the same device as before.
@@ -5404,7 +5410,9 @@ bool init(Mode m) {
             std::fprintf(stderr, "[nfg-hwgs] this GPU can't do 2x MSAA on the surfaces Hardware GS uses; using 4x\n");
             msaa = 4u;
         }
-        nfg_hwgs::Context nhc{g_device, g_queue, g_vram, g_tables, g_clut, g_scratch, g_decoded, g_scale, msaa, g_sharp_2d, g_sharp_3d};
+        const ps2::VideoParams vp0 = ps2::video_params();
+        nfg_hwgs::Context nhc{g_device, g_queue, g_vram, g_tables, g_clut, g_scratch, g_decoded, g_scale, msaa, g_sharp_2d, g_sharp_3d,
+                              vp0.ssao > 0.001f || vp0.ssgi > 0.001f};
         nfg_hwgs::init(nhc);
         nfg_hwgs::prof::init(g_device, g_timestamps);
     }
@@ -8344,6 +8352,7 @@ bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, s
 }
 
 bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) {
+    g_shown_halved.store(src.halved, std::memory_order_relaxed);
     flush_all();
     const std::uint32_t param = display_params(src, 0);
     push_display(src, 0, param);

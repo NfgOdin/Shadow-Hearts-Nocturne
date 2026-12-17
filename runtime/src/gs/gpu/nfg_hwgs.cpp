@@ -243,10 +243,16 @@ struct DepthEntry {
     std::uint32_t h_px = 0;
     WGPUTexture tex = nullptr;
     WGPUTextureView view = nullptr;
+    WGPUTextureView depth_view = nullptr;    // depth aspect alone, for the scene depth pass (depth_mask only)
+    WGPUTextureView stencil_view = nullptr;  // the overlay mask (depth_mask only)
     bool initialized = false;
     bool need_clear = true;
     std::uint64_t last_used = 0;
 };
+
+// Pipeline indices: wm_slot * 36 + blend * 6 + depth_mode (select_pipeline_idx). With the overlay mask on, the same
+// pipelines again from kBasePipelines up draw without writing the mask (create_pipeline's stencil_keep).
+constexpr std::uint32_t kBasePipelines = 36u * 16u;
 
 struct PendingDraw {
     std::uint32_t fbp = 0;
@@ -260,6 +266,7 @@ struct PendingDraw {
     bool load_before_draw = false;
     bool clear_depth_before_draw = false;
     bool self_read_tex = false;
+    std::uint32_t mask_ref = 0;  // the overlay mask's value for this draw (depth_mask): 1 for 3D scene, 0 for what covers it
     HwgsParams params{};
 };
 
@@ -295,7 +302,7 @@ struct GpuState {
     WGPUBindGroupLayout bgl = nullptr;
     WGPUBindGroupLayout self_bgl = nullptr;
     WGPUPipelineLayout pl = nullptr;
-    std::array<WGPURenderPipeline, 36 * 16> pipelines{};
+    std::array<WGPURenderPipeline, kBasePipelines * 2u> pipelines{};
     WGPUTexture dummy_self_tex = nullptr;
     WGPUTextureView dummy_self_view = nullptr;
     WGPUBindGroup dummy_self_bg = nullptr;
@@ -343,6 +350,12 @@ struct GpuState {
     std::uint32_t sharp_2d = 1;
     bool sharp_3d = false;
     bool depth_readable = false;       // depth textures are made with TextureBinding (want_scene_depth)
+    // While SSAO or SSGI is on, the depth textures carry a stencil that says whether the depth under a pixel belongs to
+    // what is seen there. 3D scene geometry (triangles with Z written and Z that changes across them) writes 1. What
+    // covers the scene writes 0, so HUD, menus and effects drawn without Z or depth test (SH1's judgment ring) or as flat
+    // sprites with Z (SH1's HP/MP/SP labels) get no SSAO or SSGI. Effects in the world and full frame tints leave it as
+    // it was (enqueue_batch's push_draw). Needs the Depth32FloatStencil8 feature.
+    bool depth_mask = false;
     WGPUBuffer scene_depth_out = nullptr;  // not owned
 
     std::mutex queue_mutex;
@@ -390,6 +403,8 @@ void release_target(TargetEntry &t) {
 }
 
 void release_depth(DepthEntry &d) {
+    if (d.stencil_view) wgpuTextureViewRelease(d.stencil_view);
+    if (d.depth_view) wgpuTextureViewRelease(d.depth_view);
     if (d.view) wgpuTextureViewRelease(d.view);
     if (d.tex) wgpuTextureRelease(d.tex);
     d = {};
@@ -438,7 +453,7 @@ DepthEntry *get_or_create_depth(std::uint32_t zbp, std::uint32_t w_px, std::uint
     td.mipLevelCount = 1;
     td.sampleCount = g_gpu.msaa;
     td.dimension = WGPUTextureDimension_2D;
-    td.format = WGPUTextureFormat_Depth32Float;
+    td.format = g_gpu.depth_mask ? WGPUTextureFormat_Depth32FloatStencil8 : WGPUTextureFormat_Depth32Float;
     td.usage = WGPUTextureUsage_RenderAttachment;
     if (g_gpu.depth_readable) td.usage |= WGPUTextureUsage_TextureBinding;
     DepthEntry nd{};
@@ -448,7 +463,14 @@ DepthEntry *get_or_create_depth(std::uint32_t zbp, std::uint32_t w_px, std::uint
     nd.tex = wgpuDeviceCreateTexture(g_gpu.device, &td);
     if (!nd.tex) return nullptr;
     nd.view = wgpuTextureCreateView(nd.tex, nullptr);
-    if (!nd.view) {
+    if (g_gpu.depth_mask) {
+        WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+        vd.aspect = WGPUTextureAspect_DepthOnly;
+        nd.depth_view = wgpuTextureCreateView(nd.tex, &vd);
+        vd.aspect = WGPUTextureAspect_StencilOnly;
+        nd.stencil_view = wgpuTextureCreateView(nd.tex, &vd);
+    }
+    if (!nd.view || (g_gpu.depth_mask && (!nd.depth_view || !nd.stencil_view))) {
         release_depth(nd);
         return nullptr;
     }
@@ -736,7 +758,9 @@ WGPURenderPipeline create_pipeline(WGPUDevice device,
                                    WGPUCompareFunction depth_compare,
                                    bool depth_write,
                                    std::uint32_t msaa,
-                                   WGPUColorWriteMask write_mask = WGPUColorWriteMask_All) {
+                                   WGPUColorWriteMask write_mask = WGPUColorWriteMask_All,
+                                   bool stencil_mask = false,
+                                   bool stencil_keep = false) {
     WGPUVertexAttribute attrs[6]{};
     attrs[0].format = WGPUVertexFormat_Float32x3; attrs[0].offset = 0;  attrs[0].shaderLocation = 0;
     attrs[1].format = WGPUVertexFormat_Float32x3; attrs[1].offset = 12; attrs[1].shaderLocation = 1;
@@ -765,9 +789,22 @@ WGPURenderPipeline create_pipeline(WGPUDevice device,
     ct.writeMask = write_mask;
 
     WGPUDepthStencilState ds = WGPU_DEPTH_STENCIL_STATE_INIT;
-    ds.format = WGPUTextureFormat_Depth32Float;
+    ds.format = stencil_mask ? WGPUTextureFormat_Depth32FloatStencil8 : WGPUTextureFormat_Depth32Float;
     ds.depthWriteEnabled = depth_write ? WGPUOptionalBool_True : WGPUOptionalBool_False;
     ds.depthCompare = depth_compare;
+    if (stencil_mask) {
+        // The overlay mask (depth_mask): each drawn pixel takes the draw's reference (PendingDraw::mask_ref), unless the
+        // pipeline keeps it. The test always passes, since a failed stencil test would drop the pixel's color too.
+        WGPUStencilFaceState sf = WGPU_STENCIL_FACE_STATE_INIT;
+        sf.compare = WGPUCompareFunction_Always;
+        sf.failOp = WGPUStencilOperation_Keep;
+        sf.depthFailOp = WGPUStencilOperation_Keep;
+        sf.passOp = WGPUStencilOperation_Replace;
+        ds.stencilFront = sf;
+        ds.stencilBack = sf;
+        ds.stencilReadMask = 0xFFu;
+        ds.stencilWriteMask = stencil_keep ? 0x00u : 0xFFu;
+    }
 
     WGPUFragmentState fs = WGPU_FRAGMENT_STATE_INIT;
     fs.module = mod;
@@ -794,7 +831,9 @@ WGPURenderPipeline create_pipeline(WGPUDevice device,
 }
 
 WGPURenderPipeline build_pipeline_idx(WGPUDevice device, WGPUPipelineLayout pl, WGPUShaderModule shader, std::uint32_t msaa,
-                                      std::uint32_t pipe_idx) {
+                                      std::uint32_t pipe_idx, bool stencil_mask) {
+    const bool keep = pipe_idx >= kBasePipelines;
+    pipe_idx %= kBasePipelines;
     const std::uint32_t wm_slot = pipe_idx / 36u;
     const std::uint32_t rem = pipe_idx % 36u;
     const std::uint32_t blend_mode = rem / 6u;
@@ -803,7 +842,7 @@ WGPURenderPipeline build_pipeline_idx(WGPUDevice device, WGPUPipelineLayout pl, 
     const WGPUCompareFunction cmp = kDepthCompares[depth_mode / 2u];
     const bool zw = (depth_mode & 1u) != 0u;
     const WGPUColorWriteMask write_mask = write_mask_bits_to_wgpu((wm_slot ^ 0xFu) & 0xFu);
-    return create_pipeline(device, pl, shader, bc.enable, bc.src, bc.dst, bc.op, cmp, zw, msaa, write_mask);
+    return create_pipeline(device, pl, shader, bc.enable, bc.src, bc.dst, bc.op, cmp, zw, msaa, write_mask, stencil_mask, stencil_mask && keep);
 }
 
 // The pipelines a game used are written to games/<name>/hw/nfg_hwgs_pipelines_msaa<N>.txt (next to hw-live's
@@ -822,7 +861,7 @@ struct PipeWarmup {
     bool stop = false;
     std::thread worker;
     std::string path;
-    std::array<bool, 36 * 16> recorded{};
+    std::array<bool, kBasePipelines * 2u> recorded{};
 };
 PipeWarmup &g_warm = *new PipeWarmup();  // never destroyed, so a worker still running at exit is not a joinable std::thread being destroyed
 
@@ -866,6 +905,7 @@ std::uint32_t start_pipeline_warmup() {
             char *end = nullptr;
             const unsigned long v = std::strtoul(line.c_str(), &end, 10);
             if (end == line.c_str() || v >= g_gpu.pipelines.size() || g_warm.recorded[v]) continue;
+            if (v >= kBasePipelines && !g_gpu.depth_mask) continue;  // only drawn with the overlay mask
             g_warm.recorded[v] = true;
             if (!g_gpu.pipelines[v]) list.push_back(static_cast<std::uint32_t>(v));
         }
@@ -880,8 +920,9 @@ std::uint32_t start_pipeline_warmup() {
     const WGPUPipelineLayout pl = g_gpu.pl;
     const WGPUShaderModule shader = g_gpu.shader;
     const std::uint32_t msaa = g_gpu.msaa;
+    const bool mask = g_gpu.depth_mask;
     // shutdown() joins the worker before it releases the device objects it uses
-    g_warm.worker = std::thread([device, pl, shader, msaa] {
+    g_warm.worker = std::thread([device, pl, shader, msaa, mask] {
         for (;;) {
             std::uint32_t idx;
             {
@@ -891,7 +932,7 @@ std::uint32_t start_pipeline_warmup() {
                 g_warm.jobs.pop_front();
                 g_warm.building = idx;
             }
-            WGPURenderPipeline p = build_pipeline_idx(device, pl, shader, msaa, idx);
+            WGPURenderPipeline p = build_pipeline_idx(device, pl, shader, msaa, idx, mask);
             {
                 std::lock_guard<std::mutex> lk(g_warm.m);
                 g_warm.done.emplace_back(idx, p);
@@ -951,7 +992,7 @@ WGPURenderPipeline get_or_create_pipeline(std::uint32_t pipe_idx) {
             }
         }
     }
-    WGPURenderPipeline p = build_pipeline_idx(g_gpu.device, g_gpu.pl, g_gpu.shader, g_gpu.msaa, pipe_idx);
+    WGPURenderPipeline p = build_pipeline_idx(g_gpu.device, g_gpu.pl, g_gpu.shader, g_gpu.msaa, pipe_idx, g_gpu.depth_mask);
     g_gpu.pipelines[pipe_idx] = p;
     count_wait();
     return p;
@@ -1878,10 +1919,15 @@ bool init(const Context &ctx) {
         }
     }
 
+    // SSAO or SSGI on at start: the depth textures are readable and carry the overlay mask from the first draw, so
+    // the pipelines aren't built twice.
+    const bool want_mask = ctx.scene_depth && wgpuDeviceHasFeature(ctx.device, WGPUFeatureName_Depth32FloatStencil8);
+    const bool depth_ok = ctx.scene_depth && depth::ready(ctx.device, msaa, want_mask);
+    const bool mask = depth_ok && want_mask;
     WGPURenderPipeline p0 = nullptr;
     if (pl) {
         const BlendCfg &bc = kBlendConfigs[0];
-        p0 = create_pipeline(ctx.device, pl, sm, bc.enable, bc.src, bc.dst, bc.op, kDepthCompares[0], false, msaa);
+        p0 = create_pipeline(ctx.device, pl, sm, bc.enable, bc.src, bc.dst, bc.op, kDepthCompares[0], false, msaa, WGPUColorWriteMask_All, mask);
     }
 
     if (!p0 || !load_pipe || !store_pipe || !display_pipe || !bg_restore_pipe || !dummy_self_bg) {
@@ -1924,6 +1970,8 @@ bool init(const Context &ctx) {
     g_gpu.msaa = msaa;
     g_gpu.sharp_2d = std::min(ctx.sharp_2d, 3u);
     g_gpu.sharp_3d = ctx.sharp_3d;
+    g_gpu.depth_readable = depth_ok;
+    g_gpu.depth_mask = mask;
     const std::uint32_t warming = start_pipeline_warmup();
     g_active.store(true, std::memory_order_release);
 
@@ -2169,6 +2217,7 @@ bool enqueue_batch(const Classification &cls,
                        (g_gpu.sharp_3d ? (1u << 9u) : 0u) |
                        (aniso_max << 10u) |
                        (run_self_read ? (1u << 15u) : 0u) |
+                       ((flags & (1u << 21u)) ? (1u << 28u) : 0u) |
                        (run_dst_read ? ((6u << 16u) | (((w7 >> 12u) & 0xFFu) << 20u)) : (blend_mode_for(flags, w7) << 16u));
         base.cfg1[0] = (w7 >> 20u) & 3u;
         base.cfg1[1] = (flags & 4u) ? 1u : 0u;
@@ -2184,6 +2233,30 @@ bool enqueue_batch(const Classification &cls,
         base.clamp0[3] = st[19];
 
         const bool zwrite_cfg = (flags & 32u) == 0u && (flags & 512u) != 0u;
+        // For the overlay mask: scene_geometry is a triangle with Z written whose Z changes across it, full_frame a run of
+        // sprites covering the whole frame (Covenant tints its finished picture with one).
+        bool scene_geometry = false;
+        bool full_frame = false;
+        if (g_gpu.depth_mask) {
+            bool sprites = true;
+            float bx0 = 1e30f, by0 = 1e30f, bx1 = -1e30f, by1 = -1e30f;
+            for (std::uint32_t pi = run_start; pi < run_end; ++pi) {
+                const std::uint32_t *rec = prims + static_cast<std::size_t>(pi) * kPrimWords;
+                const std::uint32_t kind = rec[1] & kKindMask;
+                if (zwrite_cfg && kind == 0u && (rec[25] != 0u || rec[26] != 0u)) scene_geometry = true;
+                if (kind != 1u) sprites = false;
+            }
+            if (sprites) {
+                for (std::size_t vi = run_first_v; vi < run_first_v + added_v; ++vi) {
+                    const HwgsVertex &v = g_gpu.staged_verts[vi];
+                    bx0 = std::min(bx0, v.x); by0 = std::min(by0, v.y); bx1 = std::max(bx1, v.x); by1 = std::max(by1, v.y);
+                }
+                // Within a pixel: sprite corners sit on pixel centres or edges depending on the game's offsets.
+                full_frame = sx0 == 0u && sy0 == 0u && sx1 == target_w_px && sy1 == target_h_px &&
+                             bx0 <= static_cast<float>(sc_x0) + 1.0f && by0 <= static_cast<float>(sc_y0) + 1.0f &&
+                             bx1 >= static_cast<float>(sc_x1) && by1 >= static_cast<float>(sc_y1);
+            }
+        }
         std::uint32_t run_wm = 0xFu;
         fbmsk_to_write_mask(st[4], st[3], run_wm);
         if (run_wm != 0u) any_color_write = true;
@@ -2193,7 +2266,15 @@ bool enqueue_batch(const Classification &cls,
         }
 
         auto push_draw = [&](std::uint32_t pass_mode, bool zw, bool keep_alpha) -> bool {
-            const std::uint32_t p_idx = select_pipeline_idx(st, zw, keep_alpha);
+            // Pass 2 draws the pixels of the same scene surface that fail the alpha test (Covenant draws much of its
+            // world that way), so it is scene too. A draw that writes no Z but is depth tested (GEQUAL or GREATER) sits
+            // in the world: Covenant's light shafts and SH1's ground effects. They leave the mask alone, as does a full
+            // frame sprite with no Z, a tint over the finished picture. Anything else covers the scene: SH1 draws its
+            // 3D judgment ring with no Z and no depth test.
+            const bool depth_tested = (flags & 512u) != 0u && ((w7 >> 8u) & 3u) >= 2u;
+            const bool mask_scene = scene_geometry && (zw || pass_mode == 2u);
+            const bool mask_keep = g_gpu.depth_mask && !mask_scene && !zw && (full_frame || depth_tested);
+            const std::uint32_t p_idx = select_pipeline_idx(st, zw, keep_alpha) + (mask_keep ? kBasePipelines : 0u);
             if (!get_or_create_pipeline(p_idx)) return false;
             PendingDraw pd{};
             pd.fbp = fbp;
@@ -2209,6 +2290,7 @@ bool enqueue_batch(const Classification &cls,
             pd.clear_depth_before_draw = clear_depth_now;
             clear_depth_now = false;
             pd.self_read_tex = run_self_read || run_dst_read;
+            pd.mask_ref = mask_scene ? 1u : 0u;
             pd.params = base;
             pd.params.cfg0[0] = pass_mode;
             const std::uint32_t d_idx = static_cast<std::uint32_t>(g_gpu.staged_draws.size());
@@ -2393,9 +2475,22 @@ void want_scene_depth() {
     if (g_gpu.depth_readable || !active() || !takeover_enabled()) return;
     std::lock_guard<std::mutex> qlk(g_gpu.queue_mutex);
     if (!g_gpu.staged_ops.empty() || !g_gpu.active_ops.empty()) return;  // queued draws look their depth buffer up when encoded
-    if (!depth::ready(g_gpu.device, g_gpu.msaa)) return;
+    const bool want_mask = wgpuDeviceHasFeature(g_gpu.device, WGPUFeatureName_Depth32FloatStencil8);
+    const bool mask = want_mask && depth::ready(g_gpu.device, g_gpu.msaa, true);
+    if (!mask && !depth::ready(g_gpu.device, g_gpu.msaa, false)) return;
     for (auto &d : g_gpu.depths) release_depth(d);
     g_gpu.depths.clear();
+    if (mask != g_gpu.depth_mask) {
+        // SSAO or SSGI turned on in the middle of a game: the depth format changes, so every pipeline is built again
+        // (in the background for the ones this game used before, the way they are at start).
+        stop_pipeline_warmup();
+        for (WGPURenderPipeline &p : g_gpu.pipelines) {
+            if (p) wgpuRenderPipelineRelease(p);
+            p = nullptr;
+        }
+        g_gpu.depth_mask = mask;
+        start_pipeline_warmup();
+    }
     g_gpu.depth_readable = true;
 }
 
@@ -2555,7 +2650,8 @@ WGPUComputePassEncoder encode_until(WGPUCommandEncoder enc, std::uint32_t upto_c
             if (dep && dep->view && dep->initialized && g_gpu.sync_ubo) {
                 if (timed) close_compute();
                 ensure_compute(prof::next(prof::kSceneDepth, std::uint64_t{op.w_px} * op.h_px));
-                depth::encode(pass, dep->view, g_gpu.sync_ubo, op.index * static_cast<std::uint32_t>(kUboStride), sizeof(SyncParams),
+                depth::encode(pass, g_gpu.depth_mask ? dep->depth_view : dep->view, g_gpu.depth_mask ? dep->stencil_view : nullptr,
+                              g_gpu.sync_ubo, op.index * static_cast<std::uint32_t>(kUboStride), sizeof(SyncParams),
                               g_gpu.scene_depth_out, op.w_px, op.h_px);
                 if (timed) close_compute();
             }
@@ -2639,6 +2735,11 @@ WGPUComputePassEncoder encode_until(WGPUCommandEncoder enc, std::uint32_t upto_c
                 da.depthLoadOp = depth_load;
                 da.depthStoreOp = WGPUStoreOp_Store;
                 da.depthClearValue = 0.0f;
+                if (g_gpu.depth_mask) {
+                    da.stencilLoadOp = depth_load;
+                    da.stencilStoreOp = WGPUStoreOp_Store;
+                    da.stencilClearValue = 0u;
+                }
 
                 WGPURenderPassDescriptor rpd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
                 rpd.label = sv("nfg_hwgs_pass");
@@ -2651,8 +2752,13 @@ WGPUComputePassEncoder encode_until(WGPUCommandEncoder enc, std::uint32_t upto_c
                 if (rp) {
                     const std::uint64_t vbytes = g_gpu.active_verts.size() * sizeof(HwgsVertex);
                     wgpuRenderPassEncoderSetVertexBuffer(rp, 0, g_gpu.vbo, 0, vbytes);
+                    std::uint32_t mask_ref = 0u;  // a pass starts with reference 0
                     for (std::size_t oi = g_gpu.active_cursor; oi < end; ++oi) {
                         const PendingDraw &d = g_gpu.active_draws[g_gpu.active_ops[oi].index];
+                        if (g_gpu.depth_mask && d.mask_ref != mask_ref) {
+                            mask_ref = d.mask_ref;
+                            wgpuRenderPassEncoderSetStencilReference(rp, mask_ref);
+                        }
                         const std::uint32_t dyn_off = g_gpu.active_ops[oi].index * static_cast<std::uint32_t>(kUboStride);
                         wgpuRenderPassEncoderSetPipeline(rp, g_gpu.pipelines[d.pipe_idx]);
                         wgpuRenderPassEncoderSetBindGroup(rp, 0, g_gpu.bg, 1, &dyn_off);

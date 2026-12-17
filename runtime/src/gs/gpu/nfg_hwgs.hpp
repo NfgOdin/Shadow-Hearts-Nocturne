@@ -183,6 +183,7 @@ struct Context {
     std::uint32_t msaa = 1;
     std::uint32_t sharp_2d = 1;
     bool sharp_3d = false;
+    bool scene_depth = false;  // SSAO or SSGI is on at start (want_scene_depth for later)
 };
 
 bool init(const Context &ctx);

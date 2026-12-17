@@ -658,6 +658,7 @@ const F_FBA: u32 = 4096u;
 const F_TCC: u32 = 8192u;
 const F_BILINEAR: u32 = 16384u;
 const F_AEM: u32 = 32768u;
+const F_HALVED: u32 = 2097152u;  // bit 21: the frame is shown with each line twice (gpu.cpp g_shown_halved)
 
 fn load_setup(at: u32) -> Setup {
     var s: Setup;
@@ -1040,7 +1041,8 @@ fn crisp_coverage(s: Setup) -> u32 {
 // How much of Sharp 3D a pixel gets, from texels per console pixel along its most stretched direction (duv is per
 // internal pixel): all of it while a texel covers a console pixel or less, none from two console pixels a texel on. The
 // sharpening is for textures shown near their own size; on a texture the game stretches over many pixels (SH1's battle
-// floors) it turned every texel into a flat square (#21). nfg_hwgs.wgsl has the same rule.
+// floors) it turned every texel into a flat square (#21). In a frame shown with each line twice (F_HALVED) a texel is twice as
+// tall on screen as in the buffer, so dy counts half. nfg_hwgs.wgsl has the same rule.
 fn sharp3d_weight(dx: vec2<f32>, dy: vec2<f32>) -> f32 {
     let k = min(length(dx), length(dy)) * f32(SCALE);
     if (!(k >= 0.0)) {
@@ -1828,7 +1830,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
                 tri_duv_dx = vec2<f32>((ds_dx - s_over_q * dq_dx) / q_cur * twf, (dt_dx - t_over_q * dq_dx) / q_cur * thf);
                 tri_duv_dy = vec2<f32>((ds_dy - s_over_q * dq_dy) / q_cur * twf, (dt_dy - t_over_q * dq_dy) / q_cur * thf);
                 tri_aniso_on = ((s.flags >> 16u) & 31u) > 1u;
-                sharp3d_w = sharp3d_weight(tri_duv_dx, tri_duv_dy);
+                sharp3d_w = sharp3d_weight(tri_duv_dx, tri_duv_dy * select(1.0, 0.5, has(s, F_HALVED)));
             }
             at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, z_at(p, sum2(fat(p + 25u), fat(p + 26u), w1, w2)));
         }

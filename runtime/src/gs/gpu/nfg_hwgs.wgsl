@@ -329,7 +329,8 @@ fn sample_crisp_point(su : f32, sv : f32, dec : u32, sf : f32, crisp : vec4<u32>
 // How much of Sharp 3D a pixel gets, from texels per console pixel along its most stretched direction (duv is per
 // internal pixel): all of it while a texel covers a console pixel or less, none from two console pixels a texel on. The
 // sharpening is for textures shown near their own size; on a texture the game stretches over many pixels (SH1's battle
-// floors) it turned every texel into a flat square (#21).
+// floors) it turned every texel into a flat square (#21). In a frame shown with each line twice (cfg0.w bit 28) a texel is
+// twice as tall on screen as in the buffer, so dy counts half.
 fn sharp3d_weight(duv_dx : vec2<f32>, duv_dy : vec2<f32>, sf : f32) -> f32 {
     let k = min(length(duv_dx), length(duv_dy)) * sf;
     if (!(k >= 0.0)) {
@@ -556,7 +557,7 @@ fn sample_filtered(u_px : f32, v_px : f32, linear : bool, dec : u32, upscaled : 
         }
         return sample_texel_i(i32(floor(su)), i32(floor(sv)), dec, 0u);
     }
-    let s3w = select(0.0, sharp3d_weight(duv_dx, duv_dy, sf), sharp_3d && !fst);
+    let s3w = select(0.0, sharp3d_weight(duv_dx, duv_dy * select(1.0, 0.5, ((params.cfg0.w >> 28u) & 1u) != 0u), sf), sharp_3d && !fst);
     if (aniso_max > 1u && !fst) {
         let lx = length(duv_dx);
         let ly = length(duv_dy);

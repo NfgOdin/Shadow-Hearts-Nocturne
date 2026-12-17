@@ -185,10 +185,18 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
     const float rx = view.left + cw + col_gap;
 
     const bool fmv_sliders = beta_on && state_.settings.fmv_upscale > 0;
+    // The Gameplay & Audio left card, worked out from the rows the tab draws below (keep the two in step): the header, Fast
+    // Disc, Autosave (PS2), the [BETA] block (Turbo Speed, Turbo Loads, Low-Latency, then Ring Pause on PS2 or the six
+    // Koudelka rows), Button Icons, and Power Save with some room under it. A fixed height let new rows run past the border.
+    const float gameplay_card_h = [&] {
+        float h = 34.0f + 46.0f;
+        if (!is_ps1) h += 46.0f;
+        if (beta_on) h += 56.0f + 46.0f + 46.0f + (is_ps1 ? 48.0f + 46.0f * 6.0f : 46.0f) + 56.0f;
+        return h + 44.0f + 16.0f;
+    }();
     const float content_h = (settings_subtab_ == 0) ? (is_ps1 ? (beta_on ? (fmv_sliders ? 638.0f : 538.0f) : 282.0f) : (beta_on ? (fmv_sliders ? 1038.0f : 938.0f) : 640.0f))
                           : (settings_subtab_ == 1) ? (is_ps1 ? 474.0f : 680.0f)
-                          // Koudelka with [BETA]: the left column ends with Power Save at 608 + 46 (No Random Battles) + 44
-                          : (settings_subtab_ == 2) ? (beta_on ? (is_ps1 ? 700.0f : 448.0f) : 380.0f)
+                          : (settings_subtab_ == 2) ? std::max(beta_on ? 448.0f : 380.0f, gameplay_card_h + 20.0f)
                           : (is_ps1 ? std::max(260.0f, 64.0f + static_cast<float>(version_content_button_count() + 1) * 44.0f) : 440.0f);
     settings_max_scroll_ = std::max(0.0f, content_h - view_h);
     settings_scroll_ = std::clamp(settings_scroll_, 0.0f, settings_max_scroll_);
@@ -906,7 +914,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
         }
     } else if (settings_subtab_ == 2) {
         // ---- TAB 2: GAMEPLAY & AUDIO (Per-Game only; Launcher settings live in the Soul Chronicle Gear modal!) ----
-        panel(lx, top_y, cw, is_ps1 ? (beta_on ? 492.0f : 186.0f) : (beta_on ? 424.0f : 210.0f),
+        panel(lx, top_y, cw, gameplay_card_h,
               nocturne::i18n::tr("launcher.settings.game_behav_hdr", "TURBO, AUTOSAVE & DISC BEHAVIOR"));
         float cy = top_y + 34.0f;
         draw_toggle_row(rt, "set_fast", lx + 6, cy, cw - 12,
