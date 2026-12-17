@@ -192,6 +192,9 @@ bool memory_card_image(std::vector<std::uint8_t> &out, bool wait, int slot = 0);
 // For a replay: the card in `slot` stays in memory only and its file is never written. `image`, when it is a whole card, replaces
 // what the game sees (the recording's copy of the card); null keeps the card in the slot as it is now.
 void memory_card_in_memory(int slot, const std::vector<std::uint8_t> *image);
+// For recordings: what the host's mods and cheats are changing in the game right now (0 and empty when nothing). A recording notes
+// every change ("x <frame> <signature> <what>"), because a headless replay does not run mods or cheats and goes another way from there.
+void replay_note_memory_changers(std::uint64_t signature, const std::string &what);
 // For a crash handler (runtime/src/iop/sio2.cpp): the newest card goes to "<card>.crash.ps2" beside the card file, never over it.
 // Returns 0 when the card had not changed since it was last written, 1 when the copy was written (`where`, if not null, names it),
 // 2 when the card was busy, 3 when the copy could not be written. It prints nothing.

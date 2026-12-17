@@ -317,9 +317,14 @@ void video_apply(const VideoState &v) {
     apply_gameplay_60fps(v.sixty);
 }
 
+// What the host's mods and cheats change in the game (replay_note_memory_changers). The emulation thread sets and reads it.
+std::uint64_t g_changers_sig = 0;
+std::string g_changers_text;
+
 struct Recorder {
     std::FILE *file = nullptr;
     VideoState video;
+    std::uint64_t changers = 0;
     std::string buffer;
     fs::path path;
     fs::path state;  // the quick save it began from, empty for the power-on
@@ -416,6 +421,8 @@ struct Replay {
     std::map<std::uint64_t, std::vector<std::pair<int, PadSample>>> pads;
     std::map<std::uint64_t, std::uint32_t> checks;
     std::map<std::uint64_t, VideoState> video;
+    std::uint64_t changers_from = 0;  // the first frame at which the recording had mods or cheats changing the game, 0 if never
+    std::string changers_text;
 };
 Replay g_rep;
 
@@ -466,6 +473,13 @@ void pads_hook(PadSample (&pads)[2], unsigned &apply) {
                       v.sixty ? 1 : 0);
         g_rec.buffer += line;
     }
+    if (g_rec.first ? g_changers_sig != 0 : g_changers_sig != g_rec.changers) {
+        g_rec.changers = g_changers_sig;
+        std::snprintf(line, sizeof line, "x %llu %016llX ", static_cast<unsigned long long>(g_frames), static_cast<unsigned long long>(g_changers_sig));
+        g_rec.buffer += line;
+        g_rec.buffer += g_changers_text;
+        g_rec.buffer += '\n';
+    }
     g_rec.first = false;
 }
 
@@ -480,6 +494,9 @@ void frame_check() {
                 if (static_cast<std::uint32_t>(g_rep.chain ^ (g_rep.chain >> 32)) != it->second) {
                     std::fprintf(stderr, "[replay] DIFFERENT: the game went another way between frame %llu and frame %llu (the checkpoint at %llu differs)\n",
                                  static_cast<unsigned long long>(g_rep.last_good), static_cast<unsigned long long>(g_frames), static_cast<unsigned long long>(g_frames));
+                    if (g_rep.changers_from && g_rep.changers_from <= g_frames)
+                        std::fprintf(stderr, "[replay] the recording had mods or cheats changing the game from frame %llu (%s); a replay does not run them, which is the likely reason\n",
+                                     static_cast<unsigned long long>(g_rep.changers_from), g_rep.changers_text.c_str());
                     if (!g_options.replay_continue) {
                         replay_end(3, "the replay went another way");
                         return;
@@ -1323,6 +1340,16 @@ bool replay_active() { return quick::g_rep.active; }
 int replay_status() { return quick::g_rep.status; }
 void record_begin_run() { quick::record_run_start(); }
 
+void replay_note_memory_changers(std::uint64_t signature, const std::string &what) {
+    if (signature == quick::g_changers_sig) return;
+    quick::g_changers_sig = signature;
+    quick::g_changers_text.clear();
+    for (const char c : what) {  // one line in the recording, short enough for the replay's line reader
+        if (quick::g_changers_text.size() >= 160) break;
+        quick::g_changers_text += (c == '\n' || c == '\r') ? ' ' : c;
+    }
+}
+
 // Reads the file named by --replay: lines "p1|p2 <frame> <buttons hex> <rx> <ry> <lx> <ly> <l2> <r2> <connected>", "h <frame> <hash>",
 // "start state <name> frame <n>" / "start power-on frame 0", "e <frame>"; other lines are the header or comments.
 bool replay_begin() {
@@ -1364,6 +1391,12 @@ bool replay_begin() {
             r.began = begin;
         } else if (std::sscanf(line, "v %llu %u %x %x %u", &frame, &a0, &a1, &a2, &a3) == 5) {
             r.video[frame] = quick::VideoState{a0 != 0, a1, a2, a3 != 0};
+        } else if (int at = 0; std::sscanf(line, "x %llu %llx %n", &frame, &begin, &at) == 2 && at > 0) {
+            if (begin != 0 && !r.changers_from) {
+                r.changers_from = std::max<std::uint64_t>(frame, 1);
+                r.changers_text = line + at;
+                while (!r.changers_text.empty() && (r.changers_text.back() == '\n' || r.changers_text.back() == '\r')) r.changers_text.pop_back();
+            }
         } else if (std::strncmp(line, "card state", 10) == 0) {
             card_kind = "state";
         } else if (std::strncmp(line, "card file", 9) == 0) {
@@ -1400,6 +1433,9 @@ bool replay_begin() {
     }
     memory_card_in_memory(1, nullptr);
     if (static_cast<int>(pace_every) != kernel::pace_every()) kernel::pace_setup(static_cast<int>(pace_every), "as the recording was made");
+    if (r.changers_from)
+        std::fprintf(stderr, "[replay] the recording had mods or cheats changing the game from frame %llu (%s); a replay does not run them, so from there it may go another way\n",
+                     static_cast<unsigned long long>(r.changers_from), r.changers_text.c_str());
     std::fprintf(stderr, "[replay] %s: frames %llu to %llu, %zu checkpoints\n", g_options.replay_path.c_str(), static_cast<unsigned long long>(r.began),
                  static_cast<unsigned long long>(r.end), r.checks.size());
     return true;

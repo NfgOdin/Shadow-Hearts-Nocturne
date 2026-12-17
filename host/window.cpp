@@ -2881,6 +2881,17 @@ void poll_achievements_emulation() {
             g_cheat_engine.apply(ps2::g_ram, ps2::kRamSize, boot_pass);
         }
         ach_paused = g_mod_engine.achievements_paused() || g_cheat_engine.achievements_paused();
+        // For recordings: what changes the game that a headless replay will not run (.pnach, .dll, scripts that wrote to the game,
+        // disc file swaps, cheats). Only built when something is on, so a run without mods or cheats pays nothing.
+        std::string changers;
+        if (g_mod_engine.achievements_paused()) changers = "mods: " + g_mod_engine.achievements_paused_by();
+        if (const std::size_t files = g_mod_engine.file_override_count(); files > 0)
+            changers += (changers.empty() ? "" : "; ") + std::string("disc file swaps: ") + std::to_string(files);
+        if (g_cheat_engine.active_cheat_count() > 0)
+            changers += (changers.empty() ? "" : "; ") + std::string("cheats: ") + g_cheat_engine.active_summary();
+        std::uint64_t signature = 0;
+        for (const unsigned char c : changers) signature = (signature ^ c) * 0x100000001B3ull;
+        ps2::replay_note_memory_changers(changers.empty() ? 0u : (signature | 1u), changers);
     }
     ra_frame(ach_paused);
     if (!ach_paused) {
