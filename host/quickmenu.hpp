@@ -25,6 +25,7 @@ enum class Command {
     none,
     // Main Hub
     resume, save, load, open_save_states, photo_mode, screenshot, bug_snapshot, open_achievements, open_mods, open_settings, restart_game, quit, exit_all,
+    undo_load,
     // Mods Page
     mod_toggle, mod_open_settings, mod_setting_step, mod_settings_reset,
     // Save States Page

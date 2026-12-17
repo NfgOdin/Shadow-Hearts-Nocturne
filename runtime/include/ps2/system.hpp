@@ -209,7 +209,8 @@ enum class MemcardAlertKind : int {
 bool take_memory_card_alert(MemcardAlertKind &kind_out, std::string &detail_out, int *slot_out = nullptr);
 
 // --- Keys of a window run (docs/play-keys.md): F5 quick save, F8 quick load, F9 problem report ---
-enum class QuickKey { save, load, report };
+// undo_load: put back the game as it was just before the last quick load (pressing it again goes back to the loaded state).
+enum class QuickKey { save, load, report, undo_load };
 // Asks for it; any thread may call this. The emulation does the work at the next frame boundary.
 void quick_request(QuickKey key);
 // Multi-slot save states (0..9 manual, 10 dedicated rolling area-transition autosave)

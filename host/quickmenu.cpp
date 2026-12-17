@@ -30,12 +30,12 @@ std::string hdr_level_value(int setting, int used_nits) {
     return s;
 }
 
-// Main Hub (13 items across Koudelka, Shadow Hearts 1, Covenant, and From the New World)
-constexpr int kMainEntries = 13;
+// Main Hub (14 items across Koudelka, Shadow Hearts 1, Covenant, and From the New World)
+constexpr int kMainEntries = 14;
 constexpr Command kMainCmds[kMainEntries] = {
-    Command::resume, Command::save, Command::load, Command::open_save_states, Command::photo_mode, Command::screenshot, Command::open_achievements, Command::open_mods, Command::open_settings, Command::bug_snapshot, Command::restart_game, Command::quit, Command::exit_all
+    Command::resume, Command::save, Command::load, Command::open_save_states, Command::photo_mode, Command::screenshot, Command::open_achievements, Command::open_mods, Command::open_settings, Command::bug_snapshot, Command::restart_game, Command::undo_load, Command::quit, Command::exit_all
 };
-constexpr const char *kMainKeys[kMainEntries] = {"F1", "Ctrl+Num", "Shift+Num", "", "F4", "F12", "", "", "", "", "", "", ""};
+constexpr const char *kMainKeys[kMainEntries] = {"F1", "Ctrl+Num", "Shift+Num", "", "F4", "F12", "", "", "", "", "", "", "", ""};
 
 // Settings > Graphics Tab (Beta toggle, Display, Resolution, Widescreen, FMV, 60 FPS, GPU Backend, NFG-HWGS, Arachnophobia, Foliage Sway, HUD, Stutter Log + Back = 31)
 constexpr int kGfxEntries = 31;
@@ -2194,6 +2194,7 @@ void Menu::draw_main(int window_width, int window_height, const Values &values, 
             right_badge = ">";
             break;
         case Command::open_settings:     label = nocturne::i18n::tr("qm.main.settings", "Settings"); right_badge = ">"; break;
+        case Command::undo_load:         label = nocturne::i18n::tr("qm.main.undo_load", "Undo Last Load"); sub_tag = nocturne::i18n::tr("qm.main.undo_load_sub", "Back to before the last state load"); break;
         case Command::restart_game:
             label = (armed_main_cmd_ == Command::restart_game)
                 ? nocturne::i18n::tr_fmt("qm.main.confirm_restart", "Confirm Restart?  Press {0}", {nocturne::prompts::act(Act::Ok)})

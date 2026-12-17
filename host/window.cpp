@@ -3627,6 +3627,18 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
     case Command::load:
         do_slot_load(g_save_slot, true);
         return;
+    case Command::undo_load:
+        if (g_coop.active()) {
+            set_notice(nocturne::i18n::tr("qs.undo_coop", "Undo Last Load is off during co-op"));
+            if (g_beep_on) g_beep_request = 4;
+            menu_paint();
+            return;
+        }
+        close_menu("Undo Last Load");
+        g_autosave_reset_gen.fetch_add(1u, std::memory_order_release);
+        g_note_wanted = true;
+        ps2::quick_request_slot(ps2::QuickKey::undo_load, g_save_slot);
+        return;
     case Command::slot_save: {
         const int s = g_menu.selected_slot();
         if (s == ps2::kAutosaveSlot) {
@@ -5161,6 +5173,9 @@ void show_notice() {
     }
     ps2::QuickNotice n;
     if (ps2::quick_notice(n)) {
+        if (n.text == "@qs.undo_none") n.text = nocturne::i18n::tr("qs.undo_none", "No load to undo yet");
+        else if (n.text == "@qs.undo_done") n.text = nocturne::i18n::tr("qs.undo_done", "Load undone: back to where you were");
+        else if (n.text == "@qs.undo_failed") n.text = nocturne::i18n::tr("qs.undo_failed", "Could not undo the load; the game goes on where it was");
         g_notice_text = n.text;
         g_notice_until = SDL_GetTicks() + (n.kind == 0 ? 5000u : 6000u);
         if (g_note_wanted && n.kind > 0) {  // the answer to a save or load that the menu asked for: shown over the picture for a moment

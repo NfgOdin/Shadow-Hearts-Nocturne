@@ -1553,6 +1553,17 @@ int main(int argc, char **argv) {
         return (states_dir / ("slot_" + std::to_string(std::clamp(slot, 0, 9)) + ".state")).string();
     };
 
+    // Every quick load keeps the game as it was in memory first, so Undo Last Load (F1) can put it back. The state is
+    // only kept once the load worked; a failed load leaves the earlier one.
+    std::vector<std::uint8_t> load_undo_state;
+    auto load_with_undo = [&](const std::string &path) -> bool {
+        std::vector<std::uint8_t> before;
+        const bool have_before = psx::save_state_to_memory(before, sys, gpu, mdec, spu);
+        if (!psx::load_state_file(path, sys, gpu, mdec, spu)) return false;
+        if (have_before) load_undo_state = std::move(before);
+        return true;
+    };
+
     // What a quick load says when it does not load: an empty slot, or a file that could not be used. In the second case
     // psx::load_state_file has already put the game back as it was.
     auto slot_load_failed_text = [&](int slot) -> std::string {
@@ -2141,7 +2152,7 @@ int main(int argc, char **argv) {
                     show_toast("Save State Failed");
                 }
             } else if (row == 2) {
-                if (psx::load_state_file(slot_path(cfg.save_slot), sys, gpu, mdec, spu)) {
+                if (load_with_undo(slot_path(cfg.save_slot))) {
                     sound_pipe.flush();
                     if (coop_session.active() && coop_session.has_authority()) coop_session.broadcast_checkpoint(true);
                     show_toast("Loaded State from Slot " + std::to_string(cfg.save_slot));
@@ -2504,7 +2515,7 @@ int main(int argc, char **argv) {
             }
             break;
         case C::load:
-            if (psx::load_state_file(slot_path(cfg.save_slot), sys, gpu, mdec, spu)) {
+            if (load_with_undo(slot_path(cfg.save_slot))) {
                 sound_pipe.flush();
                 if (coop_session.active() && coop_session.has_authority()) coop_session.broadcast_checkpoint(true);
                 show_toast("Loaded State from Slot " + std::to_string(cfg.save_slot));
@@ -2515,6 +2526,32 @@ int main(int argc, char **argv) {
                 show_toast(slot_load_failed_text(cfg.save_slot));
             }
             break;
+        case C::undo_load: {
+            if (coop_session.active()) {
+                kdl_chimes.trigger(ui_chimes::Kind::Trouble);
+                show_toast(nocturne::i18n::tr("qs.undo_coop", "Undo Last Load is off during co-op"));
+                break;
+            }
+            if (load_undo_state.empty()) {
+                kdl_chimes.trigger(ui_chimes::Kind::Trouble);
+                show_toast(nocturne::i18n::tr("qs.undo_none", "No load to undo yet"));
+                break;
+            }
+            // The game as it is now takes the undo's place, so a second undo goes back to the loaded state.
+            std::vector<std::uint8_t> now_state;
+            const bool have_now = psx::save_state_to_memory(now_state, sys, gpu, mdec, spu);
+            if (psx::load_state_from_memory(load_undo_state.data(), load_undo_state.size(), sys, gpu, mdec, spu)) {
+                sound_pipe.flush();
+                load_undo_state = have_now ? std::move(now_state) : std::vector<std::uint8_t>{};
+                show_toast(nocturne::i18n::tr("qs.undo_done", "Load undone: back to where you were"));
+                set_menu_open(false);
+                kdl_chimes.trigger(ui_chimes::Kind::Loaded);
+            } else {
+                kdl_chimes.trigger(ui_chimes::Kind::Trouble);
+                show_toast(nocturne::i18n::tr("qs.undo_failed", "Could not undo the load; the game goes on where it was"));
+            }
+            break;
+        }
         case C::slot_save: {
             const int s = std::clamp(qm.selected_slot(), 0, 9);
             if (qm_slots[static_cast<std::size_t>(s)].exists && !qm.slot_save_armed()) {
@@ -2545,7 +2582,7 @@ int main(int argc, char **argv) {
             cfg.save_slot = s;
             keys_text = keymap::with_setting(keys_text, "save_slot", std::to_string(cfg.save_slot));
             persist_keys();
-            if (psx::load_state_file(slot_path(s), sys, gpu, mdec, spu)) {
+            if (load_with_undo(slot_path(s))) {
                 sound_pipe.flush();
                 if (coop_session.active() && coop_session.has_authority()) coop_session.broadcast_checkpoint(true);
                 show_toast("Loaded State from Slot " + std::to_string(s));
@@ -3082,7 +3119,7 @@ int main(int argc, char **argv) {
             break;
         }
         if (cmd != C::resume && cmd != C::quit && cmd != C::restart_game && cmd != C::exit_all &&
-            cmd != C::save && cmd != C::load &&
+            cmd != C::save && cmd != C::load && cmd != C::undo_load &&
             cmd != C::slot_save && cmd != C::slot_load && cmd != C::slot_delete && cmd != C::bug_snapshot) {
             kdl_chimes.trigger(ui_chimes::Kind::MenuSelect);
         }
@@ -3402,7 +3439,7 @@ int main(int argc, char **argv) {
                                (ev.key.keysym.mod & KMOD_CTRL) != 0,
                                (ev.key.keysym.mod & KMOD_SHIFT) != 0,
                                (ev.key.keysym.mod & KMOD_ALT) != 0)) {
-                    if (psx::load_state_file(slot_path(cfg.save_slot), sys, gpu, mdec, spu)) {
+                    if (load_with_undo(slot_path(cfg.save_slot))) {
                         sound_pipe.flush();
                         if (coop_session.active() && coop_session.has_authority()) {
                             coop_session.broadcast_checkpoint(true);
@@ -3569,7 +3606,7 @@ int main(int argc, char **argv) {
                         persist_keys();
                         invalidate_slot_preview();
                         if (shift_held) {
-                            if (psx::load_state_file(slot_path(kp_slot), sys, gpu, mdec, spu)) {
+                            if (load_with_undo(slot_path(kp_slot))) {
                                 sound_pipe.flush();
                                 if (coop_session.active() && coop_session.has_authority()) {
                                     coop_session.broadcast_checkpoint(true);
@@ -3741,7 +3778,7 @@ int main(int argc, char **argv) {
         const bool pad_ql_now = !menu_open && !photo_mode &&
             nocturne::hotkeys::pad_chord_active(g_psx_raw_pad_mask, vex.hotkeys.quickload_pad);
         if (pad_ql_now && !prev_pad_ql) {
-            if (psx::load_state_file(slot_path(cfg.save_slot), sys, gpu, mdec, spu)) {
+            if (load_with_undo(slot_path(cfg.save_slot))) {
                 sound_pipe.flush();
                 if (coop_session.active() && coop_session.has_authority()) {
                     coop_session.broadcast_checkpoint(true);

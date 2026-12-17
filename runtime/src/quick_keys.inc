@@ -17,12 +17,13 @@ using Clock = std::chrono::steady_clock;
 
 constexpr std::size_t kKeepQuick = 20;           // quick saves kept in the states folder
 constexpr std::size_t kReportLines = 300;        // lines of the log in a report
-constexpr unsigned kSave = 1, kLoad = 2, kReport = 4, kHang = 8;  // kHang: only for tests, see test_keys()
+constexpr unsigned kSave = 1, kLoad = 2, kReport = 4, kHang = 8, kUndo = 16;  // kHang: only for tests, see test_keys()
 constexpr std::int64_t kGiveUpMs = 4000;         // a request the emulation has not answered in this time is dropped (the game hangs)
 
 std::atomic<unsigned> g_requests{0};
 std::atomic<int> g_active_slot{0};
 std::atomic<int> g_save_slot{0};
+std::vector<std::uint8_t> g_undo;  // the game from before the last quick load (undo_load); emulation thread only
 std::atomic<int> g_load_slot{0};
 std::atomic<std::int64_t> g_asked_at{0};         // when the oldest unanswered request was made
 std::mutex g_thumb_lock;
@@ -889,7 +890,7 @@ void load() {
         notice(4, lbl + " cannot be used: " + os::utf8(file.filename()));
         return;
     }
-    // What the machine is now, so a load that fails half way can be undone.
+    // What the machine is now, so a load that fails half way can be undone, and the player can undo a load that worked.
     state::Writer before;
     std::string why;
     if (serialize(before, why) != Serialized::done) before.out.clear();
@@ -910,10 +911,44 @@ void load() {
         return;
     }
     g_resumed = true;
+    g_undo = std::move(before.out);
     record_for_state(file, CardAt::own);
     std::fprintf(stderr, "[state] loaded %s from %s (frame %llu)\n", lbl.c_str(), os::utf8(file).c_str(), static_cast<unsigned long long>(g_frames));
     const std::string note = card_note(file);
     notice(2, note.empty() ? ("Loaded " + lbl) : ("Loaded " + lbl + " - " + note));
+}
+
+// Puts back the game from before the last quick load, kept in memory by load(). The state it leaves is kept in its place, so
+// a second undo goes back to the loaded one. The texts are i18n keys the window translates (an '@' in front).
+void undo_load() {
+    if (g_undo.empty()) {
+        notice(4, "@qs.undo_none");
+        return;
+    }
+    state::Writer now;
+    std::string why;
+    if (serialize(now, why) != Serialized::done) now.out.clear();
+    try {
+        state::Reader r(g_undo.data(), g_undo.size());
+        machine_state(r);
+    } catch (const std::exception &e) {
+        std::fprintf(stderr, "[state] undo load failed: %s\n", e.what());
+        try {
+            if (now.out.empty()) throw std::runtime_error("nothing to go back to");
+            state::Reader back(now.out.data(), now.out.size());
+            machine_state(back);
+            notice(4, "@qs.undo_failed");
+        } catch (const std::exception &) {
+            halt("an undo load failed and could not be undone");
+            notice(4, "The quick load failed and the game cannot go on");
+        }
+        return;
+    }
+    g_resumed = true;
+    record_stop();  // an input recording made from the loaded state does not fit the state put back
+    g_undo = now.out.empty() ? std::vector<std::uint8_t>{} : std::move(now.out);
+    std::fprintf(stderr, "[state] undid the last load (frame %llu)\n", static_cast<unsigned long long>(g_frames));
+    notice(2, "@qs.undo_done");
 }
 
 // ---- the picture of a report ----
@@ -1186,7 +1221,7 @@ struct TestKey {
     bool done = false;  // pressed once only: a load goes back in time and would press it again
 };
 
-// PS2_TEST_KEYS=<frame>:<save|load|report|hang>[,<frame>:<key>...] presses the keys at those frames, for tests without a window. "hang"
+// PS2_TEST_KEYS=<frame>:<save|load|undo|report|hang>[,<frame>:<key>...] presses the keys at those frames, for tests without a window. "hang"
 // makes the emulation thread stand still for 12 seconds, to see what the window does when the game hangs. Not for players.
 std::vector<TestKey> &test_keys() {
     static std::vector<TestKey> keys = [] {
@@ -1200,7 +1235,7 @@ std::vector<TestKey> &test_keys() {
             const std::size_t colon = item.find(':');
             if (colon != std::string::npos) {
                 const std::string what = item.substr(colon + 1);
-                const unsigned bits = what == "save" ? kSave : what == "load" ? kLoad : what == "report" ? kReport : what == "hang" ? kHang : 0u;
+                const unsigned bits = what == "save" ? kSave : what == "load" ? kLoad : what == "undo" ? kUndo : what == "report" ? kReport : what == "hang" ? kHang : 0u;
                 if (bits) list.push_back({std::strtoull(item.c_str(), nullptr, 10), bits});
             }
             at = end + 1;
@@ -1241,6 +1276,7 @@ void service() {
     if (want & kReport) report(false);
     if (want & kSave) save();
     if (want & kLoad) load();
+    if (want & kUndo) undo_load();
     std::fprintf(stderr, "[keys] the game stood still for %.0f ms\n", std::chrono::duration<double, std::milli>(Clock::now() - start).count());
 }
 
@@ -1332,6 +1368,9 @@ void quick_request_slot(QuickKey key, int slot) {
         bit = quick::kLoad;
         quick::g_load_slot.store(s, std::memory_order_release);
         text = "Loading " + lbl + "...";
+    } else if (key == QuickKey::undo_load) {
+        if (quick::g_requests.fetch_or(quick::kUndo) == 0) quick::g_asked_at.store(quick::now_ms());
+        return;
     } else if (key == QuickKey::report) {
         bit = quick::kReport;
         text = "Writing a report (F9)...";
@@ -1453,7 +1492,7 @@ void quick_watchdog() {
     if (now - quick::g_asked_at.load() < quick::kGiveUpMs) return;
     const unsigned dropped = quick::g_requests.exchange(0);
     if (dropped & quick::kReport) quick::report(true);
-    if (dropped & (quick::kSave | quick::kLoad)) quick::notice(4, "The game does not answer; nothing was saved or loaded");
+    if (dropped & (quick::kSave | quick::kLoad | quick::kUndo)) quick::notice(4, "The game does not answer; nothing was saved or loaded");
 }
 
 std::string quick_newest_state() {
