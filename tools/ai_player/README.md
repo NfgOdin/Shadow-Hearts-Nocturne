@@ -73,10 +73,15 @@ tools\ai_player\ai_player.cmd roles koudelka=mage edward=tank james=healer
 |---|---|---|
 | `tank` | Walks up first, in front of the back line | Attacks |
 | `fighter` | Walks up to the nearest enemy | Attacks |
-| `healer` | Stays back, walks toward a hurt ally if it's out of range | Revives, heals whoever is under 60%, casts damage spells while it has more than half its MP |
+| `healer` | Stays back, walks toward a hurt ally if it's out of range | Revives, heals whoever is under 60%, cures poison, casts damage spells while it has more than half its MP |
 | `mage` | Stays back | Casts damage spells |
 
-The defaults are Koudelka mage, Edward tank and James healer. Anyone heals an ally under 30% HP when they have the MP.
+The defaults are Koudelka mage, Edward tank and James healer.
+
+Items: anyone gives an ally under 30% HP a High Potion (or a Potion) at once, since items work right away and Heal
+only lands at the caster's next turn; with none in the bag they cast Heal if they can. A healer with no MP heals with
+potions, and once nobody needs healing it cures poison with an Antidote (or a Panacea). A mage too low on MP for a
+spell drinks a High Listel (or a Listel). Items it finds the bag has none of aren't looked for again that battle.
 `roles` with nothing after it shows the current ones and what has been learned.
 
 It adapts. After each spell lands (spells take effect just before the caster's next turn) and after each attack, it
@@ -90,8 +95,7 @@ so enemies leave the fight sooner.
 
 It confirms the victory screens and takes the items on the "You got items!" screen, then waits for the next battle.
 If that screen won't close (a full bag, say) it hands over to you. On a level-up it presses nothing: the bonus points
-are yours to spend. Spend them, press OK, and it carries on. It never uses items or changes
-equipment. It stops and lets go when someone drops under `--min-hp` and nobody has the MP to heal, when a story scene
+are yours to spend. Spend them, press OK, and it carries on. It never changes equipment. It stops and lets go when someone drops under `--min-hp` and nobody has the MP to heal or a potion left, when a story scene
 or movie starts, or when a screen it doesn't know stays up. Touch the controller during a battle and that battle is
 yours; it picks up again at the next one. It reads your Config: confirm is the Look/Open button and cancel is
 Run/Close.

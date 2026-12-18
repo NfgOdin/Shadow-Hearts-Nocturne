@@ -196,14 +196,14 @@ def battle(game_dir: Path, min_hp: int, battles: int) -> int:
     mem = _memory(game_dir)
     party = ", ".join(f"{koudelka.NAMES[i]} {r}" for i, r in sorted(mem.roles().items()))
     print(f"Auto-battle [BETA] on ({party}). Walk around yourself; it fights each battle that starts.")
-    print(f"It stops if anyone drops under {min_hp}% HP and nobody has the MP to heal. Touch the controller in a battle")
+    print(f"It stops if anyone drops under {min_hp}% HP with no MP or potion left to heal. Touch the controller in a battle")
     print("to take it over; it picks up again at the next one. Ctrl+C stops it.")
     try:
         res = AutoBattle(b, min_hp=min_hp / 100.0, battles=battles, memory=mem,
                          say=lambda t: print(f"{time.strftime('%H:%M:%S')}  {t}", flush=True)).run()
     finally:
         b.close()
-    print(f"Stopped: {res.reason}. {res.battles} battles won, {res.turns} turns, {res.moves} moves, {res.attacks} attacks, {res.casts} spells.")
+    print(f"Stopped: {res.reason}. {res.battles} battles won, {res.turns} turns, {res.moves} moves, {res.attacks} attacks, {res.casts} spells, {res.items} items.")
     return 0
 
 

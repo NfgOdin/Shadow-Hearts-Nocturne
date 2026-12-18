@@ -34,6 +34,13 @@ def spell_cost(spell: str, level: int) -> int:
     return _BASE_COST.get(spell, 8) * 2 ** max(0, level - 1)
 
 
+# Items, measured on the player's slot 8 (2026-12-17): they work at once. Potion +500 HP, Listel +40 MP; Antidote
+# clears poison. High Potion and High Listel are taken to be the stronger ones (see the research notes).
+POTIONS = ("Potion", "High Potion")
+FINISH = 0.05  # a foe under this share of its HP counts as one hit from down, until its real hits are known
+ETHERS = ("High Listel", "Listel")
+
+
 def kind(u: kd.Unit) -> str:
     """What the memory files an enemy under: its max HP and max MP, the best stable tags found so far (the name
     field reads as junk). The same monster at another level counts as another kind, which only slows learning."""
@@ -116,8 +123,8 @@ def parse_roles(text: list[str]) -> dict[int, str]:
 
 @dataclass
 class Plan:
-    kind: str                      # cast, move, attack or wait
-    spell: str | None = None
+    kind: str                      # cast, item, move, attack or wait
+    spell: str | None = None       # the spell, or the item
     target: kd.Unit | None = None
     keys: list[str] = field(default_factory=list)
     why: str = ""
@@ -128,16 +135,40 @@ def _ratio(u: kd.Unit) -> float:
 
 
 def decide(me: kd.Unit, role: str, units: list[kd.Unit], levels: dict[str, int], memory: Memory,
-           moved: bool, tried: set, healing: set) -> Plan:
-    """This character's next command. `tried` holds what failed this turn ('attack', or (spell, square)); `healing`
-    the squares a heal or revive is already on its way to."""
+           moved: bool, tried: set, healing: set, out_of: set | None = None) -> Plan:
+    """This character's next command. `tried` holds what failed this turn ('attack', or (spell or item, square));
+    `healing` the squares a heal or revive is already on its way to; `out_of` the items the bag turned out not to
+    have this battle."""
     allies = [u for u in units if not u.enemy]
     foes = [u for u in units if u.enemy and u.up]
     mp = me.mp[0]
+    out_of = out_of or set()
 
     def can(spell: str, target: kd.Unit) -> bool:
         lv = levels.get(spell, 0)
         return lv > 0 and mp >= spell_cost(spell, lv) and (spell, (target.col, target.row)) not in tried
+
+    def item(names: tuple[str, ...], target: kd.Unit) -> str | None:
+        return next((n for n in names if n not in out_of and (n, (target.col, target.row)) not in tried), None)
+
+    # A foe one hit from going down, in melee reach: finish it before anything else. Spells only land at the caster's
+    # next turn, and a nearly dead enemy still hits as hard (measured on slot 5: at 1 HP it knocked Koudelka out
+    # from 839 in one blow, twice).
+    if "attack" not in tried:
+        for f in sorted((f for f in foes if kd.in_melee(me, f)), key=lambda u: u.hp[0]):
+            k = kind(f)
+            if memory.bad(k, f"attack:{me.name}"):
+                continue
+            hit = memory.damage(k, f"attack:{me.name}")
+            if f.hp[0] <= max(hit or 0, f.hp[1] * FINISH):
+                return Plan("attack", target=f, why=f"finish {f.name} ({f.hp[0]} HP)")
+
+    # An ally close to dropping gets an item: it works at once, where Heal lands only at the caster's next turn,
+    # after the enemies have had their go.
+    for a in sorted((a for a in allies if a.up and _ratio(a) < EMERGENCY), key=_ratio):
+        got = item(POTIONS[::-1], a)  # under 30% is 630+ HP short even for Koudelka: the big one first
+        if got:
+            return Plan("item", got, a, why=f"{got} on {a.name} ({a.hp[0]}/{a.hp[1]})")
 
     # Bring back the knocked out, then heal whoever is lowest.
     if role == "healer":
@@ -149,10 +180,24 @@ def decide(me: kd.Unit, role: str, units: list[kd.Unit], levels: dict[str, int],
     for a in hurt:
         if can("Heal", a):
             return Plan("cast", "Heal", a, why=f"heal {a.name} ({a.hp[0]}/{a.hp[1]})")
+    # No Heal to cast (out of MP or not learned): a potion for the healer's patients.
+    if role == "healer":
+        for a in hurt:
+            got = item(POTIONS, a)
+            if got:
+                return Plan("item", got, a, why=f"{got} on {a.name} ({a.hp[0]}/{a.hp[1]})")
     if hurt and role == "healer" and not moved:
         got = kd.approach(me, units, (hurt[0].col, hurt[0].row), keep_away=True)
         if got is not None:
             return Plan("move", keys=got[1], why=f"walk toward {hurt[0].name} to heal")
+
+    # The healer cures poison once nobody needs healing.
+    if role == "healer":
+        for a in allies:
+            if a.up and a.poisoned:
+                got = item(("Antidote", "Panacea"), a)
+                if got:
+                    return Plan("item", got, a, why=f"{got} on {a.name} (poisoned)")
 
     # Damage spells: mages always, healers with MP to spare.
     if foes and (role == "mage" or (role == "healer" and mp > me.mp[1] * MAGE_RESERVE)):
@@ -171,6 +216,11 @@ def decide(me: kd.Unit, role: str, units: list[kd.Unit], levels: dict[str, int],
         if best is not None:
             _, spell, f = best
             return Plan("cast", spell, f, why=f"{spell} on {f.name}")
+        # A mage that can't afford any spell drinks for MP rather than standing idle.
+        if role == "mage" and mp < spell_cost(kd.DAMAGE_SPELLS[0], 1) * 2:
+            got = item(ETHERS, me)
+            if got:
+                return Plan("item", got, me, why=f"{got} for MP ({mp}/{me.mp[1]})")
         if role == "mage" and not moved:
             near = min(foes, key=lambda f: max(abs(f.col - me.col), abs(f.row - me.row)))
             got = kd.approach(me, units, (near.col, near.row), keep_away=True)

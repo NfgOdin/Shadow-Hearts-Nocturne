@@ -185,19 +185,26 @@ def test_move_turn() -> None:
         # A mage (Koudelka) with no MP doesn't walk up; nothing in reach, so she waits.
         w.actor, w.units = 0, [U(0, "Koudelka", False, (900, 900), 0, -3), U(3, "Enemy 1", True, (9, 9), -1, 1)]
         bot, fb = make({0: "mage"})
+        bot.out_of = {"High Listel", "Listel"}  # an empty bag
         bot.turn(kd.BattleMenu(1, kd.ACTION, True), res)
         assert fb.pressed == [("down",), ("down",)], fb.pressed
+        # With a High Listel in the bag she drinks it instead.
+        bot, fb = make({0: "mage"})
+        used = []
+        bot.use_item = lambda item, sq: used.append((item, sq)) or "used"
+        bot.turn(kd.BattleMenu(1, kd.ACTION, True), res)
+        assert used == [("High Listel", (0, -3))] and res.items == 1, used
 
 
 def test_roles() -> None:
     lv = {s: 1 for s in kd.SPELLS}
-    K = U(0, "Koudelka", False, (262, 900), 0, -3, (342, 476))
+    K = U(0, "Koudelka", False, (300, 900), 0, -3, (342, 476))
     E = U(1, "Edward", False, (4356, 4356), -1, -2, (52, 52))
     J = U(2, "James", False, (1936, 1936), 1, -2, (324, 324))
     foe = U(3, "Enemy 1", True, (8063, 11664), 0, -1)
     units = [K, E, J, foe]
     mem = roles.Memory()
-    # The healer heals Koudelka (29%); the mage would heal itself only under 30% too, so it heals first.
+    # The healer heals Koudelka (33%, over the 30% emergency line where anyone would use a potion).
     p = roles.decide(J, "healer", units, lv, mem, False, set(), set())
     assert (p.kind, p.spell, p.target.name) == ("cast", "Heal", "Koudelka"), p
     # A heal already on its way to her: the healer casts damage instead (MP above half).
@@ -223,7 +230,43 @@ def test_roles() -> None:
     assert p.spell != "Megalith", p
     # Out of MP: a mage with nothing in reach waits.
     dry = U(0, "Koudelka", False, (900, 900), 0, -3, (0, 476))
-    assert roles.decide(dry, "mage", [dry, E, J, foe], lv, mem, False, set(), set()).kind == "wait"
+    assert roles.decide(dry, "mage", [dry, E, J, foe], lv, mem, False, set(), set()).spell == "High Listel"
+    assert roles.decide(dry, "mage", [dry, E, J, foe], lv, mem, False, set(), set(), {"High Listel", "Listel"}).kind \
+        == "wait"
+    # Items. Koudelka at 10% gets a potion at once from anyone, even a tank, before any spell.
+    low = U(0, "Koudelka", False, (90, 900), 0, -3, (342, 476))
+    p = roles.decide(E, "tank", [low, E, J, foe], lv, mem, False, set(), set())
+    assert (p.kind, p.spell, p.target.name) == ("item", "High Potion", "Koudelka"), p
+    p = roles.decide(E, "tank", [low, E, J, foe], lv, mem, False, set(), set(), {"High Potion"})
+    assert (p.kind, p.spell) == ("item", "Potion"), p
+    # None of either in the bag: Edward casts Heal on her; without Heal either, back to his own job.
+    no = {"Potion", "High Potion"}
+    p = roles.decide(E, "tank", [low, E, J, foe], lv, roles.Memory(), False, set(), set(), no)
+    assert (p.kind, p.spell) == ("cast", "Heal"), p
+    assert roles.decide(E, "tank", [low, E, J, foe], dict(lv, Heal=0), roles.Memory(), False, set(), set(),
+                        no).kind == "attack"  # (a fresh memory: his attack healed it above)
+    # A healer with no MP heals with a potion.
+    dryJ = U(2, "James", False, (1936, 1936), 1, -2, (0, 324))
+    p = roles.decide(dryJ, "healer", [U(0, "Koudelka", False, (500, 900), 0, -3), E, dryJ, foe], lv, mem, False,
+                     set(), set())
+    assert (p.kind, p.spell, p.target.name) == ("item", "Potion", "Koudelka"), p
+    # Nobody hurt, Edward poisoned: the healer cures him.
+    sick = U(1, "Edward", False, (4356, 4356), -1, -2, (52, 52), True)
+    p = roles.decide(J, "healer", [U(0, "Koudelka", False, (900, 900), 0, -3, (342, 476)), sick, J, foe], lv, mem,
+                     False, set(), set())
+    assert (p.kind, p.spell, p.target.name) == ("item", "Antidote", "Edward"), p
+    p = roles.decide(J, "healer", [U(0, "Koudelka", False, (900, 900), 0, -3), sick, J, foe], lv, mem, False, set(),
+                     set(), {"Antidote"})
+    assert p.spell == "Panacea", p
+    # A foe on 1 HP in reach gets finished before the healer revives anyone (slot 5: it kept killing Koudelka).
+    ko = U(0, "Koudelka", False, (0, 900), 0, -3, (342, 476))
+    weak = U(3, "Enemy 1", True, (1, 2704), 1, -1)
+    p = roles.decide(J, "healer", [ko, E, J, weak], lv, roles.Memory(), False, set(), set())
+    assert (p.kind, p.target) == ("attack", weak), p
+    # Out of reach, the revive comes first.
+    far_weak = U(3, "Enemy 1", True, (1, 2704), 1, 2)
+    p = roles.decide(J, "healer", [ko, E, J, far_weak], lv, roles.Memory(), False, set(), set())
+    assert (p.kind, p.spell) == ("cast", "Revive"), p
     # Spell cost: doubling per level fits the costs seen on the Magic list.
     assert roles.spell_cost("Flare", 3) == 32 and roles.spell_cost("Heal", 1) == 6 and roles.spell_cost("Megalith", 2) == 16
     # Role settings.

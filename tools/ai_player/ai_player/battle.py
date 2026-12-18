@@ -5,11 +5,12 @@ Each character plays its role (roles.py): tanks and fighters walk up and attack,
 with spare MP, mages cast damage spells. Anyone heals an ally in an emergency. What each spell and attack did to each
 kind of enemy is remembered, and anything that healed an enemy is not used on that kind again. An attack with nothing
 in reach (the game then shows a lone target box that confirm won't take) is cancelled after 8 s and the character
-waits. Victory screens are confirmed and the items on the "You got items!" screen are taken. Level-up screens are left to
-the player, who spends the bonus points; it carries on once they're closed. It never uses items or changes equipment.
+waits. Healing, cure and MP items are used too (roles.py). Victory screens are confirmed and the items on the "You got
+items!" screen are taken. Level-up screens are left to the player, who spends the bonus points; it carries on once
+they're closed. It never changes equipment.
 
-It stops and lets go when a party member's HP drops under the set share and nobody has the MP to heal, when a story
-scene or movie starts, when a
+It stops and lets go when a party member's HP drops under the set share and nobody has the MP to heal or a potion left,
+when a story scene or movie starts, when a
 screen it doesn't know stays up, or after the set number of battles. Touch the controller in a battle and that battle
 is yours; it picks up again at the next one.
 """
@@ -38,6 +39,7 @@ class Result:
     attacks: int = 0
     moves: int = 0
     casts: int = 0
+    items: int = 0
     log: list[str] = field(default_factory=list)
 
 
@@ -75,6 +77,7 @@ class AutoBattle:
         self.pending: list[dict] = []   # spells cast and not landed yet
         self.healing: set = set()       # squares a heal or revive is on its way to
         self.attack_hp: dict = {}       # enemy HP before our attack, to see what it did
+        self.out_of: set = set()        # items the bag turned out not to have, this battle
         self.in_battle = False
         self.yours = False          # the player took this battle over
 
@@ -126,10 +129,11 @@ class AutoBattle:
                 if not self.in_battle:
                     self.in_battle, self.yours, stuck, cancels = True, False, 0, 0
                     self.pending, self.healing, self.attack_hp, self.actor = [], set(), {}, None
+                    self.out_of = set()
                     self.say(f"Battle {res.battles + 1}")
                     self.take_back()
                 weak = low_member(st, self.min_hp)
-                if weak is not None and not can_heal(st):
+                if weak is not None and not can_heal(st) and set(roles.POTIONS) <= self.out_of:
                     res.reason = (f"{weak.name} is at {weak.hp[0]}/{weak.hp[1]} HP, under {self.min_hp:.0%}. "
                                   "Handing the battle back to you")
                     return res
@@ -290,6 +294,40 @@ class AutoBattle:
         self.back_to_menu()
         return False
 
+    def use_item(self, item: str, target: tuple[int, int]) -> str:
+        """From the command menu on Action: use `item` on the unit at `target`. Returns "used", "none" when the bag
+        has none, or "failed" (greyed, or the target out of reach); on anything but "used" it is back on the command
+        menu. Items work at once."""
+        self.tap("confirm", gap=24)
+        if self.to_cursor(4, kd.ITEMS) is None:
+            self.back_to_menu()
+            return "failed"
+        self.tap("confirm", gap=30)
+        got = kd.find_items(self.b)
+        if got is None:
+            self.idle(20)
+            got = kd.find_items(self.b)
+        if got is None:
+            self.back_to_menu()
+            return "failed"
+        lst, ids = got
+        want = kd.ITEM_IDS[item]
+        if want not in ids:
+            self.back_to_menu()
+            return "none"
+        if self.to_cursor(lst.count, ids.index(want), lst.addr) is None:
+            self.back_to_menu()
+            return "failed"
+        self.tap("confirm", gap=30)
+        if kd.find_items(self.b) is not None:  # greyed: can't be used here
+            self.back_to_menu()
+            return "failed"
+        if self.steer(target):
+            self.tap("confirm", gap=30)
+            return "used"
+        self.back_to_menu()
+        return "failed"
+
     def steer(self, target: tuple[int, int]) -> bool:
         """In target select: move the cursor onto `target`, reading its square back after each press."""
         for _ in range(8):
@@ -363,7 +401,7 @@ class AutoBattle:
         if self.blocked:
             self.tried.add("attack")
         plan = roles.decide(me, role, units, kd.spell_levels(self.b, self.actor), self.memory, self.moved,
-                            self.tried, self.healing)
+                            self.tried, self.healing, self.out_of)
         return plan
 
     def turn(self, menu: kd.BattleMenu, res: Result) -> None:
@@ -413,6 +451,19 @@ class AutoBattle:
                 else:
                     self.tried.add((plan.spell, sq))
                     self.tried.add("cast-range")
+                return
+            if plan.kind == "item" and plan.target is not None:
+                sq = (plan.target.col, plan.target.row)
+                got = self.use_item(plan.spell, sq)
+                if got == "used":
+                    self.say(f"{name}: {plan.why}")
+                    res.items += 1
+                    self.new_turn()  # an item ends the turn
+                    self.idle(30)
+                elif got == "none":
+                    self.out_of.add(plan.spell)
+                else:
+                    self.tried.add((plan.spell, sq))
                 return
             if plan.kind == "attack":
                 self.tried_attack = True

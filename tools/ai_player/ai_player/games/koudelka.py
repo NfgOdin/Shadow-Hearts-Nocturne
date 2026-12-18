@@ -217,8 +217,10 @@ def find_list(b: Bridge, count: int, hint: int | None = None) -> ListMenu | None
         if (at < 0 or at + _MENU_SIZE > len(blob) or blob[at + 0x88:at + 0x8C] != _HANDLER
                 or blob[at + 0x6C:at + 0x70] == _MENU_POS):  # the command menu has 4 items too
             return None
-        n, cur = blob[at + 0xC4], blob[at + 0xC8]
-        if n != count or cur >= n or blob[at + 0xCC] != cur or blob[at + 0xD0] & 0x3F:
+        # +0xCC is the selected row; +0xC8 where the cursor sits on screen, which stops at the last visible row
+        # (8) while the list scrolls. Measured on the 20 row Items list.
+        n, cur = blob[at + 0xC4], blob[at + 0xCC]
+        if n != count or cur >= n or blob[at + 0xC8] > cur or blob[at + 0xD0] & 0x3F:
             return None
         return ListMenu(addr, n, cur, blob[at + 0xD0] == 0x80)
     if hint is not None:
@@ -236,6 +238,31 @@ def find_list(b: Bridge, count: int, hint: int | None = None) -> ListMenu | None
         i = area.find(_HANDLER, i + 1)
     found.sort(key=lambda m: not m.focused)
     return found[0] if found else None
+
+
+# The Items list (Action > Items), measured on slot 8: the same list widget at screen position e0008a00, one row per
+# item in the bag. Its +0x28 points to an object holding the row count at +0x48 and one item id per row from +0x4C.
+_ITEMS_POS = b"\xe0\x00\x8a\x00"
+ITEM_IDS = {"High Listel": 0x00, "Potion": 0x01, "Antidote": 0x06, "Listel": 0x07, "Panacea": 0x08, "High Potion": 0x0C}
+
+
+def find_items(b: Bridge) -> tuple[ListMenu, list[int]] | None:
+    """The open, focused Items list and the item id on each row."""
+    start, size = _MENU_AREA
+    area = b.read((start, size))[0]
+    i = area.find(_HANDLER)
+    while i >= 0:
+        at = i - 0x88
+        if at >= 0 and area[at + 0x6C:at + 0x70] == _ITEMS_POS and area[at + 0xD0] == 0x80:
+            n, cur = area[at + 0xC4], area[at + 0xCC]
+            rows = struct.unpack_from("<I", area, at + 0x28)[0]
+            if 0 < n and cur < n and _in_ram(rows, 0x4C + n):
+                count, = struct.unpack("<I", b.read((rows + 0x48, 4))[0])
+                if count == n:
+                    ids = list(b.read((rows + 0x4C, n))[0])
+                    return ListMenu(start + at, n, cur, True), ids
+        i = area.find(_HANDLER, i + 1)
+    return None
 
 
 def spell_levels(b: Bridge, party_index: int) -> dict[str, int]:
@@ -287,10 +314,16 @@ class Unit:
     col: int
     row: int
     mp: tuple[int, int] = (0, 0)
+    poisoned: bool = False
 
     @property
     def up(self) -> bool:
         return self.hp[0] > 0
+
+
+# Status, measured on slot 8: bit 0x20 of unit +0x46D is poison (an Antidote clears it, and Edward's set when an
+# enemy poisoned him), with a countdown at +0x47A. The other bits aren't mapped yet.
+_STATUS, _POISON = 0x46D, 0x20
 
 
 def read_board(b: Bridge) -> list[Unit]:
@@ -311,7 +344,8 @@ def read_board(b: Bridge) -> list[Unit]:
         name = f"Enemy {slot + 1}" if enemy else (NAMES[idx] if idx < 3 else f"Ally {idx}")
         hp = struct.unpack_from("<HH", blk, 0x410)
         mp = struct.unpack_from("<HH", blk, 0x420)
-        out.append(Unit(idx, name, enemy, hp, round(x / SQUARE), round(z / SQUARE), mp))
+        out.append(Unit(idx, name, enemy, hp, round(x / SQUARE), round(z / SQUARE), mp,
+                        bool(blk[_STATUS] & _POISON)))
     out.sort(key=lambda u: (u.enemy, u.index))
     return out
 
