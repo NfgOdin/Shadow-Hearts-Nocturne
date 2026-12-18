@@ -38,7 +38,7 @@ flowchart LR
 
 The engine is shared and the games aren't. Each game gets unpacked from your discs and recompiled into its own `game.dll`, once, on your PC. The two engine programs load those modules.
 
-That split keeps updates small. Quick Update only downloads the engine files (`Shadow Hearts Nocturne.exe`, `engine\nfg_ps2.exe`, `engine\nfg_psx.exe`, `engine\nfg_texconv.exe`), checks their SHA-256, updates the bundled mods without touching your `settings.json`, and restarts. Your games aren't rebuilt.
+That split keeps updates small. Quick Update only downloads the engine files (`Shadow Hearts Nocturne.exe`, `engine\nfg_ps2.exe`, `engine\nfg_psx.exe`, `engine\nfg_texconv.exe`, and the AI Player bridge and program), checks their SHA-256, updates the bundled mods without touching your `settings.json`, and restarts. Your games aren't rebuilt.
 
 The exception is when the engine and the game modules have to agree on something new. Every `game.dll` carries an ABI version and a fingerprint of the structures it shares with the engine. If an update changes either (the PS2 ABI v2 change for ultrawide was one), the updater notices and rebuilds only the modules that need it. Saves, settings, mods and unpacked discs stay put.
 
@@ -105,12 +105,13 @@ Koudelka supports up to 3 players and has been played live with 2. It's good eno
 
 ### Mods (Beta)
 
-The four layers are covered in the [player guide](PLAYER_GUIDE.md#mods-beta) and the [modding guide](MODDING_GUIDE.md). The catalog (`assets/mods/catalog.json`) has 4 official mods:
+The four layers are covered in the [player guide](PLAYER_GUIDE.md#mods-beta) and the [modding guide](MODDING_GUIDE.md). The catalog (`assets/mods/catalog.json`) has 4 official mods, plus one on the Nightly channel only:
 
 - `NFG-ModelOverhauls` (2.0.0): for swapping in your own `.glb` for Koudelka, Edward or James (off by default).
 - `NemetonLantern` (Nocturne Item Glow Mod 1.2.4, WIP): makes pickups glow. `*` toggles it. Koudelka. It stays off in battles and scripted scenes. Some small room objects that aren't items may still glow.
 - `NocturneDurabilityMod` (1.2.2): shows weapon durability and warns when it's low, plus weapon skill and spell levels with progress to the next level. The main menu shows them all; elsewhere a gauge fades in for a few seconds when a value changes. `8` toggles it. Koudelka.
 - `Judgment Ring Assist` (`trilogy_judgment_ring_assist` 1.0.0): optional timing help for the ring in all three PS2 games.
+- `NFG-AIPlayer` (AI Player Bridge 0.1.0, Beta, nightly only): lets the AI Player program in `tools\ai_player` watch Koudelka and hold controller 1, for auto-battles and a chess-style battle board. Its plugin comes from the nightly download, not the repo. Needs `allow_native_plugins = 1`; achievements pause while it is on.
 
 `assets/mods/` also has some experimental and older mods you can import by hand: `DirectorsCutWarpQA`, `NemetonTracker`, `ChronicleUnleashed`, `CrimsonFlow`, `EclipseChallenge`, `PartyVitalsHUD` and `NocturneQoL`.
 

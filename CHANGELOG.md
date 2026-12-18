@@ -4,6 +4,24 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Covenant fixes, Auto Update, and Koudelka's No Random Battles
+
+- **Covenant:** SSAO and SSGI no longer flicker in the forest with the Hardware GS (Beta), and a patch at the top left of the screen gets its shading back.
+- **Covenant:** the Aruze logo movie at boot no longer freezes with **60 FPS Gameplay** on.
+- **Hardware GS (Beta):** with **SSAO Ambient Occlusion** on, the HUD, menus and SH1's Judgment Ring no longer pick up shadows from the scene behind them.
+- With **Sharp-Bilinear 3D Textures** on, stretched floors and walls (SH1's battle floors, trees and roofs) no longer break into hard squares.
+- **Koudelka (Beta): No Random Battles.** Turn it on in the launcher or under **F1 -> Settings -> Controls & Disc** and walking never starts a random battle; story battles still happen. Achievements pause while it is on, and it is off in co-op.
+- **Koudelka:** fixed a battle that could hang while loading, with only the party on the battle floor and no enemy or menu.
+- **Auto Update** is a new setting on the launcher's Updates page. It downloads updates when the launcher opens and installs them when you close it.
+- The launcher's game pages show the real RetroAchievements count instead of the old trophy numbers.
+- The launcher's Controls page scrolls far enough again to reach every Koudelka option, and Koudelka's Gameplay & Audio card no longer runs past its border.
+
+### AI Player (Beta, nightly)
+
+- **AI Player Bridge [BETA]** is in the Mod Catalog on the Nightly channel, for Koudelka. The nightly download now carries the built bridge and the AI Player program (`tools\ai_player`), so nothing needs building. Install it from the catalog, set `allow_native_plugins = 1` in Koudelka's `keys.ini`, and run `tools\ai_player\ai_player.cmd` from the install folder. Achievements pause while it is on, and touching your controller takes over at any time.
+- `battle` fights every battle for you while you walk: it attacks when it can and waits when it can't, and it stops at low HP or on story scenes.
+- `board` prints the battle board chess style: where everyone stands, their HP and who is in melee reach of whom.
+
 ### Undo Last Load, and rewind in Koudelka
 
 - **Undo Last Load** is a new row in the `F1` main menu, in all four games. Loaded the wrong save state? It puts the game back as it was just before the load. Use it again to go back to the state you loaded. It's off during co-op.
