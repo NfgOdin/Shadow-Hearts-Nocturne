@@ -41,7 +41,7 @@ struct HotkeyConfig {
     // Controller chords (bitmask of PadBit; 0 = unbound)
     std::uint16_t menu_pad       = kStart | kSelect;
     std::uint16_t ffw_toggle_pad = kL3;  // L3 toggles Fast-Forward on/off
-    std::uint16_t ffw_hold_pad   = kR3;  // R3 holds Fast-Forward while pressed
+    std::uint16_t ffw_hold_pad   = 0u;   // unbound: R3 is Koudelka's Quick Map, L3 is Fast-Forward
     std::uint16_t quicksave_pad  = 0u;
     std::uint16_t quickload_pad  = 0u;
     std::uint16_t photo_pad      = 0u;

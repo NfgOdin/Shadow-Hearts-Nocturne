@@ -15,11 +15,13 @@
 int main() {
     using namespace nocturne::hotkeys;
 
-    // 1. Defaults (L3 = FFW Toggle, R3 = FFW Hold, Start+Select = Menu, QuickSave/Load = Unbound)
+    // 1. Defaults (L3 = FFW Toggle, FFW Hold unbound on the pad so R3 is free for the Quick Map, Start+Select = Menu,
+    //    QuickSave/Load = Unbound)
     HotkeyConfig cfg;
     CHECK(cfg.menu_pad == (kStart | kSelect));
     CHECK(cfg.ffw_toggle_pad == kL3);
-    CHECK(cfg.ffw_hold_pad == kR3);
+    CHECK(cfg.ffw_hold_pad == 0u);  // R3 used to hold Fast Forward and swallowed the Quick Map tap (issue #20)
+    CHECK((cfg.ffw_hold_pad & kR3) == 0u && (cfg.ffw_toggle_pad & kR3) == 0u);
     CHECK(cfg.quicksave_pad == 0u);
     CHECK(cfg.quickload_pad == 0u);
     CHECK(cfg.quicksave_kb.empty());
@@ -28,7 +30,8 @@ int main() {
     CHECK(cfg.rewind_kb.empty());
     CHECK(format_pad_chord(cfg.menu_pad) == "Start+Select");
     CHECK(format_pad_chord(cfg.ffw_toggle_pad) == "L3");
-    CHECK(format_pad_chord(cfg.ffw_hold_pad) == "R3");
+    CHECK(format_pad_chord(cfg.ffw_hold_pad) == "None");
+    CHECK(cfg.ffw_hold_kb == "Tab");  // the keyboard hold stays
 
     // 1b. Keyboard chord matcher (empty = unbound never matches; modifiers must match strictly)
     CHECK(!kb_chord_matches("", "F5", false, false, false));

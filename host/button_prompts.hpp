@@ -56,7 +56,7 @@ inline std::atomic<int> g_mode{0};
 inline std::atomic<bool> g_beta{false};
 inline std::atomic<int> g_last{-1};  // last device used: -1 the keyboard or mouse, else a Family
 inline std::atomic<bool> g_nintendo_by_position{false};
-inline std::atomic<unsigned> g_ffw_hold{hotkeys::kR3}, g_ffw_toggle{hotkeys::kL3}, g_menu{hotkeys::kStart | hotkeys::kSelect};
+inline std::atomic<unsigned> g_ffw_hold{0}, g_ffw_toggle{hotkeys::kL3}, g_menu{hotkeys::kStart | hotkeys::kSelect};
 inline std::atomic<unsigned> g_quicksave{0}, g_quickload{0}, g_photo{0}, g_screenshot{0};  // 0: no controller shortcut set
 }  // namespace detail
 

@@ -1261,7 +1261,7 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
         r.toggle_on = v.ps1_quick_map;
         r.help = nocturne::i18n::tr(
             "qm.ps1.quick_map_help",
-            "Tap R3 while walking to open the map, tap again to go back. Holding R3 still fast-forwards.");
+            "Tap R3 while walking to open the map, tap again to go back. L3 turns Fast Forward on and off.");
         return r;
     case Command::ps1_equip_swap:
         r.label = "[BETA] " + nocturne::i18n::tr("qm.ps1.equip_swap", "Take From Party");

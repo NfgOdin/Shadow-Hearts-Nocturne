@@ -914,7 +914,8 @@ int main(int argc, char **argv) {
         // Quick Map (host/kdl_quick_map.hpp): a scripted R3 tap drives it; time is the emulated 60 Hz clock.
         static_assert(kdl_quick_map::kPadUp == psx::kPadUp && kdl_quick_map::kPadDown == psx::kPadDown &&
                       kdl_quick_map::kPadCross == psx::kPadCross && kdl_quick_map::kPadCircle == psx::kPadCircle &&
-                      kdl_quick_map::kPadSquare == psx::kPadSquare && kdl_quick_map::kPadTriangle == psx::kPadTriangle);
+                      kdl_quick_map::kPadSquare == psx::kPadSquare && kdl_quick_map::kPadTriangle == psx::kPadTriangle &&
+                      kdl_quick_map::kPadR3 == psx::kPadR3);
         kdl_quick_map::Tap headless_map_tap;
         kdl_quick_map::Macro headless_map;
         kdl_quick_map::Macro::Step headless_map_step = kdl_quick_map::Macro::Step::Idle;
@@ -932,7 +933,8 @@ int main(int argc, char **argv) {
                 if (f >= ev.start_frame && f < ev.end_frame) pressed |= ev.mask;
             }
             {
-                const bool tap = headless_map_tap.update((pressed & psx::kPadR3) != 0, f / 60.0);
+                const bool tap = headless_map_tap.update((pressed & psx::kPadR3) != 0, f / 60.0,
+                    kdl_quick_map::Tap::ffw_uses_r3(vex.hotkeys.ffw_hold_pad, vex.hotkeys.ffw_toggle_pad));
                 pressed |= headless_map.update(sys.mem.ram, psx::kRamSize, tap, psx_state::walking_in_room(sys.mem.ram));
                 if (headless_map.step() != headless_map_step) {
                     headless_map_step = headless_map.step();
@@ -3726,10 +3728,12 @@ int main(int argc, char **argv) {
                                    (cfg.experimental_beta != 0) && vex.kdl_pad_modern);
         }
         {
-            // R3 holds Fast Forward by default, so only a short tap counts (kdl_quick_map::Tap).
+            // R3 toggles on the press, unless the player put R3 in a Fast Forward chord: then only a short tap counts.
             const bool map_on = cfg.experimental_beta != 0 && vex.kdl_quick_map && !coop_session.active();
             const bool r3 = map_on && !menu_open && !photo_mode && (g_psx_raw_pad_mask & psx::kPadR3) != 0;
-            if (kdl_map_tap.update(r3, steady_seconds())) kdl_map_tap_pending = true;
+            if (kdl_map_tap.update(r3, steady_seconds(),
+                                   kdl_quick_map::Tap::ffw_uses_r3(vex.hotkeys.ffw_hold_pad, vex.hotkeys.ffw_toggle_pad)))
+                kdl_map_tap_pending = true;
             if (!map_on) { kdl_map.reset(); kdl_map_tap_pending = false; }
         }
         if (coop_session.active()) {
@@ -3798,7 +3802,7 @@ int main(int argc, char **argv) {
         prev_combo = combo_now;
         g_psx_hotkeys = vex.hotkeys;
 
-        // Modular controller Fast-Forward chords: default L3 = Toggle, R3 = Hold
+        // Modular controller Fast-Forward chords: default L3 = Toggle, Hold unbound on the pad
         static bool prev_pad_ffw_toggle = false;
         const bool pad_ffw_toggle_now = !menu_open && !photo_mode &&
             nocturne::hotkeys::pad_chord_active(g_psx_raw_pad_mask, vex.hotkeys.ffw_toggle_pad);

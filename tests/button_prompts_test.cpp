@@ -565,10 +565,22 @@ int main(int argc, char **argv) {
         check((up & qm::kPadUp) && !(up & qm::kPadDown) && m5.step() == qm::Macro::Step::Idle,
               "quick map: steps Up from below Map, gives up when the menu never opens");
 
+        // Default: R3 is only the Quick Map, so the press toggles at once, however long it is held or the frame took.
+        qm::Tap press;
+        const bool p1 = press.update(true, 0.0);
+        const bool p2 = press.update(true, 1.3) || press.update(false, 1.5);  // the issue #20 case: 1.26 s stall
+        const bool p3 = press.update(true, 2.0);
+        check(p1 && !p2 && p3, "quick map: by default each R3 press toggles once, on the press");
+        check(!qm::Tap::ffw_uses_r3(nocturne::hotkeys::HotkeyConfig{}.ffw_hold_pad,
+                                    nocturne::hotkeys::HotkeyConfig{}.ffw_toggle_pad),
+              "quick map: no default Fast Forward chord uses R3");
+
+        // R3 put in a Fast Forward chord by the player: a short tap toggles on the release, holding it does not.
+        const bool r3_ffw = qm::Tap::ffw_uses_r3(nocturne::hotkeys::kR3, nocturne::hotkeys::kL3);
         qm::Tap tap;
-        bool t1 = tap.update(true, 0.0) || !tap.update(false, 0.1);
-        bool t2 = tap.update(true, 1.0) || tap.update(false, 1.8);
-        check(!t1 && !t2, "quick map: a short R3 tap toggles, holding it (Fast Forward) does not");
+        bool t1 = tap.update(true, 0.0, r3_ffw) || !tap.update(false, 0.1, r3_ffw);
+        bool t2 = tap.update(true, 1.0, r3_ffw) || tap.update(false, 1.8, r3_ffw);
+        check(r3_ffw && !t1 && !t2, "quick map: with R3 on Fast Forward, a short tap toggles, holding it does not");
     }
 
     // Take From Party (host/kdl_equip_swap.hpp): a made-up Equip screen laid out as measured, and a small stand-in for

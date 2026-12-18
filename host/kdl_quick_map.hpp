@@ -1,5 +1,5 @@
 // Written by NFG.
-// [BETA] Quick Map (Koudelka, issue #20): a tap of R3 while walking opens the game's own map, another tap goes back
+// [BETA] Quick Map (Koudelka, issue #20): a press of R3 while walking opens the game's own map, another press goes back
 // to walking. It presses the game's buttons for the player, the way the menu would be used by hand: the menu button,
 // Down until the cursor is on Map, the confirm button; to close, the close button until the game is back in the field.
 // Each press repeats until the game shows it took it, so presses lost while a menu slides in only cost time.
@@ -29,8 +29,8 @@ inline constexpr std::uint8_t kWalking = 0u, kMainMenu = 1u, kMap = 2u;
 inline constexpr std::uint32_t kMenuPos = 0x001E00E0u, kMenuEntries = 8u;
 
 // PS1 pad bits (psx-spx, controllers: the digital switch word), the same values as psx::kPad*. Pressed = set here.
-inline constexpr std::uint16_t kPadUp = 1u << 4, kPadDown = 1u << 6, kPadTriangle = 1u << 12, kPadCircle = 1u << 13,
-                               kPadCross = 1u << 14, kPadSquare = 1u << 15;
+inline constexpr std::uint16_t kPadR3 = 1u << 2, kPadUp = 1u << 4, kPadDown = 1u << 6, kPadTriangle = 1u << 12,
+                               kPadCircle = 1u << 13, kPadCross = 1u << 14, kPadSquare = 1u << 15;
 
 inline std::uint16_t pad_bit(kdl_save_hint::Face f) {
     switch (f) {
@@ -175,16 +175,31 @@ private:
     MenuFinder finder_;
 };
 
-// Tap detection on the raw button: down and up again within `kTapSeconds`, so holding R3 (Fast Forward) is no tap.
+// R3 on the raw pad. By default R3 is only the Quick Map, so it toggles the moment it goes down. When the player put R3
+// in a Fast Forward chord (keys.ini hotkey_ffw_hold_pad or hotkey_ffw_toggle_pad), only a tap counts: down and up again
+// within `kTapSeconds`, so holding R3 for Fast Forward is no tap.
+//
+// Measured 2026-12-18 (issue #20, "it stays in the menu") with R3 still the default Fast Forward hold: a 0.18 s tap on
+// the map started Fast Forward, whose first burst took 1.26 s on the map screen. The wall clock saw a 1.46 s hold, so
+// the tap that should close the map was dropped. Firing on the press takes no timing at all.
 class Tap {
 public:
     static constexpr double kTapSeconds = 0.30;
-    bool update(bool down, double now) {
+    // `ffw_on_r3`: R3 is part of a Fast Forward chord, so wait for the release and time it.
+    bool update(bool down, double now, bool ffw_on_r3 = false) {
         bool tap = false;
-        if (down && !down_) since_ = now;
-        else if (!down && down_) tap = (now - since_) <= kTapSeconds;
+        if (down && !down_) {
+            since_ = now;
+            tap = !ffw_on_r3;
+        } else if (!down && down_ && ffw_on_r3) {
+            tap = (now - since_) <= kTapSeconds;
+        }
         down_ = down;
         return tap;
+    }
+    // True when a Fast Forward chord uses R3 (the pad bits of nocturne::hotkeys and psx::kPad*, R3 = bit 2).
+    static bool ffw_uses_r3(std::uint16_t hold_pad, std::uint16_t toggle_pad) {
+        return ((hold_pad | toggle_pad) & kPadR3) != 0u;
     }
 
 private:

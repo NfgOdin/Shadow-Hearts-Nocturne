@@ -7,7 +7,7 @@
 //  - Non-destructive: when a Judgment Ring appears on screen, toggled fast-forward (F3 / L3)
 //    is temporarily suspended without clearing the toggle, and automatically resumes once the
 //    ring closes (after a short grace window so back-to-back combo rings stay at 1x).
-//  - Explicit hold-to-fast-forward (Tab / R3) is NOT blocked, giving players a manual override.
+//  - Explicit hold-to-fast-forward (Tab, or a pad chord set in keys.ini) is NOT blocked, giving players a manual override.
 //  - Per-game EE RAM probes verify each title's live signature before reading any ring state.
 //  - Supports two developer/verification hooks (zero overhead when unset):
 //      * PS2_RING_ADDR=<hex>  — live-test a candidate EE RAM u8/u32 ring-active address
@@ -61,7 +61,7 @@ private:
 
 // Decide whether fast-forward should actually run right now.
 //  - toggled_ffw: F3 / L3 toggle state (suspended when pause_on_ring && ring_active)
-//  - held_ffw:    Tab / R3 explicit hold (still overrides ring pause if intentionally held)
+//  - held_ffw:    Tab (or a pad hold chord) explicit hold (still overrides ring pause if intentionally held)
 inline bool effective_turbo(bool toggled_ffw, bool held_ffw, bool pause_on_ring, bool ring_active,
                             bool fmv_active, bool coop_active) noexcept {
     if (fmv_active || coop_active) return false;

@@ -185,7 +185,7 @@ The function keys are for the engine and launcher, `Ctrl`/`Shift` + numpad is fo
 | `F1` (or `Start+Select`, or `Guide`) | Open or close the quick menu | Same (the game doesn't see the button press) |
 | `F2` | Cycle picture look (6 styles) | Scanlines on or off (Beta) |
 | `F3` (or `L3`) | Turbo on or off (Beta, not in co-op) | Same |
-| `Tab` (or hold `R3`) | Hold for turbo (Beta). Also hides the HUD in photo mode | Hold for turbo (Beta), hides the HUD in photo mode |
+| `Tab` | Hold for turbo (Beta). Also hides the HUD in photo mode | Hold for turbo (Beta), hides the HUD in photo mode |
 | `F4` | Photo mode: freeze, frame step, pan, zoom, tilt, hide HUD | Same |
 | `F5`, `F8` | Free for mods and co-op. You can bind quick save and load here | Same |
 | `F6` | Previous save slot (co-op: pass control, host double-tap takes it back) | Same |
@@ -200,7 +200,7 @@ The function keys are for the engine and launcher, `Ctrl`/`Shift` + numpad is fo
 
 Quick save and quick load have no key by default. Bind them in **F1 -> Settings -> Controls -> Remap Keyboard & Mouse Controls**.
 
-Controller combos can be changed in `keys.ini`: `hotkey_menu_pad` (default `Start+Select`), `hotkey_ffw_toggle_pad` (default `L3`) and `hotkey_ffw_hold_pad` (default `R3`). Join buttons with `+`, like `L1+R1+Start`, or use `None`.
+Controller combos can be changed in `keys.ini`: `hotkey_menu_pad` (default `Start+Select`), `hotkey_ffw_toggle_pad` (default `L3`) and `hotkey_ffw_hold_pad` (default `None`, so `R3` is free for the Quick Map). Join buttons with `+`, like `L1+R1+Start`, or use `None`.
 
 Quick save, quick load, photo mode and screenshots can get controller combos too, in `keys.ini`: `hotkey_quicksave_pad`, `hotkey_quickload_pad`, `hotkey_photo_pad` and `hotkey_screenshot_pad`. They have none by default. They don't work while the `F1` menu is open.
 
@@ -208,7 +208,7 @@ Quick save, quick load, photo mode and screenshots can get controller combos too
 
 **Item Descriptions** (Koudelka, needs Beta on) tells you what the highlighted item does while you move through the item list: in the free space beside the list in the field, and above the list in battle. The words come from the game's own Examine pages on your disc, so they stay in English. Turn it on in **F1 -> Settings -> Controls**, or in the launcher's Settings on the Gameplay & Audio tab.
 
-**Quick Map** (Koudelka, needs Beta on): tap R3 while you walk and the game's map opens; tap again to go back. It works the game's own menu for you (the buttons you set in the game's Config), so the map is up after about two seconds. Only a short tap counts, so holding R3 still fast-forwards. It does nothing in battles, events, or a save room while the circled S is up, and it is off in co-op. Turn it on in **F1 -> Settings -> Controls**, or in the launcher's Settings on the Gameplay & Audio tab.
+**Quick Map** (Koudelka, needs Beta on): press R3 while you walk and the game's map opens; press it again to go back. It works the game's own menu for you (the buttons you set in the game's Config), so the map is up after about two seconds. Turbo is on L3. If you bind R3 to turbo yourself in `keys.ini`, only a short tap opens the map. It does nothing in battles, events, or a save room while the circled S is up, and it is off in co-op. Turn it on in **F1 -> Settings -> Controls**, or in the launcher's Settings on the Gameplay & Audio tab.
 
 **Examine Hint** (Koudelka, needs Beta on): the game marks nothing you can examine. With this on, a small prompt shows in the lower right corner while pressing Look/Open where you stand would do something: examine an object or open a door. It goes by the same rule the game uses, including the way you face, so turning away hides it. It names the button you set for Look/Open in the game's Config. It is off in co-op. Turn it on in **F1 -> Settings -> Controls** or in the launcher's Settings.
 

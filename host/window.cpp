@@ -1197,7 +1197,7 @@ void poll_port(int port) {
         if (r2_held) raw_pad |= kR2;
         std::uint16_t suppressed_mask = 0u;
 
-        // Modular unlimited-length controller chords: default L3 = FFW Toggle, R3 = FFW Hold
+        // Modular unlimited-length controller chords: default L3 = FFW Toggle, FFW Hold unbound on the pad
         const bool ffw_toggle_now = !g_menu.is_open() && nocturne::hotkeys::pad_chord_active(raw_pad, g_hotkeys.ffw_toggle_pad);
         if (ffw_toggle_now && !ffw_toggle_was[port]) {
             if (!g_experimental_beta.load(std::memory_order_relaxed)) {
