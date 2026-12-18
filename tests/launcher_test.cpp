@@ -1068,6 +1068,28 @@ void test_wave_f_dojo_and_archive_installer() {
               "Post-migration user settings (2x / 16:9) are remembered and never reset again");
     }
 
+    // 5. settings_schema = 3: Koudelka's Quick Map turns on once for a file saved before it was on by default,
+    //    keeps the rest of the file, and a later "off" sticks.
+    {
+        const std::filesystem::path qm_ini = tmp / "quick_map_keys.ini";
+        {
+            std::ofstream ofs(qm_ini);
+            ofs << "settings_schema = 2\nscale = 3\nkdl_quick_map = off\nr3 = H\n";
+        }
+        launcher::Settings qm = launcher::load_settings(qm_ini);
+        check(qm.kdl_quick_map && qm.scale == 3, "settings_schema 3 turns the Quick Map on once and keeps the scale");
+        std::ifstream qin(qm_ini, std::ios::binary);
+        const std::string qraw((std::istreambuf_iterator<char>(qin)), std::istreambuf_iterator<char>());
+        qin.close();
+        check(qraw.find("settings_schema = 3") != std::string::npos && qraw.find("kdl_quick_map = on") != std::string::npos &&
+                  qraw.find("r3 = H") != std::string::npos,
+              "the Quick Map step is written back to keys.ini with the key lines kept");
+        qm.kdl_quick_map = false;
+        check(launcher::save_settings(qm_ini, qm), "save_settings writes the Quick Map off");
+        check(!launcher::load_settings(qm_ini).kdl_quick_map, "a Quick Map turned off after the step stays off");
+        check(launcher::Settings{}.kdl_quick_map, "the Quick Map is on by default");
+    }
+
     std::filesystem::remove_all(tmp, ec);
 }
 

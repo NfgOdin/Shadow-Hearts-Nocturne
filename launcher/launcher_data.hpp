@@ -133,7 +133,7 @@ struct Settings {
     bool kdl_pad_modern = false;    // [BETA] Koudelka modernized gamepad layout (Circle=Action, Cross=Cancel)
     bool kdl_save_hint = false;     // [BETA] Koudelka: name the save button while a save point banner is up
     bool kdl_item_desc = false;     // [BETA] Koudelka: highlighted item's description next to the item list
-    bool kdl_quick_map = false;     // [BETA] Koudelka: an R3 tap while walking opens the game's map
+    bool kdl_quick_map = true;      // [BETA] Koudelka: an R3 press while walking opens the game's map (on by default, settings_schema 3)
     bool kdl_equip_swap = false;    // [BETA] Koudelka: Equip takes an item another character has on
     bool kdl_examine_hint = false;  // [BETA] Koudelka: prompt while a Look/Open press would examine something
     bool kdl_no_battles = false;  // [BETA] Koudelka: walking never starts a random battle (keys.ini kdl_no_random_battles)

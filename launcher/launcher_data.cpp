@@ -1005,7 +1005,7 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
         else if (k == "kdl_pad_modern") s.kdl_pad_modern = parse_bool(v, false);
         else if (k == "kdl_save_hint") s.kdl_save_hint = parse_bool(v, false);
         else if (k == "kdl_item_desc") s.kdl_item_desc = parse_bool(v, false);
-        else if (k == "kdl_quick_map") s.kdl_quick_map = parse_bool(v, false);
+        else if (k == "kdl_quick_map") s.kdl_quick_map = parse_bool(v, true);
         else if (k == "kdl_equip_swap") s.kdl_equip_swap = parse_bool(v, false);
         else if (k == "kdl_examine_hint") s.kdl_examine_hint = parse_bool(v, false);
         else if (k == "kdl_no_random_battles") s.kdl_no_battles = parse_bool(v, false);
@@ -1089,6 +1089,12 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
         s.look = stock.look;
         s.sharp_2d = stock.sharp_2d;
         s.sharp_3d = stock.sharp_3d;
+    }
+    if (schema < 3) {
+        // One-time: Koudelka's Quick Map became on by default. Every keys.ini the launcher saved before this
+        // already says kdl_quick_map = off, so the new default only reaches players through this step.
+        // Turning it off afterwards sticks, since the file then carries settings_schema = 3.
+        s.kdl_quick_map = true;
         (void)save_settings(keys_ini_path, s);
     }
     return s;
@@ -1101,7 +1107,7 @@ std::vector<std::pair<std::string, std::string>> settings_pairs(const Settings &
     pairs.reserve(72);
     const auto set = [&](const char *k, std::string val) { pairs.emplace_back(k, std::move(val)); };
 
-    set("settings_schema", "2");
+    set("settings_schema", "3");
     set("scale", std::to_string(std::clamp(s.scale, 1, 64)));
     set("aspect", kAspectWords[std::clamp(s.aspect, 0, 6)]);
     set("true_widescreen", s.true_widescreen ? "on" : "off");

@@ -92,7 +92,7 @@ struct PsxVideoExtras {
     bool kdl_save_hint = false;   // [BETA] toast naming the save button while a save point banner is up (kdl_save_hint.hpp)
     bool kdl_examine_hint = false;  // [BETA] prompt while a Look/Open press would examine something (kdl_examine_hint.hpp)
     bool kdl_item_desc = false;   // [BETA] highlighted item's description next to the item list (kdl_item_desc.hpp)
-    bool kdl_quick_map = false;   // [BETA] an R3 tap while walking opens the game's map (kdl_quick_map.hpp)
+    bool kdl_quick_map = true;    // [BETA] an R3 press while walking opens the game's map (kdl_quick_map.hpp); on unless turned off
     bool kdl_equip_swap = false;  // [BETA] Equip: confirm on another character's item takes it (kdl_equip_swap.hpp)
     bool kdl_no_battles = false;  // [BETA] walking never starts a random battle (kdl_no_battles.hpp)
     bool vsync = false;   // false = DXGI ALLOW_TEARING unlocked FPS (safe on 30Hz TVs)
@@ -147,7 +147,7 @@ inline void parse_psx_video_extras(const std::string &text, const keymap::Config
     vex.gpu_thread = false;
     vex.kdl_save_hint = false;
     vex.kdl_item_desc = false;
-    vex.kdl_quick_map = false;
+    vex.kdl_quick_map = true;  // a keys.ini without the line gets the default
     vex.kdl_equip_swap = false;
     vex.kdl_no_battles = false;
     vex.kdl_examine_hint = false;

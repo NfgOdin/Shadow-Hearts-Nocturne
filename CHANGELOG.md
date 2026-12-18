@@ -4,6 +4,10 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Koudelka's Quick Map is on by default
+
+- **Koudelka (Beta): Quick Map** is now on by default, so with Beta on, R3 opens the map while you walk. It is switched on once for everyone when the launcher next opens; if you don't want it, turn **Quick Map (tap R3)** off under **F1 -> Settings -> Controls & Disc** or in the launcher's Gameplay & Audio settings, and it stays off.
+
 ### Koudelka's Quick Map on R3 again, and a smarter AI Player
 
 - **Koudelka (Beta): Quick Map** works again. R3 was still set to hold Fast Forward, so tapping it on the map turned Fast Forward on for a moment, the tap got read as a hold, and the map never closed. R3 is now only the Quick Map and it reacts as soon as you press it, to open the map and to close it. Fast Forward is on L3 (press to turn it on or off), and Tab still holds it on the keyboard. This also frees R3 in the Shadow Hearts games, where it now goes to the game. If R3 does nothing, check that **Quick Map (tap R3)** is on under **F1 -> Settings -> Controls & Disc**.
