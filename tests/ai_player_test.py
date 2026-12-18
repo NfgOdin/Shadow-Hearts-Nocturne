@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools" / "ai_player"))
 from ai_player import battle as ab  # noqa: E402
+from ai_player import roles  # noqa: E402
 from ai_player.games import koudelka as kd  # noqa: E402
 
 
@@ -64,45 +65,68 @@ class FakeBridge:
         return [table for _ in areas]
 
 
-def make() -> tuple[ab.AutoBattle, FakeBridge]:
+U = kd.Unit
+# Edward next to the enemy, no MP: the plain attack-or-wait case.
+NEXT_TO = [U(1, "Edward", False, (900, 900), -1, -2), U(3, "Enemy 1", True, (9, 9), -1, -1)]
+
+
+class World:
+    """Stands in for the game's board, whose turn it is and the spell levels."""
+
+    def __init__(self, units, actor=1, levels=None) -> None:
+        self.units, self.actor, self.levels = units, actor, levels or {}
+
+    def __enter__(self):
+        self.orig = kd.read_board, kd.read_actor, kd.spell_levels
+        kd.read_board = lambda b: self.units
+        kd.read_actor = lambda b: self.actor
+        kd.spell_levels = lambda b, i: self.levels
+        return self
+
+    def __exit__(self, *exc):
+        kd.read_board, kd.read_actor, kd.spell_levels = self.orig
+
+
+def make(party_roles=None) -> tuple[ab.AutoBattle, FakeBridge]:
     fb = FakeBridge()
-    return ab.AutoBattle(fb, say=lambda _t: None), fb
+    return ab.AutoBattle(fb, say=lambda _t: None, memory=roles.Memory(),
+                         party_roles=party_roles or {0: "fighter", 1: "fighter", 2: "fighter"}), fb
 
 
 def test_turn_choices() -> None:
     res = ab.Result("")
-    # A fresh menu on Action: Action, Attack, target.
-    bot, fb = make()
-    bot.turn(kd.BattleMenu(1, kd.ACTION, True), res)
-    assert fb.pressed == [("cross",)] * 3, fb.pressed
-    # The same menu still up on Action after that: the attack didn't go, so go down to Wait, read again, confirm.
-    fb.pressed.clear()
-    bot.turn(kd.BattleMenu(1, kd.ACTION, True), res)
-    assert fb.pressed == [("down",), ("down",)], fb.pressed
-    fb.pressed.clear()
-    bot.turn(kd.BattleMenu(1, kd.WAIT, True), res)
-    assert fb.pressed == [("cross",)] and res.turns == 1 and res.attacks == 1
-    # Opened on Move (the character already acted): one step down, then Wait.
-    bot, fb = make()
-    bot.turn(kd.BattleMenu(2, kd.MOVE, True), res)
-    assert fb.pressed == [("down",)], fb.pressed
-    # From Status, up to Wait.
-    bot, fb = make()
-    bot.turn(kd.BattleMenu(2, kd.STATUS, True), res)
-    assert fb.pressed == [("up",)], fb.pressed
-    # The Action list is open over the menu: back out with Run/Close.
-    bot, fb = make()
-    bot.turn(kd.BattleMenu(3, kd.ACTION, False), res)
-    assert fb.pressed == [("triangle",)], fb.pressed
-    # After a dead-end attack was cancelled, the next Action menu waits instead of attacking again.
-    bot, fb = make()
-    bot.blocked, bot.actor = True, 0  # the same character as before the cancel
-    bot.turn(kd.BattleMenu(4, kd.ACTION, True), res)
-    assert fb.pressed == [("down",), ("down",)], fb.pressed
+    with World(NEXT_TO):
+        # A fresh menu on Action with the enemy in reach: Action, Attack, target.
+        bot, fb = make()
+        bot.turn(kd.BattleMenu(1, kd.ACTION, True), res)
+        assert fb.pressed == [("cross",)] * 3, fb.pressed
+        # The same menu still up on Action after that: the attack didn't go, so go down to Wait, read again, confirm.
+        fb.pressed.clear()
+        bot.turn(kd.BattleMenu(1, kd.ACTION, True), res)
+        assert fb.pressed == [("down",), ("down",)], fb.pressed
+        fb.pressed.clear()
+        bot.turn(kd.BattleMenu(1, kd.WAIT, True), res)
+        assert fb.pressed == [("cross",)] and res.turns == 1 and res.attacks == 1
+        # Opened on Move (the character already acted): one step down, then Wait.
+        bot, fb = make()
+        bot.turn(kd.BattleMenu(2, kd.MOVE, True), res)
+        assert fb.pressed == [("down",)], fb.pressed
+        # From Status, up to Wait.
+        bot, fb = make()
+        bot.turn(kd.BattleMenu(2, kd.STATUS, True), res)
+        assert fb.pressed == [("up",)], fb.pressed
+        # The Action list is open over the menu: back out with Run/Close.
+        bot, fb = make()
+        bot.turn(kd.BattleMenu(3, kd.ACTION, False), res)
+        assert fb.pressed == [("triangle",)], fb.pressed
+        # After a dead-end attack was cancelled, the next Action menu waits instead of attacking again.
+        bot, fb = make()
+        bot.blocked, bot.actor = True, 1  # the same character as before the cancel
+        bot.turn(kd.BattleMenu(4, kd.ACTION, True), res)
+        assert fb.pressed == [("down",), ("down",)], fb.pressed
 
 
 def test_moves() -> None:
-    U = kd.Unit
     # The slot 5 random battle as it starts: party on rank 1, the enemy on d7.
     start = [U(0, "Koudelka", False, (900, 900), 0, -3), U(1, "Edward", False, (900, 900), -1, -3),
              U(2, "James", False, (1600, 1600), 1, -3), U(3, "Enemy 1", True, (2704, 2704), 0, 3)]
@@ -115,7 +139,7 @@ def test_moves() -> None:
     s8 = [U(0, "Koudelka", False, (508, 900), 0, -3), U(1, "Edward", False, (4356, 4356), -1, -2),
           U(2, "James", False, (1936, 1936), 1, -2), U(3, "Enemy 1", True, (8063, 11664), 0, -1)]
     assert kd.plan_move(s8[1], s8) is None
-    # Koudelka on c1 could step up to c2 between the two and reach it (auto-battle keeps her back; see ADVANCE).
+    # Koudelka on c1 could step up to c2 between the two and reach it.
     assert kd.plan_move(s8[0], s8) == ((0, -2), ["up"])
     # Paths go around units: Edward at b1 boxed by Koudelka at c1 and James at b2 has to go via a1.
     boxed = [U(0, "Koudelka", False, (9, 9), 0, -3), U(1, "Edward", False, (9, 9), -1, -3),
@@ -123,15 +147,19 @@ def test_moves() -> None:
     assert kd.paths(boxed[1], boxed)[(-2, -1)] == ["left", "up", "up"]
     # No conscious foe: nowhere to go.
     assert kd.plan_move(start[1], start[:3] + [U(3, "Enemy 1", True, (0, 9), 0, 3)]) is None
+    # A tank picks, among equally close squares, the one in front of the ally it guards. Edward on e1, Koudelka on
+    # d1, the enemy far left on a7: b..e squares four away tie; alone he takes the shortest walk (e3), guarding he
+    # stands in front of her (d3).
+    tank = [U(0, "Koudelka", False, (9, 9), 1, -3), U(1, "Edward", False, (9, 9), 2, -3),
+            U(3, "Enemy 1", True, (9, 9), -2, 3)]
+    assert kd.plan_move(tank[1], tank)[0] == (2, -1)
+    assert kd.plan_move(tank[1], tank, guard=[tank[0]])[0] == (1, -1)
 
 
 def test_move_turn() -> None:
     res = ab.Result("")
-    U = kd.Unit
-    units = [U(1, "Edward", False, (900, 900), -1, -3), U(3, "Enemy 1", True, (9, 9), -1, 1)]
-    orig = kd.read_board, kd.read_actor
-    kd.read_board, kd.read_actor = (lambda b: units), (lambda b: 1)
-    try:
+    far = [U(1, "Edward", False, (900, 900), -1, -3), U(3, "Enemy 1", True, (9, 9), -1, 1)]
+    with World(far) as w:
         bot, fb = make()
         # On Action with the enemy out of reach: one step down to Move, then read again.
         bot.turn(kd.BattleMenu(1, kd.ACTION, True), res)
@@ -141,22 +169,101 @@ def test_move_turn() -> None:
         bot.turn(kd.BattleMenu(1, kd.MOVE, True), res)
         assert fb.pressed == [("cross",), ("up",), ("up",), ("up",), ("cross",)] and res.moves == 1, fb.pressed
         fb.pressed.clear()
-        # Back on Action after the walk: attack, not another move.
+        # Back on Action after the walk (now next to it): attack, not another move.
+        w.units = [U(1, "Edward", False, (900, 900), -1, 0), U(3, "Enemy 1", True, (9, 9), -1, 1)]
         bot.turn(kd.BattleMenu(2, kd.ACTION, True), res)
         assert fb.pressed == [("cross",)] * 3, fb.pressed
         # The cursor wasn't on Move when the move was due: drop it and decide again, never confirm the wrong entry.
+        w.units = far
         bot, fb = make()
         bot.turn(kd.BattleMenu(1, kd.ACTION, True), res)
         fb.pressed.clear()
         bot.turn(kd.BattleMenu(1, kd.ACTION, True), res)
         assert fb.pressed == [] and bot.want_move is None
-        # Koudelka stays back.
-        kd.read_actor = lambda b: 0
-        bot, fb = make()
+        # A mage (Koudelka) with no MP doesn't walk up; nothing in reach, so she waits.
+        w.actor, w.units = 0, [U(0, "Koudelka", False, (900, 900), 0, -3), U(3, "Enemy 1", True, (9, 9), -1, 1)]
+        bot, fb = make({0: "mage"})
         bot.turn(kd.BattleMenu(1, kd.ACTION, True), res)
-        assert fb.pressed == [("cross",)] * 3, fb.pressed
-    finally:
-        kd.read_board, kd.read_actor = orig
+        assert fb.pressed == [("down",), ("down",)], fb.pressed
+
+
+def test_roles() -> None:
+    lv = {s: 1 for s in kd.SPELLS}
+    K = U(0, "Koudelka", False, (262, 900), 0, -3, (342, 476))
+    E = U(1, "Edward", False, (4356, 4356), -1, -2, (52, 52))
+    J = U(2, "James", False, (1936, 1936), 1, -2, (324, 324))
+    foe = U(3, "Enemy 1", True, (8063, 11664), 0, -1)
+    units = [K, E, J, foe]
+    mem = roles.Memory()
+    # The healer heals Koudelka (29%); the mage would heal itself only under 30% too, so it heals first.
+    p = roles.decide(J, "healer", units, lv, mem, False, set(), set())
+    assert (p.kind, p.spell, p.target.name) == ("cast", "Heal", "Koudelka"), p
+    # A heal already on its way to her: the healer casts damage instead (MP above half).
+    p = roles.decide(J, "healer", units, lv, mem, False, set(), {(0, -3)})
+    assert p.kind == "cast" and p.spell in kd.DAMAGE_SPELLS and p.target is foe, p
+    # Not tried yet on this kind: the highest level spell gets tried first.
+    p = roles.decide(K, "mage", units, dict(lv, Flare=3), mem, False, set(), {(0, -3)})
+    assert (p.spell, p.target) == ("Flare", foe), p
+    # Flare healed it (the slot 8 spider: 8063 to 9060): never again on that kind.
+    assert "healed" in mem.note(roles.kind(foe), "Flare", 8063, 9060)
+    assert mem.note(roles.kind(foe), "Flare", 8063, 9100) is None  # said once
+    mem.note(roles.kind(foe), "Geyser", 8063, 7603)
+    mem.note(roles.kind(foe), "Megalith", 8063, 7592)
+    # Known damage per MP beats trying something new: Megalith (471 for 8 MP) over Geyser (460) and untried Tornado.
+    p = roles.decide(K, "mage", units, dict(lv, Flare=3), mem, False, set(), {(0, -3)})
+    assert p.spell == "Megalith", p
+    # Edward's attack healed it: he doesn't attack that kind; the tank with no other foe has nothing to do but wait.
+    mem.note(roles.kind(foe), "attack:Edward", 8063, 8200)
+    assert roles.decide(E, "tank", units, {}, mem, False, set(), set()).kind == "wait"
+    assert roles.decide(E, "tank", units, {}, roles.Memory(), False, set(), set()).kind == "attack"
+    # A failed cast (out of range, greyed) isn't tried again on that square this turn.
+    p = roles.decide(K, "mage", units, lv, mem, False, {("Megalith", (0, -1))}, {(0, -3)})
+    assert p.spell != "Megalith", p
+    # Out of MP: a mage with nothing in reach waits.
+    dry = U(0, "Koudelka", False, (900, 900), 0, -3, (0, 476))
+    assert roles.decide(dry, "mage", [dry, E, J, foe], lv, mem, False, set(), set()).kind == "wait"
+    # Spell cost: doubling per level fits the costs seen on the Magic list.
+    assert roles.spell_cost("Flare", 3) == 32 and roles.spell_cost("Heal", 1) == 6 and roles.spell_cost("Megalith", 2) == 16
+    # Role settings.
+    assert roles.parse_roles(["koudelka=mage", "edward=tank,james=healer"]) == {0: "mage", 1: "tank", 2: "healer"}
+    try:
+        roles.parse_roles(["edward=wizard"])
+        raise AssertionError("bad role accepted")
+    except ValueError:
+        pass
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        path = Path(td) / "ai_memory.json"
+        m1 = roles.Memory(path)
+        m1.set_roles({0: "healer", 1: "fighter", 2: "mage"})
+        m1.note("hp11664", "Flare", 8063, 9060)
+        m2 = roles.Memory(path)
+        assert m2.roles() == {0: "healer", 1: "fighter", 2: "mage"} and m2.bad("hp11664", "Flare")
+        path.write_text("not json", encoding="utf-8")
+        assert roles.Memory(path).roles() == roles.DEFAULT_ROLES  # a broken file falls back to the defaults
+def test_cast_turn() -> None:
+    res = ab.Result("")
+    lv = {sp: 1 for sp in kd.SPELLS}
+    K = U(0, "Koudelka", False, (900, 900), 0, -3, (342, 476))
+    foe = U(3, "Enemy 1", True, (8063, 11664), 0, -1)
+    with World([K, foe], actor=0, levels=lv) as w:
+        bot, fb = make({0: "mage"})
+        cast = []
+        bot.cast = lambda spell, sq: cast.append((spell, sq)) or True
+        bot.turn(kd.BattleMenu(1, kd.ACTION, True), res)
+        assert cast == [("Flare", (0, -1))] and res.casts == 1 and len(bot.pending) == 1, (cast, bot.pending)
+        # Someone else's turn, then Koudelka's again: Flare has landed and the enemy has more HP. Learned.
+        w.actor = 1
+        bot.turn(kd.BattleMenu(2, kd.WAIT, True), res)
+        w.actor, w.units = 0, [K, U(3, "Enemy 1", True, (9060, 11664), 0, -1)]
+        cast.clear()
+        bot.turn(kd.BattleMenu(3, kd.ACTION, True), res)
+        assert bot.memory.bad("hp11664", "Flare") and cast and cast[0][0] != "Flare", cast
+        # A cast that fails (greyed, out of range) is marked and the next choice differs.
+        bot2, _ = make({0: "mage"})
+        bot2.cast = lambda spell, sq: False
+        bot2.turn(kd.BattleMenu(4, kd.ACTION, True), res)
+        assert ("Flare", (0, -1)) in bot2.tried
 
 
 def test_low_member() -> None:
@@ -200,7 +307,7 @@ def test_board() -> None:
 
 
 def main() -> int:
-    tests = [test_parse_menu, test_config_buttons, test_turn_choices, test_low_member, test_board, test_moves, test_move_turn]
+    tests = [test_parse_menu, test_config_buttons, test_turn_choices, test_low_member, test_board, test_moves, test_move_turn, test_roles, test_cast_turn]
     for t in tests:
         t()
     print(f"ai_player_test: {len(tests)} tests passed")

@@ -1,13 +1,14 @@
 # Written by NFG.
 """Auto-battle for Koudelka: plays every battle that comes up while you walk around yourself.
 
-Each turn: if no enemy is in melee reach, Edward and James first walk to a square that has one in reach (or as close as
-a move gets them); Koudelka stays back. Then Action, Attack, and confirm on the target the game picks. If there is
-nothing in reach (the game then shows a lone target box that confirm won't take, and it gets cancelled after 8 s) or
-the character already acted, Wait. Victory and level-up screens are confirmed. It never uses items or magic, or
-changes equipment.
+Each character plays its role (roles.py): tanks and fighters walk up and attack, healers revive and heal and cast
+with spare MP, mages cast damage spells. Anyone heals an ally in an emergency. What each spell and attack did to each
+kind of enemy is remembered, and anything that healed an enemy is not used on that kind again. An attack with nothing
+in reach (the game then shows a lone target box that confirm won't take) is cancelled after 8 s and the character
+waits. Victory and level-up screens are confirmed. It never uses items or changes equipment.
 
-It stops and lets go when a party member's HP drops under the set share, when a story scene or movie starts, when a
+It stops and lets go when a party member's HP drops under the set share and nobody has the MP to heal, when a story
+scene or movie starts, when a
 screen it doesn't know stays up, or after the set number of battles. Touch the controller in a battle and that battle
 is yours; it picks up again at the next one.
 """
@@ -18,13 +19,13 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from .bridge import Bridge, GameNotRunning, PlayerTookOver, Step, tap
+from . import roles
 from .games import koudelka as kd
 
 POLL_FRAMES = 10
 STUCK_FRAMES = 900       # 15 s in a battle with no command menu: maybe left in target select, so cancel once
 AFTER_ATTACK_FRAMES = 480  # 8 s after our own attack: a real one brings the menu back on Move in about 5 s
 STUCK_CANCELS = 4
-ADVANCE = {1, 2}         # who walks up to fight: Edward and James. Koudelka is the weakest in melee, so she stays back
 UNKNOWN_FRAMES = 1200    # 20 s on a screen the reader doesn't know
 
 
@@ -35,6 +36,7 @@ class Result:
     turns: int = 0
     attacks: int = 0
     moves: int = 0
+    casts: int = 0
     log: list[str] = field(default_factory=list)
 
 
@@ -45,8 +47,14 @@ def low_member(st: kd.State, min_hp: float) -> kd.Member | None:
     return None
 
 
+def can_heal(st: kd.State) -> bool:
+    """Someone conscious has the MP for a level 1 Heal, so a low ally can still be healed this battle."""
+    return any(m.joined and m.hp[0] > 0 and m.mp[0] >= roles.spell_cost("Heal", 1) for m in st.party)
+
+
 class AutoBattle:
-    def __init__(self, b: Bridge, min_hp: float = 0.25, battles: int = 0, say: Callable[[str], None] = print):
+    def __init__(self, b: Bridge, min_hp: float = 0.25, battles: int = 0, say: Callable[[str], None] = print,
+                 memory: roles.Memory | None = None, party_roles: dict[int, str] | None = None):
         self.b = b
         self.min_hp = min_hp
         self.limit = battles
@@ -60,6 +68,12 @@ class AutoBattle:
         self.moved = False          # this character moved this turn
         self.want_move: list[str] | None = None  # presses of the move being set up
         self.actor: int | None = None
+        self.memory = memory if memory is not None else roles.Memory()
+        self.roles = party_roles if party_roles is not None else self.memory.roles()
+        self.tried: set = set()
+        self.pending: list[dict] = []   # spells cast and not landed yet
+        self.healing: set = set()       # squares a heal or revive is on its way to
+        self.attack_hp: dict = {}       # enemy HP before our attack, to see what it did
         self.in_battle = False
         self.yours = False          # the player took this battle over
 
@@ -110,10 +124,11 @@ class AutoBattle:
                 unknown = 0
                 if not self.in_battle:
                     self.in_battle, self.yours, stuck, cancels = True, False, 0, 0
+                    self.pending, self.healing, self.attack_hp, self.actor = [], set(), {}, None
                     self.say(f"Battle {res.battles + 1}")
                     self.take_back()
                 weak = low_member(st, self.min_hp)
-                if weak is not None:
+                if weak is not None and not can_heal(st):
                     res.reason = (f"{weak.name} is at {weak.hp[0]}/{weak.hp[1]} HP, under {self.min_hp:.0%}. "
                                   "Handing the battle back to you")
                     return res
@@ -176,24 +191,111 @@ class AutoBattle:
                 return
             self.idle(30)
 
+    def to_cursor(self, count: int, want: int, hint: int | None = None) -> kd.ListMenu | None:
+        """Steer the focused list with `count` items to entry `want`, reading back after each step."""
+        for _ in range(want + count):
+            lst = kd.find_list(self.b, count, hint)
+            if lst is None or not lst.focused:
+                self.idle(10)
+                lst = kd.find_list(self.b, count, hint)
+                if lst is None or not lst.focused:
+                    return None
+            hint = lst.addr
+            if lst.cursor == want:
+                return lst
+            self.b.press(tap("down" if lst.cursor < want else "up", hold=3, gap=16))
+        return None
+
+    def back_to_menu(self) -> None:
+        """Cancel out of the Action list, Magic list or target select until the command menu has focus again."""
+        for _ in range(5):
+            menu = kd.find_battle_menu(self.b)
+            if menu is not None and menu.focused:
+                return
+            self.tap("cancel", gap=24)
+
+    def cast(self, spell: str, target: tuple[int, int]) -> bool:
+        """From the command menu on Action: cast `spell` on the unit at `target`. False, and back on the command menu,
+        when the spell is greyed out or the target can't be reached."""
+        self.tap("confirm", gap=24)
+        if self.to_cursor(4, kd.MAGIC) is None:
+            self.back_to_menu()
+            return False
+        self.tap("confirm", gap=24)
+        if self.to_cursor(len(kd.SPELLS), kd.SPELLS.index(spell)) is None:
+            self.back_to_menu()
+            return False
+        self.tap("confirm", gap=30)
+        still = kd.find_list(self.b, len(kd.SPELLS))
+        if still is not None and still.focused:  # greyed: not enough MP, or nobody it could work on
+            self.back_to_menu()
+            return False
+        for _ in range(8):
+            here = kd.read_target(self.b)
+            if here == target:
+                self.tap("confirm", gap=30)
+                return True
+            dc, dr = target[0] - here[0], target[1] - here[1]
+            axes = [("right" if dc > 0 else "left", abs(dc)), ("up" if dr > 0 else "down", abs(dr))]
+            axes.sort(key=lambda t: -t[1])
+            moved = False
+            for key, n in axes:
+                if n == 0:
+                    continue
+                self.b.press(tap(key, hold=3, gap=24))
+                if kd.read_target(self.b) != here:
+                    moved = True
+                    break
+            if not moved:
+                break
+        self.back_to_menu()
+        return False
+
     def new_turn(self) -> None:
         self.tried_attack = self.blocked = self.moved = False
         self.want_move = None
+        self.tried: set = set()
 
-    def plan(self) -> list[str] | None:
-        """The presses for this character's move, if it should walk up to a foe first."""
-        if self.moved or self.actor not in ADVANCE:
-            return None
+    def settle(self, actor: int) -> None:
+        """A character's turn came round again: its spells from last turn have landed, so see what they did."""
+        units = None
+        for p in [p for p in self.pending if p["caster"] == actor]:
+            self.pending.remove(p)
+            self.healing.discard(p["square"])
+            if not p["enemy"]:
+                continue
+            units = units if units is not None else kd.read_board(self.b)
+            now = next((u for u in units if u.enemy and u.index == p["index"]), None)
+            if now is None:
+                continue
+            line = self.memory.note(p["kind"], p["spell"], p["hp"], now.hp[0])
+            if line:
+                self.say(line)
+
+    def check_attack(self) -> None:
+        """The menu is back after an attack: did it hurt or heal?"""
+        if not self.attack_hp:
+            return
+        before, self.attack_hp = self.attack_hp, {}
+        for u in kd.read_board(self.b):
+            if u.enemy and u.index in before:
+                k, hp, who = before[u.index]
+                if u.hp[0] != hp:
+                    line = self.memory.note(k, f"attack:{who}", hp, u.hp[0])
+                    if line:
+                        self.say(f"{who}'s " + line)
+
+    def decide(self) -> roles.Plan:
         units = kd.read_board(self.b)
         me = next((u for u in units if not u.enemy and u.index == self.actor), None)
         if me is None:
-            return None
-        got = kd.plan_move(me, units)
-        if got is None:
-            return None
-        sq, keys = got
-        self.say(f"{me.name} moves {kd.square_name(me.col, me.row)} to {kd.square_name(*sq)}")
-        return keys
+            return roles.Plan("wait", why="can't find whose turn it is")
+        role = self.roles.get(self.actor, "fighter")
+        if self.blocked:
+            self.tried.add("attack")
+        plan = roles.decide(me, role, units, kd.spell_levels(self.b, self.actor), self.memory, self.moved,
+                            self.tried, self.healing)
+        return plan
 
     def turn(self, menu: kd.BattleMenu, res: Result) -> None:
         if not menu.focused:
@@ -204,6 +306,8 @@ class AutoBattle:
         if actor != self.actor:
             self.actor = actor
             self.new_turn()
+            self.settle(actor)
+        self.check_attack()
         if self.want_move is not None:
             if menu.cursor != kd.MOVE:
                 self.want_move = None  # the cursor isn't where the move needs it: decide again
@@ -217,21 +321,43 @@ class AutoBattle:
             res.moves += 1
             self.idle(60)
             return
-        if menu.cursor == kd.ACTION and not self.tried_attack and not self.blocked:
-            keys = self.plan()
-            if keys:
-                self.want_move = keys
+        if menu.cursor == kd.ACTION and not self.tried_attack:
+            plan = self.decide()
+            name = kd.NAMES[self.actor] if self.actor is not None and self.actor < 3 else "?"
+            if plan.kind == "move":
+                self.say(f"{name}: {plan.why}")
+                self.want_move = plan.keys
                 self.b.press(tap("down", hold=3, gap=12))
                 return  # read it again: confirm only once the cursor is on Move
-            self.tried_attack = True
-            if self.moved:
-                self.moved = False  # moving and attacking are this turn's two commands; the next menu is a new turn
-            res.attacks += 1
-            for _ in range(3):  # Action, Attack, the target the game picked
-                self.tap("confirm", gap=30)
-            self.attack_pending = True
-            self.idle(60)
-            return
+            if plan.kind == "cast" and plan.target is not None:
+                sq = (plan.target.col, plan.target.row)
+                if self.cast(plan.spell, sq):
+                    self.say(f"{name}: {plan.why}")
+                    res.casts += 1
+                    if plan.spell in ("Heal", "Revive"):
+                        self.healing.add(sq)
+                    self.pending.append(dict(caster=self.actor, spell=plan.spell, square=sq,
+                                             enemy=plan.target.enemy, index=plan.target.index,
+                                             kind=roles.kind(plan.target), hp=plan.target.hp[0]))
+                    self.new_turn()  # a spell ends the turn
+                    self.idle(30)
+                else:
+                    self.tried.add((plan.spell, sq))
+                    self.tried.add("cast-range")
+                return
+            if plan.kind == "attack":
+                self.tried_attack = True
+                if self.moved:
+                    self.moved = False  # moving and attacking are this turn's two commands; the next menu is a new turn
+                res.attacks += 1
+                self.attack_hp = {u.index: (roles.kind(u), u.hp[0], name)
+                                  for u in kd.read_board(self.b) if u.enemy and u.up}
+                for _ in range(3):  # Action, Attack, the target the game picked
+                    self.tap("confirm", gap=30)
+                self.attack_pending = True
+                self.idle(60)
+                return
+            self.tried_attack = True  # wait
         # Already acted, or Attack had nothing in reach: Wait ends the turn.
         if menu.cursor != kd.WAIT:
             key = "down" if menu.cursor < kd.WAIT else "up"

@@ -8,6 +8,7 @@
     tools\\ai_player\\ai_player.cmd picture            save what the game shows as a PNG
     tools\\ai_player\\ai_player.cmd board              print the battle board
     tools\\ai_player\\ai_player.cmd battle             fight every battle while you walk around
+    tools\\ai_player\\ai_player.cmd roles              show or set party roles (tank, fighter, healer, mage)
 
 Every command takes --game-dir (default: games\\koudelka in this repo). See README.md.
 """
@@ -23,6 +24,7 @@ from pathlib import Path
 from . import png
 from .battle import AutoBattle
 from .bridge import BUTTONS, Bridge, BridgeClosed, BridgeError, GameNotRunning, PlayerTookOver, Step, tap
+from . import roles
 from .games import koudelka
 
 MOD_FOLDER = "NFG-AIPlayer"
@@ -158,21 +160,50 @@ def board(game_dir: Path) -> int:
     return 0
 
 
+def _memory(game_dir: Path) -> roles.Memory:
+    return roles.Memory(game_dir / "mods" / MOD_FOLDER / "ai_memory.json")
+
+
+def show_roles(game_dir: Path, text: list[str], forget: bool) -> int:
+    mem = _memory(game_dir)
+    if forget:
+        mem.data["enemies"] = {}
+        mem.save()
+        print("Forgot what it learned about enemies. Roles are kept.")
+    if text:
+        try:
+            new = mem.roles()
+            new.update(roles.parse_roles(text))
+        except ValueError as e:
+            print(e)
+            return 1
+        mem.set_roles(new)
+    for i, role in sorted(mem.roles().items()):
+        print(f"  {koudelka.NAMES[i]:<9} {role}")
+    learned = mem.data.get("enemies", {})
+    bad = sum(1 for e in learned.values() for v in e.values() if v.get("heals"))
+    print(f"Learned about {len(learned)} kinds of enemy; {bad} actions found to heal one.")
+    print("Roles: tank, fighter, healer, mage. Change with e.g. 'roles koudelka=mage edward=tank james=healer'.")
+    return 0
+
+
 def battle(game_dir: Path, min_hp: int, battles: int) -> int:
     b = _connect(game_dir)
     if b.game != "koudelka":
         print(f"Auto-battle knows Koudelka only, and this is {b.game}.")
         b.close()
         return 1
-    print("Auto-battle [BETA] on. Walk around yourself; it fights each battle that starts: attacks when an enemy is in reach,")
-    print(f"otherwise waits. It stops if anyone drops under {min_hp}% HP. Touch the controller in a battle to take it")
-    print("over; it picks up again at the next one. Ctrl+C stops it.")
+    mem = _memory(game_dir)
+    party = ", ".join(f"{koudelka.NAMES[i]} {r}" for i, r in sorted(mem.roles().items()))
+    print(f"Auto-battle [BETA] on ({party}). Walk around yourself; it fights each battle that starts.")
+    print(f"It stops if anyone drops under {min_hp}% HP and nobody has the MP to heal. Touch the controller in a battle")
+    print("to take it over; it picks up again at the next one. Ctrl+C stops it.")
     try:
-        res = AutoBattle(b, min_hp=min_hp / 100.0, battles=battles,
+        res = AutoBattle(b, min_hp=min_hp / 100.0, battles=battles, memory=mem,
                          say=lambda t: print(f"{time.strftime('%H:%M:%S')}  {t}", flush=True)).run()
     finally:
         b.close()
-    print(f"Stopped: {res.reason}. {res.battles} battles won, {res.turns} turns, {res.moves} moves, {res.attacks} attacks.")
+    print(f"Stopped: {res.reason}. {res.battles} battles won, {res.turns} turns, {res.moves} moves, {res.attacks} attacks, {res.casts} spells.")
     return 0
 
 
@@ -198,6 +229,9 @@ def main(argv: list[str] | None = None) -> int:
     pb = sub.add_parser("battle", help="[BETA] fight every battle that starts while you walk around (Koudelka)")
     pb.add_argument("--min-hp", type=int, default=25, help="stop when anyone is under this %% of their HP (default 25)")
     pb.add_argument("--battles", type=int, default=0, help="stop after this many battles (default: no limit)")
+    pr = sub.add_parser("roles", help="[BETA] show or set party roles for auto-battle, e.g. 'roles james=healer'")
+    pr.add_argument("set", nargs="*", metavar="name=role", help="tank, fighter, healer or mage")
+    pr.add_argument("--forget", action="store_true", help="forget what it learned about enemies")
     a = p.parse_args(argv)
     try:
         if a.cmd == "install":
@@ -208,6 +242,8 @@ def main(argv: list[str] | None = None) -> int:
             return watch(a.game_dir, a.seconds)
         if a.cmd == "board":
             return board(a.game_dir)
+        if a.cmd == "roles":
+            return show_roles(a.game_dir, a.set, a.forget)
         if a.cmd == "battle":
             return battle(a.game_dir, a.min_hp, a.battles)
         if a.cmd == "press":

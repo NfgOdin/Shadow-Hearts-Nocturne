@@ -38,6 +38,7 @@ Start Koudelka from the launcher, then from the repo root:
 | `tools\ai_player\ai_player.cmd watch` | Prints room, scene, HP and MP whenever they change. Read only. Ctrl+C stops it |
 | `tools\ai_player\ai_player.cmd press cross` | Taps cross. Several buttons are pressed together. `--hold 60` holds for 60 frames, `--times 3` repeats |
 | `tools\ai_player\ai_player.cmd picture` | Saves a 512x384 PNG to `%LOCALAPPDATA%\NocturneAIPlayer\pictures`. Refused during movies and unknown screens |
+| `tools\ai_player\ai_player.cmd roles` | Shows or sets the party roles for auto-battle (tank, fighter, healer, mage), e.g. `roles james=healer` |
 | `tools\ai_player\ai_player.cmd board` | Prints the battle board chess style: files a to e left to right, ranks 1 (your home row) to 7 (the enemies'), and each unit's square and HP |
 | `tools\ai_player\ai_player.cmd battle` | Auto-battle: you walk around, it fights each battle that starts. `--min-hp 25` stops when anyone is under 25% HP, `--battles 10` stops after 10 |
 
@@ -61,72 +62,38 @@ firearms need ammunition and a clear line of fire. The guide calls the field six
 
 ### Auto-battle (Beta)
 
-Each turn, when the command menu opens on Action and no enemy is in melee reach, Edward and James first walk to the
-square that puts one in reach, or as close as three squares get them, by the shortest path around everyone. Koudelka
-stays back. Then it picks Action, Attack and the target the game offers (the nearest in reach). When the character
-already acted, or nothing is in reach, it picks Wait. It confirms the victory and level-up screens, then waits for the
-next battle. It never casts magic, uses items or changes equipment, so healing is up to you.
+Each character plays a role. Set them once and they're kept (in `mods\NFG-AIPlayer\ai_memory.json` in the game
+folder):
 
-Whose turn it is comes from 0x800B4D5C, read once the menu has focus. In Move mode, up walks toward the enemies, down
-away, and left and right along the row, for every press of the path. A path the game refuses leaves Move mode open;
-it cancels that after 8 seconds and attacks from where it stands.
+```powershell
+tools\ai_player\ai_player.cmd roles koudelka=mage edward=tank james=healer
+```
 
-It stops and lets go when someone drops under `--min-hp`, when a story scene or movie starts, or when a screen it
-doesn't know stays up. Touch the controller during a battle and that battle is yours; it picks up again at the next
-one. It reads your Config: confirm is the Look/Open button and cancel is Run/Close.
-
-Each opening of the command menu is a new heap object, found by its shape (screen position, handler, item count and
-the cursor stored twice). An attack with nothing in reach leaves a lone target box that confirm won't take; it cancels
-that after 8 seconds and waits that turn.
-
-Koudelka state comes from the GameManager party table. HP, MP and level (u8 at actor +0x477) are checked on the
-player's disc 4 saves against the in-game menu.
-
-## What it can and can't do
-
-- It reads game memory. It can't write it: there is no command for that.
-- It holds controller 1 in steps of 1 to 600 frames. Every frame it renews a 2 frame hold, so if the plugin or the
-  program stops for any reason, the buttons let go right away.
-- **Touch your controller (or a key mapped to it) and you have it back.** The program is locked out until it sends
-  `resume`. Closing the program also lets go.
-- It is off in online co-op. Achievements pause while it is loaded, like any native plugin.
-- It listens on 127.0.0.1 only, and only talks after the random token from `bridge.json`.
-
-## Protocol 1
-
-`bridge.json` appears in the mod folder while the game runs and is deleted when it closes:
-`{"port": 51234, "token": "<64 hex digits>", "pid": 1234, "game": "koudelka"}`.
-
-Connect over TCP to `127.0.0.1:<port>`. One client at a time. Send one ASCII line per request, ending in `\n`, at
-most 8 KB. Each answer is one line of JSON and then exactly `bytes` raw bytes. Every answer has `ok` and, after the
-greeting, `frame`: the game frame it was served on. A refusal is `{"ok": false, "error": "..."}`.
-
-Requests are served between game frames, on the game's own thread. A request waits up to 5 seconds for a frame (60
-for `wait`); while the game is paused, minimized or in the F1 menu, it times out with "the game is not running frames".
-
-| Request | Answer adds | Notes |
+| Role | Where it stands | What it does |
 |---|---|---|
-| `hello <token>` | `protocol`, `game`, `ram_size`, `lockstep` | Must come first. Anything else closes the connection. |
-| `status` | `pad_frames_left`, `player_buttons`, `player_took_over` | |
-| `read <addr> <len> ...` | the bytes, areas back to back | Decimal numbers. Up to 256 areas, 1 MB in all, all from one frame. Addresses are masked to the memory size, so PS1 `0x80xxxxxx` addresses work. |
-| `pad <buttons> <lx> <ly> <rx> <ry> <frames>,...` | | Replaces whatever was queued. Up to 64 steps, 1 to 600 frames each. Buttons are the `NOCTURNE_PAD_*` bits, sticks 0 to 255 with 128 in the middle. Refused after a takeover. |
-| `wait` | `player_took_over` | Answers when the queue is empty. |
-| `release` | | Drops the queue and lets go now. |
-| `resume` | | Ends a takeover. |
-| `picture <w> <h>` | `picture_frame`, `width`, `height`, RGBA rows top first | Fits a 4:3 box inside w x h (32 to 1024). At most two a second; asking sooner waits. Koudelka only. |
+| `tank` | Walks up first, in front of the back line | Attacks |
+| `fighter` | Walks up to the nearest enemy | Attacks |
+| `healer` | Stays back, walks toward a hurt ally if it's out of range | Revives, heals whoever is under 60%, casts damage spells while it has more than half its MP |
+| `mage` | Stays back | Casts damage spells |
 
-Button bits: cross 1, circle 2, square 4, triangle 8, L1 16, R1 32, L2 64, R2 128, select 256, start 512, up 1024,
-down 2048, left 4096, right 8192.
+The defaults are Koudelka mage, Edward tank and James healer. Anyone heals an ally under 30% HP when they have the MP.
+`roles` with nothing after it shows the current ones and what has been learned.
 
-## Tests
+It adapts. After each spell lands (spells take effect just before the caster's next turn) and after each attack, it
+compares the target's HP. Anything that healed an enemy (Flare heals the fire spiders on the player's slot 8, for
+example) is never used on that kind of enemy again; a character whose attack heals one leaves it alone. Spells nobody
+has tried on a kind get tried once, then the one that did the most damage for its MP wins. Enemy kinds are told apart
+by their max HP for now. `roles --forget` clears what it learned.
 
-`nocturne_ai_bridge_test` loads the real plugin through the mod engine, runs frames and talks to it over the socket
-(handshake, reads, steps, takeover, letting go on disconnect). It is part of `scripts/verify_all.ps1`.
+It confirms the victory and level-up screens, then waits for the next battle. It never uses items or changes
+equipment. It stops and lets go when someone drops under `--min-hp` and nobody has the MP to heal, when a story scene
+or movie starts, or when a screen it doesn't know stays up. Touch the controller during a battle and that battle is
+yours; it picks up again at the next one. It reads your Config: confirm is the Look/Open button and cancel is
+Run/Close.
 
-Headless runs can set `NOCTURNE_AI_LOCKSTEP=1`: the game then waits between frames until the program says what to
-press, so a test script never misses a frame. Never use it in a normal game window.
-
-## Rules
-
-- Walkthroughs, pictures and logs stay on your PC unless you point the program at a cloud model yourself.
-- Don't send pictures of movies, and never of Koudelka's opening movie.
+How it plays the menus: each opening of the command menu, the Action list and the Magic list is a list widget found by
+its shape (handler 0x80014450, item count, the cursor stored twice). Whose turn it is comes from 0x800B4D5C once the
+menu has focus. In Move mode, up walks toward the enemies, down away, left and right along the row. In target select
+the cursor starts on the caster and jumps unit to unit; its square is at 0x801FEC64. A spell that is greyed out or a
+target out of range is backed out of and something else is chosen. An attack with nothing in reach leaves a lone
+target box that confirm won't take; it cancels that after 8 seconds and waits that turn.
