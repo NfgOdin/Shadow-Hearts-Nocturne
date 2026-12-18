@@ -139,7 +139,10 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
         hero_title += " — Director's Cut";
     }
     draw_text(rt, hero_title, fmt_hero_, D2D1::RectF(hx, title_y, hx + info_w, title_y + 56.0f), col_rgba(255, 250, 240));
-    draw_text(rt, sel_prof.tagline, fmt_body_, D2D1::RectF(hx, tag_y, hx + info_w, tag_y + 24.0f), col_rgba(220, 214, 206));
+    std::string tagline = sel_prof.tagline;  // live achievement count from the cached RetroAchievements list
+    if (sel_sum.trophies_total > 0)
+        tagline += "  •  " + std::to_string(sel_sum.trophies_total) + " " + nocturne::i18n::tr("launcher.ra.achievements", "Achievements");
+    draw_text(rt, tagline, fmt_body_, D2D1::RectF(hx, tag_y, hx + info_w, tag_y + 24.0f), col_rgba(220, 214, 206));
 
     const std::string status_badge = sel_sum.ready_to_play
         ? nocturne::i18n::tr("launcher.animus.ready", "Installed & Ready to Play")

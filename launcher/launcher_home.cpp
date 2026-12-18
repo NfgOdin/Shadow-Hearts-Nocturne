@@ -306,7 +306,11 @@ void LauncherApp::render_home(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pal
     y += 40.0f;
     draw_text(rt, prof.title_main, fmt_hero_, D2D1::RectF(x, y, x + 680.0f, y + 44.0f), pal.accent);
     y += 52.0f;
-    draw_text(rt, prof.tagline,
+    // The achievement count comes from the player's cached RetroAchievements list, so it matches the real set.
+    std::string tagline = prof.tagline;
+    if (!state_.trophies.empty())
+        tagline += "  •  " + std::to_string(state_.trophies.size()) + " " + nocturne::i18n::tr("launcher.ra.achievements", "Achievements");
+    draw_text(rt, tagline,
               fmt_body_, D2D1::RectF(x, y, x + 680.0f, y + 26.0f), pal.text_dim);
     y += 38.0f;
 

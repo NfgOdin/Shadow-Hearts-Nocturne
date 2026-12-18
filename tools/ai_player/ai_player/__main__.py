@@ -6,6 +6,7 @@
     tools\\ai_player\\ai_player.cmd watch              room, scene, HP and MP, once a second
     tools\\ai_player\\ai_player.cmd press cross        tap buttons (several are pressed together)
     tools\\ai_player\\ai_player.cmd picture            save what the game shows as a PNG
+    tools\\ai_player\\ai_player.cmd battle             fight every battle while you walk around
 
 Every command takes --game-dir (default: games\\koudelka in this repo). See README.md.
 """
@@ -19,6 +20,7 @@ import time
 from pathlib import Path
 
 from . import png
+from .battle import AutoBattle
 from .bridge import BUTTONS, Bridge, BridgeClosed, BridgeError, GameNotRunning, PlayerTookOver, Step, tap
 from .games import koudelka
 
@@ -137,6 +139,24 @@ def picture(game_dir: Path, out: Path | None, width: int, height: int) -> int:
     return 0
 
 
+def battle(game_dir: Path, min_hp: int, battles: int) -> int:
+    b = _connect(game_dir)
+    if b.game != "koudelka":
+        print(f"Auto-battle knows Koudelka only, and this is {b.game}.")
+        b.close()
+        return 1
+    print("Auto-battle [BETA] on. Walk around yourself; it fights each battle that starts: attacks when an enemy is in reach,")
+    print(f"otherwise waits. It stops if anyone drops under {min_hp}% HP. Touch the controller in a battle to take it")
+    print("over; it picks up again at the next one. Ctrl+C stops it.")
+    try:
+        res = AutoBattle(b, min_hp=min_hp / 100.0, battles=battles,
+                         say=lambda t: print(f"{time.strftime('%H:%M:%S')}  {t}", flush=True)).run()
+    finally:
+        b.close()
+    print(f"Stopped: {res.reason}. {res.battles} battles won, {res.turns} turns, {res.attacks} attacks.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="ai_player", description="Plays Shadow Hearts: Nocturne games through the local bridge plugin.")
     p.add_argument("--game-dir", type=Path, default=REPO / "games" / "koudelka")
@@ -155,6 +175,9 @@ def main(argv: list[str] | None = None) -> int:
     pc.add_argument("--out", type=Path)
     pc.add_argument("--width", type=int, default=512)
     pc.add_argument("--height", type=int, default=384)
+    pb = sub.add_parser("battle", help="[BETA] fight every battle that starts while you walk around (Koudelka)")
+    pb.add_argument("--min-hp", type=int, default=25, help="stop when anyone is under this %% of their HP (default 25)")
+    pb.add_argument("--battles", type=int, default=0, help="stop after this many battles (default: no limit)")
     a = p.parse_args(argv)
     try:
         if a.cmd == "install":
@@ -163,6 +186,8 @@ def main(argv: list[str] | None = None) -> int:
             return status(a.game_dir)
         if a.cmd == "watch":
             return watch(a.game_dir, a.seconds)
+        if a.cmd == "battle":
+            return battle(a.game_dir, a.min_hp, a.battles)
         if a.cmd == "press":
             return press(a.game_dir, a.buttons, a.hold, a.times, a.gap)
         return picture(a.game_dir, a.out, a.width, a.height)

@@ -4,8 +4,8 @@ A program on your own PC that can watch a running Nocturne game and hold control
 for testing whether a game plays start to finish. Koudelka first; the PS2 games can take controller input but don't
 give pictures yet.
 
-Right now this is the groundwork: the bridge plugin, its protocol and a small command line. The grinder and the
-playtester come next.
+Right now there is the bridge plugin, its protocol, a small command line and auto-battle for Koudelka. The walking
+grinder and the playtester come next.
 
 ## Parts
 
@@ -34,12 +34,28 @@ Start Koudelka from the launcher, then from the repo root:
 | `tools\ai_player\ai_player.cmd watch` | Prints room, scene, HP and MP whenever they change. Read only. Ctrl+C stops it |
 | `tools\ai_player\ai_player.cmd press cross` | Taps cross. Several buttons are pressed together. `--hold 60` holds for 60 frames, `--times 3` repeats |
 | `tools\ai_player\ai_player.cmd picture` | Saves a 512x384 PNG to `%LOCALAPPDATA%\NocturneAIPlayer\pictures`. Refused during movies and unknown screens |
+| `tools\ai_player\ai_player.cmd battle` | Auto-battle: you walk around, it fights each battle that starts. `--min-hp 25` stops when anyone is under 25% HP, `--battles 10` stops after 10 |
 
 All of them take `--game-dir` before the command (default: `games\koudelka` in this repo). Buttons: cross, circle,
 square, triangle, l1, r1, l2, r2, select, start, up, down, left, right. If the game window pauses when it loses focus,
 commands wait and then say the game isn't running frames.
 
-There is no model or grinder yet; these commands are the base they will stand on.
+There is no model yet, and nothing walks for you; these commands are the base that will stand on.
+
+### Auto-battle (Beta)
+
+Each turn, when the command menu opens on Action, it picks Action, Attack and the target the game offers (the nearest
+in reach). When the character already acted, or nothing is in reach, it picks Wait. It confirms the victory and
+level-up screens, then waits for the next battle. It never moves characters, casts magic, uses items or changes
+equipment, so enemies that keep their distance get waited out, and healing is up to you.
+
+It stops and lets go when someone drops under `--min-hp`, when a story scene or movie starts, or when a screen it
+doesn't know stays up. Touch the controller during a battle and that battle is yours; it picks up again at the next
+one. It reads your Config: confirm is the Look/Open button and cancel is Run/Close.
+
+Each opening of the command menu is a new heap object, found by its shape (screen position, handler, item count and
+the cursor stored twice). An attack with nothing in reach leaves a lone target box that confirm won't take; it cancels
+that after 8 seconds and waits that turn.
 
 Koudelka state comes from the GameManager party table. HP, MP and level (u8 at actor +0x477) are checked on the
 player's disc 4 saves against the in-game menu.

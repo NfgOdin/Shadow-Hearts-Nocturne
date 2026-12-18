@@ -103,3 +103,80 @@ def read_state(b: Bridge) -> State:
                 continue
             st.party.append(Member(NAMES[i], blk[0x4BA] != 0, level, (hp_c, hp_m), (mp_c, mp_m)))
     return st
+
+
+# The in-game Config is a remap by physical button (host/kdl_save_hint.hpp config_button): entry i is the physical
+# Triangle, Circle, Cross, Square and holds the default-layout button a press of it stands for, in the game's bits.
+# Battles follow it too (measured 2026-12-17, default layout): Look/Open confirms, Run/Close cancels, Menu opens the
+# Escape box from the command menu.
+_CONFIG = (0x801D94B8, 0x801FF9A0)
+_PHYSICAL = ("triangle", "circle", "cross", "square")
+_GAME_BITS = (0x4000, 0x1000, 0x2000, 0x8000)  # default layout: Run/Close, Menu, Look/Open, unassigned
+
+
+def config_buttons(table: bytes, copy: bytes) -> dict[str, str]:
+    """Which physical button confirms, cancels and opens the menu. The default layout when the table is unreadable."""
+    default = {"cancel": "triangle", "menu": "circle", "confirm": "cross"}
+    if len(table) < 8 or table[:8] != copy[:8]:
+        return default
+    vals = struct.unpack_from("<4H", table)
+    if sorted(vals) != sorted(_GAME_BITS):
+        return default
+    return {action: _PHYSICAL[vals.index(_GAME_BITS[i])] for i, action in ((0, "cancel"), (1, "menu"), (2, "confirm"))}
+
+
+def read_buttons(b: Bridge) -> dict[str, str]:
+    table, copy = b.read((_CONFIG[0], 8), (_CONFIG[1], 8))
+    return config_buttons(table, copy)
+
+
+# Battle command menu: Action, Move, Wait, Status. A heap object, a new one each time the menu opens, so it is found by
+# its shape. Measured 2026-12-17 on the player's slot 8 battle (Koudelka, Edward, James, about 20 turns, the same
+# fields on every opening): +0x6C screen position 77,60; +0x88 handler 0x80014450; +0xB8 5; +0xC4 item count 4;
+# +0xC8 and +0xCC the cursor; +0xD0 low byte 0x80 while it has focus, 0x40 while the Action list is open over it.
+# It is freed during target select, attacks and enemy turns. A fresh menu opens on Action, or on Move once that
+# character has acted.
+ACTION, MOVE, WAIT, STATUS = range(4)
+_MENU_AREA = (0x80100000, 0x100000)
+_MENU_POS = b"\x4d\x00\x3c\x00"
+_MENU_SIZE = 0xD4
+
+
+@dataclass(frozen=True)
+class BattleMenu:
+    addr: int
+    cursor: int
+    focused: bool
+
+
+def parse_menu(blob: bytes, at: int, addr: int) -> BattleMenu | None:
+    """The command menu if `blob[at:]` (game address `addr`) holds one."""
+    if at < 0 or at + _MENU_SIZE > len(blob):
+        return None
+    if (blob[at + 0x6C:at + 0x70] != _MENU_POS or blob[at + 0x88:at + 0x8C] != b"\x50\x44\x01\x80"
+            or blob[at + 0xB8] != 5 or blob[at + 0xC4] != 4):
+        return None
+    cursor = blob[at + 0xC8]
+    if cursor > STATUS or blob[at + 0xCC] != cursor or blob[at + 0xD0] not in (0x40, 0x80):
+        return None
+    return BattleMenu(addr, cursor, blob[at + 0xD0] == 0x80)
+
+
+def find_battle_menu(b: Bridge, hint: int | None = None) -> BattleMenu | None:
+    """The open command menu, or None. `hint` is where it was last time: checked first, so most calls read 212 bytes."""
+    if hint is not None:
+        menu = parse_menu(b.read((hint, _MENU_SIZE))[0], 0, hint)
+        if menu is not None:
+            return menu
+    start, size = _MENU_AREA
+    area = b.read((start, size))[0]
+    found = []
+    i = area.find(_MENU_POS)
+    while i >= 0:
+        menu = parse_menu(area, i - 0x6C, start + i - 0x6C)
+        if menu is not None:
+            found.append(menu)
+        i = area.find(_MENU_POS, i + 1)
+    # Only ever one met; if two show up, the one with focus is the live one.
+    found.sort(key=lambda m: not m.focused)
+    return found[0] if found else None

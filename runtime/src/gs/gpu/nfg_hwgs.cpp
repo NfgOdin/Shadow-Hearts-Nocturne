@@ -248,6 +248,9 @@ struct DepthEntry {
     bool initialized = false;
     bool need_clear = true;
     std::uint64_t last_used = 0;
+    // The frame buffer whose draws last wrote Z here (depth_mask): the overlay mask describes that picture. Draws into
+    // another frame buffer with no Z, such as Covenant's shadow map at 0x2A00, share this depth but must not touch it.
+    std::uint32_t mask_fbp = 0xFFFFFFFFu;
 };
 
 // Pipeline indices: wm_slot * 36 + blend * 6 + depth_mode (select_pipeline_idx). With the overlay mask on, the same
@@ -2252,7 +2255,10 @@ bool enqueue_batch(const Classification &cls,
                     bx0 = std::min(bx0, v.x); by0 = std::min(by0, v.y); bx1 = std::max(bx1, v.x); by1 = std::max(by1, v.y);
                 }
                 // Within a pixel: sprite corners sit on pixel centres or edges depending on the game's offsets.
-                full_frame = sx0 == 0u && sy0 == 0u && sx1 == target_w_px && sy1 == target_h_px &&
+                // The frame is this batch's own size (fbw and scissor), not the target's: a target only grows, so after
+                // Covenant's boot drew buffer 0 640 wide, its 512-wide forest frames sit in a wider texture, the tint
+                // missed this test and cleared the mask on every other picture (SSAO flickered).
+                full_frame = sx0 == 0u && sy0 == 0u && sx1 >= std::min(target_w_px, want_w_px) && sy1 >= std::min(target_h_px, want_h_px) &&
                              bx0 <= static_cast<float>(sc_x0) + 1.0f && by0 <= static_cast<float>(sc_y0) + 1.0f &&
                              bx1 >= static_cast<float>(sc_x1) && by1 >= static_cast<float>(sc_y1);
             }
@@ -2273,7 +2279,11 @@ bool enqueue_batch(const Classification &cls,
             // 3D judgment ring with no Z and no depth test.
             const bool depth_tested = (flags & 512u) != 0u && ((w7 >> 8u) & 3u) >= 2u;
             const bool mask_scene = scene_geometry && (zw || pass_mode == 2u);
-            const bool mask_keep = g_gpu.depth_mask && !mask_scene && !zw && (full_frame || depth_tested);
+            // A draw with no Z into a frame buffer other than the one that owns this depth (Covenant's shadow map shares
+            // 0x1C00 with the picture) is not drawn over that picture, so it leaves the mask alone too.
+            const bool other_fb = dep->mask_fbp != 0xFFFFFFFFu && dep->mask_fbp != fbp;
+            const bool mask_keep = g_gpu.depth_mask && !mask_scene && !zw && (full_frame || depth_tested || other_fb);
+            if (zw || mask_scene) dep->mask_fbp = fbp;
             const std::uint32_t p_idx = select_pipeline_idx(st, zw, keep_alpha) + (mask_keep ? kBasePipelines : 0u);
             if (!get_or_create_pipeline(p_idx)) return false;
             PendingDraw pd{};
