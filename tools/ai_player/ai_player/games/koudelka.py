@@ -180,3 +180,122 @@ def find_battle_menu(b: Bridge, hint: int | None = None) -> BattleMenu | None:
     # Only ever one met; if two show up, the one with focus is the live one.
     found.sort(key=lambda m: not m.focused)
     return found[0] if found else None
+
+
+# Battle board. Measured 2026-12-17 on the player's slot 8 battle and a random battle from slot 5:
+# - 0x800AFA58: six pointers, three enemy slots (0 when empty), then Koudelka, Edward, James. Every unit uses the
+#   party's actor layout: HP at +0x410, index at +0x4BC (party 0 to 2, enemies from 3).
+# - Unit +0x1B4 points at its model; the model's world position is three s32 at +0x18 (x), +0x1C (height), +0x20
+#   (depth). One square is 2400 units. Rows run -3 (the party's home row) to 3 (the enemies'), seven in all: in the
+#   slot 5 battle the party stood on -3 and the enemy on 3, exact squares. Edward stepping left went -1 to -2 and
+#   James stepping forward -3 to -2, exactly. Columns seen: -2 to 1.
+# Rules from the game's printed strategy guide (the player's copy, read 2026-12-17), not measured yet:
+# - Five squares wide (columns -2 to 2). It says six deep, which the seven rows above contradict.
+# - A move covers up to three squares and can't pass through an occupied square.
+# - No unit steps into a row that a conscious unit of the other side stands in, so it can't walk past it either.
+#   A knocked out character no longer holds the row. Paralyzed ones still do.
+# - Melee reaches the eight squares around (diagonals count), except spears. Firearms reach almost anywhere but need
+#   loaded ammunition and a clear line of fire.
+# The player's own rule of thumb (each side's home row only ever holds that side) follows from the row rule.
+_UNITS = 0x800AFA58
+SQUARE = 2400
+ROWS = (-3, 3)
+COLS = (-2, 2)
+MOVE_SQUARES = 3
+
+
+@dataclass(frozen=True)
+class Unit:
+    index: int
+    name: str
+    enemy: bool
+    hp: tuple[int, int]
+    col: int
+    row: int
+
+    @property
+    def up(self) -> bool:
+        return self.hp[0] > 0
+
+
+def read_board(b: Bridge) -> list[Unit]:
+    """Every unit on the battle board, party first. Empty outside battles."""
+    ptrs = struct.unpack("<6I", b.read((_UNITS, 24))[0])
+    live = [(slot, p) for slot, p in enumerate(ptrs) if _in_ram(p, 0x500)]
+    if not live:
+        return []
+    blocks = b.read(*((p, 0x500) for _, p in live))
+    models = [struct.unpack_from("<I", blk, 0x1B4)[0] for blk in blocks]
+    good = [(s, blk, m) for (s, _), blk, m in zip(live, blocks, models) if _in_ram(m, 0x24)]
+    poses = b.read(*((m + 0x18, 12) for _, _, m in good)) if good else []
+    out = []
+    for (slot, blk, _), pos in zip(good, poses):
+        x, _y, z = struct.unpack("<iii", pos)
+        enemy = slot < 3
+        idx = blk[0x4BC]
+        name = f"Enemy {slot + 1}" if enemy else (NAMES[idx] if idx < 3 else f"Ally {idx}")
+        hp = struct.unpack_from("<HH", blk, 0x410)
+        out.append(Unit(idx, name, enemy, hp, round(x / SQUARE), round(z / SQUARE)))
+    out.sort(key=lambda u: (u.enemy, u.index))
+    return out
+
+
+def move_limits(units: list[Unit]) -> tuple[int, int]:
+    """The farthest row the party may step into, and the nearest row enemies may: one short of the other side's
+    closest conscious unit, and never the other side's home row."""
+    enemies = [u.row for u in units if u.enemy and u.up]
+    party = [u.row for u in units if not u.enemy and u.up]
+    party_max = min([ROWS[1] - 1] + [r - 1 for r in enemies])
+    enemy_min = max([ROWS[0] + 1] + [r + 1 for r in party])
+    return party_max, enemy_min
+
+
+def reachable(unit: Unit, units: list[Unit]) -> set[tuple[int, int]]:
+    """Squares `unit` can move to this turn: up to three steps (one square per step, no diagonals assumed), through
+    and onto empty squares only, inside its side's row limit."""
+    party_max, enemy_min = move_limits(units)
+    taken = {(u.col, u.row) for u in units if u is not unit}
+    ok_row = (lambda r: r >= enemy_min) if unit.enemy else (lambda r: r <= party_max)
+    seen = {(unit.col, unit.row)}
+    edge = [(unit.col, unit.row)]
+    for _ in range(MOVE_SQUARES):
+        nxt = []
+        for c, r in edge:
+            for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                sq = (c + dc, r + dr)
+                if (sq in seen or sq in taken or not COLS[0] <= sq[0] <= COLS[1] or not ROWS[0] <= sq[1] <= ROWS[1]
+                        or not ok_row(sq[1])):
+                    continue
+                seen.add(sq)
+                nxt.append(sq)
+        edge = nxt
+    seen.discard((unit.col, unit.row))
+    return seen
+
+
+def in_melee(a: Unit, b: Unit) -> bool:
+    """Adjacent, diagonals included: in reach of a melee weapon other than a spear."""
+    return (a.col, a.row) != (b.col, b.row) and abs(a.col - b.col) <= 1 and abs(a.row - b.row) <= 1
+
+
+def square_name(col: int, row: int) -> str:
+    """Chess style: files a to e left to right, ranks 1 (party home row) to 7 (enemy home row)."""
+    return f"{chr(ord('a') + col - COLS[0])}{row - ROWS[0] + 1}"
+
+
+def draw_board(units: list[Unit]) -> str:
+    at = {(u.col, u.row): u for u in units}
+    files = "".join(f" {chr(ord('a') + c - COLS[0])}" for c in range(COLS[0], COLS[1] + 1))
+    lines = ["  " + files]
+    for row in range(ROWS[1], ROWS[0] - 1, -1):
+        cells = []
+        for col in range(COLS[0], COLS[1] + 1):
+            u = at.get((col, row))
+            mark = "." if u is None else (str(u.index - 2) if u.enemy else u.name[0])
+            cells.append(" " + (mark.lower() if u is not None and not u.up else mark))
+        lines.append(f"{row - ROWS[0] + 1} " + "".join(cells))
+    for u in units:
+        foes = [f.name for f in units if f.enemy != u.enemy and f.up and in_melee(u, f)]
+        reach = f"  in melee reach of {', '.join(foes)}" if foes and u.up else ""
+        lines.append(f"  {u.name:<9} {square_name(u.col, u.row)}  HP {u.hp[0]}/{u.hp[1]}{reach}")
+    return "\n".join(lines)

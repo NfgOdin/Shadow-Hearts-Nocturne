@@ -111,8 +111,38 @@ def test_low_member() -> None:
     assert ab.low_member(st, 0.01) is None  # James is not in the party, so his 0 HP doesn't count
 
 
+def test_board() -> None:
+    U = kd.Unit
+    # The player's slot 8 battle as read: the enemy right in front of Koudelka.
+    units = [U(0, "Koudelka", False, (508, 900), 0, -3), U(1, "Edward", False, (4356, 4356), -1, -2),
+             U(2, "James", False, (1936, 1936), 1, -2), U(3, "Enemy 1", True, (8063, 11664), 0, -1)]
+    assert kd.square_name(0, -3) == "c1" and kd.square_name(-2, 3) == "a7" and kd.square_name(2, -3) == "e1"
+    # Nobody steps into a row the other side holds: the party stops at row -2, the enemy at -1 (Edward's row is -2).
+    assert kd.move_limits(units) == (-2, -1)
+    # Both sides on their home rows (the slot 5 random battle): each can come up to one short of the other.
+    start = [U(0, "Koudelka", False, (900, 900), 0, -3), U(3, "Enemy 1", True, (2704, 2704), 0, 3)]
+    assert kd.move_limits(start) == (2, -2)
+    # A knocked out character no longer holds the row.
+    assert kd.move_limits([U(0, "Koudelka", False, (0, 900), 0, 1), U(3, "Enemy 1", True, (5, 9), 0, 3)]) == (2, -2)
+    # Melee reach includes diagonals.
+    assert kd.in_melee(units[0], units[3]) is False  # two rows apart
+    assert kd.in_melee(units[1], units[3]) and kd.in_melee(units[2], units[3])
+    # Edward at b2 may move along row -2 but not into the enemy's row or through James or Koudelka.
+    r = kd.reachable(units[1], units)
+    assert all(row <= -2 for _c, row in r), r
+    assert (1, -2) not in r and (0, -3) not in r and (0, -2) in r and (-2, -3) in r
+    assert (2, -2) not in r  # past James, and four steps away anyway
+    art = kd.draw_board(units).splitlines()
+    assert art[0].split() == list("abcde")
+    assert art[5].split() == ["3", ".", ".", "1", ".", "."], art[5]
+    assert art[6].split() == ["2", ".", "E", ".", "J", "."], art[6]
+    assert art[7].split() == ["1", ".", ".", "K", ".", "."], art[7]
+    assert "  Edward    b2  HP 4356/4356  in melee reach of Enemy 1" in art, art
+    assert "Enemy 1   c3  HP 8063/11664  in melee reach of Edward, James" in art[-1]
+
+
 def main() -> int:
-    tests = [test_parse_menu, test_config_buttons, test_turn_choices, test_low_member]
+    tests = [test_parse_menu, test_config_buttons, test_turn_choices, test_low_member, test_board]
     for t in tests:
         t()
     print(f"ai_player_test: {len(tests)} tests passed")

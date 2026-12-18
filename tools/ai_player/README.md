@@ -34,6 +34,7 @@ Start Koudelka from the launcher, then from the repo root:
 | `tools\ai_player\ai_player.cmd watch` | Prints room, scene, HP and MP whenever they change. Read only. Ctrl+C stops it |
 | `tools\ai_player\ai_player.cmd press cross` | Taps cross. Several buttons are pressed together. `--hold 60` holds for 60 frames, `--times 3` repeats |
 | `tools\ai_player\ai_player.cmd picture` | Saves a 512x384 PNG to `%LOCALAPPDATA%\NocturneAIPlayer\pictures`. Refused during movies and unknown screens |
+| `tools\ai_player\ai_player.cmd board` | Prints the battle board chess style: files a to e left to right, ranks 1 (your home row) to 7 (the enemies'), and each unit's square and HP |
 | `tools\ai_player\ai_player.cmd battle` | Auto-battle: you walk around, it fights each battle that starts. `--min-hp 25` stops when anyone is under 25% HP, `--battles 10` stops after 10 |
 
 All of them take `--game-dir` before the command (default: `games\koudelka` in this repo). Buttons: cross, circle,
@@ -41,6 +42,18 @@ square, triangle, l1, r1, l2, r2, select, start, up, down, left, right. If the g
 commands wait and then say the game isn't running frames.
 
 There is no model yet, and nothing walks for you; these commands are the base that will stand on.
+
+### Battle board (Beta)
+
+Units sit in a list at 0x800AFA58 (three enemy slots, then Koudelka, Edward, James), and each unit's model holds its
+world position; one square is 2400 units. Measured: seven rows, rank 1 your home row and rank 7 the enemies'.
+
+The rest comes from the game's printed strategy guide and isn't measured yet: five columns (a to e), a move of up to
+three squares that can't pass through anyone, and no unit may step into a row the other side holds with a conscious
+unit (a knocked out character stops holding it). Melee reaches the eight squares around, diagonals too, except spears;
+firearms need ammunition and a clear line of fire. The guide calls the field six deep; the game shows seven.
+
+`board` marks knocked out units in lower case and lists who is in melee reach of whom.
 
 ### Auto-battle (Beta)
 
