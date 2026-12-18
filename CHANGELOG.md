@@ -4,6 +4,18 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Koudelka's Quick Map on R3 again, and a smarter AI Player
+
+- **Koudelka (Beta): Quick Map** works again. R3 was still set to hold Fast Forward, so tapping it on the map turned Fast Forward on for a moment, the tap got read as a hold, and the map never closed. R3 is now only the Quick Map and it reacts as soon as you press it, to open the map and to close it. Fast Forward is on L3 (press to turn it on or off), and Tab still holds it on the keyboard. This also frees R3 in the Shadow Hearts games, where it now goes to the game. If R3 does nothing, check that **Quick Map (tap R3)** is on under **F1 -> Settings -> Controls & Disc**.
+- **Koudelka:** the Controls page under **F1 -> Settings -> Controls & Disc -> Remap Keyboard & Mouse Controls** now lists L3 and R3, so you can pick the keyboard keys for Fast Forward and the Quick Map.
+
+### AI Player (Beta, nightly): auto-battle that plays like a party
+
+- Edward and James walk up to the enemy before attacking instead of waiting for it to come to them, so battles end in about half the turns.
+- **Party roles:** tank, fighter, healer and mage, set once with the `roles` command (defaults: Koudelka mage, Edward tank, James healer). Healers heal, mages cast, and it learns from each battle: a spell or attack that heals an enemy is never used on that kind of enemy again.
+- It keeps going battle after battle: it takes the items after a win, attacks the weakest enemy in reach, and on a level-up waits for you to spend the bonus points before carrying on.
+- It uses items: potions when someone is close to dropping, Antidotes and Panaceas against poison, and Listels when a mage runs out of MP. Nearly dead enemies in reach get finished off first.
+
 ### Covenant fixes, Auto Update, and Koudelka's No Random Battles
 
 - **Covenant:** SSAO and SSGI no longer flicker in the forest with the Hardware GS (Beta), and a patch at the top left of the screen gets its shading back.
