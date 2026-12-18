@@ -5,7 +5,8 @@ Each character plays its role (roles.py): tanks and fighters walk up and attack,
 with spare MP, mages cast damage spells. Anyone heals an ally in an emergency. What each spell and attack did to each
 kind of enemy is remembered, and anything that healed an enemy is not used on that kind again. An attack with nothing
 in reach (the game then shows a lone target box that confirm won't take) is cancelled after 8 s and the character
-waits. Victory and level-up screens are confirmed. It never uses items or changes equipment.
+waits. Victory screens are confirmed and the items on the "You got items!" screen are taken. Level-up screens are left to
+the player, who spends the bonus points; it carries on once they're closed. It never uses items or changes equipment.
 
 It stops and lets go when a party member's HP drops under the set share and nobody has the MP to heal, when a story
 scene or movie starts, when a
@@ -164,14 +165,20 @@ class AutoBattle:
                 self.in_battle = False
                 res.battles += 1
                 self.say(f"Won battle {res.battles}. {st.line().strip()}")
+                if not self.yours and not self.collect():
+                    res.reason = "the \"You got items!\" screen didn't close (a full bag?). Over to you"
+                    return res
                 if self.limit and res.battles >= self.limit:
                     res.reason = f"done: {res.battles} battles"
                     return res
             if st.scene in ("movie", "script"):
                 res.reason = "a story scene started. Over to you"
                 return res
+            if st.scene == "level_up" and not self.yours and self.level_up_screen():
+                self.wait_level_up()
+                continue
             if st.scene in ("level_up", "unknown") and self.in_battle and not self.yours:
-                # Victory and level-up screens between the last hit and the room.
+                # Victory screens between the last hit and the room.
                 unknown += POLL_FRAMES if st.scene == "unknown" else 0
                 if unknown >= UNKNOWN_FRAMES:
                     res.reason = "a screen I don't know stayed up after the battle. Over to you"
@@ -179,6 +186,53 @@ class AutoBattle:
                 self.tap("confirm", gap=26)
                 continue
             self.idle(30)
+
+    def collect(self) -> bool:
+        """After a won battle, as the room comes back: take the items on the "You got items!" screen, and let the
+        player spend bonus points on a level-up screen. Measured on slot 5: the item screen opens about 190 frames
+        after the room comes back when the battle dropped something, as a focused 2 item list (Get!, the item) of the
+        same widget as the battle menus, and one confirm closes it. Done once 8 s pass with neither. Returns False if
+        the item screen stayed open."""
+        quiet = presses = 0
+        while quiet < 40:
+            if self.yours:
+                return True
+            if kd.read_state(self.b).scene == "level_up" and self.level_up_screen():
+                self.wait_level_up()
+                quiet = 0
+                continue
+            if not self.loot_open():
+                quiet += 1
+                self.idle(12)
+                continue
+            presses += 1
+            if presses > 6:
+                return False
+            quiet = 0
+            self.tap("confirm", gap=40)
+            for _ in range(6):
+                if not self.loot_open():
+                    self.say("Took the items.")
+                    break
+                self.idle(20)
+        return True
+
+    def level_up_screen(self) -> bool:
+        """The level-up stat screen, where the player spends bonus points (OK / Cancel). For about 50 frames as the
+        room loads, the level-up word reads junk, so it counts only when it is still there 60 frames later."""
+        self.idle(60)
+        return kd.read_state(self.b).scene == "level_up"
+
+    def wait_level_up(self) -> None:
+        """Bonus points are the player's to spend: press nothing, say so, and carry on once the screen is closed."""
+        self.say("Level up! Spend the bonus points and press OK; I'll carry on after.")
+        while kd.read_state(self.b).scene == "level_up":
+            self.idle(30)
+        self.b.resume()  # the player's presses on that screen count as a takeover; hand the pad back to auto-battle
+
+    def loot_open(self) -> bool:
+        menu = kd.find_list(self.b, 2)
+        return menu is not None and menu.focused
 
     def take_back(self) -> None:
         """At the start of a battle: end a takeover from walking around, once the player's hands are off the pad."""
@@ -230,10 +284,17 @@ class AutoBattle:
         if still is not None and still.focused:  # greyed: not enough MP, or nobody it could work on
             self.back_to_menu()
             return False
+        if self.steer(target):
+            self.tap("confirm", gap=30)
+            return True
+        self.back_to_menu()
+        return False
+
+    def steer(self, target: tuple[int, int]) -> bool:
+        """In target select: move the cursor onto `target`, reading its square back after each press."""
         for _ in range(8):
             here = kd.read_target(self.b)
             if here == target:
-                self.tap("confirm", gap=30)
                 return True
             dc, dr = target[0] - here[0], target[1] - here[1]
             axes = [("right" if dc > 0 else "left", abs(dc)), ("up" if dr > 0 else "down", abs(dr))]
@@ -247,9 +308,17 @@ class AutoBattle:
                     moved = True
                     break
             if not moved:
-                break
-        self.back_to_menu()
+                return False
         return False
+
+    def attack(self, target: tuple[int, int] | None) -> None:
+        """From the command menu on Action: Action, Attack, then the chosen foe if it can be picked, else the one the
+        game offers. With nothing in reach the confirm isn't taken and the stuck check cancels it."""
+        self.tap("confirm", gap=30)
+        self.tap("confirm", gap=30)  # the Action list opens on Attack
+        if target is not None:
+            self.steer(target)
+        self.tap("confirm", gap=30)
 
     def new_turn(self) -> None:
         self.tried_attack = self.blocked = self.moved = False
@@ -352,8 +421,9 @@ class AutoBattle:
                 res.attacks += 1
                 self.attack_hp = {u.index: (roles.kind(u), u.hp[0], name)
                                   for u in kd.read_board(self.b) if u.enemy and u.up}
-                for _ in range(3):  # Action, Attack, the target the game picked
-                    self.tap("confirm", gap=30)
+                if plan.target is not None and plan.why:
+                    self.say(f"{name}: {plan.why}")
+                self.attack(None if plan.target is None else (plan.target.col, plan.target.row))
                 self.attack_pending = True
                 self.idle(60)
                 return

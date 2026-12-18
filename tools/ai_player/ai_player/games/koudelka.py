@@ -210,7 +210,7 @@ class ListMenu:
 
 
 def find_list(b: Bridge, count: int, hint: int | None = None) -> ListMenu | None:
-    """The open battle list with `count` items (4 the Action list, 15 the Magic list), the focused one first. The
+    """The open list with `count` items (4 the Action list, 15 the Magic list, 2 "You got items!"), the focused one first. The
     command menu is never returned: it also has 4 items, and it is still focused for a moment after Action is
     confirmed."""
     def parse(blob: bytes, at: int, addr: int) -> ListMenu | None:

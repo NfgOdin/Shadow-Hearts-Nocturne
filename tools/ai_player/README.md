@@ -83,9 +83,14 @@ It adapts. After each spell lands (spells take effect just before the caster's n
 compares the target's HP. Anything that healed an enemy (Flare heals the fire spiders on the player's slot 8, for
 example) is never used on that kind of enemy again; a character whose attack heals one leaves it alone. Spells nobody
 has tried on a kind get tried once, then the one that did the most damage for its MP wins. Enemy kinds are told apart
-by their max HP for now. `roles --forget` clears what it learned.
+by their max HP and MP for now. `roles --forget` clears what it learned.
 
-It confirms the victory and level-up screens, then waits for the next battle. It never uses items or changes
+With more than one enemy in melee reach, an attack goes to the weakest of them (the target cursor is steered there),
+so enemies leave the fight sooner.
+
+It confirms the victory screens and takes the items on the "You got items!" screen, then waits for the next battle.
+If that screen won't close (a full bag, say) it hands over to you. On a level-up it presses nothing: the bonus points
+are yours to spend. Spend them, press OK, and it carries on. It never uses items or changes
 equipment. It stops and lets go when someone drops under `--min-hp` and nobody has the MP to heal, when a story scene
 or movie starts, or when a screen it doesn't know stays up. Touch the controller during a battle and that battle is
 yours; it picks up again at the next one. It reads your Config: confirm is the Look/Open button and cancel is

@@ -35,8 +35,9 @@ def spell_cost(spell: str, level: int) -> int:
 
 
 def kind(u: kd.Unit) -> str:
-    """What the memory files an enemy under. Its max HP is the best stable tag found so far (names read as junk)."""
-    return f"hp{u.hp[1]}"
+    """What the memory files an enemy under: its max HP and max MP, the best stable tags found so far (the name
+    field reads as junk). The same monster at another level counts as another kind, which only slows learning."""
+    return f"hp{u.hp[1]}mp{u.mp[1]}"
 
 
 class Memory:
@@ -179,8 +180,11 @@ def decide(me: kd.Unit, role: str, units: list[kd.Unit], levels: dict[str, int],
     # Melee: only on foes this character's attack doesn't heal.
     attack_ok = "attack" not in tried
     usable = [f for f in foes if not memory.bad(kind(f), f"attack:{me.name}")]
-    if attack_ok and any(kd.in_melee(me, f) for f in usable):
-        return Plan("attack", why="attack")
+    reach = sorted((f for f in usable if kd.in_melee(me, f)), key=lambda f: f.hp[0])
+    if attack_ok and reach:
+        # The weakest in reach first, to take enemies out of the fight sooner.
+        why = f"attack {reach[0].name}" if len(reach) > 1 else ""
+        return Plan("attack", target=reach[0], why=why)
     if role in ("tank", "fighter") and not moved and usable:
         guard = [a for a in allies if a.up and a is not me] if role == "tank" else None
         got = kd.plan_move(me, units, guard)

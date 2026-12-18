@@ -77,14 +77,16 @@ class World:
         self.units, self.actor, self.levels = units, actor, levels or {}
 
     def __enter__(self):
-        self.orig = kd.read_board, kd.read_actor, kd.spell_levels
+        self.orig = kd.read_board, kd.read_actor, kd.spell_levels, kd.read_target
         kd.read_board = lambda b: self.units
         kd.read_actor = lambda b: self.actor
         kd.spell_levels = lambda b, i: self.levels
+        # The target cursor starts on the foe the game offers: the first enemy listed.
+        kd.read_target = lambda b: next(((u.col, u.row) for u in self.units if u.enemy), (0, 0))
         return self
 
     def __exit__(self, *exc):
-        kd.read_board, kd.read_actor, kd.spell_levels = self.orig
+        kd.read_board, kd.read_actor, kd.spell_levels, kd.read_target = self.orig
 
 
 def make(party_roles=None) -> tuple[ab.AutoBattle, FakeBridge]:
@@ -241,6 +243,30 @@ def test_roles() -> None:
         assert m2.roles() == {0: "healer", 1: "fighter", 2: "mage"} and m2.bad("hp11664", "Flare")
         path.write_text("not json", encoding="utf-8")
         assert roles.Memory(path).roles() == roles.DEFAULT_ROLES  # a broken file falls back to the defaults
+def test_attack_target() -> None:
+    res = ab.Result("")
+    # Two foes in reach of Edward; the game's cursor starts on the healthier one. He goes for the weaker.
+    units = [U(1, "Edward", False, (900, 900), 0, -2), U(3, "Enemy 1", True, (5000, 9000), -1, -1),
+             U(4, "Enemy 2", True, (300, 9000), 1, -1)]
+    with World(units):
+        bot, fb = make()
+        cursor = [(-1, -1)]
+        kd.read_target = lambda b: cursor[0]
+        orig_press = fb.press
+
+        def press(steps, wait=True):
+            orig_press(steps, wait)
+            for st in steps:
+                if st.buttons == ("right",):
+                    cursor[0] = (1, -1)
+        fb.press = press
+        bot.turn(kd.BattleMenu(1, kd.ACTION, True), res)
+        assert fb.pressed == [("cross",), ("cross",), ("right",), ("cross",)], fb.pressed
+        assert cursor[0] == (1, -1)
+    p = roles.decide(units[0], "fighter", units, {}, roles.Memory(), False, set(), set())
+    assert p.kind == "attack" and p.target.name == "Enemy 2"
+
+
 def test_cast_turn() -> None:
     res = ab.Result("")
     lv = {sp: 1 for sp in kd.SPELLS}
@@ -258,12 +284,47 @@ def test_cast_turn() -> None:
         w.actor, w.units = 0, [K, U(3, "Enemy 1", True, (9060, 11664), 0, -1)]
         cast.clear()
         bot.turn(kd.BattleMenu(3, kd.ACTION, True), res)
-        assert bot.memory.bad("hp11664", "Flare") and cast and cast[0][0] != "Flare", cast
+        assert bot.memory.bad(roles.kind(foe), "Flare") and cast and cast[0][0] != "Flare", cast
         # A cast that fails (greyed, out of range) is marked and the next choice differs.
         bot2, _ = make({0: "mage"})
         bot2.cast = lambda spell, sq: False
         bot2.turn(kd.BattleMenu(4, kd.ACTION, True), res)
         assert ("Flare", (0, -1)) in bot2.tried
+
+
+def test_after_battle() -> None:
+    orig = kd.find_list, kd.read_state
+    try:
+        # The "You got items!" list opens a moment after the room is back; one confirm takes the items.
+        seen = {"polls": 0, "open": True}
+
+        def find_list(b, count, hint=None):
+            seen["polls"] += 1
+            return kd.ListMenu(1, 2, 0, True) if count == 2 and seen["open"] and seen["polls"] > 3 else None
+        kd.find_list = find_list
+        kd.read_state = lambda b: kd.State(game_found=True, scene="field")
+        bot, fb = make()
+        said = []
+        bot.say = said.append
+        orig_press = fb.press
+
+        def press(steps, wait=True):
+            orig_press(steps, wait)
+            if any(st.buttons == ("cross",) for st in steps):
+                seen["open"] = False
+        fb.press = press
+        assert bot.collect() and fb.pressed == [("cross",)] and "Took the items." in said, (fb.pressed, said)
+        # A level-up: bonus points are the player's, so nothing is pressed; it waits until the screen is closed.
+        scenes = ["level_up"] * 6 + ["field"]
+        kd.find_list = lambda b, count, hint=None: None
+        kd.read_state = lambda b: kd.State(game_found=True, scene=scenes.pop(0) if len(scenes) > 1 else scenes[0])
+        bot, fb = make()
+        bot.b.resume = lambda: None
+        said = []
+        bot.say = said.append
+        assert bot.collect() and fb.pressed == [] and any("Level up" in t for t in said), (fb.pressed, said)
+    finally:
+        kd.find_list, kd.read_state = orig
 
 
 def test_low_member() -> None:
@@ -307,7 +368,7 @@ def test_board() -> None:
 
 
 def main() -> int:
-    tests = [test_parse_menu, test_config_buttons, test_turn_choices, test_low_member, test_board, test_moves, test_move_turn, test_roles, test_cast_turn]
+    tests = [test_parse_menu, test_config_buttons, test_turn_choices, test_low_member, test_board, test_moves, test_move_turn, test_roles, test_cast_turn, test_attack_target, test_after_battle]
     for t in tests:
         t()
     print(f"ai_player_test: {len(tests)} tests passed")
