@@ -267,9 +267,17 @@ constexpr int kPsxBindActions[] = {
     keymap::DpadUp, keymap::DpadDown, keymap::DpadLeft, keymap::DpadRight,
     keymap::LeftUp, keymap::LeftDown, keymap::LeftLeft, keymap::LeftRight,
     keymap::L1, keymap::R1, keymap::L2, keymap::R2,
+    keymap::L3, keymap::R3,  // R3 opens the Quick Map, L3 is the Fast Forward toggle
     keymap::Start, keymap::Select,
 };
 constexpr int kPsxBindCount = static_cast<int>(std::size(kPsxBindActions));
+constexpr bool psx_binds_have(int action) {
+    for (int a : kPsxBindActions)
+        if (a == action) return true;
+    return false;
+}
+static_assert(psx_binds_have(keymap::L3) && psx_binds_have(keymap::R3),
+              "the Controls page must let the player pick the keys for L3 and R3");
 constexpr int kPsxQuickSaveKbRow = kPsxBindCount + 0;
 constexpr int kPsxQuickLoadKbRow = kPsxBindCount + 1;
 constexpr int kPsxRewindKbRow = kPsxBindCount + 2;
