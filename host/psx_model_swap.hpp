@@ -2,6 +2,7 @@
 // Koudelka .glb character swaps, host side: loads models/<name>.glb for each party member and feeds the room light.
 #pragma once
 
+#include "i18n.hpp"
 #include "mod_engine.hpp"
 #include "psx_game_state.hpp"
 #include "psx/system.hpp"
@@ -20,12 +21,12 @@ inline std::string missing_hint(const psx::Gpu &gpu) {
     const bool need_pgxp = !gpu.pgxp_enabled;
     if (!need_hw && !need_pgxp) return {};
     if (need_hw && need_pgxp) {
-        return "Model Swap inactive: enable Direct3D 11 + PGXP in F1 -> Settings -> Graphics";
+        return nocturne::i18n::tr_fmt("toast.swap_needs", "Model Swap is off. It needs {0} (F1, Settings, Graphics).", {"Direct3D 11 + PGXP"});
     }
     if (need_hw) {
-        return "Model Swap inactive: enable Direct3D 11 Renderer in F1 -> Settings -> Graphics";
+        return nocturne::i18n::tr_fmt("toast.swap_needs", "Model Swap is off. It needs {0} (F1, Settings, Graphics).", {"Direct3D 11"});
     }
-    return "Model Swap inactive: enable [BETA] PGXP Subpixel Precision in F1 -> Settings -> Graphics";
+    return nocturne::i18n::tr_fmt("toast.swap_needs", "Model Swap is off. It needs {0} (F1, Settings, Graphics).", {"[BETA] PGXP"});
 }
 
 class Swapper {

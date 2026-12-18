@@ -1594,14 +1594,22 @@ void LauncherApp::render_focus_ring(ID2D1RenderTarget *rt, const Palette &pal) {
 
 void LauncherApp::render_status_toast(ID2D1RenderTarget *rt, float w, float h, const Palette &pal) {
     if (status_toast_.empty() || time_sec_ > status_toast_until_) return;
-    const float tw = std::min(520.0f, std::max(240.0f, static_cast<float>(status_toast_.size()) * 7.5f + 42.0f));
-    const D2D1_RECT_F r{w - tw - 24.0f, h - 54.0f, w - 24.0f, h - 18.0f};
+    // Sized from the text itself: translations run longer, and a long one wraps to more lines instead of being cut.
+    constexpr float kPad = 21.0f;
+    const float want = text_width(status_toast_, fmt_body_);
+    const float room = std::min(560.0f, w - 48.0f) - kPad * 2.0f;
+    const float lines = want <= room ? 1.0f : std::min(4.0f, std::ceil(want / (room * 0.88f)));
+    const float tw = std::max(240.0f, std::min(room, want + 2.0f) + kPad * 2.0f);
+    const float th = 36.0f + (lines - 1.0f) * 18.0f;
+    const D2D1_RECT_F r{w - tw - 24.0f, h - 18.0f - th, w - 24.0f, h - 18.0f};
     const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(r, 10, 10);
     fill_hgrad_rounded(rt, rr, col_rgba(24, 18, 36, 0.96f), col_rgba(52, 22, 38, 0.96f));
     if (ID2D1SolidColorBrush *b = solid_brush(rt, pal.border_hi)) {
         rt->DrawRoundedRectangle(rr, b, 1.4f);
     }
-    draw_text(rt, status_toast_, fmt_body_, r, pal.text, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    const D2D1_RECT_F inner = lines > 1.0f ? D2D1::RectF(r.left + kPad, r.top, r.right - kPad, r.bottom) : r;
+    draw_text(rt, status_toast_, fmt_body_, inner, pal.text, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+              lines <= 1.0f);
 }
 
 void LauncherApp::register_tooltip(D2D1_RECT_F rect, const std::string &text) {
@@ -1915,7 +1923,7 @@ void LauncherApp::show_toast(const std::string &msg) {
     }
     save_failed_toast_.clear();
     status_toast_ = msg;
-    status_toast_until_ = time_sec_ + 3.4f;
+    status_toast_until_ = time_sec_ + (text_width(msg, fmt_body_) > 518.0f ? 6.0f : 3.4f);  // wrapped text takes longer to read
 }
 
 void LauncherApp::show_save_failed(const std::string &msg) {
@@ -2009,7 +2017,7 @@ void LauncherApp::launch_game_with_args(int load_slot, const std::string &extra_
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr,
                         state_.paths.root_dir.c_str(), &si, &pi)) {
         coop_pending_relay_launch_ = false;
-        show_toast(std::string("Failed to launch ") + prof.exe_name);
+        show_toast(nocturne::i18n::tr_fmt("launcher.toast.launch_failed", "Could not start {0}", {prof.exe_name}));
         return;
     }
     CloseHandle(pi.hThread);
@@ -2808,7 +2816,7 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             show_toast(nocturne::i18n::tr_fmt("launcher.ra.welcome_back", "Welcome back!  {0} / {1} achievements unlocked",
                                               {std::to_string(state_.trophies_unlocked), std::to_string(state_.trophies.size())}));
         } else {
-            show_toast(std::string("Welcome back to ") + game_profile(active_game_).full_title);
+            show_toast(nocturne::i18n::tr_fmt("launcher.toast.welcome_back", "Welcome back to {0}", {game_profile(active_game_).full_title}));
         }
         start_anim_timer();
         InvalidateRect(hwnd, nullptr, FALSE);

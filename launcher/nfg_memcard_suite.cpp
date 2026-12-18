@@ -1,5 +1,6 @@
 // Written by NFG.
 #include "nfg_memcard_suite.hpp"
+#include "../host/i18n.hpp"
 
 #include <algorithm>
 #include <array>
@@ -37,7 +38,7 @@ std::string to_lower_ext(const fs::path &p) {
 bool read_all_bytes(const fs::path &p, std::vector<std::uint8_t> &out, std::string *err) {
     std::ifstream ifs(p, std::ios::binary | std::ios::ate);
     if (!ifs.is_open()) {
-        if (err) *err = "Could not open file: " + p.string();
+        if (err) *err = nocturne::i18n::tr_fmt("launcher.toast.open_failed", "Could not open {0}", {p.filename().string()});
         return false;
     }
     const auto sz = ifs.tellg();
@@ -49,7 +50,7 @@ bool read_all_bytes(const fs::path &p, std::vector<std::uint8_t> &out, std::stri
     // Anything much bigger, such as a disc image picked under "All Files", is refused before it is loaded into memory.
     constexpr std::streamoff kMaxInputBytes = static_cast<std::streamoff>(16) << 20;
     if (static_cast<std::streamoff>(sz) > kMaxInputBytes) {
-        if (err) *err = "This file is too big to be a memory card or a save: " + p.filename().string();
+        if (err) *err = nocturne::i18n::tr_fmt("launcher.toast.mc_too_big", "This file is too big to be a memory card or a save: {0}", {p.filename().string()});
         return false;
     }
     out.resize(static_cast<std::size_t>(sz));
@@ -809,7 +810,7 @@ bool import_ps1_full_card(const fs::path &src_path, const fs::path &dst_card,
     if (!atomic_write_bytes(dst_card, card_ptr, kPs1CardBytes, msg_out)) return false;
 
     report(progress, 1.0f, "PS1 Memory Card imported!");
-    if (msg_out) *msg_out = "Imported PS1 Memory Card: " + src_path.filename().string() + " (previous card backed up)";
+    if (msg_out) *msg_out = nocturne::i18n::tr_fmt("launcher.toast.card_imported", "Imported {0}. The previous card is in backups/", {src_path.filename().string()});
     return true;
 }
 
@@ -837,7 +838,7 @@ bool export_ps1_full_card(const fs::path &src_card, const fs::path &dst_path,
     }
 
     report(progress, 1.0f, "PS1 Memory Card exported!");
-    if (msg_out) *msg_out = "Exported PS1 Memory Card to: " + dst_path.filename().string();
+    if (msg_out) *msg_out = nocturne::i18n::tr_fmt("launcher.toast.exported_to", "Exported to {0}", {dst_path.filename().string()});
     return true;
 }
 
@@ -884,7 +885,7 @@ bool export_ps1_mcs(const fs::path &src_card, int start_block, const fs::path &d
     report(progress, 0.80f, "Writing .mcs single-save file...");
     if (!atomic_write_bytes(dst_mcs, mcs.data(), mcs.size(), msg_out)) return false;
     report(progress, 1.0f, "Exported .mcs save!");
-    if (msg_out) *msg_out = "Exported PS1 .mcs save (" + std::to_string(blocks.size()) + " block(s)): " + dst_mcs.filename().string();
+    if (msg_out) *msg_out = nocturne::i18n::tr_fmt("launcher.toast.exported_to", "Exported to {0}", {dst_mcs.filename().string()});
     return true;
 }
 
@@ -949,7 +950,7 @@ bool import_ps1_mcs(const fs::path &mcs_path, const fs::path &dst_card,
         if ((st & 0xF0u) == 0xA0u || st == 0x00u) free_b.push_back(i);
     }
     if (static_cast<int>(free_b.size()) < nblocks) {
-        if (msg_out) *msg_out = "Not enough free blocks on memcard.mcr (need " + std::to_string(nblocks) + ")";
+        if (msg_out) *msg_out = nocturne::i18n::tr_fmt("launcher.toast.mc_no_space_ps1", "Not enough free blocks on the memory card (needs {0})", {std::to_string(nblocks)});
         return false;
     }
 
@@ -977,7 +978,7 @@ bool import_ps1_mcs(const fs::path &mcs_path, const fs::path &dst_card,
     report(progress, 0.85f, "Writing updated memcard.mcr...");
     if (!atomic_write_bytes(dst_card, card.data(), card.size(), msg_out)) return false;
     report(progress, 1.0f, "Imported .mcs save!");
-    if (msg_out) *msg_out = "Imported PS1 save '" + (fname.empty() ? mcs_path.filename().string() : fname) + "' (" + std::to_string(nblocks) + " block(s))";
+    if (msg_out) *msg_out = nocturne::i18n::tr_fmt("launcher.toast.save_imported", "Imported the save {0} (backup saved)", {fname.empty() ? mcs_path.filename().string() : fname});
     return true;
 }
 
@@ -1010,7 +1011,7 @@ bool delete_ps1_slot(const fs::path &card_path, int start_block, const fs::path 
         cur = static_cast<int>(nxt) + 1;
     }
     if (!atomic_write_bytes(card_path, card.data(), card.size(), msg_out)) return false;
-    if (msg_out) *msg_out = "Deleted PS1 save block " + std::to_string(start_block) + " (backup saved)";
+    if (msg_out) *msg_out = nocturne::i18n::tr_fmt("launcher.toast.save_deleted", "Deleted the save {0} (backup saved)", {nocturne::i18n::tr_fmt("launcher.toast.save_block", "block {0}", {std::to_string(start_block)})});
     return true;
 }
 
@@ -1228,7 +1229,7 @@ bool import_ps2_full_card(const fs::path &src_ps2, const fs::path &dst_card,
     if (!atomic_write_bytes(dst_card, img.raw.data(), img.raw.size(), msg_out)) return false;
 
     report(progress, 1.0f, "PS2 Memory Card imported!");
-    if (msg_out) *msg_out = "Imported verified 8 MB PS2 Memory Card: " + src_ps2.filename().string() + " (previous card backed up)";
+    if (msg_out) *msg_out = nocturne::i18n::tr_fmt("launcher.toast.card_imported", "Imported {0}. The previous card is in backups/", {src_ps2.filename().string()});
     return true;
 }
 
@@ -1245,7 +1246,7 @@ bool export_ps2_full_card(const fs::path &src_card, const fs::path &dst_ps2,
     if (!atomic_write_bytes(dst_ps2, bytes.data(), bytes.size(), msg_out)) return false;
 
     report(progress, 1.0f, "PS2 Memory Card exported!");
-    if (msg_out) *msg_out = "Exported 8 MB PS2 Memory Card to: " + dst_ps2.filename().string();
+    if (msg_out) *msg_out = nocturne::i18n::tr_fmt("launcher.toast.exported_to", "Exported to {0}", {dst_ps2.filename().string()});
     return true;
 }
 
@@ -1320,7 +1321,7 @@ bool export_ps2_psu(const fs::path &src_card, const std::string &dir_name, const
     report(progress, 0.90f, "Writing .psu file...");
     if (!atomic_write_bytes(dst_psu, psu.data(), psu.size(), msg_out)) return false;
     report(progress, 1.0f, "Exported .psu save!");
-    if (msg_out) *msg_out = "Exported " + dir_name + " (" + std::to_string(active_files.size()) + " files) to " + dst_psu.filename().string();
+    if (msg_out) *msg_out = nocturne::i18n::tr_fmt("launcher.toast.save_exported", "Exported the save {0} to {1}", {dir_name, dst_psu.filename().string()});
     return true;
 }
 
@@ -1389,7 +1390,7 @@ bool import_ps2_psu(const fs::path &src_psu, const fs::path &dst_card,
 
     if (!atomic_write_bytes(dst_card, img.raw.data(), img.raw.size(), msg_out)) return false;
     report(progress, 1.0f, "Imported .psu save!");
-    if (msg_out) *msg_out = "Imported PS2 save '" + hdr.name + "' (" + std::to_string(files.size()) + " files, backup saved)";
+    if (msg_out) *msg_out = nocturne::i18n::tr_fmt("launcher.toast.save_imported", "Imported the save {0} (backup saved)", {hdr.name});
     return true;
 }
 
@@ -1433,7 +1434,7 @@ bool export_ps2_folder(const fs::path &src_card, const std::string &dir_name, co
         ++written;
     }
     report(progress, 1.0f, "Exported PCSX2 Folder Save!");
-    if (msg_out) *msg_out = "Exported '" + dir_name + "' (" + std::to_string(written) + " files) to PCSX2 folder";
+    if (msg_out) *msg_out = nocturne::i18n::tr_fmt("launcher.toast.save_exported", "Exported the save {0} to {1}", {dir_name, out_dir.filename().string()});
     return true;
 }
 
@@ -1462,7 +1463,7 @@ bool import_ps2_folder(const fs::path &src_folder, const fs::path &dst_card,
         }
     }
     if (save_dirs.empty()) {
-        if (msg_out) *msg_out = "No PS2 save folders or files found in selected directory";
+        if (msg_out) *msg_out = nocturne::i18n::tr("launcher.toast.mc_no_saves", "No PS2 saves found in this folder");
         return false;
     }
 
@@ -1501,7 +1502,7 @@ bool import_ps2_folder(const fs::path &src_folder, const fs::path &dst_card,
         ++imported_dirs;
     }
     if (imported_dirs == 0) {
-        if (msg_out) *msg_out = "No valid PS2 save files found to import";
+        if (msg_out) *msg_out = nocturne::i18n::tr("launcher.toast.mc_no_saves", "No PS2 saves found in this folder");
         return false;
     }
 
@@ -1510,7 +1511,7 @@ bool import_ps2_folder(const fs::path &src_folder, const fs::path &dst_card,
     if (!atomic_write_bytes(dst_card, img.raw.data(), img.raw.size(), msg_out)) return false;
 
     report(progress, 1.0f, "Imported PCSX2 Folder Save(s)!");
-    if (msg_out) *msg_out = "Imported " + std::to_string(imported_dirs) + " PS2 save folder(s) into memcard.ps2 (backup saved)";
+    if (msg_out) *msg_out = nocturne::i18n::tr_fmt("launcher.toast.saves_imported", "Imported {0} save folder(s) into memcard.ps2 (backup saved)", {std::to_string(imported_dirs)});
     return true;
 }
 
@@ -1527,7 +1528,7 @@ bool delete_ps2_save(const fs::path &card_path, const std::string &dir_name,
     }
     if (!verify_ps2_card_ecc(img.raw.data(), img.raw.size(), msg_out)) return false;
     if (!atomic_write_bytes(card_path, img.raw.data(), img.raw.size(), msg_out)) return false;
-    if (msg_out) *msg_out = "Deleted PS2 save '" + dir_name + "' (backup saved)";
+    if (msg_out) *msg_out = nocturne::i18n::tr_fmt("launcher.toast.save_deleted", "Deleted the save {0} (backup saved)", {dir_name});
     return true;
 }
 

@@ -633,11 +633,31 @@ void draw_hud_and_toast(ui_draw::Surface &surf, bool show_hud, double fps, bool 
     }
 
     if (!toast_msg.empty() && now < toast_until) {
-        const auto tm = measure_text(FontStyle::Sans, 13, true, toast_msg);
-        const int pw = tm.width + 28;
-        const int px = std::max(12, surf.width - pw - 14);
-        draw_pill(surf, px, 10, 26, FontStyle::Sans, 13, true, toast_msg,
-                  rgba(26, 18, 28, 235), rgba(215, 175, 95, 235), rgba(250, 230, 180));
+        // A note wider than the window goes on as up to three pills, split at a space (or any letter in CJK text).
+        const int room = std::max(120, surf.width - 26 - 28);
+        std::string rest = toast_msg;
+        for (int line = 0; line < 3 && !rest.empty(); ++line) {
+            std::string part = rest;
+            if (line < 2 && measure_text(FontStyle::Sans, 13, true, rest).width > room) {
+                std::size_t fit = 0, space = 0;
+                for (std::size_t i = 1; i <= rest.size(); ++i) {
+                    if (i < rest.size() && (static_cast<unsigned char>(rest[i]) & 0xC0u) == 0x80u) continue;  // inside a letter
+                    if (measure_text(FontStyle::Sans, 13, true, rest.substr(0, i)).width > room) break;
+                    fit = i;
+                    if (i < rest.size() && rest[i] == ' ') space = i;
+                }
+                const std::size_t cut = space > fit / 2 ? space : std::max<std::size_t>(fit, 1);
+                part = rest.substr(0, cut);
+                rest.erase(0, cut);
+                while (!rest.empty() && rest.front() == ' ') rest.erase(0, 1);
+            } else {
+                part = fit_text_px(FontStyle::Sans, 13, true, rest, room);
+                rest.clear();
+            }
+            const int pw = measure_text(FontStyle::Sans, 13, true, part).width + 28;
+            draw_pill(surf, std::max(12, surf.width - pw - 14), 10 + line * 30, 26, FontStyle::Sans, 13, true, part,
+                      rgba(26, 18, 28, 235), rgba(215, 175, 95, 235), rgba(250, 230, 180));
+        }
     }
 }
 

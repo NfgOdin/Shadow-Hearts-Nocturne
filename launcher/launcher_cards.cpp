@@ -489,7 +489,7 @@ void LauncherApp::render_card_album(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                         card_music_scanned_ = false;
                         sync_card_music(false);
                         if (card_music_tracks_.empty()) {
-                            show_toast("Drop .mp3 or .wav tracks into assets/cards/music/ to play custom Card Game music!");
+                            show_toast(nocturne::i18n::tr("launcher.toast.music_drop", "Put .mp3 or .wav files in assets/cards/music/ to play your own music"));
                         }
                     }
                 });
@@ -497,9 +497,9 @@ void LauncherApp::render_card_album(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                 col_rgba(26, 20, 40, 0.90f), with_a(pal.border, 0.65f), pal.accent, false, [this]() {
                     sync_card_music(true);
                     if (!audio_.current_music_name().empty()) {
-                        show_toast("Now Playing: " + audio_.current_music_name());
+                        show_toast(nocturne::i18n::tr_fmt("launcher.toast.now_playing", "Now playing: {0}", {audio_.current_music_name()}));
                     } else {
-                        show_toast("Drop .mp3 or .wav files into assets/cards/music/!");
+                        show_toast(nocturne::i18n::tr("launcher.toast.music_drop", "Put .mp3 or .wav files in assets/cards/music/ to play your own music"));
                     }
                 });
     {
@@ -930,7 +930,7 @@ void LauncherApp::render_card_deck_builder(ID2D1RenderTarget *rt, D2D1_RECT_F ar
                         with_a(rcol, in_deck > 0 ? 0.85f : 0.42f), rcol, false, [this, def]() {
                             auto &dk = card_collection_.active_deck;
                             if (static_cast<int>(dk.size()) >= card_game::kDeckSize) {
-                                show_toast("Deck is full (20/20). Remove a card on the right first.");
+                                show_toast(nocturne::i18n::tr("launcher.toast.deck_full", "The deck is full (20/20). Remove a card on the right first."));
                                 return;
                             }
                             dk.push_back(def.id);
@@ -988,7 +988,7 @@ void LauncherApp::render_card_deck_builder(ID2D1RenderTarget *rt, D2D1_RECT_F ar
                 "Auto-Fill Owned", col_rgba(32, 24, 48, 0.92f), pal.border, pal.accent, false, [this]() {
                     card_collection_.active_deck = card_game::build_auto_deck(card_collection_);
                     card_collection_.save();
-                    show_toast("Auto-filled " + std::to_string(card_collection_.active_deck.size()) + "/20 owned cards.");
+                    show_toast(nocturne::i18n::tr_fmt("launcher.toast.deck_filled", "Deck filled with your own cards ({0}/20)", {std::to_string(card_collection_.active_deck.size())}));
                 });
     draw_button(rt, "deck_clear", D2D1::RectF(right_box.left + 18 + bw2, by, right_box.right - 10, by + 30.0f),
                 "Clear Deck", col_rgba(40, 20, 28, 0.90f), pal.border, pal.text_dim, false, [this]() {
@@ -1311,7 +1311,7 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
                 card_duel_use_trial_ ? "Trial Deck" : "Custom 20",
                 col_rgba(26, 20, 38, 0.88f), pal.border, pal.accent, false, [this, dv]() {
                     if (card_duel_use_trial_ && !dv.valid) {
-                        show_toast("Build a valid 20-card deck from RPG drops first to switch off Trial Deck.");
+                        show_toast(nocturne::i18n::tr("launcher.toast.deck_trial", "Build a valid 20-card deck from cards found in the games first to switch off the Trial Deck"));
                         return;
                     }
                     card_duel_use_trial_ = !card_duel_use_trial_;
@@ -2726,8 +2726,7 @@ void LauncherApp::render_card_inspector(ID2D1RenderTarget *rt, float w, float h,
                         show_toast(v.error);
                     } else {
                         card_collection_.save();
-                        show_toast("Added " + def->name + " to your 20-Card Deck (" +
-                                   std::to_string(card_collection_.active_deck.size()) + "/20)!");
+                        show_toast(nocturne::i18n::tr_fmt("launcher.toast.deck_added", "Added {0} to your deck ({1}/20)", {def->name, std::to_string(card_collection_.active_deck.size())}));
                     }
                 });
 }

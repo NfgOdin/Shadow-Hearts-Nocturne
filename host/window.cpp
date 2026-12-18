@@ -11,6 +11,7 @@
 #include "fmv_player.hpp"
 #include "hires_sleep.hpp"
 #include "i18n.hpp"
+#include "toast_text.hpp"
 #include "cheat_engine.hpp"
 #include "mod_engine.hpp"
 #include "mod_overlays.hpp"
@@ -167,7 +168,7 @@ std::string g_speed_title;
 std::string g_game_title = "Shadow Hearts: Covenant";  // overridden by PS2_WINDOW_TITLE if set
 bool g_title_perf = false;
 std::string g_notice_text;
-const char *const kStartNotice = "F1 = Menu";  // brief hint in titlebar for the first 30 s
+std::string start_notice() { return nocturne::i18n::tr("toast.boot_menu", "F1 = Menu"); }  // brief hint in titlebar for the first 30 s
 Uint32 g_notice_until = 0;
 // A short tone mixed into the game's sound says that a key worked, which the title cannot do in full screen. 0 none, else the kind of
 // the message (1 saved, 2 loaded, 3 report written, 4 trouble, 5 achievement, 6-10 menu). PS2_NO_BEEP=1 turns it off.
@@ -869,7 +870,7 @@ void load_keys() {
                      (body.find("\"available_editions\"") == std::string::npos &&
                       body.find("\"undub\"") != std::string::npos));
                 g_dc_badge = is_undub ? "Director's Cut (UnDub)" : "Director's Cut";
-                set_notice("Shadow Hearts: Covenant — " + g_dc_badge + " Active");
+                set_notice(nocturne::i18n::tr_fmt("toast.dc_active", "{0} is active", {"Shadow Hearts: Covenant, " + g_dc_badge}));
             }
         } else if (nocturne::active_ps2_game() == nocturne::Ps2GameProfile::Sh2) {
             const std::filesystem::path cnf_cands[] = {
@@ -885,7 +886,7 @@ void load_keys() {
                     cbody.find("SLPM_732.14") != std::string::npos || cbody.find("SLPM_732.15") != std::string::npos ||
                     cbody.find("SLPM_658.88") != std::string::npos) {
                     g_dc_badge = "Director's Cut (JP)";
-                    set_notice("Shadow Hearts II: Director's Cut (JP) Active");
+                    set_notice(nocturne::i18n::tr_fmt("toast.dc_active", "{0} is active", {"Shadow Hearts II: Director's Cut (JP)"}));
                     break;
                 }
             }
@@ -986,7 +987,7 @@ void show_key_card(const char *why) {
     g_card.text = keymap::card_text(g_keys);
     if (!g_keys_path.empty())
         g_card.text += "\nTo change keys: \"Change keys\" in the quick menu, or edit this file (the game reads it again when you come back):\n" + g_keys_path + "\n";
-    if (g_notice_text == kStartNotice) {
+    if (g_notice_text == start_notice()) {
         g_notice_text.clear();
         refresh_title();
     }
@@ -1203,7 +1204,7 @@ void poll_port(int port) {
             if (!g_experimental_beta.load(std::memory_order_relaxed)) {
                 // Turbo is gated behind Experimental / Beta Features
             } else if (g_coop.active()) {
-                g_note_text = "Turbo disabled in Co-op";
+                g_note_text = nocturne::i18n::tr("toast.turbo_coop", "Fast-Forward is off in co-op");
                 g_note_until = SDL_GetTicks() + 1400;
                 menu_paint(false);
             } else {
@@ -1212,8 +1213,7 @@ void poll_port(int port) {
                 g_last.store(0, std::memory_order_relaxed);
                 if (!g_menu.is_open()) {
                     const int m = g_turbo_speed.load(std::memory_order_relaxed);
-                    const std::string spd = m <= 0 ? std::string("Max") : (m == 15 ? std::string("1.5x") : (std::to_string(m) + "x"));
-                    g_note_text = next ? ("Fast-Forward ON (" + spd + ")") : "Fast-Forward OFF";
+                    g_note_text = nocturne::toast::fast_forward(next, m);
                     g_note_until = SDL_GetTicks() + 1400;
                     menu_paint(false);
                 }
@@ -1681,7 +1681,7 @@ void cycle_look(int step = 1) {
     g_look = (g_look + step + keymap::kLookCount) % keymap::kLookCount;
     g_keys.look = g_look;
     ps2::set_video_options(static_cast<std::uint32_t>(g_look));
-    g_notice_text = std::string("Picture look (F2): ") + keymap::look_name(g_look);
+    g_notice_text = nocturne::toast::setting(nocturne::i18n::tr("qm.graphics.look", "Picture Filter"), nocturne::toast::picture_look(g_look));
     g_notice_until = SDL_GetTicks() + 4000;
     refresh_title();
     std::fprintf(stderr, "[video] picture look %d: %s\n", g_look, keymap::look_name(g_look));
@@ -2563,7 +2563,7 @@ void open_menu(const char *why) {
     g_menu_opened_ticks = SDL_GetTicks();
     SDL_SetRelativeMouseMode(SDL_FALSE);  // the pointer can click the entries
     SDL_ShowCursor(SDL_ENABLE);
-    if (g_notice_text == kStartNotice) {
+    if (g_notice_text == start_notice()) {
         g_notice_text.clear();
         refresh_title();
     }
@@ -2652,22 +2652,22 @@ void take_manual_screenshot() {
     std::vector<std::uint32_t> rgba;
     std::uint32_t w = 0, h = 0;
     if (!capture_clean_game_frame(rgba, w, h)) {
-        set_notice("Screenshot failed: no game picture yet");
+        set_notice(nocturne::i18n::tr("toast.shot_no_picture", "Screenshot failed: no game picture yet"));
         if (g_beep_on) g_beep_request = 4;
         return;
     }
     std::filesystem::path saved;
     screenshot::save_game_async(std::move(rgba), w, h, &saved, active_screenshot_aspect());
     if (saved.empty()) {
-        set_notice("Screenshot failed: could not write PNG");
+        set_notice(nocturne::i18n::tr("toast.shot_no_write", "Screenshot failed: could not write the PNG file"));
         if (g_beep_on) g_beep_request = 4;
         return;
     }
     const std::string fname = ps2::os::utf8(saved.filename());
-    set_notice("Screenshot saved: " + fname);
+    set_notice(nocturne::i18n::tr_fmt("toast.shot_saved_as", "Screenshot saved: {0}", {fname}));
     if (g_beep_on) g_beep_request = 1;
     if (!g_menu.is_open()) {
-        g_note_text = "Screenshot saved";
+        g_note_text = nocturne::i18n::tr("toast.shot_saved", "Screenshot saved");
         g_note_until = SDL_GetTicks() + 2000;
         menu_paint(false);
     }
@@ -2932,7 +2932,7 @@ void poll_achievements_emulation() {
                         : static_cast<int>(cards::CardCategory::Npc);
                     const auto drop = s_ps2_cards.roll_single_card(sg, 1, "Achievement: " + u, {}, cat, false);
                     if (const auto *def = cards::find_card_def(drop.card_id)) {
-                        queue_emu_notice("Soul Tarot Earned! [" + cards::variant_label(drop.rarity, drop.foil) + "] " + def->name);
+                        queue_emu_notice(nocturne::i18n::tr_fmt("toast.card_earned", "Soul Tarot earned! [{0}] {1}", {cards::variant_label(drop.rarity, drop.foil), def->name}));
                     }
                 }
             }
@@ -2969,7 +2969,7 @@ void poll_achievements_emulation() {
                             : static_cast<int>(cards::CardCategory::Beast);
                         const auto drop = s_ps2_cards.roll_single_card(sg, 0, "Battle Drop", {}, bcat, false);
                         if (const auto *def = cards::find_card_def(drop.card_id)) {
-                            queue_emu_notice("Soul Tarot Drop! [" + cards::variant_label(drop.rarity, drop.foil) + "] " + def->name);
+                            queue_emu_notice(nocturne::i18n::tr_fmt("toast.card_drop", "Soul Tarot card found! [{0}] {1}", {cards::variant_label(drop.rarity, drop.foil), def->name}));
                         }
                     }
                 } else if (cur_bw < s_ps2_prev_bw) {
@@ -3289,8 +3289,7 @@ void apply_new_scale(int new_scale) {
     }
 #endif
     redraw_behind_menu(scale_before);
-    set_notice("Resolution " + std::to_string(g_scale_next) + "x (~" + quickmenu::Menu::format_bytes(estimate_scale_vram(g_scale_next)) + ")" +
-               (g_scale_next == g_scale_now ? " (active now)" : " - applies on next start"));
+    set_notice(nocturne::toast::next_start(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.scale", "Internal Resolution Scale"), std::to_string(g_scale_next) + "x (~" + quickmenu::Menu::format_bytes(estimate_scale_vram(g_scale_next)) + ")"), g_scale_next != g_scale_now));
     std::fprintf(stderr, "[menu] resolution %dx (this run: %dx, GPU safe max: %dx)\n", g_scale_next, g_scale_now, max_s);
 }
 
@@ -3307,9 +3306,9 @@ void set_active_save_slot(int slot, bool show_pill) {
     save_setting("save_slot", std::to_string(g_save_slot), "save slot");
     if (show_pill) {
         const ps2::SaveSlotInfo info = ps2::quick_slot_info(g_save_slot);
-        std::string msg = "Save Slot " + std::to_string(g_save_slot);
-        if (!info.exists) msg += " (Empty)";
-        else if (!info.area.empty()) msg += " (" + info.area + (info.max_level > 0 ? (" Lv" + std::to_string(info.max_level)) : "") + ")";
+        std::string msg = nocturne::i18n::tr_fmt("toast.save_slot", "Save Slot {0}", {std::to_string(g_save_slot)});
+        if (!info.exists) msg += " (" + nocturne::i18n::tr("qm.saves.empty", "Empty Slot") + ")";
+        else if (!info.area.empty()) msg += " (" + info.area + (info.max_level > 0 ? (" " + nocturne::i18n::tr_fmt("qm.saves.level", "Lv {0}", {std::to_string(info.max_level)})) : "") + ")";
         set_notice(msg);
         if (!g_menu.is_open()) {
             g_note_text = msg;
@@ -3523,7 +3522,7 @@ void apply_graphics_preset(int idx) {
 #endif
     const bool needs_restart = (g_scale_next != g_scale_now) || (g_gpu_api_next != g_gpu_api_now) ||
                                (g_sharp_next != g_sharp_now) || (g_sharp_3d_next != g_sharp_3d_now) || hwgs_needs_restart;
-    set_notice(std::string("Applied preset: ") + p.name + (needs_restart ? " (some options apply on next start)" : " (all active now)"));
+    set_notice(nocturne::i18n::tr_fmt("launcher.settings.preset_toast", "Applied preset: {0}", {nocturne::toast::ps2_preset(idx)}) + (needs_restart ? " (" + nocturne::i18n::tr("toast.preset_next", "some options apply on the next start") + ")" : std::string()));
     std::fprintf(stderr, "[menu] applied preset %s (scale=%dx, api=%s, present=%s)\n",
                  p.name, g_scale_next, g_gpu_api_next.c_str(), g_present_mode.c_str());
 }
@@ -3566,9 +3565,9 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
                 if (g_coop.active()) {
                     g_coop.set_local_mod_manifest(g_mod_engine.coop_gameplay_hash(), g_mod_engine.coop_gameplay_summary());
                 }
-                msg = m.name + (m.enabled ? ": ON" : ": OFF");
-                if (m.file_count > 0) msg += " (restart needed for Layer 1 file overrides)";
-                else if (m.patch_count > 0 || m.script_count > 0) msg += " (applied live)";
+                msg = nocturne::toast::setting(m.name, m.enabled);
+                if (m.file_count > 0) msg += " " + nocturne::i18n::tr("qm.mods.restart", "(files need a restart)");
+                else if (m.patch_count > 0 || m.script_count > 0) msg += " " + nocturne::i18n::tr("toast.mod_live", "(active right away)");
             }
         }
         if (!msg.empty()) {
@@ -3625,7 +3624,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
                 auto &m = g_installed_mods[static_cast<std::size_t>(midx)];
                 mod_engine::reset_mod_settings(m.settings);
                 g_mod_engine.apply_mod_settings_live(m.folder, m.settings, ps2::g_ram, ps2::kRamSize);
-                msg = "Reset " + m.name + " settings to defaults";
+                msg = nocturne::i18n::tr_fmt("toast.mod_reset", "Reset {0} to its default settings", {m.name});
             }
         }
         if (!msg.empty()) {
@@ -3661,7 +3660,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
     case Command::slot_save: {
         const int s = g_menu.selected_slot();
         if (s == ps2::kAutosaveSlot) {
-            set_notice("Autosave updates automatically on area transitions (save to Slots 0-9 instead)");
+            set_notice(nocturne::i18n::tr("toast.autosave_auto", "The autosave updates by itself when you enter a new area. Save to Slots 0 to 9 instead."));
             menu_paint();
             return;
         }
@@ -3683,7 +3682,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         if (s >= 0) {
             const auto info = ps2::quick_slot_info(s);
             if (!info.exists && !(s == 0 && !ps2::quick_newest_state().empty())) {
-                set_notice(s == ps2::kAutosaveSlot ? "No area autosave yet" : ("Slot " + std::to_string(s) + " is empty"));
+                set_notice(s == ps2::kAutosaveSlot ? nocturne::i18n::tr("qm.saves.no_auto", "No Autosave Yet") : nocturne::i18n::tr_fmt("toast.slot_empty", "{0} is empty", {nocturne::i18n::tr_fmt("qm.common.slot", "Slot {0}", {std::to_string(s)})}));
                 if (g_beep_on) g_beep_request = 4;
                 menu_paint();
                 return;
@@ -3696,10 +3695,10 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
     case Command::slot_delete: {
         const int s = g_menu.selected_slot();
         if (s >= 0) {
-            const std::string lbl = (s == ps2::kAutosaveSlot) ? "Autosave" : ("Slot " + std::to_string(s));
+            const std::string lbl = (s == ps2::kAutosaveSlot) ? nocturne::i18n::tr("qm.saves.area_auto", "Area Autosave") : nocturne::i18n::tr_fmt("qm.common.slot", "Slot {0}", {std::to_string(s)});
             const auto info = ps2::quick_slot_info(s);
             if (!info.exists) {
-                set_notice(lbl + " is already empty");
+                set_notice(nocturne::i18n::tr_fmt("toast.already_empty", "{0} is already empty", {lbl}));
                 break;
             }
             if (!g_menu.arm_slot_delete()) {
@@ -3709,7 +3708,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
             }
             if (ps2::quick_delete_slot(s)) {
                 g_cached_thumb_slot = -1;
-                set_notice("Deleted " + lbl);
+                set_notice(nocturne::i18n::tr_fmt("toast.deleted", "Deleted {0}", {lbl}));
                 if (g_beep_on) g_beep_request = 3;
             }
         }
@@ -3823,13 +3822,13 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
             const std::filesystem::path abs_md = std::filesystem::absolute(md_path, aec);
             const std::string display_md = ps2::os::utf8(aec ? md_path : abs_md);
             g_menu.open_bug_snapshot_result(true, display_md, snap.screenshot_filename, copied);
-            set_notice("Bug Snapshot saved -> bug_reports/" + stem + ".md");
+            set_notice(nocturne::i18n::tr_fmt("toast.bug_saved", "Bug Snapshot saved: bug_reports/{0}.md", {stem}));
             if (g_beep_on) g_beep_request = 1;
             menu_paint();
         } else {
             g_menu.open_bug_snapshot_result(false, "", "", false,
                 "Could not write to bug_reports/ folder — check folder permissions.");
-            set_notice("Bug Snapshot failed: could not write to bug_reports/");
+            set_notice(nocturne::i18n::tr("qm.bug.write_failed", "Could not write to the bug_reports/ folder."));
             if (g_beep_on) g_beep_request = 4;
             menu_paint();
         }
@@ -3853,12 +3852,12 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
             }
         }
         ingame_bug::open_bug_reports_folder(newest_md.empty() ? bug_dir : newest_md);
-        set_notice("Opened bug_reports/ in Explorer");
+        set_notice(nocturne::i18n::tr("toast.bug_folder", "Opened the bug_reports folder"));
         break;
     }
     case Command::bug_open_github: {
         ingame_bug::open_github_bug_form();
-        set_notice("Opened GitHub Bug Report form in browser");
+        set_notice(nocturne::i18n::tr("toast.bug_form", "Opened the GitHub bug form in your browser"));
         break;
     }
     case Command::experimental_beta: {
@@ -3932,7 +3931,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         break;
     case Command::scale_pow2: {
         if (g_scale_locked) {
-            set_notice("The resolution is set by PS2_SCALE; remove it to choose here");
+            set_notice(nocturne::toast::env_locked(nocturne::i18n::tr("launcher.settings.scale", "Internal Resolution Scale"), "PS2_SCALE"));
             break;
         }
         const int max_s = max_scale_limit();
@@ -3949,7 +3948,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
     }
     case Command::scale_custom_begin:
         if (g_scale_locked) {
-            set_notice("The resolution is set by PS2_SCALE; remove it to choose here");
+            set_notice(nocturne::toast::env_locked(nocturne::i18n::tr("launcher.settings.scale", "Internal Resolution Scale"), "PS2_SCALE"));
             break;
         }
         g_menu.begin_scale_input(g_scale_next);
@@ -3959,7 +3958,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_keys.adaptive_scale = g_adaptive_scale ? 1 : 0;
         save_setting("adaptive_scale", g_adaptive_scale ? "on" : "off", "adaptive battle scale");
         if (!g_adaptive_scale) tick_adaptive_scale();
-        set_notice(std::string("Adaptive resolution: ") + (g_adaptive_scale ? "on (auto step-down under heavy GPU load)" : "off"));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.adaptive", "Adaptive Battle Scale"), g_adaptive_scale));
         break;
     case Command::present_mode: {
 #ifdef PS2_GPU
@@ -3976,32 +3975,31 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
                 ps2::gs::gpu::set_present_mode(g_present_mode);
                 g_keys.present_mode = g_present_mode;
                 save_setting("present_mode", g_present_mode, "VSync / Present mode");
-                set_notice("VSync / Present mode: " + g_present_mode);
+                set_notice(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.vsync", "VSync / Present Mode"), nocturne::toast::vsync_mode(g_present_mode)));
                 break;
             }
         }
 #endif
-        set_notice("VSync / Present mode is only adjustable on WebGPU");
+        set_notice(nocturne::i18n::tr("toast.webgpu_only", "VSync can only be changed with the WebGPU renderer"));
         break;
     }
     case Command::look: cycle_look(step); break;
     case Command::sharp_2d:
         if (g_sharp_locked) {
-            set_notice("Text and menus are set by PS2_SHARP_2D; remove it to choose here");
+            set_notice(nocturne::toast::env_locked(nocturne::i18n::tr("launcher.settings.sharp_2d", "2D Text & UI Filtering"), "PS2_SHARP_2D"));
             break;
         }
         g_sharp_next = (g_sharp_next + step + 4) % 4;
         g_keys.sharp_2d = g_sharp_next;
         rewrite_keys_file([](const std::string &t) { return keymap::with_sharp_2d(t, g_sharp_next); }, "2D art filter");
-        set_notice(std::string("Text and menus: ") + keymap::sharp_2d_word(g_sharp_next) + (g_sharp_next == g_sharp_now ? "" : ", used when the game starts the next time"));
+        set_notice(nocturne::toast::next_start(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.sharp_2d", "2D Text & UI Filtering"), nocturne::toast::sharp_2d(g_sharp_next)), g_sharp_next != g_sharp_now));
         std::fprintf(stderr, "[menu] 2D art %s for the next start (this run: %s)\n", keymap::sharp_2d_word(g_sharp_next), keymap::sharp_2d_word(g_sharp_now));
         break;
     case Command::sharp_3d:
         g_sharp_3d_next = !g_sharp_3d_next;
         g_keys.sharp_3d = g_sharp_3d_next ? 1 : 0;
         save_setting("sharp_3d", g_sharp_3d_next ? "on" : "off", "sharp 3D textures");
-        set_notice(std::string("Sharp-Bilinear 3D Textures: ") + (g_sharp_3d_next ? "on" : "off") +
-                   (g_sharp_3d_next == g_sharp_3d_now ? "" : " (applies on next start)"));
+        set_notice(nocturne::toast::next_start(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.sharp_3d", "Sharp-Bilinear 3D Textures"), g_sharp_3d_next), g_sharp_3d_next != g_sharp_3d_now));
         break;
     case Command::anisotropy: {
         static constexpr int kLevels[4] = {1, 4, 8, 16};
@@ -4013,7 +4011,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_keys.anisotropy = g_anisotropy;
         apply_video_params();
         save_setting("anisotropy", std::to_string(g_anisotropy) + "x", "anisotropic filtering");
-        set_notice(g_anisotropy <= 1 ? "Anisotropic Filtering: Off (1x)" : ("Anisotropic Filtering: " + std::to_string(g_anisotropy) + "x"));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.anisotropy", "Anisotropic Texture Filtering"), g_anisotropy <= 1 ? nocturne::i18n::tr("launcher.common.off", "Off") : std::to_string(g_anisotropy) + "x"));
         break;
     }
     case Command::fsr_upscale: {
@@ -4022,7 +4020,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         apply_video_params();
         static const char *const kW[3] = {"off", "quality", "ultra"};
         save_setting("fsr_upscale", kW[g_fsr_upscale], "AMD FSR 1.0 upscaling");
-        set_notice(g_fsr_upscale == 2 ? "AMD FSR 1.0: Ultra (EASU+RCAS)" : (g_fsr_upscale == 1 ? "AMD FSR 1.0: Quality (EASU+RCAS)" : "AMD FSR 1.0: Off"));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.fsr", "AMD FSR 1.0 Spatial Upscaling"), g_fsr_upscale == 2 ? nocturne::i18n::tr("opt.ultra", "Ultra") : g_fsr_upscale == 1 ? nocturne::i18n::tr("opt.quality", "Quality") : nocturne::i18n::tr("launcher.common.off", "Off")));
         break;
     }
     case Command::cas_sharpen:
@@ -4037,7 +4035,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         apply_video_params();
         static const char *const kW[3] = {"off", "fast", "quality"};
         save_setting("aa_mode", kW[g_aa_mode], "FXAA anti-aliasing");
-        set_notice(g_aa_mode == 2 ? "FXAA Anti-Aliasing: Quality" : (g_aa_mode == 1 ? "FXAA Anti-Aliasing: Fast" : "FXAA Anti-Aliasing: Off"));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.fxaa", "FXAA Edge Anti-Aliasing"), g_aa_mode == 2 ? nocturne::i18n::tr("opt.quality", "Quality") : g_aa_mode == 1 ? nocturne::i18n::tr("opt.fast", "Fast") : nocturne::i18n::tr("launcher.common.off", "Off")));
         break;
     }
     case Command::lod_bias:
@@ -4064,7 +4062,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         apply_video_params();
         static const char *const kW[3] = {"off", "aperture", "shadow"};
         save_setting("crt_mask", kW[g_crt_mask], "CRT phosphor mask");
-        set_notice(g_crt_mask == 2 ? "CRT Mask: Shadow Mask" : (g_crt_mask == 1 ? "CRT Mask: Aperture Grille" : "CRT Mask: Off"));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.crt", "CRT Phosphor Mask"), g_crt_mask == 2 ? nocturne::i18n::tr("opt.shadow_mask", "Shadow Mask") : g_crt_mask == 1 ? nocturne::i18n::tr("opt.aperture", "Aperture Grille") : nocturne::i18n::tr("launcher.common.off", "Off")));
         break;
     }
     case Command::aspect: {
@@ -4087,8 +4085,8 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         save_setting("aspect", kWords[g_aspect_mode], "aspect ratio");
         if (auto_enabled_hor_plus)
             save_setting("true_widescreen", "on", "true Hor+ widescreen camera");
-        set_notice(std::string("Aspect ratio: ") + kWords[g_aspect_mode] +
-                   (auto_enabled_hor_plus ? " (True Hor+ ON)" : ""));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.aspect", "Aspect Ratio"), nocturne::toast::aspect(g_aspect_mode)) +
+                   (auto_enabled_hor_plus ? " (" + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.true_ws", "True Hor+ Widescreen Camera"), true) + ")" : std::string()));
         break;
     }
     case Command::true_widescreen:
@@ -4096,40 +4094,37 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_keys.true_widescreen = g_true_widescreen ? 1 : 0;
         apply_video_params();
         save_setting("true_widescreen", g_true_widescreen ? "on" : "off", "true Hor+ widescreen camera");
-        set_notice(std::string("True Hor+ Widescreen Camera: ") + (g_true_widescreen ? "ON" : "OFF"));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.true_ws", "True Hor+ Widescreen Camera"), g_true_widescreen));
         break;
     case Command::fmv_keep_43:
         g_fmv_keep_43 = !g_fmv_keep_43;
         g_keys.fmv_keep_43 = g_fmv_keep_43 ? 1 : 0;
         apply_video_params();
         save_setting("fmv_keep_43", g_fmv_keep_43 ? "on" : "off", "keep FMVs 4:3");
-        set_notice(std::string("[BETA] Keep FMVs in 4:3: ") + (g_fmv_keep_43 ? "ON" : "OFF"));
+        set_notice("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.fmv_keep_43", "Keep FMVs in 4:3 Aspect"), g_fmv_keep_43));
         break;
     case Command::arachnophobia:
         g_arachnophobia = !g_arachnophobia;
         g_keys.arachnophobia = g_arachnophobia ? 1 : 0;
         apply_arachnophobia();
         save_setting("arachnophobia", g_arachnophobia ? "on" : "off", "arachnophobia mode");
-        set_notice("[BETA] " + nocturne::i18n::tr("launcher.settings.arachnophobia", "Arachnophobia Mode") + ": " +
-                   (g_arachnophobia ? nocturne::i18n::tr("qm.common.on", "ON") : nocturne::i18n::tr("qm.common.off", "OFF")));
+        set_notice("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.arachnophobia", "Arachnophobia Mode"), g_arachnophobia));
         break;
     case Command::foliage_sway:
         g_foliage_sway = !g_foliage_sway;
         g_keys.foliage_sway = g_foliage_sway ? 1 : 0;
         apply_foliage_sway();
         save_setting("foliage_sway", g_foliage_sway ? "on" : "off", "foliage sway");
-        set_notice("[BETA] " + nocturne::i18n::tr("launcher.settings.foliage_sway", "Foliage Sway") + ": " +
-                   (g_foliage_sway ? nocturne::i18n::tr("qm.common.on", "ON") : nocturne::i18n::tr("qm.common.off", "OFF")));
+        set_notice("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.foliage_sway", "Foliage Sway"), g_foliage_sway));
         break;
     case Command::fmv_upscale: {
         static const char *const kFmvKeys[4] = {"off", "standard", "strong", "cinema"};
-        static const char *const kFmvLabels[4] = {"Off", "Standard", "Strong", "Cinema (2-Pass)"};
         g_fmv_upscale = (g_fmv_upscale + (step < 0 ? 3 : 1)) % 4;
         g_keys.fmv_upscale = g_fmv_upscale;
         if (g_fmv_upscale == 0) g_fmv_split_pos = 0;
         apply_video_params();
         save_setting("fmv_upscale", kFmvKeys[g_fmv_upscale], "real-time FMV enhancer");
-        set_notice(std::string("[BETA] Real-Time FMV Enhancer: ") + kFmvLabels[g_fmv_upscale]);
+        set_notice("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.fmv_upscale", "Real-Time FMV Enhancer"), nocturne::toast::fmv_enhancer(g_fmv_upscale)));
         break;
     }
     case Command::fmv_deblock:
@@ -4137,19 +4132,19 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_keys.fmv_deblock = g_fmv_deblock;
         apply_video_params();
         save_setting("fmv_deblock", std::to_string(g_fmv_deblock), "FMV deblock strength");
-        set_notice("[BETA] FMV Deblock Strength: " + std::to_string(g_fmv_deblock) + "%");
+        set_notice("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.fmv_deblock", "FMV Deblock Strength"), std::to_string(g_fmv_deblock) + "%"));
         break;
     case Command::fmv_sharpness:
         g_fmv_sharpness = std::clamp(g_fmv_sharpness + (step < 0 ? -5 : 5), 0, 100);
         g_keys.fmv_sharpness = g_fmv_sharpness;
         apply_video_params();
         save_setting("fmv_sharpness", std::to_string(g_fmv_sharpness), "FMV detail sharpness");
-        set_notice("[BETA] FMV Detail Sharpness: " + std::to_string(g_fmv_sharpness) + "%");
+        set_notice("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.fmv_sharpness", "FMV Detail Sharpness"), std::to_string(g_fmv_sharpness) + "%"));
         break;
     case Command::fmv_split_preview:
         if (g_fmv_upscale <= 0 && g_fmv_upscale_env <= 0) {
             g_fmv_split_pos = 0;
-            set_notice("[BETA] Enable Real-Time FMV Enhancer first to use Split-Screen Compare");
+            set_notice("[BETA] " + nocturne::i18n::tr("qm.graphics.fmv_split_need_enh", "Enable FMV Enhancer First"));
         } else {
             if (from_choose) {
                 g_fmv_split_pos = (g_fmv_split_pos > 0) ? 0 : 50;
@@ -4159,9 +4154,8 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
                 g_fmv_split_pos = (g_fmv_split_pos == 0) ? 50 : std::min(g_fmv_split_pos + 5, 95);
             }
             apply_video_params();
-            set_notice(g_fmv_split_pos > 0
-                ? ("[BETA] FMV Split-Screen Compare: " + std::to_string(g_fmv_split_pos) + "% (Left: Native | Right: Enhanced)")
-                : "[BETA] FMV Split-Screen Compare: OFF");
+            set_notice("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("qm.graphics.fmv_split", "FMV Split-Screen Compare"), g_fmv_split_pos > 0
+                ? std::to_string(g_fmv_split_pos) + "%, " + nocturne::i18n::tr("qm.graphics.fmv_split_sides", "Native | Enhanced") : nocturne::i18n::tr("launcher.common.off", "Off")));
         }
         break;
     case Command::gameplay_60fps: {
@@ -4169,14 +4163,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_gameplay_60fps.store(next60, std::memory_order_relaxed);
         g_keys.gameplay_60fps = next60 ? 1 : 0;
         save_setting("gameplay_60fps", next60 ? "on" : "off", "60 FPS gameplay [BETA]");
-        const auto prof = nocturne::active_ps2_game();
-        if (prof == nocturne::Ps2GameProfile::Sh3) {
-            set_notice(std::string("[BETA] 60 FPS Gameplay: ") + (next60 ? "ON (From the New World — FMV-safe)" : "OFF (Stock 30 FPS)"));
-        } else if (prof == nocturne::Ps2GameProfile::Sh2) {
-            set_notice(std::string("[BETA] 60 FPS Gameplay: ") + (next60 ? "ON (Covenant — FMV-safe)" : "OFF (Stock 30 FPS)"));
-        } else {
-            set_notice(std::string("[BETA] 60 FPS Gameplay: ") + (next60 ? "ON (Active in Covenant & From the New World)" : "OFF"));
-        }
+        set_notice("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.gameplay_60fps", "60 FPS Gameplay"), next60));
         break;
     }
     case Command::force_bilinear_3d:
@@ -4184,35 +4171,34 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_keys.force_bilinear_3d = g_force_bilinear_3d ? 1 : 0;
         apply_video_params();
         save_setting("force_bilinear_3d", g_force_bilinear_3d ? "on" : "off", "forced bilinear 3D");
-        set_notice(std::string("Forced Bilinear 3D Filtering: ") + (g_force_bilinear_3d ? "ON" : "OFF"));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.force_bilinear_3d", "Forced Bilinear 3D Filtering"), g_force_bilinear_3d));
         break;
     case Command::ssaa_downsample:
         g_ssaa_downsample = !g_ssaa_downsample;
         g_keys.ssaa_downsample = g_ssaa_downsample ? 1 : 0;
         apply_video_params();
         save_setting("ssaa_downsample", g_ssaa_downsample ? "on" : "off", "Lanczos-2 SSAA downsample");
-        set_notice(std::string("[BETA] Lanczos-2 SSAA Downsampling: ") + (g_ssaa_downsample ? "ON" : "OFF"));
+        set_notice("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.ssaa_downsample", "Lanczos-2 SSAA Downsampling"), g_ssaa_downsample));
         break;
     case Command::nfg_hwgs:
         g_nfg_hwgs = !g_nfg_hwgs;
         g_keys.nfg_hwgs = g_nfg_hwgs ? 1 : 0;
         save_setting("nfg_hwgs", g_nfg_hwgs ? "on" : "off", "Hardware GS (NFG-HWGS)");
-        set_notice(std::string("[BETA] Hardware GS (NFG-HWGS): ") + (g_nfg_hwgs ? "ON (next start)" : "OFF (next start)"));
+        set_notice(nocturne::toast::next_start("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.nfg_hwgs", "Hardware GS (NFG-HWGS)"), g_nfg_hwgs)));
         break;
     case Command::nfg_hwgs_msaa:
         g_nfg_hwgs_msaa = (g_nfg_hwgs_msaa == 1) ? 2 : (g_nfg_hwgs_msaa == 2) ? 4 : 1;  // 1x, 2x, 4x
         g_keys.nfg_hwgs_msaa = g_nfg_hwgs_msaa;
         save_setting("nfg_hwgs_msaa", std::to_string(g_nfg_hwgs_msaa), "Hardware GS MSAA");
-        set_notice(std::string("[BETA] Hardware GS MSAA: ") + (g_nfg_hwgs_msaa == 4 ? "4x MSAA (next start)" : g_nfg_hwgs_msaa == 2 ? "2x MSAA (next start)" : "1x (next start)"));
+        set_notice(nocturne::toast::next_start("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.nfg_hwgs_msaa", "Hardware GS MSAA"), std::to_string(g_nfg_hwgs_msaa <= 1 ? 1 : g_nfg_hwgs_msaa) + "x")));
         break;
     case Command::hud_anchor: {
         static const char *const kWords[3] = {"off", "ultrawide", "on"};
-        static const char *const kLabels[3] = {"Off (Stretched HUD)", "Ultrawide Only (21:9 / 32:9)", "All Widescreen (16:10+)"};
         g_hud_anchor_mode = (g_hud_anchor_mode + step % 3 + 3) % 3;
         g_keys.hud_anchor = g_hud_anchor_mode;
         apply_video_params();
         save_setting("hud_anchor", kWords[g_hud_anchor_mode], "2D HUD & Judgment Ring anchor");
-        set_notice(std::string("2D HUD & Ring Pillar-Anchor: ") + kLabels[g_hud_anchor_mode]);
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.hud_anchor", "2D HUD & Judgment Ring Pillar-Anchor"), g_hud_anchor_mode == 2 ? nocturne::i18n::tr("opt.all_wide", "All Wide") : g_hud_anchor_mode == 1 ? nocturne::i18n::tr("opt.ultrawide", "Ultrawide") : nocturne::i18n::tr("launcher.common.off", "Off")));
         break;
     }
     case Command::brightness:
@@ -4286,12 +4272,12 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_toast_theme = (g_toast_theme + step % kThemes + kThemes) % kThemes;
         g_keys.toast_theme = g_toast_theme;
         save_setting("toast_theme", achievements::toast_theme_word(g_toast_theme), "toast gradient theme");
-        set_notice(std::string("Toast gradient: ") + achievements::toast_theme_name(g_toast_theme));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("qm.graphics.toast_theme", "Achievement Banner Theme"), nocturne::toast::banner_theme(g_toast_theme)));
         break;
     }
     case Command::gpu_adapter: {
         if (g_gpu_locked) {
-            set_notice("The graphics chip is set by PS2_GPU_ADAPTER; remove it to choose here");
+            set_notice(nocturne::toast::env_locked(nocturne::i18n::tr("qm.graphics.adapter", "Graphics Adapter"), "PS2_GPU_ADAPTER"));
             break;
         }
         std::vector<std::string> choices = {"auto"};
@@ -4308,13 +4294,13 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_gpu_next = choices[idx];
         g_keys.gpu = g_gpu_next;
         rewrite_keys_file([](const std::string &t) { return keymap::with_gpu(t, g_gpu_next); }, "graphics chip");
-        set_notice("Graphics chip: " + gpu_adapter_label(g_gpu_next) + (g_gpu_next == g_gpu_now ? "" : ", used when the game starts the next time"));
+        set_notice(nocturne::toast::next_start(nocturne::toast::setting(nocturne::i18n::tr("qm.graphics.adapter", "Graphics Adapter"), gpu_adapter_label(g_gpu_next)), g_gpu_next != g_gpu_now));
         std::fprintf(stderr, "[menu] graphics chip \"%s\" for the next start (this run: \"%s\")\n", g_gpu_next.c_str(), g_gpu_now.c_str());
         break;
     }
     case Command::gpu_api:
         if (g_gpu_api_locked) {
-            set_notice("The graphics API is set by PS2_GPU_BACKEND; remove it to choose here");
+            set_notice(nocturne::toast::env_locked(nocturne::i18n::tr("launcher.settings.api", "Graphics API (Vulkan / DX12)"), "PS2_GPU_BACKEND"));
             break;
         }
 #ifdef _WIN32
@@ -4322,10 +4308,10 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
                        : (g_gpu_api_next == "vulkan" ? "dx12" : "auto");
         g_keys.gpu_api = g_gpu_api_next;
         rewrite_keys_file([](const std::string &t) { return keymap::with_gpu_api(t, g_gpu_api_next); }, "graphics API");
-        set_notice("Graphics API: " + gpu_api_label(g_gpu_api_next) + (g_gpu_api_next == g_gpu_api_now ? "" : ", used when the game starts the next time"));
+        set_notice(nocturne::toast::next_start(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.api", "Graphics API (Vulkan / DX12)"), gpu_api_label(g_gpu_api_next)), g_gpu_api_next != g_gpu_api_now));
         std::fprintf(stderr, "[menu] graphics API %s for the next start (this run: %s)\n", gpu_api_label(g_gpu_api_next).c_str(), gpu_api_label(g_gpu_api_now).c_str());
 #else
-        set_notice("DirectX 12 is Windows-only; using native " + gpu_api_label(g_gpu_api_now));
+        set_notice(nocturne::i18n::tr_fmt("toast.dx12_windows", "DirectX 12 is for Windows only. Using {0}.", {gpu_api_label(g_gpu_api_now)}));
 #endif
         break;
     case Command::gpu_submit:
@@ -4335,7 +4321,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         ps2::gs::gpu::set_submit_thread_enabled(g_gpu_submit_on);
 #endif
         rewrite_keys_file([](const std::string &t) { return keymap::with_gpu_submit_thread(t, g_gpu_submit_on); }, "async GPU submit");
-        set_notice(std::string("Async GPU submit: ") + (g_gpu_submit_on ? "on" : "off") + " (active now)");
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.gpu_submit", "Async GPU Submit Thread"), g_gpu_submit_on));
         std::fprintf(stderr, "[menu] async GPU submit thread switched %s live\n", g_gpu_submit_on ? "on" : "off");
         break;
     case Command::gpu_binning:
@@ -4345,7 +4331,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         ps2::gs::gpu::set_gpu_binning_enabled(g_gpu_binning_on);
 #endif
         save_setting("gpu_binning", g_gpu_binning_on ? "on" : "off", "GPU tile binning");
-        set_notice(std::string("GPU tile binning: ") + (g_gpu_binning_on ? "on" : "off") + " (active now)");
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.binning", "GPU Tile Binning"), g_gpu_binning_on));
         break;
     case Command::hd_textures:
         g_hd_textures_on = !g_hd_textures_on;
@@ -4354,7 +4340,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         ps2::gs::gpu::set_tex_overrides_enabled(g_hd_textures_on);
 #endif
         save_setting("hd_textures", g_hd_textures_on ? "on" : "off", "HD texture packs");
-        set_notice(std::string("HD Texture Packs: ") + (g_hd_textures_on ? "on" : "off"));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("qm.packs.hd_textures", "HD Texture Packs"), g_hd_textures_on));
         break;
     case Command::hd_fmv:
         g_hd_fmv_on = !g_hd_fmv_on;
@@ -4367,7 +4353,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         }
 #endif
         save_setting("hd_fmv", g_hd_fmv_on ? "on" : "off", "HD FMV cutscenes");
-        set_notice(std::string("HD FMV Cutscenes: ") + (g_hd_fmv_on ? "on" : "off"));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("qm.packs.hd_fmv", "HD Video Packs"), g_hd_fmv_on));
         break;
     case Command::tex_dump:
         g_tex_dump_on = !g_tex_dump_on;
@@ -4376,40 +4362,40 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         ps2::gs::gpu::set_tex_dump_enabled(g_tex_dump_on);
 #endif
         save_setting("tex_dump", g_tex_dump_on ? "on" : "off", "runtime texture dumping");
-        set_notice(std::string("Runtime GPU Texture Dumping: ") + (g_tex_dump_on ? "on -> dumps/textures/" : "off"));
+        set_notice(g_tex_dump_on ? nocturne::i18n::tr("qm.toast.tex_dump_on", "Texture dumping on: new textures go to dumps/textures/") : nocturne::i18n::tr("qm.toast.tex_dump_off", "Texture dumping off"));
         break;
     case Command::fmv_dump:
         g_fmv_dump_on = !g_fmv_dump_on;
         g_keys.fmv_dump = g_fmv_dump_on ? 1 : 0;
         ps2::set_fmv_dump_enabled(g_fmv_dump_on);
         save_setting("fmv_dump", g_fmv_dump_on ? "on" : "off", "FMV stream dumping");
-        set_notice(std::string("FMV Stream Dumping: ") + (g_fmv_dump_on ? "on -> dumps/fmv/" : "off"));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("qm.packs.fmv_dump", "Dump Cutscene Videos"), g_fmv_dump_on) + (g_fmv_dump_on ? " (dumps/fmv/)" : ""));
         break;
     case Command::reload_packs:
 #ifdef PS2_GPU
         ps2::gs::gpu::reload_tex_packs();
 #endif
         fmvplayer::reload();
-        set_notice("Reloading HD texture & FMV packs from mods/...");
+        set_notice(nocturne::i18n::tr("toast.packs_reloading", "Reloading texture and video packs..."));
         break;
     case Command::fast_disc:
         g_fast_disc = !g_fast_disc;
         g_keys.fast_disc = g_fast_disc ? 1 : 0;
         ps2::disc::set_fast_loading(g_fast_disc);
         save_setting("fast_disc", g_fast_disc ? "on" : "off", "fast disc loading (SSD)");
-        set_notice(std::string("Fast disc loading (SSD): ") + (g_fast_disc ? "on" : "off (PS2 DVD speed)"));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.fast_disc", "Fast SSD Disc Loading"), g_fast_disc));
         break;
     case Command::switch_disc: {
         const int count = ps2::disc::disc_count();
         if (count <= 1) {
-            set_notice("Only 1 disc image is mounted");
+            set_notice(nocturne::i18n::tr("toast.disc_one", "Only 1 disc image is mounted"));
         } else {
             const int cur = ps2::disc::active_disc();
             const int next = (cur + (step % count) + count) % count;
             if (ps2::disc::switch_disc_manual(next)) {
-                set_notice("Switched to Disc " + std::to_string(next + 1) + " of " + std::to_string(count));
+                set_notice(nocturne::i18n::tr_fmt("toast.disc_switched", "Switched to Disc {0} of {1}", {std::to_string(next + 1), std::to_string(count)}));
             } else {
-                set_notice("Could not switch to Disc " + std::to_string(next + 1));
+                set_notice(nocturne::i18n::tr_fmt("toast.disc_failed", "Could not switch to Disc {0}", {std::to_string(next + 1)}));
             }
         }
         break;
@@ -4419,7 +4405,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_autosave_on.store(next, std::memory_order_relaxed);
         g_keys.autosave = next ? 1 : 0;
         save_setting("autosave", next ? "on" : "off", "area-transition autosave");
-        set_notice(std::string("Area-Transition Autosave: ") + (next ? "ON" : "OFF"));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.autosave", "Area-Transition Autosave"), next));
         break;
     }
     case Command::turbo_speed: {
@@ -4444,7 +4430,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_keys.turbo_loads = next ? 1 : 0;
         if (!next) g_load_turbo_active.store(false, std::memory_order_relaxed);
         save_setting("turbo_loads", next ? "on" : "off", "turbo load screens");
-        set_notice(std::string("[BETA] Turbo Load Screens: ") + (next ? "ON" : "OFF"));
+        set_notice("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.turbo_loads", "Turbo Load Screens"), next));
         break;
     }
     case Command::stutter_log: {
@@ -4471,7 +4457,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
 #endif
         reopen_audio_device(g_audio_device);
         save_setting("low_latency", next ? "on" : "off", "low-latency ring pro");
-        set_notice(std::string("[BETA] Low-Latency / Ring Pro: ") + (next ? "ON" : "OFF"));
+        set_notice("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.low_latency", "Low-Latency / Ring Pro"), next));
         break;
     }
     case Command::button_icons: {
@@ -4490,7 +4476,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
             g_ring_active.store(false, std::memory_order_relaxed);
         }
         save_setting("turbo_ring_pause", next ? "on" : "off", "auto-pause turbo on Judgment Ring");
-        set_notice(std::string("Auto-Pause Turbo on Judgment Ring: ") + (next ? "ON" : "OFF"));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.turbo_ring", "Auto-Pause Turbo on Judgment Ring"), next));
         break;
     }
     case Command::fullscreen: toggle_fullscreen(); break;
@@ -4499,26 +4485,26 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_keys.perf_hud = g_perf_hud;
         if (g_coop.active()) g_coop.set_debug_telemetry(g_perf_hud != 0);
         save_setting("perf_hud", debug_hud::mode_config_value(g_perf_hud), "debug & performance HUD");
-        set_notice(std::string("Debug HUD (F10): ") + debug_hud::mode_label_en(g_perf_hud));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("qm.graphics.debug_hud", "Debug & Performance HUD (F10)"), nocturne::toast::debug_hud_mode(g_perf_hud)));
         break;
     case Command::ring_hud:
         g_ring_hud = !g_ring_hud;
         g_keys.ring_hud = g_ring_hud ? 1 : 0;
         save_setting("ring_hud", g_ring_hud ? "on" : "off", "battle Judgment Ring HUD");
-        set_notice(std::string("Battle Judgment Ring Streak HUD: ") + (g_ring_hud ? "ON" : "OFF"));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("qm.graphics.ring_hud", "Judgment Ring Streak HUD"), g_ring_hud));
         break;
     case Command::strict_ring:
         g_strict_ring = !g_strict_ring;
         g_keys.strict_ring_challenge = g_strict_ring ? 1 : 0;
         save_setting("strict_ring_challenge", g_strict_ring ? "on" : "off", "strict ring challenge");
-        set_notice(std::string("Strict Ring Challenge Badge: ") + (g_strict_ring ? "ON" : "OFF"));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("qm.graphics.strict_ring", "Strict Ring Challenge"), g_strict_ring));
         break;
     case Command::title_perf:
         g_title_perf = !g_title_perf;
         g_keys.title_perf = g_title_perf ? 1 : 0;
         save_setting("title_perf", g_title_perf ? "on" : "off", "titlebar FPS/perf");
         refresh_title();
-        set_notice(std::string("Titlebar FPS/perf: ") + (g_title_perf ? "on" : "off"));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.title_perf", "Titlebar Performance Telemetry"), g_title_perf));
         break;
     case Command::reset_graphics: {
         g_experimental_beta.store(false, std::memory_order_relaxed);
@@ -4658,7 +4644,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
             s = keymap::with_setting(s, "vignette", "0");
             return s;
         }, "reset graphics");
-        set_notice("Image adjustments & lighting reset to defaults");
+        set_notice(nocturne::i18n::tr("toast.image_reset", "Picture and lighting settings are back to their defaults"));
         break;
     }
     case Command::master_volume:
@@ -4677,7 +4663,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         }
         apply_audio_settings();
         save_setting("volume_boost", g_volume_boost ? "on" : "off", "volume boost");
-        set_notice(std::string("Volume Boost (up to 200%): ") + (g_volume_boost ? "ON" : "OFF"));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.volume_boost", "Allow Volume Boost (up to 200%)"), g_volume_boost));
         break;
     case Command::mute:
         g_muted = !g_muted;
@@ -4701,7 +4687,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         g_keys.audio_device = g_audio_device;
         reopen_audio_device(g_audio_device);
         save_setting("audio_device", g_audio_device.empty() ? "default" : g_audio_device, "audio device");
-        set_notice("Audio output: " + (g_audio_device.empty() ? std::string("System Default") : g_audio_device));
+        set_notice(nocturne::toast::setting(nocturne::i18n::tr("qm.audio.device", "Output Device"), g_audio_device.empty() ? nocturne::i18n::tr("qm.audio.device_default", "System Default") : g_audio_device));
         break;
     }
     case Command::audio_stretch:
@@ -5581,7 +5567,7 @@ void poll() {
                 } else if (!g_experimental_beta.load(std::memory_order_relaxed)) {
                     // Turbo is gated behind Experimental / Beta Features
                 } else if (g_coop.active()) {
-                    const std::string msg = "Turbo disabled in Co-op";
+                    const std::string msg = nocturne::i18n::tr("toast.turbo_coop", "Fast-Forward is off in co-op");
                     set_notice(msg);
                     g_note_text = msg;
                     g_note_until = SDL_GetTicks() + 1400;
@@ -5591,8 +5577,7 @@ void poll() {
                     g_turbo_toggled.store(next, std::memory_order_relaxed);
                     g_last.store(0, std::memory_order_relaxed);
                     const int m = g_turbo_speed.load(std::memory_order_relaxed);
-                    const std::string spd = m <= 0 ? std::string("Max") : (m == 15 ? std::string("1.5x") : (std::to_string(m) + "x"));
-                    const std::string msg = next ? ("Turbo ON (" + spd + ")") : "Turbo OFF";
+                    const std::string msg = nocturne::toast::fast_forward(next, m);
                     set_notice(msg);
                     g_note_text = msg;
                     g_note_until = SDL_GetTicks() + 1400;
@@ -5655,7 +5640,7 @@ void poll() {
                     }
                 }
                 if (handled_dev) {
-                    set_notice("Mod Dev: Reloading active mods (F9)...");
+                    set_notice(nocturne::i18n::tr("toast.dev_reloading", "Mod Dev: reloading active mods (F9)..."));
                     menu_paint(false);
                 } else {
                     ps2::quick_request(ps2::QuickKey::report);
@@ -5669,14 +5654,14 @@ void poll() {
                 const bool shift_held = (e.key.keysym.mod & KMOD_SHIFT) != 0;
                 if (is_dev && shift_held) {
                     g_mod_dev_inspector_open = !g_mod_dev_inspector_open;
-                    set_notice(std::string("Mod Dev Inspector (Shift+F10): ") + (g_mod_dev_inspector_open ? "ON" : "OFF"));
+                    set_notice(nocturne::toast::setting(nocturne::i18n::tr("toast.dev_inspector", "Mod Dev Inspector (Shift+F10)"), g_mod_dev_inspector_open));
                     menu_paint(true);
                 } else {
                     g_perf_hud = debug_hud::next_mode(g_perf_hud, 1);
                     g_keys.perf_hud = g_perf_hud;
                     if (g_coop.active()) g_coop.set_debug_telemetry(g_perf_hud != 0);
                     save_setting("perf_hud", debug_hud::mode_config_value(g_perf_hud), "debug & performance HUD");
-                    set_notice(std::string("Debug HUD (F10): ") + debug_hud::mode_label_en(g_perf_hud));
+                    set_notice(nocturne::toast::setting(nocturne::i18n::tr("qm.graphics.debug_hud", "Debug & Performance HUD (F10)"), nocturne::toast::debug_hud_mode(g_perf_hud)));
                     menu_paint(false);
                 }
             }
@@ -6458,7 +6443,7 @@ void on_vblank() {
         std::lock_guard<std::mutex> mlk(g_mod_mutex);
         if (g_mod_engine.dev_mode()) {
             g_mod_engine.manual_reload(ps2::g_ram, ps2::kRamSize, false);
-            queue_emu_notice("Mod Dev: Reloaded all active mods (F9)");
+            queue_emu_notice(nocturne::i18n::tr("toast.dev_reloaded", "Mod Dev: all active mods reloaded (F9)"));
         }
     }
     apply_gameplay_60fps_vblank();
@@ -6838,7 +6823,7 @@ bool open_window(bool fullscreen) {
     for (int i = 0; i < SDL_NumJoysticks(); ++i)
         if (SDL_IsGameController(i)) open_pad(i);
     SDL_ShowCursor(SDL_DISABLE);  // no pointer over the game (the title bar and the window's edge still show it)
-    g_notice_text = kStartNotice;
+    g_notice_text = start_notice();
     std::fprintf(stderr, "[menu] the quick menu: F1%s on the keyboard, hold Select then press Start (or Guide) on a controller\n",
                  g_keys.inputs[keymap::Menu].empty() ? "" : (" or " + keymap::input_name(g_keys.inputs[keymap::Menu][0])).c_str());
     g_notice_until = SDL_GetTicks() + 30000;
@@ -7061,19 +7046,19 @@ int run_window(const std::function<int()> &emulate) {
 #ifdef PS2_GPU
             const auto tps = ps2::gs::gpu::tex_pack_stats();
             if (g_hd_textures_on && tps.active_packs > 0) {
-                boot_banner += "  •  HD Tex (" + std::to_string(tps.active_packs) + ")";
+                boot_banner += "  •  " + nocturne::i18n::tr("qm.packs.hd_textures", "HD Texture Packs") + " (" + std::to_string(tps.active_packs) + ")";
             }
 #endif
             if (g_hd_fmv_on && fmvplayer::stats().indexed_videos > 0) {
                 boot_banner += "  •  HD FMV";
             }
             if (g_mod_engine.active_mod_count() > 0) {
-                boot_banner += "  •  Mods (" + std::to_string(g_mod_engine.active_mod_count()) + ")";
+                boot_banner += "  •  " + nocturne::i18n::tr_fmt("toast.boot_mods", "Mods ({0})", {std::to_string(g_mod_engine.active_mod_count())});
             }
             if (g_cheat_engine.active_cheat_count() > 0) {
-                boot_banner += "  •  Cheats (" + std::to_string(g_cheat_engine.active_cheat_count()) + ") [Trophies Paused]";
+                boot_banner += "  •  " + nocturne::i18n::tr_fmt("toast.boot_cheats", "Cheats ({0}), achievements paused", {std::to_string(g_cheat_engine.active_cheat_count())});
             }
-            boot_banner += "  •  F1 Menu";
+            boot_banner += "  •  " + nocturne::i18n::tr("toast.boot_menu", "F1 = Menu");
             set_notice(boot_banner);
         }
     }

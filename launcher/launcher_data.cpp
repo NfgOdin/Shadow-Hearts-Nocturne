@@ -3,6 +3,7 @@
 #include "../host/achievements.hpp"
 #include "../host/build_stamp.hpp"
 #include "../host/button_prompts.hpp"
+#include "../host/i18n.hpp"
 #include "../nfg_psxruntime/include/psx/hdr_levels.hpp"
 #include "launcher_data_internal.hpp"
 #include "nfg_memcard_slots.hpp"
@@ -1854,12 +1855,12 @@ std::array<TrilogyCardSummary, static_cast<std::size_t>(GameId::Count)> load_tri
 bool install_custom_cover(const LauncherPaths &paths, const std::filesystem::path &src_image, std::string *msg) {
     std::error_code ec;
     if (src_image.empty() || !std::filesystem::is_regular_file(src_image, ec)) {
-        if (msg) *msg = "Selected cover image file was not found.";
+        if (msg) *msg = nocturne::i18n::tr("launcher.toast.cover_missing", "The selected cover image was not found");
         return false;
     }
     const std::string ext = to_lower(src_image.extension().string());
     if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".webp") {
-        if (msg) *msg = "Unsupported image format (use .png, .jpg, or .webp).";
+        if (msg) *msg = nocturne::i18n::tr("launcher.toast.cover_format", "This image format is not supported (use .png, .jpg or .webp)");
         return false;
     }
     std::filesystem::create_directories(paths.game_dir, ec);
@@ -1877,10 +1878,10 @@ bool install_custom_cover(const LauncherPaths &paths, const std::filesystem::pat
         }
     }
     if (!same_as_dst && !std::filesystem::copy_file(src_image, dst, std::filesystem::copy_options::overwrite_existing, ec)) {
-        if (msg) *msg = "Failed to copy custom cover image.";
+        if (msg) *msg = nocturne::i18n::tr("launcher.toast.cover_failed", "Could not copy the cover image");
         return false;
     }
-    if (msg) *msg = "Custom cover art updated! (Previous cover backed up in backups/)";
+    if (msg) *msg = nocturne::i18n::tr("launcher.toast.cover_done", "Cover art updated. The old cover is in backups/");
     return true;
 }
 
@@ -1896,7 +1897,7 @@ bool restore_default_cover(const LauncherPaths &paths, std::string *msg) {
             if (std::filesystem::remove(existing, ec)) removed = true;
         }
     }
-    if (msg) *msg = removed ? "Restored default cover art (custom cover backed up)" : "Already using default cover art";
+    if (msg) *msg = removed ? nocturne::i18n::tr("launcher.toast.cover_restored", "Default cover art restored. Your custom cover is in backups/") : nocturne::i18n::tr("launcher.toast.cover_default", "The default cover art is already in use");
     return true;
 }
 
@@ -1918,23 +1919,23 @@ bool delete_save_slot(const LauncherPaths &paths, int slot) {
 bool backup_memcard(const LauncherPaths &paths, std::filesystem::path *out_backup_path, std::string *out_msg) {
     std::error_code ec;
     if (!std::filesystem::is_regular_file(paths.memcard_path, ec)) {
-        if (out_msg) *out_msg = "No " + paths.memcard_path.filename().string() + " found yet to back up.";
+        if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.no_card_yet", "There is no {0} to back up yet", {paths.memcard_path.filename().string()});
         return false;
     }
     std::filesystem::create_directories(paths.backups_dir, ec);
     if (ec) {
-        if (out_msg) *out_msg = "Could not create backups folder.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.no_backup_dir", "Could not create the backups folder");
         return false;
     }
     const std::string ext = paths.memcard_path.extension().empty() ? ".ps2" : paths.memcard_path.extension().string();
     const std::filesystem::path dst = paths.backups_dir / ("memcard_" + now_file_stamp() + ext);
     std::filesystem::copy_file(paths.memcard_path, dst, std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) {
-        if (out_msg) *out_msg = "Backup copy failed: " + ec.message();
+        if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.backup_failed", "Backup failed: {0}", {ec.message()});
         return false;
     }
     if (out_backup_path) *out_backup_path = dst;
-    if (out_msg) *out_msg = "Memory card backed up to backups/" + dst.filename().string();
+    if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.backup_done", "Memory card backed up to backups/{0}", {dst.filename().string()});
     return true;
 }
 
@@ -1942,7 +1943,7 @@ bool import_emulator_memcard(const LauncherPaths &paths, GameId game, const std:
                              std::filesystem::path *out_backup_path, std::string *out_msg) {
     std::error_code ec;
     if (src_path.empty() || !std::filesystem::is_regular_file(src_path, ec)) {
-        if (out_msg) *out_msg = "Selected save is not a standard memory card file (folder cards are not supported yet).";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.import_folder", "This is not a memory card file (folder cards are not supported yet)");
         return false;
     }
 
@@ -1952,32 +1953,32 @@ bool import_emulator_memcard(const LauncherPaths &paths, GameId game, const std:
     if (ec || actual_size != expected_size) {
         if (out_msg) {
             *out_msg = is_ps1
-                ? "Invalid PS1 memory card: expected an exact 128 KB (131,072 byte) raw .mcr/.mcd file."
-                : "Invalid PS2 memory card: expected an exact 8 MB (8,650,752 byte) PCSX2 .ps2 file.";
+                ? nocturne::i18n::tr("launcher.toast.import_size_ps1", "Not a valid PS1 memory card. It must be a raw .mcr or .mcd file of exactly 128 KB (131,072 bytes).")
+                : nocturne::i18n::tr("launcher.toast.import_size_ps2", "Not a valid PS2 memory card. It must be a PCSX2 .ps2 file of exactly 8 MB (8,650,752 bytes).");
         }
         return false;
     }
 
     std::ifstream in(src_path, std::ios::binary);
     if (!in) {
-        if (out_msg) *out_msg = "Could not open selected memory card file.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.import_open", "Could not read the selected memory card");
         return false;
     }
     char hdr[32]{};
     in.read(hdr, is_ps1 ? 2 : 28);
     if (!in) {
-        if (out_msg) *out_msg = "Could not read memory card header.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.import_open", "Could not read the selected memory card");
         return false;
     }
     if (is_ps1) {
         if (hdr[0] != 'M' || hdr[1] != 'C') {
-            if (out_msg) *out_msg = "Unrecognized PS1 memory card header (expected 'MC' magic).";
+            if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.import_header", "This file has no {0} memory card header", {"PS1"});
             return false;
         }
     } else {
         static constexpr char kPs2Magic[] = "Sony PS2 Memory Card Format ";
         if (std::memcmp(hdr, kPs2Magic, 28) != 0) {
-            if (out_msg) *out_msg = "Unrecognized PS2 memory card header (expected Sony PS2 Memory Card Format).";
+            if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.import_header", "This file has no {0} memory card header", {"PS2"});
             return false;
         }
     }
@@ -1985,7 +1986,7 @@ bool import_emulator_memcard(const LauncherPaths &paths, GameId game, const std:
 
     if (std::filesystem::exists(paths.memcard_path, ec) &&
         std::filesystem::equivalent(src_path, paths.memcard_path, ec)) {
-        if (out_msg) *out_msg = "Selected file is already this game's active memory card.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.import_same", "This file is already the game's memory card");
         return true;
     }
 
@@ -1993,7 +1994,7 @@ bool import_emulator_memcard(const LauncherPaths &paths, GameId game, const std:
     if (std::filesystem::is_regular_file(paths.memcard_path, ec)) {
         std::string bak_err;
         if (!backup_memcard(paths, &bak_path, &bak_err)) {
-            if (out_msg) *out_msg = "Import aborted — could not back up existing memory card: " + bak_err;
+            if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.import_no_backup", "Import stopped, because the current memory card could not be backed up: {0}", {bak_err});
             return false;
         }
         if (out_backup_path) *out_backup_path = bak_path;
@@ -2003,19 +2004,19 @@ bool import_emulator_memcard(const LauncherPaths &paths, GameId game, const std:
     const std::filesystem::path tmp = paths.memcard_path.wstring() + L".import.tmp";
     std::filesystem::copy_file(src_path, tmp, std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) {
-        if (out_msg) *out_msg = "Failed to copy memory card: " + ec.message();
+        if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.import_failed", "Could not import the memory card: {0}", {ec.message()});
         return false;
     }
     std::filesystem::rename(tmp, paths.memcard_path, ec);
     if (ec) {
         std::error_code rm_ec;
         std::filesystem::remove(tmp, rm_ec);
-        if (out_msg) *out_msg = "Failed to activate imported memory card: " + ec.message();
+        if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.import_failed", "Could not import the memory card: {0}", {ec.message()});
         return false;
     }
 
     if (out_msg) {
-        *out_msg = "Imported " + src_path.filename().string() + " -> " + paths.memcard_path.filename().string();
+        *out_msg = nocturne::i18n::tr_fmt("launcher.toast.imported_as", "Imported {0} as {1}", {src_path.filename().string(), paths.memcard_path.filename().string()});
         if (!bak_path.empty()) {
             *out_msg += " (previous card backed up to backups/" + bak_path.filename().string() + ")";
         }
@@ -2065,7 +2066,7 @@ bool export_save_bundle(const LauncherPaths &paths, std::filesystem::path *out_b
     }
 
     if (entries.empty()) {
-        if (out_msg) *out_msg = "No memory card, save states, or config files found to export yet.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.bundle_nothing", "There is no memory card, save state or settings file to export yet");
         return false;
     }
 
@@ -2074,7 +2075,7 @@ bool export_save_bundle(const LauncherPaths &paths, std::filesystem::path *out_b
     const std::filesystem::path zip_path = paths.backups_dir / (slug + "_" + now_file_stamp() + ".nocturne-save.zip");
     std::ofstream ofs(zip_path, std::ios::binary | std::ios::trunc);
     if (!ofs) {
-        if (out_msg) *out_msg = "Failed to open save bundle for writing.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.bundle_write", "Could not write the save bundle");
         return false;
     }
 
@@ -2134,18 +2135,18 @@ bool export_save_bundle(const LauncherPaths &paths, std::filesystem::path *out_b
     ofs.flush();
 
     if (!ofs) {
-        if (out_msg) *out_msg = "Failed to finalize save bundle.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.bundle_write", "Could not write the save bundle");
         return false;
     }
     if (out_bundle_path) *out_bundle_path = zip_path;
-    if (out_msg) *out_msg = "Exported " + std::to_string(entries.size()) + " file(s) to backups/" + zip_path.filename().string();
+    if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.bundle_done", "Exported {0} file(s) to backups/{1}", {std::to_string(entries.size()), zip_path.filename().string()});
     return true;
 }
 
 bool import_save_bundle(const LauncherPaths &paths, const std::filesystem::path &bundle_path, std::string *out_msg) {
     std::ifstream ifs(bundle_path, std::ios::binary);
     if (!ifs) {
-        if (out_msg) *out_msg = "Could not open save bundle: " + bundle_path.filename().string();
+        if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.open_failed", "Could not open {0}", {bundle_path.filename().string()});
         return false;
     }
     std::vector<std::uint8_t> raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
@@ -2169,7 +2170,7 @@ bool import_save_bundle(const LauncherPaths &paths, const std::filesystem::path 
 
         const std::size_t data_off = pos + 30 + name_len + extra_len;
         if (method != 0 || data_off + comp_size > raw.size()) {
-            if (out_msg) *out_msg = "Unsupported or corrupted .nocturne-save.zip entry.";
+            if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.bundle_corrupt", "The save bundle is damaged or not supported");
             return false;
         }
         std::string rel(reinterpret_cast<const char *>(raw.data() + pos + 30), name_len);
@@ -2177,7 +2178,7 @@ bool import_save_bundle(const LauncherPaths &paths, const std::filesystem::path 
         if (rel.find("..") == std::string::npos && rel.find(':') == std::string::npos && !rel.empty() && rel[0] != '/' && rel[0] != '\\') {
             const std::uint32_t actual_crc = crc32_bytes(raw.data() + data_off, comp_size);
             if (actual_crc != expected_crc) {
-                if (out_msg) *out_msg = "CRC mismatch in save bundle entry: " + rel;
+                if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.crc_failed", "{0} is damaged in the archive (checksum mismatch)", {rel});
                 return false;
             }
             const std::filesystem::path dst = paths.game_dir / std::filesystem::path(std::u8string(rel.begin(), rel.end()));
@@ -2192,10 +2193,10 @@ bool import_save_bundle(const LauncherPaths &paths, const std::filesystem::path 
     }
 
     if (restored == 0) {
-        if (out_msg) *out_msg = "No valid files found in save bundle.";
+        if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.archive_none", "No usable files found in {0}", {bundle_path.filename().string()});
         return false;
     }
-    if (out_msg) *out_msg = "Restored " + std::to_string(restored) + " file(s) from " + bundle_path.filename().string();
+    if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.bundle_restored", "Restored {0} file(s) from {1}", {std::to_string(restored), bundle_path.filename().string()});
     return true;
 }
 
@@ -2204,12 +2205,12 @@ bool import_mod_or_pack_archive(const LauncherPaths &paths, const std::filesyste
     if (out_kind) *out_kind = ArchivePackKind::Unknown;
     std::ifstream ifs(archive_path, std::ios::binary);
     if (!ifs) {
-        if (out_msg) *out_msg = "Could not open archive: " + archive_path.filename().string();
+        if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.open_failed", "Could not open {0}", {archive_path.filename().string()});
         return false;
     }
     std::vector<std::uint8_t> raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
     if (raw.size() < 30) {
-        if (out_msg) *out_msg = "Archive is empty or not a valid ZIP file.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.archive_corrupt", "The archive is empty, damaged or not a ZIP file");
         return false;
     }
 
@@ -2242,7 +2243,7 @@ bool import_mod_or_pack_archive(const LauncherPaths &paths, const std::filesyste
 
         const std::size_t data_off = pos + 30 + name_len + extra_len;
         if (data_off + comp_size > raw.size()) {
-            if (out_msg) *out_msg = "Truncated or corrupted ZIP archive.";
+            if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.archive_corrupt", "The archive is empty, damaged or not a ZIP file");
             return false;
         }
         std::string rel(reinterpret_cast<const char *>(raw.data() + pos + 30), name_len);
@@ -2250,7 +2251,7 @@ bool import_mod_or_pack_archive(const LauncherPaths &paths, const std::filesyste
 
         // Strict path-traversal security validation
         if (rel.empty() || rel.front() == '/' || rel.find("..") != std::string::npos || rel.find(':') != std::string::npos) {
-            if (out_msg) *out_msg = "Rejected unsafe path in archive: " + rel;
+            if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.archive_unsafe", "The archive was refused, because it contains an unsafe path: {0}", {rel});
             return false;
         }
         if (method != 0) has_deflate = true;
@@ -2271,7 +2272,7 @@ bool import_mod_or_pack_archive(const LauncherPaths &paths, const std::filesyste
     }
 
     if (entries.empty()) {
-        if (out_msg) *out_msg = "No files found inside archive.";
+        if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.archive_none", "No usable files found in {0}", {archive_path.filename().string()});
         return false;
     }
 
@@ -2329,7 +2330,7 @@ bool import_mod_or_pack_archive(const LauncherPaths &paths, const std::filesyste
     if (!has_deflate) {
         for (const auto &e : entries) {
             if (crc32_bytes(raw.data() + e.data_off, e.comp_size) != e.crc) {
-                if (out_msg) *out_msg = "CRC mismatch in archive entry: " + e.rel;
+                if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.crc_failed", "{0} is damaged in the archive (checksum mismatch)", {e.rel});
                 return false;
             }
             const std::filesystem::path dst = dest_dir / e.rel;
@@ -2405,11 +2406,11 @@ bool import_mod_or_pack_archive(const LauncherPaths &paths, const std::filesyste
     }
 
     if (extracted <= 0) {
-        if (out_msg) *out_msg = "Failed to extract archive entries.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.archive_extract", "Could not unpack the archive");
         return false;
     }
     if (out_msg) {
-        *out_msg = std::string("Installed ") + kind_label + " '" + stem + "' (" + std::to_string(extracted) + " files)";
+        *out_msg = nocturne::i18n::tr_fmt("launcher.toast.archive_done", "Installed {0} ({1} files)", {stem, std::to_string(extracted)});
     }
     return true;
 }
@@ -2473,8 +2474,8 @@ bool create_mod_scaffold(const LauncherPaths &paths, const std::string &mod_name
     ok = write_text_atomic(mdir / "patches" / "custom.pnach", pnach) && ok;
     ok = write_text_atomic(mdir / "scripts" / "hooks.lua", lua) && ok;
     if (out_msg) {
-        *out_msg = ok ? ("Created mod scaffold in mods/" + clean + "/")
-                      : ("Failed to create mod scaffold in mods/" + clean + "/");
+        *out_msg = ok ? nocturne::i18n::tr_fmt("launcher.toast.mod_created", "New mod created in mods/{0}/", {clean})
+                      : nocturne::i18n::tr_fmt("launcher.toast.mod_create_failed", "Could not create the mod in mods/{0}/", {clean});
     }
     return ok;
 }
@@ -2485,7 +2486,7 @@ bool export_mod_package(const LauncherState &state, std::size_t index,
     const auto &m = state.mods[index];
     std::error_code ec;
     if (!std::filesystem::is_directory(m.path, ec)) {
-        if (out_msg) *out_msg = "Mod folder not found.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.mod_missing", "The mod folder was not found");
         return false;
     }
     std::filesystem::create_directories(state.paths.backups_dir, ec);
@@ -2516,12 +2517,12 @@ bool export_mod_package(const LauncherState &state, std::size_t index,
         entries.push_back(std::move(e));
     }
     if (entries.empty()) {
-        if (out_msg) *out_msg = "Mod folder is empty.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.mod_empty", "The mod folder is empty");
         return false;
     }
     std::ofstream ofs(dst, std::ios::binary | std::ios::trunc);
     if (!ofs) {
-        if (out_msg) *out_msg = "Could not create export package.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.mod_export_failed", "Could not create the mod package");
         return false;
     }
     auto w16 = [&](std::uint16_t v) { ofs.write(reinterpret_cast<const char *>(&v), 2); };
@@ -2547,7 +2548,7 @@ bool export_mod_package(const LauncherState &state, std::size_t index,
     w32(cd_sz); w32(cd_off); w16(0);
     ofs.close();
     if (out_pkg) *out_pkg = dst;
-    if (out_msg) *out_msg = "Exported shareable package: backups/" + fname;
+    if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.mod_exported", "Mod package saved to backups/{0}", {fname});
     return true;
 }
 

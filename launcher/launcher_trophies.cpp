@@ -263,14 +263,14 @@ void LauncherApp::render_ring_dojo(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
                         "Shows live Hit % & Perfect count in the corner during SH2/SH3 battles",
                         state_.settings.ring_hud, pal, [this](bool v) {
                             state_.settings.ring_hud = v;
-                            persist_settings(v ? "Battle Ring Streak HUD: ON" : "Battle Ring Streak HUD: OFF");
+                            persist_settings(nocturne::i18n::tr_fmt("launcher.settings.saved_toast", "Saved: {0}", {nocturne::i18n::tr("qm.graphics.ring_hud", "Judgment Ring Streak HUD") + " (" + (v ? nocturne::i18n::tr("launcher.common.on", "On") : nocturne::i18n::tr("launcher.common.off", "Off")) + ")"}));
                         });
         ry += dojo_compact ? 42.0f : 46.0f;
         draw_toggle_row(rt, "dojo_strict_ring", rx0 + 10, ry, right_w - 20, "Strict Ring Challenge Mode",
                         "Tracks an unbroken zero-miss Judgment Ring challenge badge live in-game",
                         state_.settings.strict_ring_challenge, pal, [this](bool v) {
                             state_.settings.strict_ring_challenge = v;
-                            persist_settings(v ? "Strict Ring Challenge: ON" : "Strict Ring Challenge: OFF");
+                            persist_settings(nocturne::i18n::tr_fmt("launcher.settings.saved_toast", "Saved: {0}", {nocturne::i18n::tr("qm.graphics.strict_ring", "Strict Ring Challenge") + " (" + (v ? nocturne::i18n::tr("launcher.common.on", "On") : nocturne::i18n::tr("launcher.common.off", "Off")) + ")"}));
                         });
         ry += dojo_compact ? 44.0f : 50.0f;
     } else {

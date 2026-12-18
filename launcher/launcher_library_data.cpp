@@ -1,6 +1,7 @@
 // Written by NFG.
 // Shadow Hearts: Nocturne Launcher - Grimoire Library & Book Data (extracted from launcher_data.cpp)
 #include "launcher_data.hpp"
+#include "../host/i18n.hpp"
 #include "launcher_data_internal.hpp"
 
 #include <algorithm>
@@ -223,7 +224,7 @@ bool import_library_file(LauncherState &state, const std::string &item_id,
                          const std::filesystem::path &src_path, std::string *out_msg) {
     std::error_code ec;
     if (!std::filesystem::is_regular_file(src_path, ec) || !is_supported_book_ext(src_path)) {
-        if (out_msg) *out_msg = "Please select a valid .pdf or .cbz/.zip file.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.lib_pick", "Please choose a .pdf or .cbz/.zip file");
         return false;
     }
     const LibraryItem *target = nullptr;
@@ -231,14 +232,14 @@ bool import_library_file(LauncherState &state, const std::string &item_id,
         if (it.id == item_id) { target = &it; break; }
     }
     if (!target) {
-        if (out_msg) *out_msg = "Unknown library slot: " + item_id;
+        if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.lib_slot", "Unknown library slot: {0}", {item_id});
         return false;
     }
 
     const std::filesystem::path dst_dir = library_item_folder(state.paths.library_dir, *target);
     std::filesystem::create_directories(dst_dir, ec);
     if (ec) {
-        if (out_msg) *out_msg = "Failed to create library folder: " + ec.message();
+        if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.copy_failed", "Could not copy the file: {0}", {ec.message()});
         return false;
     }
     // Remove any previous file in this item's dedicated folder (for non-custom slots)
@@ -252,14 +253,14 @@ bool import_library_file(LauncherState &state, const std::string &item_id,
     const std::filesystem::path dst = dst_dir / src_path.filename();
     std::filesystem::copy_file(src_path, dst, std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) {
-        if (out_msg) *out_msg = "Failed to copy file: " + ec.message();
+        if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.copy_failed", "Could not copy the file: {0}", {ec.message()});
         return false;
     }
     // Clear any stale rendered page cache for this item
     std::filesystem::remove_all(state.paths.library_dir / ".cache" / item_id, ec);
     const std::string title = target->title;
     load_library(state);
-    if (out_msg) *out_msg = "Imported: " + title;
+    if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.imported", "Imported {0}", {title});
     return true;
 }
 
@@ -267,7 +268,7 @@ bool import_custom_library_file(LauncherState &state, const std::filesystem::pat
                                 std::string *out_item_id, std::string *out_msg) {
     std::error_code ec;
     if (!std::filesystem::is_regular_file(src_path, ec) || !is_supported_book_ext(src_path)) {
-        if (out_msg) *out_msg = "Please select a valid .pdf or .cbz/.zip file.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.lib_pick", "Please choose a .pdf or .cbz/.zip file");
         return false;
     }
     const std::filesystem::path dst_dir = state.paths.library_dir / "custom";
@@ -275,14 +276,14 @@ bool import_custom_library_file(LauncherState &state, const std::filesystem::pat
     const std::filesystem::path dst = dst_dir / src_path.filename();
     std::filesystem::copy_file(src_path, dst, std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) {
-        if (out_msg) *out_msg = "Failed to copy file: " + ec.message();
+        if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.copy_failed", "Could not copy the file: {0}", {ec.message()});
         return false;
     }
     const std::string cid = "custom_" + dst.stem().string();
     std::filesystem::remove_all(state.paths.library_dir / ".cache" / cid, ec);
     load_library(state);
     if (out_item_id) *out_item_id = cid;
-    if (out_msg) *out_msg = "Imported custom archive: " + dst.stem().string();
+    if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.imported", "Imported {0}", {dst.stem().string()});
     return true;
 }
 
@@ -294,7 +295,7 @@ bool remove_library_file(LauncherState &state, const std::string &item_id, std::
             std::filesystem::remove(it.file_path, ec);
             std::filesystem::remove_all(state.paths.library_dir / ".cache" / item_id, ec);
             load_library(state);
-            if (out_msg) *out_msg = "Removed local copy: " + title;
+            if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.removed", "Removed {0}", {title});
             return true;
         }
     }

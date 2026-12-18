@@ -18,18 +18,18 @@ void LauncherApp::bind_coop_transport_callbacks() {
     coop_callbacks_bound_ = true;
     coop::TransportCallbacks cb;
     cb.on_room_created = [this](const std::string &code, std::uint32_t) {
-        show_toast("Co-op Room Ready — Code: " + coop::format_room_code_pretty(code));
+        show_toast(nocturne::i18n::tr_fmt("launcher.toast.coop_ready", "Co-op room ready. Code: {0}", {coop::format_room_code_pretty(code)}));
     };
     cb.on_joined_room = [this](std::uint8_t slot, std::uint32_t) {
         coop_in_lobby_ = true;
         coop_hosting_ = false;
         coop_lobby_chat_.clear();
-        show_toast("Joined Co-op Lobby as Player " + std::to_string(unsigned(slot) + 1u));
+        show_toast(nocturne::i18n::tr_fmt("launcher.toast.coop_joined", "Joined the co-op lobby as Player {0}", {std::to_string(unsigned(slot) + 1u)}));
     };
     cb.on_error = [this](const std::string &why) {
-        show_toast("Co-op: " + why);
+        show_toast(nocturne::i18n::tr_fmt("launcher.toast.coop_error", "Co-op: {0}", {why}));
     };
-    cb.on_kicked = [this](const std::string &reason) {
+    cb.on_kicked = [this](const std::string &) {  // the host sends its reason in English
         coop_net_.close();
         coop_in_lobby_ = false;
         coop_hosting_ = false;
@@ -37,11 +37,11 @@ void LauncherApp::bind_coop_transport_callbacks() {
         coop_lobby_chat_.clear();
         coop_chat_input_.clear();
         if (coop_edit_field_ == 6) coop_edit_field_ = 0;
-        show_toast("Kicked: " + reason);
+        show_toast(nocturne::i18n::tr("coop.err.kicked", "You were removed from this room"));
     };
     cb.on_peer_joined = [this](std::uint8_t slot, const coop::PeerInfo &p) {
         audio_.play(SoundCue::TabSwitch);
-        show_toast(p.name + " joined as P" + std::to_string(unsigned(slot) + 1u));
+        show_toast(nocturne::i18n::tr_fmt("launcher.toast.coop_peer_joined", "{0} joined as Player {1}", {p.name, std::to_string(unsigned(slot) + 1u)}));
     };
     cb.on_peer_left = [this](std::uint8_t slot) {
         if (!coop_hosting_ && slot == 0) {
@@ -52,9 +52,9 @@ void LauncherApp::bind_coop_transport_callbacks() {
             coop_lobby_chat_.clear();
             coop_chat_input_.clear();
             if (coop_edit_field_ == 6) coop_edit_field_ = 0;
-            show_toast("Host closed the Co-op lobby.");
+            show_toast(nocturne::i18n::tr("launcher.toast.coop_host_closed", "The host closed the co-op lobby"));
         } else if (slot > 0) {
-            show_toast("Player " + std::to_string(unsigned(slot) + 1u) + " left the Co-op lobby.");
+            show_toast(nocturne::i18n::tr_fmt("launcher.toast.coop_peer_left", "Player {0} left the co-op lobby", {std::to_string(unsigned(slot) + 1u)}));
         }
     };
     cb.on_lobby_config = [this](const coop::LobbySettings &cfg) {
@@ -168,19 +168,19 @@ void LauncherApp::poll_coop_lobby() {
                     coop_net_.send_launch_together(coop_settings_, coop_pending_game_port_, true, code);
                     coop_pending_resend_ms_ = now + 150;
                     coop_pending_close_ms_ = now + 900;
-                    show_toast("Co-op synced! Partners joining room " + coop::format_room_code_pretty(code));
+                    show_toast(nocturne::i18n::tr_fmt("launcher.toast.coop_synced", "Co-op synced. Your partners are joining room {0}", {coop::format_room_code_pretty(code)}));
                 }
             }
             if (coop_pending_live_code_.empty() && !game_running_ && now - coop_pending_launch_start_ms_ > 400) {
                 std::error_code ec;
                 std::filesystem::remove(coop_pending_code_file_, ec);
                 coop_pending_relay_launch_ = false;
-                show_toast("Co-op game exited before room sync - lobby kept open.");
+                show_toast(nocturne::i18n::tr("launcher.toast.coop_exited", "The game closed before the room was synced. The lobby stays open."));
             } else if (coop_pending_live_code_.empty() && now - coop_pending_launch_start_ms_ > 20000) {
                 std::error_code ec;
                 std::filesystem::remove(coop_pending_code_file_, ec);
                 coop_pending_relay_launch_ = false;
-                show_toast("Co-op room sync timed out - lobby kept open.");
+                show_toast(nocturne::i18n::tr("launcher.toast.coop_timeout", "The room sync took too long. The lobby stays open."));
             }
         } else {
             if (coop_pending_resend_ms_ != 0 && now >= coop_pending_resend_ms_) {
@@ -331,7 +331,7 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                      coop_settings_.room_note = coop_room_note_;
                      if (coop_in_lobby_ && coop_hosting_) {
                          coop_net_.set_room_public(coop_settings_.is_public, coop_room_note_);
-                         show_toast(coop_settings_.is_public ? "Room listed in Public Browser." : "Room set to Private (Code Only).");
+                         show_toast(coop_settings_.is_public ? nocturne::i18n::tr("launcher.toast.coop_public", "The room is listed in the public browser") : nocturne::i18n::tr("launcher.toast.coop_private", "The room is private (code only)"));
                      }
                  });
         ly += field_h + 4.0f;
@@ -352,9 +352,9 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                          coop_in_lobby_ = true;
                          coop_hosting_ = true;
                          coop_ready_ = true;
-                         show_toast("Hosting Co-op Room: " + coop::format_room_code_pretty(coop_net_.room_code()));
+                         show_toast(nocturne::i18n::tr_fmt("launcher.toast.coop_hosting", "Hosting co-op room {0}", {coop::format_room_code_pretty(coop_net_.room_code())}));
                      } else {
-                         show_toast("Failed to bind Co-op UDP port.");
+                         show_toast(nocturne::i18n::tr("launcher.toast.coop_port", "Could not open the co-op network port (UDP)"));
                      }
                  });
         coop_btn("coop_join_btn", nocturne::i18n::tr("launcher.coop.join_btn", "Join Room / IP"),
@@ -368,10 +368,10 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                                               coop_join_input_.find(':') == std::string::npos);
                      if (looks_code && !global_cfg_.coop_relay_url.empty()) {
                          coop_net_.join_by_code(global_cfg_.coop_player_name, norm, global_cfg_.coop_relay_url);
-                         show_toast("Joining Room " + coop::format_room_code_pretty(norm) + "...");
+                         show_toast(nocturne::i18n::tr_fmt("launcher.toast.coop_joining", "Joining room {0}...", {coop::format_room_code_pretty(norm)}));
                      } else {
                          coop_net_.join_direct(global_cfg_.coop_player_name, coop_join_input_);
-                         show_toast("Connecting to " + coop_join_input_ + "...");
+                         show_toast(nocturne::i18n::tr_fmt("launcher.toast.coop_connecting", "Connecting to {0}...", {coop_join_input_}));
                      }
                  });
     } else {
@@ -381,7 +381,7 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                  [this]() {
                      const std::string code = coop_net_.room_code();
                      if (code.empty()) {
-                         show_toast("LAN Direct room uses your local IP (no relay room code).");
+                         show_toast(nocturne::i18n::tr("launcher.toast.coop_lan_code", "This LAN room uses your local IP and has no room code"));
                          return;
                      }
                      const std::string txt = coop::format_room_code_pretty(code);
@@ -395,7 +395,7 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                          }
                          CloseClipboard();
                      }
-                     show_toast("Copied Room Code: " + txt);
+                     show_toast(nocturne::i18n::tr_fmt("launcher.toast.coop_copied", "Room code copied: {0}", {txt}));
                  });
         coop_btn("coop_leave_btn", nocturne::i18n::tr("launcher.coop.leave_btn", "Leave Room"),
                  D2D1::RectF(x0 + 28 + btn_w, conn_btn_y, conn_card.right - 16, conn_btn_y + conn_btn_h), false,
@@ -408,7 +408,7 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                      coop_chat_input_.clear();
                      if (coop_edit_field_ == 6) coop_edit_field_ = 0;
                      coop_last_public_poll_ms_ = 0;
-                     show_toast("Left Co-op Lobby.");
+                     show_toast(nocturne::i18n::tr("launcher.toast.coop_left", "You left the co-op lobby"));
                  });
     }
 
@@ -477,12 +477,12 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                  D2D1::RectF(lan_card.right - 116, dly - 2, lan_card.right - 16, dly + 22), false,
                  [this]() {
                      if (global_cfg_.coop_relay_url.empty()) {
-                         show_toast("Enter a Relay Server URL above to browse public rooms.");
+                         show_toast(nocturne::i18n::tr("launcher.toast.coop_need_relay", "Enter a relay server address above to see public rooms"));
                          return;
                      }
                      coop_last_public_poll_ms_ = coop::steady_now_ms();
                      coop_net_.request_public_rooms(global_cfg_.coop_relay_url, coop_public_filter_);
-                     show_toast("Refreshing public co-op rooms...");
+                     show_toast(nocturne::i18n::tr("launcher.toast.coop_refreshing", "Refreshing public rooms..."));
                  });
         dly += 26.0f;
 
@@ -540,7 +540,7 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                              const GameId gid = to_game_id(rm.game);
                              const LauncherPaths tp = resolve_paths(state_.paths.root_dir, gid);
                              if (!std::filesystem::exists(tp.game_dll) && !std::filesystem::exists(tp.game_exe)) {
-                                 show_toast("Build/install " + std::string(game_profile(gid).full_title) + " first to join this room.");
+                                 show_toast(nocturne::i18n::tr_fmt("launcher.toast.coop_need_game", "Install {0} first to join this room", {game_profile(gid).full_title}));
                                  return;
                              }
                              if (active_game_ != gid || state_.game_id != gid) {
@@ -550,7 +550,7 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                              coop_lobby_chat_.clear();
                              bind_coop_callbacks();
                              coop_net_.join_by_code(global_cfg_.coop_player_name, rm.room_code, global_cfg_.coop_relay_url);
-                             show_toast("Joining " + rm.host_name + "'s public room (" + coop::format_room_code_pretty(rm.room_code) + ")...");
+                             show_toast(nocturne::i18n::tr_fmt("launcher.toast.coop_join_public", "Joining {0}'s room ({1})...", {rm.host_name, coop::format_room_code_pretty(rm.room_code)}));
                          });
                 dly += 33.0f;
             }
@@ -565,7 +565,7 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                              coop_lobby_chat_.clear();
                              bind_coop_callbacks();
                              coop_net_.join_direct(global_cfg_.coop_player_name, coop_join_input_);
-                             show_toast("Joining LAN host " + rm.host_name + "...");
+                             show_toast(nocturne::i18n::tr_fmt("launcher.toast.coop_join_lan", "Joining {0} on the local network...", {rm.host_name}));
                          });
                 dly += 33.0f;
             }
@@ -616,7 +616,7 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                      D2D1::RectF(pr.right - 60, pr.top + 3, pr.right - 6, pr.bottom - 3), false,
                      [this, i, pname]() {
                          coop_net_.kick_peer(static_cast<std::uint8_t>(i));
-                         show_toast("Kicked " + pname + " from this room.");
+                         show_toast(nocturne::i18n::tr_fmt("launcher.toast.coop_kick_done", "Kicked {0} from this room", {pname}));
                      });
         }
         ry += peer_step;
@@ -704,7 +704,7 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                          coop_pending_live_code_.clear();
                          coop_pending_resend_ms_ = 0;
                          coop_pending_close_ms_ = 0;
-                         show_toast("Launching Co-op — syncing live room code to partners...");
+                         show_toast(nocturne::i18n::tr("launcher.toast.coop_launching", "Starting co-op and sending the room code to your partners..."));
                          launch_game_with_args(-1, coop::build_coop_cli_args(lc), true);
                      } else {
                          if (in_hosted_lobby) {

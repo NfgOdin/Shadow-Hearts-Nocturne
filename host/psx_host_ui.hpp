@@ -74,9 +74,6 @@ constexpr int kPsxVideoRowCount = 23;
 constexpr const char *kPsxHdrModeKeys[3] = { "off", "auto", "on" };
 constexpr const char *kPsxFmvUpscaleKeys[4] = { "off", "standard", "strong", "cinema" };
 
-constexpr const char *kPsxVisualPresetLabels[5] = {
-    "Raw PS1 (Original)", "Gothic Noir", "Crisp Classic", "Vibrant HD", "1898 Candlelight"
-};
 constexpr const char *kPsxVisualPresetKeys[5] = {
     "raw", "gothic_noir", "crisp_classic", "vibrant_hd", "candlelight_1898"
 };
@@ -127,12 +124,6 @@ constexpr const char *kPsxAspectLabels[7] = {
 
 constexpr const char *kPsxAspectKeys[7] = {
     "auto", "4:3", "16:10", "16:9", "21:9", "32:9", "stretch"
-};
-
-constexpr const char *kPsxFilter3dLabels[3] = {
-    "Nearest (PS1 Authentic)",
-    "Bilinear (Smooth 3D)",
-    "Sharp-3D (Crisp Bilinear)"
 };
 
 constexpr const char *kPsxFilter3dKeys[3] = {

@@ -24,6 +24,7 @@
 #include "hires_sleep.hpp"
 #include "hotkeys.hpp"
 #include "i18n.hpp"
+#include "toast_text.hpp"
 #include "keymap.hpp"
 #include "cheat_engine.hpp"
 #include "mod_engine.hpp"
@@ -1525,7 +1526,7 @@ int main(int argc, char **argv) {
         np.word = pr::words(kWord[static_cast<int>(f)]);
     };
     if (aot_dll_mismatch) {
-        toast_msg = "game.dll out of date: running SLOW interpreter. Run the Updater to rebuild Koudelka.";
+        toast_msg = nocturne::i18n::tr("toast.dll_outdated", "Koudelka's game.dll is out of date, so the game runs slowly. Run the Updater to rebuild it.");
         toast_until = steady_seconds() + 10.0;
     } else if (mc_locked_busy) {
         toast_msg = nocturne::i18n::tr("mc.alert.locked_busy",
@@ -1561,12 +1562,12 @@ int main(int argc, char **argv) {
         if (cfg.experimental_beta != 0 && vex.pgxp) boot_banner += "  •  PGXP";
         if (fmvplayer::is_enabled() && fmvplayer::stats().indexed_videos > 0) boot_banner += "  •  HD FMV";
         if (kdl_mod_engine.active_mod_count() > 0) {
-            boot_banner += "  •  Mods (" + std::to_string(kdl_mod_engine.active_mod_count()) + ")";
+            boot_banner += "  •  " + nocturne::i18n::tr_fmt("toast.boot_mods", "Mods ({0})", {std::to_string(kdl_mod_engine.active_mod_count())});
         }
         if (kdl_cheat_engine.active_cheat_count() > 0) {
-            boot_banner += "  •  Cheats (" + std::to_string(kdl_cheat_engine.active_cheat_count()) + ") [Trophies Paused]";
+            boot_banner += "  •  " + nocturne::i18n::tr_fmt("toast.boot_cheats", "Cheats ({0}), achievements paused", {std::to_string(kdl_cheat_engine.active_cheat_count())});
         }
-        boot_banner += "  •  F1 Menu";
+        boot_banner += "  •  " + nocturne::i18n::tr("toast.boot_menu", "F1 = Menu");
         show_toast(boot_banner);
     }
 
@@ -1659,7 +1660,7 @@ int main(int argc, char **argv) {
         spu.sfx_gain = std::clamp(cfg.sfx_volume, 0, 100) / 100.0f;
         refresh_kdl_fmv_overrides();
         invalidate_slot_preview();
-        show_toast("Reloaded keys.ini");
+        show_toast(nocturne::i18n::tr("toast.keys_reloaded", "Reloaded keys.ini"));
     };
 
     auto get_ui_size = [&](int &uw, int &uh) {
@@ -1737,7 +1738,7 @@ int main(int argc, char **argv) {
                                         static_cast<std::uint32_t>(sh),
                                         nullptr,
                                         target_ar);
-            show_toast("Screenshot Saved");
+            show_toast(nocturne::i18n::tr("toast.shot_saved", "Screenshot saved"));
         }
     };
 
@@ -1790,9 +1791,7 @@ int main(int argc, char **argv) {
                 keys_text = keymap::with_setting(keys_text, "renderer", vex.hw_renderer ? "hw" : "sw");
                 keys_text = keymap::with_setting(keys_text, "scale", std::to_string(gpu.scale));
                 persist_keys();
-                show_toast(gpu.is_hw_renderer_active()
-                    ? "Renderer: Direct3D 11 Hardware GPU (1x-8x)"
-                    : "Renderer: Software CPU Rasterizer (1x-4x)");
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.kdl_rend", "Koudelka Renderer"), gpu.is_hw_renderer_active() ? nocturne::i18n::tr("opt.d3d11", "Direct3D 11") : nocturne::i18n::tr("opt.cpu_soft", "Software (CPU)")));
             } else if (row == 1) {
                 const int max_s = gpu.is_hw_renderer_active() ? 8 : 4;
                 const int ns = std::clamp(gpu.scale + dir, 1, max_s);
@@ -1802,18 +1801,14 @@ int main(int argc, char **argv) {
                     cfg.scale = std::min(ns, 4);
                     keys_text = keymap::with_setting(keys_text, "scale", std::to_string(ns));
                     persist_keys();
-                    show_toast("Internal Scale: " + std::to_string(ns) + "x (" +
-                               std::to_string(320 * ns) + "x" + std::to_string(240 * ns) +
-                               ") — sharpens on Resume");
+                    show_toast(nocturne::i18n::tr_fmt("toast.scale_resume", "{0} (sharpens on resume)", {nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.scale", "Internal Resolution Scale"), std::to_string(ns) + "x, " + std::to_string(320 * ns) + "x" + std::to_string(240 * ns))}));
                 }
             } else if (row == 2) {
                 vex.pgxp = !gpu.pgxp_enabled;
                 gpu.set_pgxp_enabled(vex.pgxp);
                 keys_text = keymap::with_setting(keys_text, "pgxp", vex.pgxp ? "1" : "0");
                 persist_keys();
-                show_toast(vex.pgxp
-                    ? "PGXP Subpixel Precision: ON (No Wobble + Perspective UV)"
-                    : "PGXP Subpixel Precision: OFF (Original PS1 Integer GTE)");
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.kdl_pgxp", "PGXP Geometry Precision"), vex.pgxp));
             } else if (row == 3) {
                 vex.filter_3d = (gpu.filter_3d + 3 + dir) % 3;
                 gpu.set_filter_3d(vex.filter_3d);
@@ -1822,12 +1817,12 @@ int main(int argc, char **argv) {
                 keys_text = keymap::with_setting(keys_text, "filter_3d", kPsxFilter3dKeys[vex.filter_3d]);
                 keys_text = keymap::with_setting(keys_text, "sharp_3d", (vex.filter_3d == 2) ? "1" : "0");
                 persist_keys();
-                show_toast(std::string("3D Texture Filter: ") + kPsxFilter3dLabels[vex.filter_3d]);
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.kdl_f3d", "3D Texture Filter"), vex.filter_3d == 0 ? nocturne::i18n::tr("opt.nearest", "Nearest") : vex.filter_3d == 1 ? nocturne::i18n::tr("opt.bilinear", "Bilinear") : nocturne::i18n::tr("opt.sharp", "Sharp")));
             } else if (row == 4) {
                 vex.aspect_mode = (vex.aspect_mode + 7 + dir) % 7;
                 keys_text = keymap::with_setting(keys_text, "aspect", kPsxAspectKeys[vex.aspect_mode]);
                 persist_keys();
-                show_toast(std::string("Aspect Ratio: ") + kPsxAspectLabels[vex.aspect_mode]);
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.aspect", "Aspect Ratio"), nocturne::toast::aspect_ps1(vex.aspect_mode)));
             } else if (row == 5) {
                 cfg.fullscreen = !cfg.fullscreen;
                 SDL_SetWindowFullscreen(window, cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
@@ -1839,7 +1834,7 @@ int main(int argc, char **argv) {
                 tex_filter_dirty = true;
                 keys_text = keymap::with_sharp_2d(keys_text, cfg.sharp_2d);
                 persist_keys();
-                show_toast(cfg.sharp_2d <= 0 ? "Upscale Filter: Smooth (Linear)" : "Upscale Filter: Crisp (Nearest)");
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.sharp_2d", "2D Text & UI Filtering"), cfg.sharp_2d <= 0 ? nocturne::i18n::tr("opt.smooth", "Smooth") : nocturne::i18n::tr("opt.crisp", "Crisp")));
             } else if (row == 7) {
                 cfg.brightness = std::clamp(cfg.brightness + dir * 5, -50, 50);
                 keys_text = keymap::with_setting(keys_text, "brightness", std::to_string(cfg.brightness));
@@ -1857,94 +1852,80 @@ int main(int argc, char **argv) {
                 if (coop_session.active()) coop_session.set_debug_telemetry(cfg.perf_hud != 0);
                 keys_text = keymap::with_setting(keys_text, "perf_hud", debug_hud::mode_config_value(cfg.perf_hud));
                 persist_keys();
-                show_toast(std::string("Debug HUD (F10): ") + debug_hud::mode_label_en(cfg.perf_hud));
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("qm.graphics.debug_hud", "Debug & Performance HUD (F10)"), nocturne::toast::debug_hud_mode(cfg.perf_hud)));
             } else if (row == 11) {
                 cfg.dedither = !cfg.dedither;
                 gpu.set_disable_dithering(cfg.dedither != 0);
                 keys_text = keymap::with_setting(keys_text, "dedither", cfg.dedither ? "on" : "off");
                 persist_keys();
-                show_toast(cfg.dedither ? "24-Bit Smooth De-Dither: ON" : "24-Bit Smooth De-Dither: OFF (PS1 Bayer)");
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.kdl_dedither", "24-Bit Smooth De-Dither"), cfg.dedither != 0));
             } else if (row == 12) {
                 const int preset_cnt = gpu.is_hw_renderer_active() ? 5 : 4;  // Hide Preset 4 (1898 Candlelight) in CPU mode
                 cfg.visual_preset = (cfg.visual_preset + preset_cnt + dir) % preset_cnt;
                 gpu.visual_preset = cfg.visual_preset;
                 keys_text = keymap::with_setting(keys_text, "visual_preset", kPsxVisualPresetKeys[cfg.visual_preset]);
                 persist_keys();
-                show_toast(std::string("Visual Preset: ") + kPsxVisualPresetLabels[cfg.visual_preset]);
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.kdl_preset", "Koudelka Visual Preset"), nocturne::toast::ps1_preset(cfg.visual_preset)));
             } else if (row == 13) {
                 cfg.cas_sharpen = !cfg.cas_sharpen;
                 gpu.cas_sharpening = (cfg.cas_sharpen != 0);
                 keys_text = keymap::with_setting(keys_text, "cas_sharpen", cfg.cas_sharpen ? "on" : "off");
                 persist_keys();
-                show_toast(cfg.cas_sharpen ? "CAS Contrast Sharpening: ON" : "CAS Contrast Sharpening: OFF");
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.cas", "AMD CAS Adaptive Sharpening"), cfg.cas_sharpen != 0));
             } else if (row == 14) {
                 cfg.fsr_upscale = (cfg.fsr_upscale != 0) ? 0 : 1;
                 gpu.fsr_upscale = (cfg.fsr_upscale != 0);
                 keys_text = keymap::with_setting(keys_text, "fsr_upscale", cfg.fsr_upscale ? "quality" : "off");
                 persist_keys();
-                show_toast(cfg.fsr_upscale ? "AMD FSR 1.0 (EASU): ON" : "AMD FSR 1.0 (EASU): OFF");
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.fsr", "AMD FSR 1.0 Spatial Upscaling"), cfg.fsr_upscale != 0));
             } else if (row == 15) {
                 vex.vsync = !vex.vsync;
                 gpu.vsync = vex.vsync;
                 keys_text = keymap::with_setting(keys_text, "vsync", vex.vsync ? "on" : "off");
                 persist_keys();
-                show_toast(vex.vsync ? "VSync: ON (Sync to Display)" : "VSync: OFF (Low Latency / G-Sync)");
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.kdl_vsync", "VSync (Sync to Display)"), vex.vsync));
             } else if (row == 16) {
                 vex.bloom = std::clamp(vex.bloom + dir * 25, 0, 100);
                 gpu.bloom = vex.bloom / 100.0f;
                 keys_text = keymap::with_setting(keys_text, "psx_bloom", std::to_string(vex.bloom));
                 persist_keys();
-                show_toast(vex.bloom > 0
-                    ? ("Gothic Candlelight Bloom: " + std::to_string(vex.bloom) + "%")
-                    : "Gothic Candlelight Bloom: OFF");
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.bloom", "HDR Bloom Glow"), nocturne::toast::percent(vex.bloom)));
             } else if (row == 17) {
                 vex.fxaa = !vex.fxaa;
                 gpu.fxaa = vex.fxaa;
                 keys_text = keymap::with_setting(keys_text, "psx_fxaa", vex.fxaa ? "1" : "0");
                 persist_keys();
-                show_toast(vex.fxaa ? "FXAA Anti-Aliasing: ON (Smooth 3D Edges)" : "FXAA Anti-Aliasing: OFF");
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.fxaa", "FXAA Edge Anti-Aliasing"), vex.fxaa));
             } else if (row == 18) {
                 vex.vignette = std::clamp(vex.vignette + dir * 25, 0, 100);
                 gpu.vignette = vex.vignette / 100.0f;
                 keys_text = keymap::with_setting(keys_text, "psx_vignette", std::to_string(vex.vignette));
                 persist_keys();
-                show_toast(vex.vignette > 0
-                    ? ("Filmic Gothic Vignette: " + std::to_string(vex.vignette) + "%")
-                    : "Filmic Gothic Vignette: OFF");
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.vignette", "Gothic Vignette"), nocturne::toast::percent(vex.vignette)));
             } else if (row == 19) {
                 vex.hdr_mode = (vex.hdr_mode + 3 + dir) % 3;
                 gpu.hdr_mode = vex.hdr_mode;
                 keys_text = keymap::with_setting(keys_text, "hdr_mode", kPsxHdrModeKeys[vex.hdr_mode]);
                 persist_keys();
-                static constexpr const char *kHdrToast[3] = {
-                    "Native HDR Output: OFF (SDR)",
-                    "Native HDR Output: AUTO (Windows HDR)",
-                    "Native HDR Output: ON (scRGB R16G16B16A16F)"
-                };
-                show_toast(kHdrToast[vex.hdr_mode]);
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("qm.graphics.hdr_mode", "Native HDR Output (scRGB)"), vex.hdr_mode == 1 ? nocturne::i18n::tr("opt.auto", "Auto") : nocturne::toast::on_off(vex.hdr_mode == 2)));
             } else if (row == 20) {
                 vex.hdr_peak_nits = psx::hdr::step_peak(vex.hdr_peak_nits, dir);
                 gpu.hdr_peak_nits = vex.hdr_peak_nits;
                 keys_text = keymap::with_setting(keys_text, "hdr_peak_nits", psx::hdr::setting_text(vex.hdr_peak_nits));
                 persist_keys();
-                show_toast("HDR Peak Brightness: " + (vex.hdr_peak_nits > 0 ? std::to_string(vex.hdr_peak_nits) + " nits" : std::string("Auto")));
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("qm.graphics.hdr_peak", "HDR Peak Brightness"), vex.hdr_peak_nits > 0 ? std::to_string(vex.hdr_peak_nits) + " nits" : nocturne::i18n::tr("opt.auto", "Auto")));
             } else if (row == 21) {
                 vex.hdr_paper_white = psx::hdr::step_paper(vex.hdr_paper_white, dir);
                 gpu.hdr_paper_white = vex.hdr_paper_white;
                 keys_text = keymap::with_setting(keys_text, "hdr_paper_white", psx::hdr::setting_text(vex.hdr_paper_white));
                 persist_keys();
-                show_toast("HDR Paper White (UI): " + (vex.hdr_paper_white > 0 ? std::to_string(vex.hdr_paper_white) + " nits" : std::string("Auto")));
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("qm.graphics.hdr_paper_white", "HDR Paper White (UI)"), vex.hdr_paper_white > 0 ? std::to_string(vex.hdr_paper_white) + " nits" : nocturne::i18n::tr("opt.auto", "Auto")));
             } else if (row == 22) {
                 vex.fmv_upscale = (vex.fmv_upscale + 3 + dir) % 3;
                 gpu.fmv_upscale = vex.fmv_upscale;
                 keys_text = keymap::with_setting(keys_text, "fmv_upscale", kPsxFmvUpscaleKeys[vex.fmv_upscale]);
                 persist_keys();
-                static constexpr const char *kFmvToast[3] = {
-                    "Real-Time FMV Enhancer: OFF",
-                    "Real-Time FMV Enhancer: STANDARD (Deblock + Upscale)",
-                    "Real-Time FMV Enhancer: STRONG (Deep Deblock + Sharp)"
-                };
-                show_toast(kFmvToast[vex.fmv_upscale]);
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.fmv_upscale", "Real-Time FMV Enhancer"), nocturne::toast::fmv_enhancer(vex.fmv_upscale)));
             }
         } else if (tab == 1) {  // AUDIO
             if (row == 0) {
@@ -1963,7 +1944,7 @@ int main(int argc, char **argv) {
                 }
                 keys_text = keymap::with_setting(keys_text, "volume_boost", cfg.volume_boost ? "on" : "off");
                 persist_keys();
-                show_toast(cfg.volume_boost ? "Volume Boost (up to 200%): ON" : "Volume Boost (up to 200%): OFF");
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.volume_boost", "Allow Volume Boost (up to 200%)"), cfg.volume_boost != 0));
             } else if (row == 2) {
                 cfg.mute = !cfg.mute;
                 sound_pipe.set_muted(cfg.mute != 0);
@@ -1997,13 +1978,13 @@ int main(int argc, char **argv) {
             if (row == 0) {
                 const int nd = ((sys.cdrom.active_disc() - 1 + 4 + dir) % 4) + 1;
                 sys.cdrom.swap_disc(nd);
-                show_toast("Swapping to Koudelka Disc " + std::to_string(nd) + "...");
+                show_toast(nocturne::i18n::tr_fmt("toast.disc_swapping", "Swapping to Koudelka Disc {0}...", {std::to_string(nd)}));
             } else if (row == 1) {
                 cfg.fast_disc = !cfg.fast_disc;
                 sys.cdrom.set_fast_loading(cfg.fast_disc != 0);
                 keys_text = keymap::with_setting(keys_text, "fast_disc", cfg.fast_disc ? "on" : "off");
                 persist_keys();
-                show_toast(cfg.fast_disc ? "Fast Disc Loading (24x Data): ON" : "Fast Disc Loading: OFF (1x/2x PS1)");
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.fast_disc", "Fast SSD Disc Loading"), cfg.fast_disc != 0));
             } else if (row == 2) {
                 const bool prev_low_lat = (cfg.experimental_beta != 0 && cfg.low_latency != 0);
                 cfg.experimental_beta = cfg.experimental_beta ? 0 : 1;
@@ -2016,7 +1997,7 @@ int main(int argc, char **argv) {
                     : nocturne::i18n::tr("qm.beta.toast_off", "Experimental / Beta Features: OFF (Safe Greenlit Mode)"));
             } else if (beta_on && row == 3) {
                 turbo_toggle = !turbo_toggle;
-                show_toast(turbo_toggle ? "Turbo Mode: ON" : "Turbo Mode: OFF");
+                show_toast(nocturne::toast::fast_forward(turbo_toggle, cfg.turbo_speed));
             } else if (beta_on && row == 4) {
                 static constexpr int kSpeeds[5] = {15, 2, 3, 4, 0};
                 int idx = 2;
@@ -2027,25 +2008,23 @@ int main(int argc, char **argv) {
                 const std::string word = cfg.turbo_speed <= 0 ? "max" : (cfg.turbo_speed == 15 ? "1.5x" : (std::to_string(cfg.turbo_speed) + "x"));
                 keys_text = keymap::with_setting(keys_text, "turbo_speed", word);
                 persist_keys();
-                show_toast("Turbo Speed: " + word);
+                show_toast(nocturne::toast::setting(nocturne::i18n::tr("toast.turbo_speed", "Fast-Forward Speed"), nocturne::toast::turbo_speed(cfg.turbo_speed)));
             } else if (beta_on && row == 5) {
                 vex.kdl_pad_modern = !vex.kdl_pad_modern;
                 keys_text = keymap::with_setting(keys_text, "kdl_pad_modern", vex.kdl_pad_modern ? "on" : "off");
                 persist_keys();
-                show_toast(vex.kdl_pad_modern
-                    ? "[BETA] Gamepad Layout: Modernized (A/Cross = Confirm)"
-                    : "Gamepad Layout: Classic PS1");
+                show_toast("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.kdl_pad_modern", "Modernized Gamepad Layout"), vex.kdl_pad_modern));
             } else if (beta_on && row == 6) {
                 cfg.turbo_loads = cfg.turbo_loads ? 0 : 1;
                 keys_text = keymap::with_setting(keys_text, "turbo_loads", cfg.turbo_loads ? "on" : "off");
                 persist_keys();
-                show_toast(cfg.turbo_loads ? "[BETA] Turbo Load Screens: ON" : "[BETA] Turbo Load Screens: OFF");
+                show_toast("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.turbo_loads", "Turbo Load Screens"), cfg.turbo_loads != 0));
             } else if (beta_on && row == 7) {
                 cfg.low_latency = cfg.low_latency ? 0 : 1;
                 reopen_psx_audio(cfg.low_latency != 0);
                 keys_text = keymap::with_setting(keys_text, "low_latency", cfg.low_latency ? "on" : "off");
                 persist_keys();
-                show_toast(cfg.low_latency ? "[BETA] Low-Latency / Ring Pro: ON" : "[BETA] Low-Latency / Ring Pro: OFF");
+                show_toast("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.low_latency", "Low-Latency / Ring Pro"), cfg.low_latency != 0));
             }
         } else if (tab == 6) {  // GAMEPLAY MODS & PER-MOD SETTINGS
             if (mod_settings_idx >= 0 && mod_settings_idx < static_cast<int>(kdl_installed_mods.size())) {
@@ -2153,7 +2132,7 @@ int main(int argc, char **argv) {
             photo_frozen = false;
             photo_step_once = false;
             sound_pipe.set_paused(menu_open);
-            show_toast("Photo Mode Exited");
+            show_toast(nocturne::i18n::tr("toast.photo_exit", "Left Photo Mode"));
         }
     };
 
@@ -2168,15 +2147,15 @@ int main(int argc, char **argv) {
             } else if (row == 1) {
                 if (save_koudelka_slot(states_dir, cfg.save_slot, sys, gpu, mdec, spu)) {
                     invalidate_slot_preview();
-                    show_toast("Saved State to Slot " + std::to_string(cfg.save_slot));
+                    show_toast(nocturne::i18n::tr_fmt("toast.state_saved", "Saved to Slot {0}", {std::to_string(cfg.save_slot)}));
                 } else {
-                    show_toast("Save State Failed");
+                    show_toast(nocturne::i18n::tr("toast.state_save_failed", "Save state failed"));
                 }
             } else if (row == 2) {
                 if (load_with_undo(slot_path(cfg.save_slot))) {
                     sound_pipe.flush();
                     if (coop_session.active() && coop_session.has_authority()) coop_session.broadcast_checkpoint(true);
-                    show_toast("Loaded State from Slot " + std::to_string(cfg.save_slot));
+                    show_toast(nocturne::i18n::tr_fmt("toast.state_loaded", "Loaded Slot {0}", {std::to_string(cfg.save_slot)}));
                     set_menu_open(false);
                 } else {
                     show_toast(slot_load_failed_text(cfg.save_slot));
@@ -2187,8 +2166,8 @@ int main(int argc, char **argv) {
                 take_clean_screenshot();
             } else if (row == 5) {
                 if (sys.hw.memcards[1].present) sys.hw.memcards[1].save();
-                if (sys.hw.memcards[0].save()) show_toast("Saved PS1 Memory Card (memcard.mcr)");
-                else show_toast("Memory Card Save Failed");
+                if (sys.hw.memcards[0].save()) show_toast(nocturne::i18n::tr("toast.mc_written", "Memory card written (memcard.mcr)"));
+                else show_toast(nocturne::i18n::tr("toast.mc_write_failed", "Could not write the memory card"));
             } else if (row == 6) {
                 const std::filesystem::path bug_dir = ingame_bug::resolve_bug_reports_dir(game_dir);
                 const std::string stem = "ingame_koudelka_" + ingame_bug::timestamp_stamp();
@@ -2236,23 +2215,21 @@ int main(int argc, char **argv) {
                     const std::filesystem::path abs_md = std::filesystem::absolute(md_path, aec);
                     qm.open_bug_snapshot_result(true, (aec ? md_path : abs_md).string(), snap.screenshot_filename, copied);
                     kdl_chimes.trigger(ui_chimes::Kind::Report);
-                    show_toast("Bug Snapshot saved -> bug_reports/" + stem + ".md");
+                    show_toast(nocturne::i18n::tr_fmt("toast.bug_saved", "Bug Snapshot saved: bug_reports/{0}.md", {stem}));
                 } else {
                     qm.open_bug_snapshot_result(false, "", "", false,
                         "Could not write to bug_reports/ folder — check folder permissions.");
                     kdl_chimes.trigger(ui_chimes::Kind::Trouble);
-                    show_toast("Bug Snapshot failed");
+                    show_toast(nocturne::i18n::tr("qm.bug.write_failed", "Could not write to the bug_reports/ folder."));
                 }
             }
         } else if (tab == 3) {  // CONTROLS
             if (row >= 0 && row < kPsxBindCount) {
                 capturing_key_row = row;
-                show_toast(std::string("Press a key for ") + keymap::action_label(kPsxBindActions[row]) + " (Esc cancels)");
+                show_toast(nocturne::i18n::tr_fmt("toast.bind_press", "Press a key for {0} (Esc cancels)", {keymap::action_label(kPsxBindActions[row])}));
             } else if (row == kPsxQuickSaveKbRow || row == kPsxQuickLoadKbRow) {
                 capturing_key_row = row;
-                show_toast(std::string("Press key/chord for ") +
-                           (row == kPsxQuickSaveKbRow ? "Quick Save" : "Quick Load") +
-                           " (Backspace/Del clears, Esc cancels)");
+                show_toast(nocturne::i18n::tr_fmt("toast.bind_chord", "Press a key or chord for {0} (Backspace or Del clears, Esc cancels)", {row == kPsxQuickSaveKbRow ? nocturne::i18n::tr("qm.main.save", "Quick Save") : nocturne::i18n::tr("qm.main.load", "Quick Load")}));
             } else if (row == kPsxRewindKbRow) {
                 capturing_key_row = row;
                 show_toast(nocturne::i18n::tr("qm.keys.rewind_capture", "Press a key for Rewind (Backspace or Delete clears, Esc cancels)"));
@@ -2271,7 +2248,7 @@ int main(int argc, char **argv) {
                 keys_text = keymap::with_setting(keys_text, "hotkey_quickload_kb", "none");
                 keys_text = keymap::with_setting(keys_text, "hotkey_rewind_kb", "none");
                 persist_keys();
-                show_toast("Restored Default Keyboard Bindings");
+                show_toast(nocturne::i18n::tr("toast.bind_reset", "Default keys restored"));
             }
         } else if (tab == 5) {  // DISC & SYSTEM
             const bool beta_on = (cfg.experimental_beta != 0);
@@ -2295,7 +2272,7 @@ int main(int argc, char **argv) {
                 } else if (row == nset) {
                     mod_engine::reset_mod_settings(m.settings);
                     kdl_mod_engine.apply_mod_settings_live(m.folder, m.settings, sys.mem.ram, psx::kRamSize);
-                    show_toast("Reset " + m.name + " settings to defaults");
+                    show_toast(nocturne::i18n::tr_fmt("toast.mod_reset", "Reset {0} to its default settings", {m.name}));
                 } else {
                     mod_settings_idx = -1;
                 }
@@ -2316,9 +2293,7 @@ int main(int argc, char **argv) {
                     toast_msg = ms_hint;
                     toast_until = steady_seconds() + 6.0;
                 } else {
-                    std::string msg = m.name + (m.enabled ? ": ON" : ": OFF");
-                    if (m.file_count > 0) msg += " (restart needed for files)";
-                    else msg += " (applied live)";
+                    std::string msg = nocturne::toast::setting(m.name, m.enabled) + " " + (m.file_count > 0 ? nocturne::i18n::tr("qm.mods.restart", "(files need a restart)") : nocturne::i18n::tr("toast.mod_live", "(active right away)"));
                     show_toast(msg);
                 }
             }
@@ -2539,17 +2514,17 @@ int main(int argc, char **argv) {
                 qm_slots_dirty = true;
                 invalidate_slot_preview();
                 kdl_chimes.trigger(ui_chimes::Kind::Saved);
-                show_toast("Saved State to Slot " + std::to_string(cfg.save_slot));
+                show_toast(nocturne::i18n::tr_fmt("toast.state_saved", "Saved to Slot {0}", {std::to_string(cfg.save_slot)}));
             } else {
                 kdl_chimes.trigger(ui_chimes::Kind::Trouble);
-                show_toast("Save State Failed");
+                show_toast(nocturne::i18n::tr("toast.state_save_failed", "Save state failed"));
             }
             break;
         case C::load:
             if (load_with_undo(slot_path(cfg.save_slot))) {
                 sound_pipe.flush();
                 if (coop_session.active() && coop_session.has_authority()) coop_session.broadcast_checkpoint(true);
-                show_toast("Loaded State from Slot " + std::to_string(cfg.save_slot));
+                show_toast(nocturne::i18n::tr_fmt("toast.state_loaded", "Loaded Slot {0}", {std::to_string(cfg.save_slot)}));
                 set_menu_open(false);
                 kdl_chimes.trigger(ui_chimes::Kind::Loaded);
             } else {
@@ -2600,10 +2575,10 @@ int main(int argc, char **argv) {
                 qm_slots_dirty = true;
                 invalidate_slot_preview();
                 kdl_chimes.trigger(ui_chimes::Kind::Saved);
-                show_toast("Saved State to Slot " + std::to_string(s));
+                show_toast(nocturne::i18n::tr_fmt("toast.state_saved", "Saved to Slot {0}", {std::to_string(s)}));
             } else {
                 kdl_chimes.trigger(ui_chimes::Kind::Trouble);
-                show_toast("Save State Failed");
+                show_toast(nocturne::i18n::tr("toast.state_save_failed", "Save state failed"));
             }
             break;
         }
@@ -2616,7 +2591,7 @@ int main(int argc, char **argv) {
             if (load_with_undo(slot_path(s))) {
                 sound_pipe.flush();
                 if (coop_session.active() && coop_session.has_authority()) coop_session.broadcast_checkpoint(true);
-                show_toast("Loaded State from Slot " + std::to_string(s));
+                show_toast(nocturne::i18n::tr_fmt("toast.state_loaded", "Loaded Slot {0}", {std::to_string(s)}));
                 set_menu_open(false);
                 kdl_chimes.trigger(ui_chimes::Kind::Loaded);
             } else {
@@ -2651,7 +2626,7 @@ int main(int argc, char **argv) {
             fs::remove(states_dir / ("slot_" + std::to_string(s) + ".meta"), ec);
             fs::remove(states_dir / ("slot_" + std::to_string(s) + ".thumb"), ec);
             kdl_chimes.trigger(ui_chimes::Kind::Saved);
-            show_toast("Deleted Slot " + std::to_string(s));
+            show_toast(nocturne::i18n::tr_fmt("toast.deleted", "Deleted {0}", {nocturne::i18n::tr_fmt("qm.common.slot", "Slot {0}", {std::to_string(s)})}));
             break;
         }
         case C::photo_mode:
@@ -2680,12 +2655,12 @@ int main(int argc, char **argv) {
                 }
             }
             ingame_bug::open_bug_reports_folder(newest_md.empty() ? bug_dir : newest_md);
-            show_toast("Opened bug_reports/ in Explorer");
+            show_toast(nocturne::i18n::tr("toast.bug_folder", "Opened the bug_reports folder"));
             break;
         }
         case C::bug_open_github:
             ingame_bug::open_github_bug_form();
-            show_toast("Opened GitHub Bug Report form in browser");
+            show_toast(nocturne::i18n::tr("toast.bug_form", "Opened the GitHub bug form in your browser"));
             break;
         case C::quit:
             menu_exit_code = 0;
@@ -2708,7 +2683,7 @@ int main(int argc, char **argv) {
             gpu.set_hw_renderer(want_hw);
             keys_text = keymap::with_setting(keys_text, "renderer", want_hw ? "d3d11" : "sw");
             persist_keys();
-            show_toast(want_hw ? "Renderer: Direct3D 11 HW" : "Renderer: Software CPU");
+            show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.kdl_rend", "Koudelka Renderer"), want_hw ? nocturne::i18n::tr("opt.d3d11", "Direct3D 11") : nocturne::i18n::tr("opt.cpu_soft", "Software (CPU)")));
             break;
         }
         case C::ps1_scale: {
@@ -2733,7 +2708,7 @@ int main(int argc, char **argv) {
             gpu.set_pgxp_enabled((cfg.experimental_beta != 0) && vex.pgxp);
             keys_text = keymap::with_setting(keys_text, "pgxp", vex.pgxp ? "on" : "off");
             persist_keys();
-            show_toast(vex.pgxp ? "[BETA] PGXP: ON" : "[BETA] PGXP: OFF");
+            show_toast("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.kdl_pgxp", "PGXP Geometry Precision"), vex.pgxp));
             break;
         }
         case C::ps1_seam_fill: {
@@ -2819,10 +2794,9 @@ int main(int argc, char **argv) {
             const std::uint32_t mul = (cfg.experimental_beta != 0) ? cpu_mul_from_idx(vex.kdl_cpu_clock) : 1u;
             sys.set_cpu_clock_mul(mul);
             static const char *const kClockKeys[3] = {"1x", "2x", "4x"};
-            static const char *const kClockLabels[3] = {"1x Stock", "2x Smooth", "4x Ultra"};
             keys_text = keymap::with_setting(keys_text, "kdl_cpu_clock", kClockKeys[vex.kdl_cpu_clock]);
             persist_keys();
-            show_toast(std::string("[BETA] CPU Headroom: ") + kClockLabels[vex.kdl_cpu_clock]);
+            show_toast("[BETA] " + nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.kdl_cpu_clock", "CPU Headroom (Zero-Slowdown)"), vex.kdl_cpu_clock == 2 ? nocturne::i18n::tr("launcher.settings.kdl_cpu_4x", "4x Ultra") : vex.kdl_cpu_clock == 1 ? nocturne::i18n::tr("launcher.settings.kdl_cpu_2x", "2x Smooth") : nocturne::i18n::tr("launcher.settings.kdl_cpu_1x", "1x Stock")));
             break;
         }
         case C::ps1_filter_3d: {
@@ -2989,7 +2963,7 @@ int main(int argc, char **argv) {
             keys_text = keymap::with_setting(keys_text, "contrast", "100");
             keys_text = keymap::with_setting(keys_text, "scanlines", "0");
             persist_keys();
-            show_toast("Reset Koudelka Visuals & Beta to Defaults");
+            show_toast(nocturne::i18n::tr("toast.koudelka_reset", "Koudelka's graphics and Beta settings are back to their defaults"));
             break;
         }
         case C::ps1_visual_preset:
@@ -3052,7 +3026,7 @@ int main(int argc, char **argv) {
             cfg.toast_theme = (cfg.toast_theme + (dir < 0 ? 3 : 1)) % 4;
             keys_text = keymap::with_setting(keys_text, "toast_theme", achievements::catalog_toast_theme_word(cfg.toast_theme));
             persist_keys();
-            show_toast(std::string("Toast Theme: ") + achievements::catalog_toast_theme_name(cfg.toast_theme));
+            show_toast(nocturne::toast::setting(nocturne::i18n::tr("qm.graphics.toast_theme", "Achievement Banner Theme"), nocturne::toast::banner_theme(cfg.toast_theme)));
             break;
         case C::master_volume: step_menu_item(1, 0, dir); break;
         case C::volume_boost:  step_menu_item(1, 1, dir); break;
@@ -3326,7 +3300,7 @@ int main(int argc, char **argv) {
                         gpu.photo_hide_hud = !gpu.photo_hide_hud;
                         if (photo_freecam.active()) photo_freecam.touch();
                         else if (photo_frozen) photo_step_once = true;
-                        show_toast(gpu.photo_hide_hud ? "Photo Mode: 2D HUD Hidden" : "Photo Mode: 2D HUD Shown");
+                        show_toast(nocturne::toast::photo(gpu.photo_hide_hud ? nocturne::i18n::tr("toast.photo_hud_off", "HUD hidden") : nocturne::i18n::tr("toast.photo_hud_on", "HUD shown")));
                     } else if (btn == SDL_CONTROLLER_BUTTON_Y) {
                         photo_show_bar = !photo_show_bar;
                     } else if (btn == SDL_CONTROLLER_BUTTON_BACK) {
@@ -3340,7 +3314,7 @@ int main(int argc, char **argv) {
                         freecam_stop(true);
                         photo_frozen = !photo_frozen;
                         sound_pipe.set_paused(photo_frozen);
-                        show_toast(photo_frozen ? "Photo Mode: FROZEN" : "Photo Mode: LIVE");
+                        show_toast(nocturne::toast::photo(photo_frozen ? nocturne::i18n::tr("toast.photo_frozen", "Game frozen") : nocturne::i18n::tr("toast.photo_live", "Game running")));
                     } else if (btn == SDL_CONTROLLER_BUTTON_LEFTSTICK) {
                         gpu.photo_pan_x = gpu.photo_pan_y = gpu.photo_roll_deg = 0.0f;
                         gpu.photo_zoom = 1.0f;
@@ -3351,7 +3325,7 @@ int main(int argc, char **argv) {
                         if (btn == SDL_CONTROLLER_BUTTON_B) {
                             capturing_key_row = -1;
                             qm.stop_capture();
-                            show_toast("Rebind Cancelled");
+                            show_toast(nocturne::i18n::tr("toast.bind_cancelled", "Key change cancelled"));
                         }
                     } else {
                         if (btn == SDL_CONTROLLER_BUTTON_DPAD_UP) {
@@ -3392,14 +3366,14 @@ int main(int argc, char **argv) {
                     if (sym == SDLK_ESCAPE) {
                         capturing_key_row = -1;
                         qm.stop_capture();
-                        show_toast("Rebind Cancelled");
+                        show_toast(nocturne::i18n::tr("toast.bind_cancelled", "Key change cancelled"));
                     } else if (capturing_key_row == kPsxQuickSaveKbRow || capturing_key_row == kPsxQuickLoadKbRow ||
                                capturing_key_row == kPsxRewindKbRow) {
                         const bool is_qs = (capturing_key_row == kPsxQuickSaveKbRow);
                         const bool is_rw = (capturing_key_row == kPsxRewindKbRow);
                         const char *ini_key = is_rw ? "hotkey_rewind_kb" : is_qs ? "hotkey_quicksave_kb" : "hotkey_quickload_kb";
                         const std::string rw_label = nocturne::i18n::tr("qm.keys.rewind_kb", "Rewind Hotkey (hold)");
-                        const char *label = is_rw ? rw_label.c_str() : is_qs ? "Quick Save Hotkey" : "Quick Load Hotkey";
+                        const std::string label = is_rw ? rw_label : is_qs ? nocturne::i18n::tr("qm.main.save", "Quick Save") : nocturne::i18n::tr("qm.main.load", "Quick Load");
                         std::string &target = is_rw ? vex.hotkeys.rewind_kb : is_qs ? vex.hotkeys.quicksave_kb : vex.hotkeys.quickload_kb;
                         if (sym == SDLK_BACKSPACE || sym == SDLK_DELETE) {
                             target.clear();
@@ -3408,7 +3382,7 @@ int main(int argc, char **argv) {
                             persist_keys();
                             capturing_key_row = -1;
                             qm.stop_capture();
-                            show_toast(std::string(label) + " cleared (Unbound)");
+                            show_toast(nocturne::i18n::tr_fmt("toast.bind_cleared", "{0}: no key set", {label}));
                         } else {
                             const char *kname = SDL_GetScancodeName(ev.key.keysym.scancode);
                             if (kname && *kname && !nocturne::hotkeys::is_modifier_key_name(kname)) {
@@ -3418,7 +3392,7 @@ int main(int argc, char **argv) {
                                 const std::string chord = nocturne::hotkeys::format_kb_chord(kname, kc, ks, ka);
                                 if (!chord.empty()) {
                                     if (nocturne::hotkeys::kb_chord_is_hard_reserved(chord)) {
-                                        show_toast("F1 and Escape are reserved for the Quick Menu");
+                                        show_toast(nocturne::i18n::tr("toast.bind_reserved", "F1 and Esc are reserved for the Quick Menu"));
                                     } else {
                                         target = chord;
                                         g_psx_hotkeys = vex.hotkeys;
@@ -3426,9 +3400,9 @@ int main(int argc, char **argv) {
                                         persist_keys();
                                         capturing_key_row = -1;
                                         qm.stop_capture();
-                                        std::string msg = std::string(label) + " -> " + chord;
+                                        std::string msg = nocturne::toast::setting(label, chord);
                                         if (nocturne::hotkeys::kb_chord_overlaps_mod_key(chord)) {
-                                            msg += " (Note: F5-F8 overlap Lua Mod / Co-op)";
+                                            msg += " (" + nocturne::i18n::tr("toast.bind_overlap", "F5 to F8 are also used by Lua mods and co-op") + ")";
                                         }
                                         show_toast(msg);
                                     }
@@ -3469,10 +3443,10 @@ int main(int argc, char **argv) {
                     if (save_koudelka_slot(states_dir, cfg.save_slot, sys, gpu, mdec, spu)) {
                         invalidate_slot_preview();
                         kdl_chimes.trigger(ui_chimes::Kind::Saved);
-                        show_toast("Quick Saved to Slot " + std::to_string(cfg.save_slot));
+                        show_toast(nocturne::i18n::tr_fmt("toast.state_saved", "Saved to Slot {0}", {std::to_string(cfg.save_slot)}));
                     } else {
                         kdl_chimes.trigger(ui_chimes::Kind::Trouble);
-                        show_toast("Save State Failed");
+                        show_toast(nocturne::i18n::tr("toast.state_save_failed", "Save state failed"));
                     }
                 } else if (!menu_open && !photo_mode &&
                            !vex.hotkeys.quickload_kb.empty() &&
@@ -3487,7 +3461,7 @@ int main(int argc, char **argv) {
                             coop_session.broadcast_checkpoint(true);
                         }
                         kdl_chimes.trigger(ui_chimes::Kind::Loaded);
-                        show_toast("Loaded State from Slot " + std::to_string(cfg.save_slot));
+                        show_toast(nocturne::i18n::tr_fmt("toast.state_loaded", "Loaded Slot {0}", {std::to_string(cfg.save_slot)}));
                     } else {
                         kdl_chimes.trigger(ui_chimes::Kind::Trouble);
                         show_toast(slot_load_failed_text(cfg.save_slot));
@@ -3509,7 +3483,7 @@ int main(int argc, char **argv) {
                         kdl_mod_engine.manual_reload(sys.mem.ram, psx::kRamSize, false);
                         refresh_kdl_model_swap(true);
                         refresh_kdl_fmv_overrides();
-                        show_toast("Mod Dev: Reloaded all active mods (F9)");
+                        show_toast(nocturne::i18n::tr("toast.dev_reloaded", "Mod Dev: all active mods reloaded (F9)"));
                     } else {
                         std::error_code rec;
                         const fs::path rep_dir = game_dir / "reports";
@@ -3541,23 +3515,23 @@ int main(int argc, char **argv) {
                                << "  CoopActive: " << (coop_session.active() ? 1 : 0) << "\n";
                             rf.flush();
                             kdl_chimes.trigger(ui_chimes::Kind::Report);
-                            show_toast("Problem report saved (F9) -> games/koudelka/reports/");
+                            show_toast(nocturne::i18n::tr_fmt("toast.f9_saved", "Problem report saved to {0}", {"games/koudelka/reports/"}));
                         } else {
                             kdl_chimes.trigger(ui_chimes::Kind::Trouble);
-                            show_toast("Could not write F9 report");
+                            show_toast(nocturne::i18n::tr("toast.f9_failed", "Could not write the problem report"));
                         }
                     }
                 } else if (sym == SDLK_F10) {
                     const bool shift_held = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
                     if (kdl_mod_engine.dev_mode() && shift_held) {
                         kdl_mod_inspector_open = !kdl_mod_inspector_open;
-                        show_toast(std::string("Mod Dev Inspector (Shift+F10): ") + (kdl_mod_inspector_open ? "ON" : "OFF"));
+                        show_toast(nocturne::toast::setting(nocturne::i18n::tr("toast.dev_inspector", "Mod Dev Inspector (Shift+F10)"), kdl_mod_inspector_open));
                     } else {
                         cfg.perf_hud = debug_hud::next_mode(cfg.perf_hud, 1);
                         if (coop_session.active()) coop_session.set_debug_telemetry(cfg.perf_hud != 0);
                         keys_text = keymap::with_setting(keys_text, "perf_hud", debug_hud::mode_config_value(cfg.perf_hud));
                         persist_keys();
-                        show_toast(std::string("Debug HUD (F10): ") + debug_hud::mode_label_en(cfg.perf_hud));
+                        show_toast(nocturne::toast::setting(nocturne::i18n::tr("qm.graphics.debug_hud", "Debug & Performance HUD (F10)"), nocturne::toast::debug_hud_mode(cfg.perf_hud)));
                     }
                 } else if (!menu_open && (sym == SDLK_F4 || (photo_mode && sym == SDLK_ESCAPE))) {
                     set_photo_mode(!photo_mode);
@@ -3570,12 +3544,12 @@ int main(int argc, char **argv) {
                     freecam_stop(true);
                     photo_frozen = !photo_frozen;
                     sound_pipe.set_paused(photo_frozen);
-                    show_toast(photo_frozen ? "Photo Mode: FROZEN" : "Photo Mode: LIVE");
+                    show_toast(nocturne::toast::photo(photo_frozen ? nocturne::i18n::tr("toast.photo_frozen", "Game frozen") : nocturne::i18n::tr("toast.photo_live", "Game running")));
                 } else if (photo_mode && !menu_open && sym == SDLK_TAB) {
                     gpu.photo_hide_hud = !gpu.photo_hide_hud;
                     if (photo_freecam.active()) photo_freecam.touch();
                     else if (photo_frozen) photo_step_once = true;
-                    show_toast(gpu.photo_hide_hud ? "Photo Mode: 2D HUD Hidden" : "Photo Mode: 2D HUD Shown");
+                    show_toast(nocturne::toast::photo(gpu.photo_hide_hud ? nocturne::i18n::tr("toast.photo_hud_off", "HUD hidden") : nocturne::i18n::tr("toast.photo_hud_on", "HUD shown")));
                 } else if (photo_mode && !menu_open && sym == SDLK_r) {
                     gpu.photo_pan_x = gpu.photo_pan_y = gpu.photo_roll_deg = 0.0f;
                     gpu.photo_zoom = 1.0f;
@@ -3589,14 +3563,14 @@ int main(int argc, char **argv) {
                 } else if (!menu_open && sym == SDLK_F3) {
                     if (cfg.experimental_beta != 0) {
                         turbo_toggle = !turbo_toggle;
-                        show_toast(turbo_toggle ? "Fast-Forward: ON" : "Fast-Forward: OFF");
+                        show_toast(nocturne::toast::fast_forward(turbo_toggle, cfg.turbo_speed));
                     }
                 } else if (!menu_open && sym == SDLK_F2) {
                     if (cfg.experimental_beta != 0) {
                         cfg.scanlines = (cfg.scanlines == 0) ? 25 : 0;
                         keys_text = keymap::with_setting(keys_text, "scanlines", std::to_string(cfg.scanlines));
                         persist_keys();
-                        show_toast(cfg.scanlines ? "CRT Scanlines: ON (25%)" : "CRT Scanlines: OFF");
+                        show_toast(nocturne::toast::setting(nocturne::i18n::tr("launcher.settings.scanlines", "CRT Scanlines"), nocturne::toast::percent(cfg.scanlines)));
                     }
                 } else if (sym == SDLK_F6) {
                     if (coop_session.active()) {
@@ -3607,7 +3581,7 @@ int main(int argc, char **argv) {
                         keys_text = keymap::with_setting(keys_text, "save_slot", std::to_string(cfg.save_slot));
                         persist_keys();
                         invalidate_slot_preview();
-                        show_toast("Save Slot: " + std::to_string(cfg.save_slot));
+                        show_toast(nocturne::i18n::tr_fmt("toast.save_slot", "Save Slot {0}", {std::to_string(cfg.save_slot)}));
                     }
                 } else if (sym == SDLK_F7) {
                     if (coop_session.active()) {
@@ -3618,7 +3592,7 @@ int main(int argc, char **argv) {
                         keys_text = keymap::with_setting(keys_text, "save_slot", std::to_string(cfg.save_slot));
                         persist_keys();
                         invalidate_slot_preview();
-                        show_toast("Save Slot: " + std::to_string(cfg.save_slot));
+                        show_toast(nocturne::i18n::tr_fmt("toast.save_slot", "Save Slot {0}", {std::to_string(cfg.save_slot)}));
                     }
                 } else if (!menu_open && !photo_mode &&
                            ((ev.key.keysym.scancode >= SDL_SCANCODE_KP_1 && ev.key.keysym.scancode <= SDL_SCANCODE_KP_9) ||
@@ -3661,7 +3635,7 @@ int main(int argc, char **argv) {
                                     coop_session.broadcast_checkpoint(true);
                                 }
                                 kdl_chimes.trigger(ui_chimes::Kind::Loaded);
-                                show_toast("Loaded State from Slot " + std::to_string(kp_slot));
+                                show_toast(nocturne::i18n::tr_fmt("toast.state_loaded", "Loaded Slot {0}", {std::to_string(kp_slot)}));
                             } else {
                                 kdl_chimes.trigger(ui_chimes::Kind::Trouble);
                                 show_toast(slot_load_failed_text(kp_slot));
@@ -3670,10 +3644,10 @@ int main(int argc, char **argv) {
                             if (save_koudelka_slot(states_dir, kp_slot, sys, gpu, mdec, spu)) {
                                 invalidate_slot_preview();
                                 kdl_chimes.trigger(ui_chimes::Kind::Saved);
-                                show_toast("Saved State to Slot " + std::to_string(kp_slot));
+                                show_toast(nocturne::i18n::tr_fmt("toast.state_saved", "Saved to Slot {0}", {std::to_string(kp_slot)}));
                             } else {
                                 kdl_chimes.trigger(ui_chimes::Kind::Trouble);
-                                show_toast("Save State Failed");
+                                show_toast(nocturne::i18n::tr("toast.state_save_failed", "Save state failed"));
                             }
                         }
                     }
@@ -3808,7 +3782,7 @@ int main(int argc, char **argv) {
             nocturne::hotkeys::pad_chord_active(g_psx_raw_pad_mask, vex.hotkeys.ffw_toggle_pad);
         if (cfg.experimental_beta != 0 && pad_ffw_toggle_now && !prev_pad_ffw_toggle && !coop_session.active()) {
             turbo_toggle = !turbo_toggle;
-            show_toast(turbo_toggle ? "Fast-Forward: ON" : "Fast-Forward: OFF");
+            show_toast(nocturne::toast::fast_forward(turbo_toggle, cfg.turbo_speed));
         }
         prev_pad_ffw_toggle = pad_ffw_toggle_now;
 
@@ -3819,9 +3793,9 @@ int main(int argc, char **argv) {
         if (pad_qs_now && !prev_pad_qs) {
             if (save_koudelka_slot(states_dir, cfg.save_slot, sys, gpu, mdec, spu)) {
                 invalidate_slot_preview();
-                show_toast("Quick Saved to Slot " + std::to_string(cfg.save_slot));
+                show_toast(nocturne::i18n::tr_fmt("toast.state_saved", "Saved to Slot {0}", {std::to_string(cfg.save_slot)}));
             } else {
-                show_toast("Save State Failed");
+                show_toast(nocturne::i18n::tr("toast.state_save_failed", "Save state failed"));
             }
         }
         prev_pad_qs = pad_qs_now;
@@ -3834,7 +3808,7 @@ int main(int argc, char **argv) {
                 if (coop_session.active() && coop_session.has_authority()) {
                     coop_session.broadcast_checkpoint(true);
                 }
-                show_toast("Loaded State from Slot " + std::to_string(cfg.save_slot));
+                show_toast(nocturne::i18n::tr_fmt("toast.state_loaded", "Loaded Slot {0}", {std::to_string(cfg.save_slot)}));
             } else {
                 show_toast(slot_load_failed_text(cfg.save_slot));
             }
@@ -4315,7 +4289,7 @@ int main(int argc, char **argv) {
                         const auto drop = kdl_cards.roll_single_card(
                             cards::SeriesGame::Koudelka, 1, "Achievement: " + u, {}, trophy_cat, false);
                         if (const auto *def = cards::find_card_def(drop.card_id)) {
-                            show_toast("Soul Tarot Earned! [" + cards::variant_label(drop.rarity, drop.foil) + "] " + def->name);
+                            show_toast(nocturne::i18n::tr_fmt("toast.card_earned", "Soul Tarot earned! [{0}] {1}", {cards::variant_label(drop.rarity, drop.foil), def->name}));
                         }
                     }
                 }
@@ -4347,7 +4321,7 @@ int main(int argc, char **argv) {
                                 cards::SeriesGame::Koudelka, is_boss ? 2 : 0,
                                 is_boss ? "Boss Victory" : "Battle Drop", {}, bcat, is_boss);
                             if (const auto *def = cards::find_card_def(drop.card_id)) {
-                                show_toast("Card Drop! [" + cards::variant_label(drop.rarity, drop.foil) + "] " + def->name);
+                                show_toast(nocturne::i18n::tr_fmt("toast.card_drop", "Soul Tarot card found! [{0}] {1}", {cards::variant_label(drop.rarity, drop.foil), def->name}));
                             }
                         }
                     } else if (cur_exp < kdl_prev_total_exp) {
@@ -4374,7 +4348,7 @@ int main(int argc, char **argv) {
                                 cards::SeriesGame::Koudelka, pk.luck_tier,
                                 "Hidden Pickup: " + pk.area_name, pk.fixed_card_id);
                             if (const auto *def = cards::find_card_def(drop.card_id)) {
-                                show_toast("Hidden Card Found! [" + cards::variant_label(drop.rarity, drop.foil) + "] " + def->name);
+                                show_toast(nocturne::i18n::tr_fmt("toast.card_hidden", "Hidden card found! [{0}] {1}", {cards::variant_label(drop.rarity, drop.foil), def->name}));
                             }
                             break;
                         }

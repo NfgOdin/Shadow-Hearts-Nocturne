@@ -1,5 +1,6 @@
 // Written by NFG.
 #include "coop_net.hpp"
+#include "i18n.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -940,12 +941,12 @@ bool CoopTransport::join_by_code(const std::string &player_name, const std::stri
     if (!is_open() && !open(0, false)) return false;
     const std::string norm = normalize_room_code(room_code);
     if (norm.size() != 6) {
-        if (cb_.on_error) cb_.on_error("Room code must be 6 characters.");
+        if (cb_.on_error) cb_.on_error(nocturne::i18n::tr("coop.err.code_length", "The room code must have 6 characters"));
         return false;
     }
     relay_ep_ = Endpoint::parse(relay_host_port, kDefaultRelayPort);
     if (!relay_ep_.valid()) {
-        if (cb_.on_error) cb_.on_error("Invalid Relay Server address.");
+        if (cb_.on_error) cb_.on_error(nocturne::i18n::tr("coop.err.relay", "The relay server address is not valid"));
         return false;
     }
     is_host_ = false;
@@ -972,7 +973,7 @@ bool CoopTransport::join_direct(const std::string &player_name, const std::strin
     if (!is_open() && !open(0, false)) return false;
     Endpoint host_ep = Endpoint::parse(host_ip_port, kDefaultGamePort);
     if (!host_ep.valid()) {
-        if (cb_.on_error) cb_.on_error("Invalid Host IP:Port.");
+        if (cb_.on_error) cb_.on_error(nocturne::i18n::tr("coop.err.host", "The host IP and port are not valid"));
         return false;
     }
     is_host_ = false;
@@ -1595,9 +1596,9 @@ void CoopTransport::handle_packet(const std::uint8_t *data, std::size_t len, con
         const std::uint8_t err = body_len > 0 ? body[0] : 0;
         pending_connect_ = PendingConnect::None;
         if (cb_.on_error) {
-            if (err == 3) cb_.on_error("You were kicked from this room.");
-            else if (err == 2) cb_.on_error("Co-op room is full.");
-            else cb_.on_error("Co-op room code not found.");
+            if (err == 3) cb_.on_error(nocturne::i18n::tr("coop.err.kicked", "You were removed from this room"));
+            else if (err == 2) cb_.on_error(nocturne::i18n::tr("coop.err.full", "The room is full"));
+            else cb_.on_error(nocturne::i18n::tr("coop.err.not_found", "No room with this code was found"));
         }
         break;
     }

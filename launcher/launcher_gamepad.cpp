@@ -752,7 +752,7 @@ bool LauncherApp::handle_card_duel_gamepad(std::uint32_t pressed, int dx, int dy
                         audio_.play(SoundCue::CardFuse);
                         duel_gp_hand_idx_ = std::clamp(duel_gp_hand_idx_, 0, std::max(0, static_cast<int>(card_duel_.players[0].hand.size()) - 1));
                         card_duel_selected_hand_ = card_duel_.players[0].hand.empty() ? -1 : duel_gp_hand_idx_;
-                        show_toast("Channeled card for +1 Soul Energy & +1 Sanity!");
+                        show_toast(nocturne::i18n::tr("launcher.toast.card_channeled", "Card channeled: +1 Soul Energy and +1 Sanity"));
                         return true;
                     }
                 }
@@ -793,7 +793,7 @@ bool LauncherApp::handle_card_duel_gamepad(std::uint32_t pressed, int dx, int dy
                         card_duel_selected_hand_ = (nhn > 0) ? duel_gp_hand_idx_ : -1;
                         return true;
                     } else {
-                        show_toast("Not enough Soul Energy (or invalid target) for Pillar " + std::to_string(duel_gp_pillar_idx_ + 1));
+                        show_toast(nocturne::i18n::tr_fmt("launcher.toast.card_no_energy", "Not enough Soul Energy, or no valid target, for Pillar {0}", {std::to_string(duel_gp_pillar_idx_ + 1)}));
                         return true;
                     }
                 }

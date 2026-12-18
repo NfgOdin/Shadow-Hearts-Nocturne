@@ -1,6 +1,7 @@
 // Written by NFG.
 // Shadow Hearts: Nocturne Launcher - Packs, Cheats, Mods & Playtime Data (extracted from launcher_data.cpp)
 #include "launcher_data.hpp"
+#include "../host/i18n.hpp"
 #include "launcher_data_internal.hpp"
 
 #include <algorithm>
@@ -189,22 +190,22 @@ bool toggle_cheat(LauncherState &state, std::size_t index) {
 bool import_cheat_file(const LauncherPaths &paths, const std::filesystem::path &src_path, std::string *out_msg) {
     std::error_code ec;
     if (!std::filesystem::is_regular_file(src_path, ec)) {
-        if (out_msg) *out_msg = "Cheat file not found.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.cheat_missing", "The cheat file was not found");
         return false;
     }
     const std::string ext = to_lower(src_path.extension().string());
     if (ext != ".pnach" && ext != ".txt" && ext != ".cht") {
-        if (out_msg) *out_msg = "Unsupported cheat format (use .pnach for PS2 or .txt/.cht for PS1).";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.cheat_format", "This cheat format is not supported (.pnach for PS2, .txt or .cht for PS1)");
         return false;
     }
     std::filesystem::create_directories(paths.cheats_dir, ec);
     const std::filesystem::path dst = paths.cheats_dir / src_path.filename();
     std::filesystem::copy_file(src_path, dst, std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) {
-        if (out_msg) *out_msg = "Could not copy cheat file to cheats/ folder.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.cheat_copy", "Could not copy the cheat file to the cheats folder");
         return false;
     }
-    if (out_msg) *out_msg = "Imported cheat file: " + src_path.filename().string();
+    if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.imported", "Imported {0}", {src_path.filename().string()});
     return true;
 }
 
@@ -575,7 +576,7 @@ bool duplicate_mod(LauncherState &state, std::size_t index, std::string *out_msg
     std::error_code ec;
     const ModInfo src_mod = state.mods[index];
     if (!std::filesystem::is_directory(src_mod.path, ec)) {
-        if (out_msg) *out_msg = "Mod folder not found on disk.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.mod_missing", "The mod folder was not found");
         return false;
     }
     const std::string base_folder = src_mod.path.filename().string();
@@ -587,13 +588,13 @@ bool duplicate_mod(LauncherState &state, std::size_t index, std::string *out_msg
         if (!std::filesystem::exists(dst_dir, ec)) break;
     }
     if (dst_dir.empty() || std::filesystem::exists(dst_dir, ec)) {
-        if (out_msg) *out_msg = "Could not find a free copy folder name.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.mod_copy_name", "Could not find a free name for the copy");
         return false;
     }
     std::filesystem::copy(src_mod.path, dst_dir,
                           std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) {
-        if (out_msg) *out_msg = "Failed to copy mod folder: " + ec.message();
+        if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.copy_failed", "Could not copy the file: {0}", {ec.message()});
         return false;
     }
     // Update display name in copied mod.json so the copy is clearly distinguishable
@@ -623,7 +624,7 @@ bool duplicate_mod(LauncherState &state, std::size_t index, std::string *out_msg
     state.mods.insert(state.mods.begin() + static_cast<std::ptrdiff_t>(index + 1), copy_entry);
     state.settings.active_mods = serialize_mods(state.mods);
     load_mods(state);
-    if (out_msg) *out_msg = "Duplicated mod -> " + dst_folder + " (disabled by default)";
+    if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.mod_duplicated", "Mod copied as {0}. The copy is off until you turn it on.", {dst_folder});
     return true;
 }
 
@@ -637,18 +638,18 @@ bool delete_mod(LauncherState &state, std::size_t index, std::string *out_msg) {
     const bool in_game_mods = !state.paths.mods_dir.empty() && parent == state.paths.mods_dir;
     const bool in_shared_mods = !state.paths.shared_mods_dir.empty() && parent == state.paths.shared_mods_dir;
     if (target.empty() || (!in_game_mods && !in_shared_mods)) {
-        if (out_msg) *out_msg = "Refused to delete path outside mods/ directory.";
+        if (out_msg) *out_msg = nocturne::i18n::tr("launcher.toast.delete_outside", "Nothing was deleted, because this folder is outside mods/");
         return false;
     }
     std::filesystem::remove_all(target, ec);
     if (ec) {
-        if (out_msg) *out_msg = "Failed to delete mod: " + ec.message();
+        if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.delete_failed", "Could not delete the mod: {0}", {ec.message()});
         return false;
     }
     state.mods.erase(state.mods.begin() + static_cast<std::ptrdiff_t>(index));
     state.settings.active_mods = serialize_mods(state.mods);
     load_mods(state);
-    if (out_msg) *out_msg = "Deleted mod: " + label;
+    if (out_msg) *out_msg = nocturne::i18n::tr_fmt("toast.deleted", "Deleted {0}", {label});
     return true;
 }
 
@@ -667,7 +668,7 @@ bool install_flagship_sh1_mod(LauncherState &state, std::string *out_msg) {
         std::filesystem::copy(repo_src, dst,
                               std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
         if (ec) {
-            if (out_msg) *out_msg = "Failed to install Chronicle Unleashed: " + ec.message();
+            if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.install_failed", "Could not install {0}", {"Chronicle Unleashed (" + ec.message() + ")"});
             return false;
         }
     } else {
@@ -777,7 +778,7 @@ bool install_flagship_sh1_mod(LauncherState &state, std::string *out_msg) {
     }
     state.settings.active_mods = serialize_mods(state.mods);
     load_mods(state);
-    if (out_msg) *out_msg = "Installed & enabled Chronicle Unleashed (SH1 Layer 3 Mod)!";
+    if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.installed", "Installed {0}", {"Chronicle Unleashed"});
     return true;
 }
 
@@ -796,7 +797,7 @@ bool install_crimson_flow_mod(LauncherState &state, std::string *out_msg) {
         std::filesystem::copy(repo_src, dst,
                               std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
         if (ec) {
-            if (out_msg) *out_msg = "Failed to install Crimson Flow: " + ec.message();
+            if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.install_failed", "Could not install {0}", {"Crimson Flow (" + ec.message() + ")"});
             return false;
         }
     } else {
@@ -916,7 +917,7 @@ bool install_crimson_flow_mod(LauncherState &state, std::string *out_msg) {
     }
     state.settings.active_mods = serialize_mods(state.mods);
     load_mods(state);
-    if (out_msg) *out_msg = "Installed & enabled Crimson Flow (Judgment Ring Layer 3 Mod)!";
+    if (out_msg) *out_msg = nocturne::i18n::tr_fmt("launcher.toast.installed", "Installed {0}", {"Crimson Flow"});
     return true;
 }
 

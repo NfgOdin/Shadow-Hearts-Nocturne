@@ -1,5 +1,6 @@
 #include "keymap.hpp"
 #include "button_prompts.hpp"
+#include "i18n.hpp"
 
 #include "ps2/pace.hpp"
 
@@ -942,12 +943,12 @@ bool assign_input(Config &config, int action, int input, std::vector<int> &chang
     changed.clear();
     if (action < 0 || action >= kChangeableCount) return false;
     if (is_reserved(input)) {
-        message = input_name(input) + " belongs to the program. Press another key.";
+        message = nocturne::i18n::tr_fmt("toast.key_program", "{0} belongs to the program. Press another key.", {input_name(input)});
         return false;
     }
     const std::vector<int> old = config.inputs[action];
     if (old.size() == 1 && old[0] == input) {
-        message = std::string(action_label(action)) + " already has " + input_name(input) + ".";
+        message = nocturne::i18n::tr_fmt("toast.key_same", "{0} already has {1}.", {action_label(action), input_name(input)});
         return true;
     }
     // what moves to the other button: the keys this line had (without the one it takes)
@@ -969,9 +970,9 @@ bool assign_input(Config &config, int action, int input, std::vector<int> &chang
         std::string what;
         for (int k : moved)
             if (std::find(keys.begin(), keys.end(), k) != keys.end()) what += (what.empty() ? "" : ", ") + input_name(k);
-        swapped += std::string(" ") + action_label(other) + (what.empty() ? " lost it." : " got " + what + ".");
+        swapped += " " + (what.empty() ? nocturne::i18n::tr_fmt("toast.key_lost", "{0} lost it.", {action_label(other)}) : nocturne::i18n::tr_fmt("toast.key_got", "{0} got {1}.", {action_label(other), what}));
     }
-    message = std::string(action_label(action)) + " now has " + input_name(input) + "." + swapped;
+    message = nocturne::i18n::tr_fmt("toast.key_now", "{0} now has {1}.", {action_label(action), input_name(input)}) + swapped;
     return true;
 }
 

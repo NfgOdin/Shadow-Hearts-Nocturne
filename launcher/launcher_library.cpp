@@ -49,7 +49,7 @@ void LauncherApp::open_library_reader(const std::string &item_id) {
         if (it.id == item_id) { found = &it; break; }
     }
     if (!found || found->file_path.empty()) {
-        show_toast("Import a PDF or CBZ file for this item first.");
+        show_toast(nocturne::i18n::tr("launcher.toast.lib_import_first", "Import a PDF or CBZ file for this item first"));
         return;
     }
     reader_open_ = true;
@@ -190,7 +190,7 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                     global_cfg_.library_hide_unshelved = !global_cfg_.library_hide_unshelved;
                     persist_global_config();
                     library_scroll_ = 0.0f;
-                    show_toast(global_cfg_.library_hide_unshelved ? "Hiding unshelved books & empty categories" : "Showing all library categories & slots");
+                    show_toast(global_cfg_.library_hide_unshelved ? nocturne::i18n::tr("launcher.toast.lib_hide", "Empty books and categories are hidden") : nocturne::i18n::tr("launcher.toast.lib_show", "All books and categories are shown"));
                 });
     bx_bar += b_w1 + bar_gap;
     draw_button(rt, "lib_anim_tog", D2D1::RectF(bx_bar, bar_y, bx_bar + b_w2, bar_y + 34.0f),
@@ -202,7 +202,7 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                 global_cfg_.library_animations ? pal.text : pal.text_dim, false, [this]() {
                     global_cfg_.library_animations = !global_cfg_.library_animations;
                     persist_global_config();
-                    show_toast(global_cfg_.library_animations ? "Book & page-turn animations: ON" : "Book & page-turn animations: OFF (Instant)");
+                    show_toast(nocturne::i18n::tr_fmt("launcher.settings.saved_toast", "Saved: {0}", {nocturne::i18n::tr("launcher.toast.lib_anim", "Page turn animations") + " (" + (global_cfg_.library_animations ? nocturne::i18n::tr("launcher.common.on", "On") : nocturne::i18n::tr("launcher.common.off", "Off")) + ")"}));
                 });
     bx_bar += b_w2 + bar_gap;
     draw_button(rt, "lib_import_custom", D2D1::RectF(bx_bar, bar_y, bx_bar + b_w3, bar_y + 34.0f),
@@ -510,7 +510,7 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                             rm_armed ? col_rgba(255, 250, 240) : pal.warn, false, [this, item_id]() {
                                 if (lib_armed_remove_id_ != item_id) {
                                     lib_armed_remove_id_ = item_id;
-                                    show_toast("Click Confirm? again to remove library file.");
+                                    show_toast(nocturne::i18n::tr("launcher.toast.lib_confirm", "Click again to remove the library file"));
                                     return;
                                 }
                                 lib_armed_remove_id_.clear();

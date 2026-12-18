@@ -73,7 +73,7 @@ void LauncherApp::start_mod_catalog_fetch() {
         std::error_code ec;
         if (script.empty() || !std::filesystem::is_regular_file(script, ec)) {
             res.ok = false;
-            res.error = "Mod catalog helper (scripts/nocturne_mods.py) not found.";
+            res.error = nocturne::i18n::tr("launcher.toast.catalog_missing", "The mod catalog helper (scripts/nocturne_mods.py) is missing");
         } else {
             const std::filesystem::path portable_py = root_dir / "tools" / "portable" / "python" / "python.exe";
             const std::wstring py_exe = std::filesystem::is_regular_file(portable_py, ec) ? portable_py.wstring() : L"python.exe";
@@ -116,7 +116,7 @@ void LauncherApp::start_mod_catalog_install(const std::string &mod_id) {
         ModCatalogResult updated_list;
         bool has_list = false;
         if (script.empty() || !std::filesystem::is_regular_file(script, ec)) {
-            toast_msg = "Mod catalog helper (scripts/nocturne_mods.py) not found.";
+            toast_msg = nocturne::i18n::tr("launcher.toast.catalog_missing", "The mod catalog helper (scripts/nocturne_mods.py) is missing");
         } else {
             const std::filesystem::path portable_py = root_dir / "tools" / "portable" / "python" / "python.exe";
             const std::wstring py_exe = std::filesystem::is_regular_file(portable_py, ec) ? portable_py.wstring() : L"python.exe";
@@ -130,7 +130,7 @@ void LauncherApp::start_mod_catalog_install(const std::string &mod_id) {
             if (ok) {
                 const std::string nm = mod_engine::Engine::json_field(out, "name");
                 const std::string ver = mod_engine::Engine::json_field(out, "version");
-                toast_msg = "Installed " + (nm.empty() ? mod_id : nm) + (ver.empty() ? "" : (" v" + ver));
+                toast_msg = nocturne::i18n::tr_fmt("launcher.toast.installed", "Installed {0}", {(nm.empty() ? mod_id : nm) + (ver.empty() ? "" : (" v" + ver))});
                 // Refresh catalog list right away so button flips to Installed
                 std::wstring lcmd = L"\"" + py_exe + L"\" \"" + script.wstring() +
                                     L"\" --list --game " + utf8_to_wide(slug) +
@@ -140,7 +140,7 @@ void LauncherApp::start_mod_catalog_install(const std::string &mod_id) {
                 has_list = true;
             } else {
                 const std::string err = mod_engine::Engine::json_field(out, "error");
-                toast_msg = err.empty() ? ("Failed to install " + mod_id) : err;
+                toast_msg = err.empty() ? nocturne::i18n::tr_fmt("launcher.toast.install_failed", "Could not install {0}", {mod_id}) : err;
             }
         }
         {
@@ -515,7 +515,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                                 auto &m = state_.mods[static_cast<std::size_t>(config_mod_index_)];
                                 mod_engine::reset_mod_settings(m.settings);
                                 mod_engine::Engine::save_mod_settings(m.path, m.settings, m.config_path);
-                                show_toast("Reset settings for " + m.name + " to defaults");
+                                show_toast(nocturne::i18n::tr_fmt("toast.mod_reset", "Reset {0} to its default settings", {m.name}));
                             }
                         });
 
@@ -665,9 +665,9 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                     draw_button(rt, "pk_tog_" + std::to_string(i), D2D1::RectF(row.left + 8, row.top + 11, row.left + 58, row.top + 41),
                                 en ? "ON" : "OFF", en ? with_a(pal.good, 0.30f) : pal.card_bg,
                                 en ? pal.good : pal.border, en ? pal.text : pal.text_dim, false, [this, i]() {
-                                    if (packs_view_mode_ == 0 && toggle_texture_pack(state_, i)) persist_settings("Updated HD texture pack state");
-                                    else if (packs_view_mode_ == 1 && toggle_video_pack(state_, i)) persist_settings("Updated HD video pack state");
-                                    else if (packs_view_mode_ == 2 && toggle_mod(state_, i)) persist_settings("Updated gameplay mod state");
+                                    if (packs_view_mode_ == 0 && toggle_texture_pack(state_, i)) persist_settings(state_.texture_packs[i].enabled ? nocturne::i18n::tr_fmt("launcher.toast.pack_on", "{0} is on", {state_.texture_packs[i].name}) : nocturne::i18n::tr_fmt("launcher.toast.pack_off", "{0} is off", {state_.texture_packs[i].name}));
+                                    else if (packs_view_mode_ == 1 && toggle_video_pack(state_, i)) persist_settings(state_.video_packs[i].enabled ? nocturne::i18n::tr_fmt("launcher.toast.pack_on", "{0} is on", {state_.video_packs[i].name}) : nocturne::i18n::tr_fmt("launcher.toast.pack_off", "{0} is off", {state_.video_packs[i].name}));
+                                    else if (packs_view_mode_ == 2 && toggle_mod(state_, i)) persist_settings(state_.mods[i].enabled ? nocturne::i18n::tr_fmt("launcher.toast.pack_on", "{0} is on", {state_.mods[i].name}) : nocturne::i18n::tr_fmt("launcher.toast.pack_off", "{0} is off", {state_.mods[i].name}));
                                 });
 
                     if (packs_view_mode_ == 0) {
@@ -733,12 +733,12 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                         draw_button(rt, "pk_up_" + std::to_string(i), D2D1::RectF(row.right - 84, row.top + 6, row.right - 46, row.top + 31),
                                     "Up", pal.card_bg, pal.border, i > 0 ? pal.text : pal.text_dim, false, [this, i]() {
                                         armed_delete_mod_ = -1;
-                                        if (move_mod(state_, i, -1)) persist_settings("Moved mod priority up");
+                                        if (move_mod(state_, i, -1)) persist_settings(nocturne::i18n::tr_fmt("launcher.toast.moved_up", "{0} moved up", {state_.mods[i - 1].name}));
                                     });
                         draw_button(rt, "pk_dn_" + std::to_string(i), D2D1::RectF(row.right - 42, row.top + 6, row.right - 6, row.top + 31),
                                     "Dn", pal.card_bg, pal.border, (i + 1 < active_list_count) ? pal.text : pal.text_dim, false, [this, i]() {
                                         armed_delete_mod_ = -1;
-                                        if (move_mod(state_, i, +1)) persist_settings("Moved mod priority down");
+                                        if (move_mod(state_, i, +1)) persist_settings(nocturne::i18n::tr_fmt("launcher.toast.moved_down", "{0} moved down", {state_.mods[i + 1].name}));
                                     });
                         draw_button(rt, "pk_cp_" + std::to_string(i), D2D1::RectF(row.right - 84, row.top + 35, row.right - 46, row.top + 60),
                                     "Copy", pal.card_bg, pal.border, pal.text, false, [this, i]() {
@@ -754,7 +754,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                                     armed ? pal.text : pal.warn, false, [this, i, armed]() {
                                         if (!armed) {
                                             armed_delete_mod_ = static_cast<int>(i);
-                                            show_toast("Click 'Sure?' to permanently delete this mod folder");
+                                            show_toast(nocturne::i18n::tr("launcher.toast.mod_confirm", "Click again to delete this mod folder for good"));
                                             return;
                                         }
                                         armed_delete_mod_ = -1;
@@ -765,13 +765,13 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                     } else {
                         draw_button(rt, "pk_up_" + std::to_string(i), D2D1::RectF(row.right - 82, row.top + 11, row.right - 46, row.top + 41),
                                     "Up", pal.card_bg, pal.border, i > 0 ? pal.text : pal.text_dim, false, [this, i]() {
-                                        if (packs_view_mode_ == 0 && move_texture_pack(state_, i, -1)) persist_settings("Moved texture pack priority up");
-                                        else if (packs_view_mode_ == 1 && move_video_pack(state_, i, -1)) persist_settings("Moved video pack priority up");
+                                        if (packs_view_mode_ == 0 && move_texture_pack(state_, i, -1)) persist_settings(nocturne::i18n::tr_fmt("launcher.toast.moved_up", "{0} moved up", {state_.texture_packs[i - 1].name}));
+                                        else if (packs_view_mode_ == 1 && move_video_pack(state_, i, -1)) persist_settings(nocturne::i18n::tr_fmt("launcher.toast.moved_up", "{0} moved up", {state_.video_packs[i - 1].name}));
                                     });
                         draw_button(rt, "pk_dn_" + std::to_string(i), D2D1::RectF(row.right - 42, row.top + 11, row.right - 6, row.top + 41),
                                     "Dn", pal.card_bg, pal.border, (i + 1 < active_list_count) ? pal.text : pal.text_dim, false, [this, i]() {
-                                        if (packs_view_mode_ == 0 && move_texture_pack(state_, i, +1)) persist_settings("Moved texture pack priority down");
-                                        else if (packs_view_mode_ == 1 && move_video_pack(state_, i, +1)) persist_settings("Moved video pack priority down");
+                                        if (packs_view_mode_ == 0 && move_texture_pack(state_, i, +1)) persist_settings(nocturne::i18n::tr_fmt("launcher.toast.moved_down", "{0} moved down", {state_.texture_packs[i + 1].name}));
+                                        else if (packs_view_mode_ == 1 && move_video_pack(state_, i, +1)) persist_settings(nocturne::i18n::tr_fmt("launcher.toast.moved_down", "{0} moved down", {state_.video_packs[i + 1].name}));
                                     });
                     }
                 }
@@ -813,7 +813,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
         draw_toggle_row(rt, "mod_hd_tex", mc.left + 16, my, mw, nocturne::i18n::tr("qm.packs.hd_textures", "HD Texture Packs"),
                         nocturne::i18n::tr("launcher.mods.hd_tex_sub", "Loads 2x, 4x or 8x textures from texture_packs/"), state_.settings.hd_textures, pal, [this](bool v) {
                             state_.settings.hd_textures = v;
-                            persist_settings(v ? "HD Texture Packs enabled" : "HD Texture Packs disabled");
+                            persist_settings(v ? nocturne::i18n::tr_fmt("launcher.toast.pack_on", "{0} is on", {nocturne::i18n::tr("qm.packs.hd_textures", "HD Texture Packs")}) : nocturne::i18n::tr_fmt("launcher.toast.pack_off", "{0} is off", {nocturne::i18n::tr("qm.packs.hd_textures", "HD Texture Packs")}));
                         });
         my += tog_gap;
         const std::string fmv_sub = state_.fmv_mods.mp4_count > 0
@@ -822,7 +822,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
         draw_toggle_row(rt, "mod_hd_fmv", mc.left + 16, my, mw, nocturne::i18n::tr("qm.packs.hd_fmv", "HD Video Packs"),
                         fmv_sub, state_.settings.hd_fmv, pal, [this](bool v) {
                             state_.settings.hd_fmv = v;
-                            persist_settings(v ? "HD Video Packs enabled" : "HD Video Packs disabled");
+                            persist_settings(v ? nocturne::i18n::tr_fmt("launcher.toast.pack_on", "{0} is on", {nocturne::i18n::tr("qm.packs.hd_fmv", "HD Video Packs")}) : nocturne::i18n::tr_fmt("launcher.toast.pack_off", "{0} is off", {nocturne::i18n::tr("qm.packs.hd_fmv", "HD Video Packs")}));
                         });
         my += tog_gap;
         draw_toggle_row(rt, "mod_tex_dump", mc.left + 16, my, mw,
@@ -839,7 +839,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                         nocturne::i18n::tr_fmt("launcher.mods.fmv_dump_sub", "Saves cutscenes to dumps/fmv/ ({0} saved)", {std::to_string(state_.dumped_fmv_count)}),
                         state_.settings.fmv_dump, pal, [this](bool v) {
                             state_.settings.fmv_dump = v;
-                            persist_settings(v ? "FMV stream dumping ON" : "FMV stream dumping OFF");
+                            persist_settings(v ? nocturne::i18n::tr_fmt("launcher.toast.pack_on", "{0} is on", {nocturne::i18n::tr("qm.packs.fmv_dump", "Dump Cutscene Videos")}) : nocturne::i18n::tr_fmt("launcher.toast.pack_off", "{0} is off", {nocturne::i18n::tr("qm.packs.fmv_dump", "Dump Cutscene Videos")}));
                         });
         my += mod_compact ? 40.0f : 46.0f;
 
@@ -854,7 +854,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                 disc_layer0 = state_.paths.disc1_path / "layer0";
             }
             if (!std::filesystem::is_directory(disc_layer0, ec)) {
-                show_toast("Unpacked disc1_files/layer0 not found — unpack Disc 1 first");
+                show_toast(nocturne::i18n::tr("launcher.toast.need_disc1", "Disc 1 is not unpacked yet (disc1_files/layer0 is missing)"));
                 return false;
             }
             const std::filesystem::path sr = state_.paths.scripts_root.empty() ? state_.paths.root_dir : state_.paths.scripts_root;
@@ -887,13 +887,12 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                        L"\" --scale 4";
                 if (!state_.settings.hd_textures) {
                     state_.settings.hd_textures = true;
-                    persist_settings("HD Texture Packs enabled for upcoming " + hd_pack_name);
+                    persist_settings(nocturne::i18n::tr_fmt("launcher.toast.pack_upcoming", "HD packs switched on for {0}", {hd_pack_name}));
                 }
             }
             const std::wstring params = L"/k \"" + cmd + L"\"";
             ShellExecuteW(hwnd_, L"open", L"cmd.exe", params.c_str(), state_.paths.root_dir.c_str(), SW_SHOWNORMAL);
-            show_toast(also_upscale ? "Started 1-Click Full-Disc Texture Dump & 4x AI Upscale -> texture_packs/"
-                                    : "Started Full-Disc Texture Dump (~20s)");
+            show_toast(also_upscale ? nocturne::i18n::tr("launcher.toast.tex_job_up", "Dumping all textures and upscaling them 4x into texture_packs/") : nocturne::i18n::tr("launcher.toast.tex_job", "Dumping all textures (about 20 seconds)"));
         };
 
         auto launch_fmv_extract = [this, resolve_disc1_and_py](bool also_upscale) {
@@ -913,14 +912,12 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                        L"\" --fmv-scale " + std::to_wstring(sc);
                 if (!state_.settings.hd_fmv) {
                     state_.settings.hd_fmv = true;
-                    persist_settings("HD Video Packs enabled for upcoming AI upscale");
+                    persist_settings(nocturne::i18n::tr_fmt("launcher.toast.pack_on", "{0} is on", {nocturne::i18n::tr("qm.packs.hd_fmv", "HD Video Packs")}));
                 }
             }
             const std::wstring params = L"/k \"" + cmd + L"\"";
             ShellExecuteW(hwnd_, L"open", L"cmd.exe", params.c_str(), state_.paths.root_dir.c_str(), SW_SHOWNORMAL);
-            show_toast(also_upscale
-                ? ("Started 1-Click Full-Disc FMV Dump & " + std::to_string(sc) + "x AI Upscale -> video_packs/")
-                : "Started Full-Disc FMV Dump (Playable MP4 + 48kHz Audio)");
+            show_toast(also_upscale ? nocturne::i18n::tr_fmt("launcher.toast.fmv_job_up", "Dumping all cutscenes and upscaling them {0}x into video_packs/", {std::to_string(sc)}) : nocturne::i18n::tr("launcher.toast.fmv_job", "Dumping all cutscenes (MP4 with sound)"));
         };
 
         // --- Textures Section ---
@@ -950,7 +947,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                                                     state_.paths.dumps_textures_dir.wstring() + L"\" --output \"" +
                                                     (state_.paths.texture_packs_dir / hd_pack_wname).wstring() + L"\" --scale 4 --auto-setup --repair\"";
                         ShellExecuteW(hwnd_, L"open", L"cmd.exe", params.c_str(), sr.c_str(), SW_SHOWNORMAL);
-                        show_toast("Launched AI Texture Upscaler console");
+                        show_toast(nocturne::i18n::tr("launcher.toast.tex_upscaler", "Texture upscaler opened in a new window"));
                     });
         my += 36.0f;
 
@@ -1017,7 +1014,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                         active ? pal.border_hi : pal.border,
                         active ? pal.text : pal.text_dim, false, [this, sc]() {
                             fmv_upscale_scale_ = sc;
-                            show_toast("FMV AI upscale scale set to " + std::to_string(sc) + "x");
+                            show_toast(nocturne::i18n::tr_fmt("launcher.toast.fmv_scale", "Video upscale set to {0}x", {std::to_string(sc)}));
                         });
         }
         my += 28.0f;
@@ -1047,7 +1044,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                                                     L"\" --output \"" + state_.paths.video_packs_dir.wstring() +
                                                     L"\" --scale " + std::to_wstring(sc) + L" --auto-setup\"";
                         ShellExecuteW(hwnd_, L"open", L"cmd.exe", params.c_str(), sr.c_str(), SW_SHOWNORMAL);
-                        show_toast("Launched " + std::to_string(sc) + "x AI FMV Upscaler console");
+                        show_toast(nocturne::i18n::tr_fmt("launcher.toast.fmv_upscaler", "Video upscaler ({0}x) opened in a new window", {std::to_string(sc)}));
                     });
         my += 36.0f;
 
@@ -1175,7 +1172,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                         const std::wstring py_exe = std::filesystem::is_regular_file(portable_py, ec) ? portable_py.wstring() : L"python";
                         const std::wstring params = L"\"" + state_.paths.precompile_vu1_script.wstring() + L"\" --pause";
                         ShellExecuteW(hwnd_, L"open", py_exe.c_str(), params.c_str(), sr.c_str(), SW_SHOWNORMAL);
-                        show_toast("Baking captured VU1 programs into game.dll (click Refresh when done)...");
+                        show_toast(nocturne::i18n::tr("launcher.toast.vu1_bake", "Building the captured VU1 programs into game.dll. Click Refresh when it is done."));
                     });
         ay += btn_step;
     }
@@ -1197,7 +1194,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                 "Clear Live Recompiler Caches (ee-live / vu1-live)", pal.card_hover, pal.border, pal.text, false, [this]() {
                     const int n = clear_live_caches(state_.paths);
                     refresh_all(state_);
-                    show_toast("Cleared " + std::to_string(n) + " cached file(s)");
+                    show_toast(nocturne::i18n::tr_fmt("launcher.toast.cache_cleared", "Cleared {0} cached file(s)", {std::to_string(n)}));
                 });
     ay += btn_step;
     draw_button(rt, "tool_rebuild", D2D1::RectF(ac.left + 16, ay, ac.left + 16 + bw, ay + btn_h),
