@@ -165,7 +165,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
     const float w = area.right - area.left - pad * 2.0f;
     float y = area.top + 14.0f;
 
-    draw_text(rt, nocturne::i18n::tr("launcher.tools.title", "Tools, Health & Updates"), fmt_h1_, D2D1::RectF(x, y, x + std::max(280.0f, w - 504.0f), y + 32), pal.accent);
+    draw_text(rt, nocturne::i18n::tr("launcher.tools.title", "Tools, Health & Updates"), fmt_h1_, D2D1::RectF(x, y, x + std::max(240.0f, w - 556.0f), y + 32), pal.accent);
     draw_text(rt, nocturne::i18n::tr("launcher.tools.subtitle", "Check GitHub updates (Stable or Nightly), manage HD packs, verify discs, or back up saves."),
               fmt_small_, D2D1::RectF(x, y + 32, x + w, y + 50), pal.text_dim);
 
@@ -175,13 +175,13 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
     if (tools_subtab_ == 2) tools_subtab_ = 0;
 
     const D2D1_RECT_F th_r = beta_on
-        ? D2D1::RectF(x + w - 498, y + 2, x + w - 376, y + 32)
+        ? D2D1::RectF(x + w - 550, y + 2, x + w - 428, y + 32)
         : D2D1::RectF(x + w - 358, y + 2, x + w - 236, y + 32);
     draw_button(rt, "tool_tab_health", th_r,
                 nocturne::i18n::tr("launcher.tools.tab_health", "System Health"), tools_subtab_ == 0 ? with_a(pal.accent_crimson, 0.60f) : pal.card_bg,
                 tools_subtab_ == 0 ? pal.border_hi : pal.border, pal.text, false, [this]() { tools_subtab_ = 0; });
     if (beta_on) {
-        const D2D1_RECT_F tm_r{x + w - 368, y + 2, x + w - 236, y + 32};
+        const D2D1_RECT_F tm_r{x + w - 420, y + 2, x + w - 236, y + 32};
         draw_button(rt, "tool_tab_mods", tm_r,
                     "[BETA] " + nocturne::i18n::tr("launcher.tools.tab_mods", "HD Packs & Mods"), tools_subtab_ == 1 ? with_a(pal.accent_crimson, 0.60f) : pal.card_bg,
                     tools_subtab_ == 1 ? pal.border_hi : pal.border, pal.text, false, [this]() { tools_subtab_ = 1; });
@@ -614,24 +614,21 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
             }
         } else if (active_list_count == 0) {
             if (packs_view_mode_ == 0) {
-                draw_text(rt, "No HD texture packs found in texture_packs/ yet.", fmt_body_,
+                draw_text(rt, nocturne::i18n::tr("launcher.mods.empty_tex", "No HD texture packs yet."), fmt_body_,
                           D2D1::RectF(pc.left + 18, pc.top + 60, pc.right - 18, pc.top + 84), pal.text);
-                draw_text(rt, "Drop pack folders into games/" + std::string(game_profile(active_game_).slug) +
-                              "/texture_packs/<PackName>/, or click '1-Click: Dump All Disc Textures & AI Upscale (4x)' on the right.",
+                draw_text(rt, nocturne::i18n::tr_fmt("launcher.mods.empty_tex_sub", "Put pack folders in games/{0}/texture_packs/, or make one from your own discs with the buttons on the right.", {std::string(game_profile(active_game_).slug)}),
                           fmt_small_, D2D1::RectF(pc.left + 18, pc.top + 88, pc.right - 18, pc.top + 156), pal.text_dim,
                           DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
             } else if (packs_view_mode_ == 1) {
-                draw_text(rt, "No HD video packs found in video_packs/ yet.", fmt_body_,
+                draw_text(rt, nocturne::i18n::tr("launcher.mods.empty_vid", "No HD video packs yet."), fmt_body_,
                           D2D1::RectF(pc.left + 18, pc.top + 60, pc.right - 18, pc.top + 84), pal.text);
-                draw_text(rt, "Drop video pack folders or <hash>.mp4 cutscenes into games/" + std::string(game_profile(active_game_).slug) +
-                              "/video_packs/, or click '1-Click: Dump All Disc FMVs & AI Upscale' on the right.",
+                draw_text(rt, nocturne::i18n::tr_fmt("launcher.mods.empty_vid_sub", "Put pack folders or .mp4 cutscenes in games/{0}/video_packs/, or make them from your own discs with the buttons on the right.", {std::string(game_profile(active_game_).slug)}),
                           fmt_small_, D2D1::RectF(pc.left + 18, pc.top + 88, pc.right - 18, pc.top + 156), pal.text_dim,
                           DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
             } else {
-                draw_text(rt, "No gameplay mods installed in mods/ yet.", fmt_body_,
+                draw_text(rt, nocturne::i18n::tr("launcher.mods.empty_mods", "No gameplay mods installed yet."), fmt_body_,
                           D2D1::RectF(pc.left + 18, pc.top + 60, pc.right - 18, pc.top + 84), pal.text);
-                draw_text(rt, "Drop gameplay mods into games/" + std::string(game_profile(active_game_).slug) +
-                              "/mods/<ModName>/ with mod.json, files/ (Layer 1 disc overrides), patches/*.pnach (Layer 2 memory patches), or scripts/*.lua (Layer 3 event hooks).",
+                draw_text(rt, nocturne::i18n::tr_fmt("launcher.mods.empty_mods_sub", "Get one from the Catalog tab, or put mod folders in games/{0}/mods/. A mod can hold changed disc files, .pnach patches and Lua scripts.", {std::string(game_profile(active_game_).slug)}),
                           fmt_small_, D2D1::RectF(pc.left + 18, pc.top + 88, pc.right - 18, pc.top + 166), pal.text_dim,
                           DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
             }
@@ -807,22 +804,22 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
         rt->PushAxisAlignedClip(mclip, D2D1_ANTIALIAS_MODE_ALIASED);
         has_clip_rect_ = true;
         active_clip_rect_ = mclip;
-        draw_text(rt, "CONTENT PACKS, MOD ENGINE & AI UPSCALERS", fmt_pill_, D2D1::RectF(mc.left + 16, mc.top + 12, mc.right - 16, mc.top + 28), pal.accent);
+        draw_text(rt, nocturne::i18n::tr("launcher.mods.tools_hdr", "PACKS, MODS & AI UPSCALING"), fmt_pill_, D2D1::RectF(mc.left + 16, mc.top + 12, mc.right - 16, mc.top + 28), pal.accent);
 
         const bool mod_compact = (panel_h < 570.0f);
         const float tog_gap = mod_compact ? 36.0f : 42.0f;
         float my = mc.top + (mod_compact ? 28.0f : 32.0f);
         const float mw = right_w - 32.0f;
-        draw_toggle_row(rt, "mod_hd_tex", mc.left + 16, my, mw, "HD Texture Packs (texture_packs/)",
-                        "Async zero-hitch 2x/4x/8x texture loading", state_.settings.hd_textures, pal, [this](bool v) {
+        draw_toggle_row(rt, "mod_hd_tex", mc.left + 16, my, mw, nocturne::i18n::tr("qm.packs.hd_textures", "HD Texture Packs"),
+                        nocturne::i18n::tr("launcher.mods.hd_tex_sub", "Loads 2x, 4x or 8x textures from texture_packs/"), state_.settings.hd_textures, pal, [this](bool v) {
                             state_.settings.hd_textures = v;
                             persist_settings(v ? "HD Texture Packs enabled" : "HD Texture Packs disabled");
                         });
         my += tog_gap;
         const std::string fmv_sub = state_.fmv_mods.mp4_count > 0
-            ? (std::to_string(state_.fmv_mods.mp4_count) + " .mp4 cutscene(s) in video_packs/ (" + format_bytes(state_.fmv_mods.bytes) + ")")
-            : "Drop <hash>.mp4 cutscenes in video_packs/ (WMF HW decode)";
-        draw_toggle_row(rt, "mod_hd_fmv", mc.left + 16, my, mw, "HD Video Packs (video_packs/)",
+            ? nocturne::i18n::tr_fmt("launcher.mods.hd_fmv_count", "{0} videos in video_packs/ ({1})", {std::to_string(state_.fmv_mods.mp4_count), format_bytes(state_.fmv_mods.bytes)})
+            : nocturne::i18n::tr("launcher.mods.hd_fmv_sub", "Plays .mp4 cutscenes from video_packs/");
+        draw_toggle_row(rt, "mod_hd_fmv", mc.left + 16, my, mw, nocturne::i18n::tr("qm.packs.hd_fmv", "HD Video Packs"),
                         fmv_sub, state_.settings.hd_fmv, pal, [this](bool v) {
                             state_.settings.hd_fmv = v;
                             persist_settings(v ? "HD Video Packs enabled" : "HD Video Packs disabled");
@@ -838,8 +835,8 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                                                : nocturne::i18n::tr("launcher.mods.tex_dump_off", "Texture dumping OFF"));
                         });
         my += tog_gap;
-        draw_toggle_row(rt, "mod_fmv_dump", mc.left + 16, my, mw, "Log & Dump FMV Streams",
-                        "Saves cutscene dumps in dumps/fmv/ (" + std::to_string(state_.dumped_fmv_count) + " saved)",
+        draw_toggle_row(rt, "mod_fmv_dump", mc.left + 16, my, mw, nocturne::i18n::tr("qm.packs.fmv_dump", "Dump Cutscene Videos"),
+                        nocturne::i18n::tr_fmt("launcher.mods.fmv_dump_sub", "Saves cutscenes to dumps/fmv/ ({0} saved)", {std::to_string(state_.dumped_fmv_count)}),
                         state_.settings.fmv_dump, pal, [this](bool v) {
                             state_.settings.fmv_dump = v;
                             persist_settings(v ? "FMV stream dumping ON" : "FMV stream dumping OFF");
@@ -927,22 +924,20 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
         };
 
         // --- Textures Section ---
-        const int dc = game_profile(active_game_).disc_count;
-        const char *tex_hdr = (dc >= 4) ? "TEXTURES (DISC 1-4)" : (dc >= 2 ? "TEXTURES (DISC 1 & 2)" : "TEXTURES (DISC 1)");
-        draw_text(rt, tex_hdr, fmt_pill_, D2D1::RectF(mc.left + 16, my, mc.right - 16, my + 16), pal.text_dim);
+        draw_text(rt, nocturne::i18n::tr("launcher.mods.tex_hdr", "TEXTURES"), fmt_pill_, D2D1::RectF(mc.left + 16, my, mc.right - 16, my + 16), pal.text_dim);
         my += 18.0f;
 
         draw_button(rt, "mod_oneclick_all", D2D1::RectF(mc.left + 16, my, mc.left + 16 + mw, my + 34),
-                    "1-Click: Dump All Disc Textures & AI Upscale (4x)", with_a(pal.accent_crimson, 0.65f), pal.border_hi, pal.text, false,
+                    nocturne::i18n::tr("launcher.mods.tex_oneclick", "Dump All Textures & AI Upscale (4x)"), with_a(pal.accent_crimson, 0.65f), pal.border_hi, pal.text, false,
                     [launch_disc_extract]() { launch_disc_extract(true); });
         my += 39.0f;
 
         const float hw = (mw - 10.0f) * 0.5f;
         draw_button(rt, "mod_dump_all_disc", D2D1::RectF(mc.left + 16, my, mc.left + 16 + hw, my + 30),
-                    "Dump All Disc Textures Only", pal.card_hover, pal.border_hi, pal.text, false,
+                    nocturne::i18n::tr("launcher.mods.tex_dump_all", "Dump All Textures"), pal.card_hover, pal.border_hi, pal.text, false,
                     [launch_disc_extract]() { launch_disc_extract(false); });
         draw_button(rt, "mod_run_upscaler", D2D1::RectF(mc.left + 26 + hw, my, mc.left + 16 + mw, my + 30),
-                    "AI Upscale Texture Dumps", pal.card_hover, pal.border_hi, pal.text, false, [this, hd_pack_wname]() {
+                    nocturne::i18n::tr("launcher.mods.tex_upscale", "Upscale Dumps (AI)"), pal.card_hover, pal.border_hi, pal.text, false, [this, hd_pack_wname]() {
                         std::error_code ec;
                         std::filesystem::create_directories(state_.paths.texture_packs_dir, ec);
                         std::filesystem::create_directories(state_.paths.dumps_textures_dir, ec);
@@ -1008,10 +1003,8 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
         }
 
         // --- FMV Cutscenes Section ---
-        const int dcv = game_profile(active_game_).disc_count;
-        const char *fmv_hdr = (dcv >= 4) ? "FMV CUTSCENES (DISC 1-4)" : (dcv >= 2 ? "FMV CUTSCENES (DISC 1 & 2)" : "FMV CUTSCENES (DISC 1)");
-        draw_text(rt, fmv_hdr, fmt_pill_, D2D1::RectF(mc.left + 16, my + 4, mc.left + 16 + mw - 180, my + 22), pal.text_dim);
-        draw_text(rt, "AI Scale:", fmt_small_, D2D1::RectF(mc.right - 196, my + 3, mc.right - 134, my + 22), pal.text_dim,
+        draw_text(rt, nocturne::i18n::tr("launcher.mods.fmv_hdr", "CUTSCENES"), fmt_pill_, D2D1::RectF(mc.left + 16, my + 4, mc.left + 16 + mw - 180, my + 22), pal.text_dim);
+        draw_text(rt, nocturne::i18n::tr("launcher.mods.ai_scale", "AI Scale:"), fmt_small_, D2D1::RectF(mc.right - 196, my + 3, mc.right - 134, my + 22), pal.text_dim,
                   DWRITE_TEXT_ALIGNMENT_TRAILING);
         const int fmv_scales[3] = {2, 3, 4};
         for (int si = 0; si < 3; ++si) {
@@ -1030,16 +1023,16 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
         my += 28.0f;
 
         draw_button(rt, "mod_fmv_oneclick", D2D1::RectF(mc.left + 16, my, mc.left + 16 + mw, my + 34),
-                    "1-Click: Dump All Disc FMVs & AI Upscale (" + std::to_string(fmv_upscale_scale_) + "x)",
+                    nocturne::i18n::tr_fmt("launcher.mods.fmv_oneclick", "Dump All Cutscenes & AI Upscale ({0}x)", {std::to_string(fmv_upscale_scale_)}),
                     with_a(pal.accent_crimson, 0.65f), pal.border_hi, pal.text, false,
                     [launch_fmv_extract]() { launch_fmv_extract(true); });
         my += 39.0f;
 
         draw_button(rt, "mod_fmv_dump_all", D2D1::RectF(mc.left + 16, my, mc.left + 16 + hw, my + 30),
-                    "Dump All Disc FMVs (MP4)", pal.card_hover, pal.border_hi, pal.text, false,
+                    nocturne::i18n::tr("launcher.mods.fmv_dump_all", "Dump All (MP4)"), pal.card_hover, pal.border_hi, pal.text, false,
                     [launch_fmv_extract]() { launch_fmv_extract(false); });
         draw_button(rt, "mod_fmv_upscale", D2D1::RectF(mc.left + 26 + hw, my, mc.left + 16 + mw, my + 30),
-                    "AI Upscale Dumped FMVs (" + std::to_string(fmv_upscale_scale_) + "x)", pal.card_hover, pal.border_hi, pal.text, false, [this]() {
+                    nocturne::i18n::tr_fmt("launcher.mods.fmv_upscale", "Upscale Dumps ({0}x)", {std::to_string(fmv_upscale_scale_)}), pal.card_hover, pal.border_hi, pal.text, false, [this]() {
                         std::error_code ec;
                         std::filesystem::create_directories(state_.paths.video_packs_dir, ec);
                         std::filesystem::create_directories(state_.paths.dumps_fmv_dir, ec);
@@ -1074,7 +1067,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
         my += 38.0f;
         const float iw = (mw - 8.0f) * 0.5f;
         draw_button(rt, "mod_import_zip", D2D1::RectF(mc.left + 16, my, mc.left + 16 + iw, my + 32),
-                    "Import .zip / .nocturne-mod", with_a(pal.accent_crimson, 0.52f), pal.border_hi, pal.accent, false, [this]() {
+                    nocturne::i18n::tr("launcher.mods.import_zip", "Import .zip"), with_a(pal.accent_crimson, 0.52f), pal.border_hi, pal.accent, false, [this]() {
                         IFileOpenDialog *dlg = nullptr;
                         if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))) && dlg) {
                             COMDLG_FILTERSPEC filters[2] = {
@@ -1106,7 +1099,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                         }
                     });
         draw_button(rt, "mod_new_scaffold", D2D1::RectF(mc.left + 24 + iw, my, mc.left + 16 + mw, my + 32),
-                    "New Mod Scaffold", pal.card_hover, pal.border, pal.text, false, [this]() {
+                    nocturne::i18n::tr("launcher.mods.new_mod", "New Mod Template"), pal.card_hover, pal.border, pal.text, false, [this]() {
                         std::string mod_name = "MyCustomMod";
                         std::error_code ec;
                         const auto mods_root = state_.paths.game_dir / "mods";

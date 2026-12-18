@@ -122,6 +122,29 @@ void LauncherApp::render_titlebar(ID2D1RenderTarget *rt, float w, const Palette 
             {nocturne::i18n::active_native_name()}));
         rx -= 8.0f;
     }
+    // Launcher Settings, right next to the language flag on every page
+    {
+        const float sw = 36.0f;
+        rx -= sw;
+        const D2D1_RECT_F sr{rx, 8.0f, rx + sw, kTitlebarH - 8.0f};
+        const bool hov = (hovered_id_ == "tb_launcher_settings" || launcher_settings_open_);
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, hov ? pal.card_hover : col_rgba(20, 20, 32, 0.72f))) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(sr, 6.0f, 6.0f), b);
+        }
+        if (ID2D1SolidColorBrush *b = solid_brush(rt, hov ? pal.border_hi : with_a(pal.border, 0.55f))) {
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(sr, 6.0f, 6.0f), b, 1.0f);
+        }
+        draw_text(rt, "⚙", fmt_card_title_, sr, hov ? col_rgba(255, 250, 236) : pal.accent,
+                  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        hits_.push_back({"tb_launcher_settings", sr, [this]() {
+            audio_.play(SoundCue::TabSwitch);
+            lang_popup_open_ = false;
+            launcher_settings_open_ = !launcher_settings_open_;
+        }, nullptr, false});
+        register_tooltip(sr, nocturne::i18n::tr("launcher.lset.title", "Launcher Settings") + "\n" +
+            nocturne::i18n::tr("launcher.tooltip.launcher_settings", "Launcher Settings: Chimes, Startup behavior, Hide on Play, Hero Backdrop, Theme, and Updates."));
+        rx -= 8.0f;
+    }
     // Compact GitHub Repository Icon Button (opens main or nightly branch matching active channel)
     {
         const float gw = 36.0f;
@@ -594,9 +617,12 @@ void LauncherApp::render_home(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pal
         draw_text(rt, headline, fmt_h2_, D2D1::RectF(cr.left + 16, cr.top + 32, cr.right - 16, cr.top + 58), pal.text,
                   DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, true);
         if (cards_h >= 122.0f) {
-            draw_text(rt, line1, fmt_body_, D2D1::RectF(cr.left + 16, cr.top + 64, cr.right - 16, cr.top + 88), pal.text_dim,
-                      DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, true);
-            draw_text(rt, line2, fmt_small_, D2D1::RectF(cr.left + 16, cr.top + 90, cr.right - 16, cr.bottom - 26), pal.text_dim,
+            // With room for it, the first line may wrap; the second keeps the same height on all three cards.
+            const bool tall = cards_h >= 152.0f;
+            const float l2_y = cr.top + (tall ? 106.0f : 90.0f);
+            draw_text(rt, line1, fmt_body_, D2D1::RectF(cr.left + 16, cr.top + 64, cr.right - 16, l2_y - 2), pal.text_dim,
+                      DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, !tall);
+            draw_text(rt, line2, fmt_small_, D2D1::RectF(cr.left + 16, l2_y, cr.right - 16, cr.bottom - 26), pal.text_dim,
                       DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, true);
         }
         draw_text(rt, nocturne::i18n::tr("launcher.home.card_open", "Open ->"), fmt_small_, D2D1::RectF(cr.left + 16, cr.bottom - 24, cr.right - 16, cr.bottom - 8),

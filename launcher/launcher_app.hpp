@@ -171,6 +171,7 @@ private:
     void render_sidebar(ID2D1RenderTarget *rt, float h, const Palette &pal);
     void render_home(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
+    struct GameSettingsPage;  // the cards on that page (launcher_game_settings.cpp)
     void render_trophies(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_saves_media(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view, const Palette &pal);
@@ -248,6 +249,7 @@ private:
     void draw_text(ID2D1RenderTarget *rt, const std::string &utf8, IDWriteTextFormat *fmt,
                    D2D1_RECT_F rect, D2D1_COLOR_F col, DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING,
                    DWRITE_PARAGRAPH_ALIGNMENT valign = DWRITE_PARAGRAPH_ALIGNMENT_NEAR, bool ellipsis = true);
+    float text_width(const std::string &text, IDWriteTextFormat *fmt) const;
     void draw_button(ID2D1RenderTarget *rt, const std::string &id, D2D1_RECT_F rect, const std::string &label,
                      D2D1_COLOR_F bg, D2D1_COLOR_F border, D2D1_COLOR_F text_col, bool primary,
                      std::function<void()> on_click);

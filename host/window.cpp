@@ -1708,8 +1708,8 @@ void window_pixels(int &w, int &h) {
 std::string gpu_adapter_label(const std::string &spec) {
 #ifdef PS2_GPU
     const std::string &act = ps2::gs::gpu::active_adapter();
-    if (spec.empty() || spec == "auto") return act.empty() ? "Auto" : ("Auto (" + act + ")");
-    if (spec == "low_power") return "Integrated / Low power";
+    if (spec.empty() || spec == "auto") return act.empty() ? nocturne::i18n::tr("opt.auto", "Auto") : (nocturne::i18n::tr("opt.auto", "Auto") + " (" + act + ")");
+    if (spec == "low_power") return nocturne::i18n::tr("qm.graphics.adapter_low", "Integrated / Low Power");
     return spec;
 #else
     return spec.empty() || spec == "auto" ? "Auto" : spec;
@@ -1717,7 +1717,7 @@ std::string gpu_adapter_label(const std::string &spec) {
 }
 
 std::string gpu_api_label(const std::string &api) {
-    if (api.empty() || api == "auto") return "Auto (VK/DX12)";
+    if (api.empty() || api == "auto") return nocturne::i18n::tr("opt.auto", "Auto");
     if (api == "vulkan") return "Vulkan";
     if (api == "metal") return "Metal";
     return "Direct3D 12";
@@ -2169,7 +2169,15 @@ void menu_paint(bool show_again) {
     window_pixels(w, h);
     if (g_menu.is_open()) {
         quickmenu::Values v;
-        v.look = keymap::look_name(g_look);
+        {
+            const std::string looks[6] = {nocturne::i18n::tr("qm.look.0", "Crisp"),
+                                          nocturne::i18n::tr("qm.look.1", "Crisp, smooth edges"),
+                                          nocturne::i18n::tr("qm.look.2", "Soft"),
+                                          nocturne::i18n::tr("qm.look.3", "Soft, smooth edges"),
+                                          nocturne::i18n::tr("qm.look.4", "Sharp"),
+                                          nocturne::i18n::tr("qm.look.5", "Sharp, smooth edges")};
+            v.look = looks[g_look >= 0 && g_look < 6 ? g_look : 0];
+        }
         v.scale_now = g_scale_now;
         v.scale_next = g_scale_next;
 #ifdef PS2_GPU
@@ -2313,7 +2321,7 @@ void menu_paint(bool show_again) {
         v.master_volume = g_master_vol;
     v.volume_boost = g_volume_boost;
         v.muted = g_muted;
-        v.audio_device = g_audio_device.empty() ? "System Default" : g_audio_device;
+        v.audio_device = g_audio_device.empty() ? nocturne::i18n::tr("qm.audio.device_default", "System Default") : g_audio_device;
         v.audio_stretch = g_audio_stretch;
         v.chime_volume = g_chime_vol.load(std::memory_order_relaxed);
         v.bgm_volume = g_bgm_vol;

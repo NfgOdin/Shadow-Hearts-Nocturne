@@ -1194,6 +1194,12 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
     const auto *active_npc = npc_duel_mode_ ? card_game::find_npc_challenger(npc_duel_id_) : nullptr;
     const std::string opp_display_name = active_npc ? active_npc->name : opps[static_cast<std::size_t>(card_duel_opp_idx_)].name;
     float cx = area.left + pad_x;
+    // The row's controls want this much; the opponent name and the rank pill give up what a narrower window lacks, so
+    // Live Ring never ends up under the Rules button.
+    const float row_want = 1136.0f;
+    const float row_short = std::max(0.0f, row_want - (area.right - area.left - pad_x * 2.0f));
+    const float opp_w = std::max(150.0f, 244.0f - row_short * 0.6f);
+    const float rank_w = std::max(0.0f, 178.0f - std::max(0.0f, row_short - (244.0f - opp_w)));
 
     if (npc_duel_mode_ && active_npc) {
         const D2D1_RECT_F olbl{cx, y, cx + 308.0f, y + 26.0f};
@@ -1215,12 +1221,12 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
                     });
         cx += 32.0f;
         {
-            const D2D1_RECT_F olbl{cx, y, cx + 244.0f, y + 26.0f};
+            const D2D1_RECT_F olbl{cx, y, cx + opp_w, y + 26.0f};
             fill_hgrad_rounded(rt, D2D1::RoundedRect(olbl, 6, 6), col_rgba(44, 22, 48, 0.94f), col_rgba(24, 16, 36, 0.95f));
             draw_text(rt, opps[static_cast<std::size_t>(card_duel_opp_idx_)].title, fmt_small_, olbl,
                       col_rgba(255, 240, 206), DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         }
-        cx += 248.0f;
+        cx += opp_w + 4.0f;
         draw_button(rt, "duel_opp_next", D2D1::RectF(cx, y, cx + 28.0f, y + 26.0f), ">",
                     col_rgba(24, 18, 36, 0.90f), pal.border, pal.accent, false, [this, opp_cnt]() {
                         card_duel_opp_idx_ = (card_duel_opp_idx_ + 1) % opp_cnt;
@@ -1291,10 +1297,13 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
         const std::string rtxt = std::string(cards::duelist_rank_name(card_collection_.duel_wins)) + " • " +
                                  std::to_string(card_collection_.duel_wins) + "W-" +
                                  std::to_string(card_collection_.duel_losses) + "L";
-        const D2D1_RECT_F rr{cx, y, cx + 178.0f, y + 26.0f};
-        fill_hgrad_rounded(rt, D2D1::RoundedRect(rr, 6, 6), col_rgba(22, 18, 34, 0.90f), col_rgba(14, 12, 24, 0.92f));
-        draw_text(rt, rtxt, fmt_pill_, rr, rcol, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        cx += 184.0f;
+        if (rank_w >= 90.0f) {
+            const D2D1_RECT_F rr{cx, y, cx + rank_w, y + 26.0f};
+            fill_hgrad_rounded(rt, D2D1::RoundedRect(rr, 6, 6), col_rgba(22, 18, 34, 0.90f), col_rgba(14, 12, 24, 0.92f));
+            draw_text(rt, rtxt, fmt_pill_, rr, rcol, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            register_tooltip(rr, rtxt);
+            cx += rank_w + 6.0f;
+        }
     }
 
     const auto dv = card_game::validate_deck(card_collection_.active_deck, &card_collection_);
@@ -1548,11 +1557,11 @@ void LauncherApp::render_card_duel(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
         const std::string plr_gy_top = card_duel_.players[0].graveyard.empty() ? "" : card_duel_.players[0].graveyard.back();
         draw_card_stack(sx_l, ring_area.top + 22.0f, static_cast<int>(card_duel_.players[1].deck.size()),
                         "Foe Deck", "", col_rgba(232, 98, 120, 0.90f));
-        draw_card_stack(sx_l + 68.0f, ring_area.top + 22.0f, static_cast<int>(card_duel_.players[1].graveyard.size()),
+        draw_card_stack(sx_l + 86.0f, ring_area.top + 22.0f, static_cast<int>(card_duel_.players[1].graveyard.size()),
                         "Foe Grave", opp_gy_top, col_rgba(180, 120, 160, 0.85f));
         draw_card_stack(sx_l, ring_area.bottom - 98.0f, static_cast<int>(card_duel_.players[0].deck.size()),
                         "Your Deck", "", col_rgba(92, 224, 164, 0.90f));
-        draw_card_stack(sx_l + 68.0f, ring_area.bottom - 98.0f, static_cast<int>(card_duel_.players[0].graveyard.size()),
+        draw_card_stack(sx_l + 86.0f, ring_area.bottom - 98.0f, static_cast<int>(card_duel_.players[0].graveyard.size()),
                         "Your Grave", plr_gy_top, col_rgba(160, 148, 220, 0.85f));
     }
 

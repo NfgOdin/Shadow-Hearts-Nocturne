@@ -874,7 +874,7 @@ std::string tooltip_for_control_id(const std::string &id) {
     else if (id == "set_scanlines") fallback = "[BETA] Optional subtle horizontal CRT scanline overlay (0% = Off).";
     else if (id == "set_ssao") fallback = "Screen-Space Ambient Occlusion adds soft contact shadows in corners and creases.";
     else if (id == "set_ssgi") fallback = "Screen-Space Global Illumination adds subtle bounced lighting from bright surfaces (heavier GPU cost).";
-    else if (id == "set_filmic") fallback = "[BETA] Cinematic contrast tone-mapping curve in blit.wgsl.";
+    else if (id == "set_filmic") fallback = "[BETA] Softens very bright highlights so spells keep their color.";
     else if (id == "set_bloom") fallback = "Soft glow around bright spells, lamps, and highlights.";
     else if (id == "set_vig") fallback = "Subtle dark gothic frame around the screen edges.";
     else if (id == "set_bright") fallback = "Adjusts overall screen brightness offset.";
@@ -903,10 +903,10 @@ std::string tooltip_for_control_id(const std::string &id) {
     else if (id == "set_bgm") fallback = "Music and voice audio volume (PS1 SPU1 / PS2 SPU2).";
     else if (id == "set_sfx") fallback = "Sound effects audio volume (PS1 SPU1 / PS2 SPU2).";
     else if (id == "set_cvol") fallback = "Launcher click chimes and in-game Trophy unlock chime volume.";
-    else if (id == "set_preset_0") fallback = "Nocturne Turbo: Vulkan 4x scale, FSR Quality, CAS sharpening, and adaptive battle scaling for smooth high-FPS play.";
-    else if (id == "set_preset_1") fallback = "Balanced 1080p: Vulkan 3x scale with Fast FXAA and subtle CAS sharpening — great default for most GPUs.";
+    else if (id == "set_preset_0") fallback = "Nocturne Turbo: 4x scale, FSR Quality, CAS sharpening and adaptive battle scaling. Frames are not capped by VSync.";
+    else if (id == "set_preset_1") fallback = "Balanced 1080p: 3x scale, Fast FXAA and light CAS sharpening. A good default for most GPUs.";
     else if (id == "set_preset_2") fallback = "Authentic PS2: Original 4:3 aspect ratio and 1x native resolution with no post-processing.";
-    else if (id == "set_preset_3") fallback = "4K Ultra: Vulkan 6x scale, FSR Ultra, Quality FXAA, SSAO, Bloom, and Filmic tone mapping for high-end GPUs.";
+    else if (id == "set_preset_3") fallback = "4K Ultra: 6x scale, FSR Ultra, Quality FXAA and bloom for strong GPUs. With Beta on it adds SSAO and filmic tone mapping.";
     else if (id == "btn_clear_shader_cache") fallback = "Deletes compiled GPU shader caches across all games. Safe to use if you see graphical glitches after a GPU driver update.";
     else if (id == "upd_chan") fallback = "Stable (main) tracks playtest-verified releases. Nightly (Opt-In) receives the latest fixes, mods, and features as soon as they pass CI.";
     else if (id == "upd_check_now") fallback = "Queries GitHub for the latest commit on your selected release channel without modifying any files.";
@@ -1054,6 +1054,19 @@ std::string tooltip_for_control_id(const std::string &id) {
 }
 }  // namespace
 
+float LauncherApp::text_width(const std::string &text, IDWriteTextFormat *fmt) const {
+    const std::wstring w = utf8_to_wide(text);
+    IDWriteTextLayout *layout = nullptr;
+    if (!dwrite_factory_ || !fmt ||
+        FAILED(dwrite_factory_->CreateTextLayout(w.c_str(), static_cast<UINT32>(w.size()), fmt, 4096.0f, 256.0f, &layout)) || !layout) {
+        return 0.0f;
+    }
+    DWRITE_TEXT_METRICS m{};
+    layout->GetMetrics(&m);
+    layout->Release();
+    return m.widthIncludingTrailingWhitespace;
+}
+
 void LauncherApp::draw_button(ID2D1RenderTarget *rt, const std::string &id, D2D1_RECT_F rect, const std::string &label,
                               D2D1_COLOR_F bg, D2D1_COLOR_F border, D2D1_COLOR_F text_col, bool primary,
                               std::function<void()> on_click) {
@@ -1065,7 +1078,13 @@ void LauncherApp::draw_button(ID2D1RenderTarget *rt, const std::string &id, D2D1
     if (ID2D1SolidColorBrush *bbr = solid_brush(rt, hov ? lerp_col(border, col_rgba(255, 246, 210), 0.45f) : border)) {
         rt->DrawRoundedRectangle(rr, bbr, primary ? (hov ? 2.2f : 1.6f) : (hov ? 1.5f : 1.0f));
     }
-    draw_text(rt, label, primary ? fmt_play_ : fmt_body_, rect, text_col,
+    // The hero font is for the tall Play style buttons; at normal row height it cuts its own label off.
+    // A longer translation ("SPIEL INSTALLIEREN") steps down to the next size instead of ending in dots.
+    const bool hero = primary && (rect.bottom - rect.top) >= 50.0f;
+    IDWriteTextFormat *fmt = hero ? fmt_play_ : fmt_body_;
+    const float room = rect.right - rect.left - 20.0f;
+    if (hero && text_width(label, fmt) > room) fmt = text_width(label, fmt_h2_) > room ? fmt_body_ : fmt_h2_;
+    draw_text(rt, label, fmt, rect, text_col,
               DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
     push_hit({id, rect, std::move(on_click), nullptr, false});
     const std::string tip = tooltip_for_control_id(id);

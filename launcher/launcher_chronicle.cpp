@@ -382,7 +382,7 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
         const float bar_w = rail_rect.right - rail_rect.left - 28.0f;
         const float gap4 = 8.0f;
         const bool show_tarot = global_cfg_.experimental_beta;
-        const int n_icons = show_tarot ? 4 : 3;
+        const int n_icons = show_tarot ? 3 : 2;
         const float iw = (bar_w - gap4 * static_cast<float>(n_icons - 1)) / static_cast<float>(n_icons);
 
         if (has_upd) {
@@ -404,7 +404,6 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
         const D2D1_RECT_F r_cards{r_lib.right + gap4, icon_y, r_lib.right + gap4 + iw, icon_y + icon_h};
         const float links_x = show_tarot ? (r_cards.right + gap4) : (r_lib.right + gap4);
         const D2D1_RECT_F r_links{links_x, icon_y, links_x + iw, icon_y + icon_h};
-        const D2D1_RECT_F r_gear{r_links.right + gap4, icon_y, bar_x0 + bar_w, icon_y + icon_h};
 
         auto draw_icon_tile = [&](const char *id, D2D1_RECT_F r, bool active, std::function<void()> on_click) {
             const bool hov = (hovered_id_ == id || (gamepad_nav_active_ && focused_id_ == id));
@@ -464,17 +463,6 @@ void LauncherApp::render_trilogy(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                         links_hi ? col_rgba(255, 250, 236) : pal.accent);
         register_tooltip(r_links, nocturne::i18n::tr("launcher.links.title", "Links") + "\n" +
             nocturne::i18n::tr("launcher.tooltip.links", "GitHub repository, bug reports, portable releases, and optional PayPal support."));
-
-        // 4. Launcher Settings Gear Icon (zero text)
-        const bool gear_hi = draw_icon_tile("quad_launcher_settings", r_gear, launcher_settings_open_, [this]() {
-            audio_.play(SoundCue::TabSwitch);
-            lang_popup_open_ = false;
-            launcher_settings_open_ = !launcher_settings_open_;
-        });
-        draw_text(rt, "⚙", fmt_h2_, r_gear, gear_hi ? col_rgba(255, 250, 236) : pal.accent,
-                  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        register_tooltip(r_gear, nocturne::i18n::tr("launcher.lset.title", "Launcher Settings") + "\n" +
-            nocturne::i18n::tr("launcher.tooltip.launcher_settings", "Launcher Settings: Chimes, Startup behavior, Hide on Play, Hero Backdrop, Theme, and Updates."));
     }
 }
 
@@ -648,13 +636,12 @@ void LauncherApp::render_sidebar(ID2D1RenderTarget *rt, float h, const Palette &
                   pal.text_dim, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
 
-    // 4. Bottom-Left Compact Icon Utility Bar: [↻ Updates]  [Links]  [⚙ Settings]
+    // 4. Bottom-Left Compact Icon Utility Bar: [↻ Updates]  [Links]
     const float util_y = h - 56.0f;
     const float util_gap = 6.0f;
-    const float util_w = (kSidebarW - 20.0f - util_gap * 2.0f) / 3.0f;
+    const float util_w = (kSidebarW - 20.0f - util_gap) / 2.0f;
     const D2D1_RECT_F r_upd{10.0f, util_y, 10.0f + util_w, util_y + 42.0f};
     const D2D1_RECT_F r_lnk{r_upd.right + util_gap, util_y, r_upd.right + util_gap + util_w, util_y + 42.0f};
-    const D2D1_RECT_F r_set{r_lnk.right + util_gap, util_y, kSidebarW - 10.0f, util_y + 42.0f};
 
     bool has_update_badge = false;
     {
@@ -704,18 +691,6 @@ void LauncherApp::render_sidebar(ID2D1RenderTarget *rt, float h, const Palette &
     }
     register_tooltip(r_lnk, nocturne::i18n::tr("launcher.links.title", "Links") + "\n" +
         nocturne::i18n::tr("launcher.tooltip.links", "GitHub repository, bug reports, portable releases, and optional PayPal support."));
-
-    const bool lset_active = launcher_settings_open_;
-    draw_button(rt, "nav_settings_gear", r_set, "⚙",
-                lset_active ? with_a(pal.accent_crimson, 0.72f) : pal.card_bg,
-                lset_active ? pal.border_hi : pal.border,
-                lset_active ? col_rgba(255, 250, 236) : pal.accent, false, [this]() {
-                    audio_.play(SoundCue::TabSwitch);
-                    lang_popup_open_ = false;
-                    launcher_settings_open_ = !launcher_settings_open_;
-                });
-    register_tooltip(r_set, nocturne::i18n::tr("launcher.lset.title", "Launcher Settings") + "\n" +
-        nocturne::i18n::tr("launcher.tooltip.launcher_settings", "Launcher Settings: Chimes, Startup behavior, Hide on Play, Hero Backdrop, Theme, and Updates."));
     (void)has_vu1_badge;
 }
 

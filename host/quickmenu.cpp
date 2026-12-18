@@ -337,9 +337,15 @@ void draw_nocturne_row(ui_draw::Surface &surf, int x, int y, int w, int h, float
     }
 }
 
-void draw_toggle_widget(ui_draw::Surface &surf, int right_x, int cy, int h, bool on, bool lit, float sc) {
+// Returns the width it used.
+int draw_toggle_widget(ui_draw::Surface &surf, int right_x, int cy, int h, bool on, bool lit, float sc) {
     const int sw_h = std::max(16, std::min(h - 6, static_cast<int>(22.0f * sc + 0.5f)));
-    const int sw_w = std::max(46, static_cast<int>(54.0f * sc + 0.5f));
+    // Sized for the longer of the two words (Russian "ВЫКЛ" used to sit under the knob), so ON and OFF match.
+    const int lbl_px = std::max(9, static_cast<int>(10.5f * sc + 0.5f));
+    const std::string on_lbl = nocturne::i18n::tr("qm.common.on", "ON"), off_lbl = nocturne::i18n::tr("qm.common.off", "OFF");
+    const int word_w = std::max(ui_draw::measure_text(ui_draw::FontStyle::Sans, lbl_px, true, on_lbl).width,
+                                ui_draw::measure_text(ui_draw::FontStyle::Sans, lbl_px, true, off_lbl).width);
+    const int sw_w = std::max({46, static_cast<int>(54.0f * sc + 0.5f), word_w + sw_h + std::max(8, static_cast<int>(10.0f * sc))});
     const int sx = right_x - sw_w;
     const int sy = cy - sw_h / 2;
     const float rad = static_cast<float>(sw_h) * 0.5f;
@@ -354,19 +360,20 @@ void draw_toggle_widget(ui_draw::Surface &surf, int right_x, int cy, int h, bool
     const float ky = static_cast<float>(sy) + static_cast<float>(sw_h) * 0.5f;
     surf.fill_circle(kx, ky, knob_r, on ? pal::kOnText : ui_draw::rgba(176, 184, 206, 240));
 
-    const int lbl_px = std::max(9, static_cast<int>(10.5f * sc + 0.5f));
-    const std::string lbl = on ? nocturne::i18n::tr("qm.common.on", "ON") : nocturne::i18n::tr("qm.common.off", "OFF");
+    const std::string &lbl = on ? on_lbl : off_lbl;
     const auto tm = ui_draw::measure_text(ui_draw::FontStyle::Sans, lbl_px, true, lbl);
     const int lx = on ? (sx + std::max(6, static_cast<int>(7.0f * sc))) : (sx + sw_w - tm.width - std::max(6, static_cast<int>(7.0f * sc)));
     ui_draw::draw_text(surf, lx, cy - tm.height / 2, ui_draw::FontStyle::Sans, lbl_px, true, lbl,
                        on ? pal::kOnText : pal::kDim, false);
+    return sw_w;
 }
 
-void draw_slider_widget(ui_draw::Surface &surf, int right_x, int cy, int bar_w, float ratio,
+// Returns the width it used: a value wider than its usual column pushes the bar left instead of running under it.
+int draw_slider_widget(ui_draw::Surface &surf, int right_x, int cy, int bar_w, float ratio,
                         const std::string &val_text, bool lit, float sc) {
     const int val_px = std::max(10, static_cast<int>(12.5f * sc + 0.5f));
-    const int val_w = std::max(46, static_cast<int>(58.0f * sc + 0.5f));
     const auto vm = ui_draw::measure_text(ui_draw::FontStyle::Sans, val_px, true, val_text);
+    const int val_w = std::max({46, static_cast<int>(58.0f * sc + 0.5f), vm.width + std::max(10, static_cast<int>(14.0f * sc + 0.5f))});
     ui_draw::draw_text(surf, right_x - vm.width, cy - vm.height / 2, ui_draw::FontStyle::Sans, val_px, true, val_text,
                        lit ? ui_draw::rgba(255, 244, 206, 255) : pal::kTitle, false);
 
@@ -383,6 +390,7 @@ void draw_slider_widget(ui_draw::Surface &surf, int right_x, int cy, int bar_w, 
     const float kr = std::max(4.5f, static_cast<float>(bh) * 0.72f);
     surf.fill_circle(kx, static_cast<float>(cy), kr, lit ? ui_draw::rgba(255, 242, 198, 255) : pal::kTitle);
     surf.stroke_circle(kx, static_cast<float>(cy), kr, 1.0f, ui_draw::rgba(46, 28, 22, 220));
+    return val_w + bar_w;
 }
 
 int draw_selector_pill(ui_draw::Surface &surf, int right_x, int cy, int h, const std::string &val_text,
@@ -491,7 +499,7 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
         if (i == tab_entry_count(tab, beta_on, prof, v.supports_60fps, v.supports_ring_hud) - 1) {
             r.label = nocturne::i18n::tr("qm.common.back_main", "Back to Main Menu");
             r.value = "Esc";
-            r.help = "Return to the main pause menu.";
+            r.help = nocturne::i18n::tr("qm.help.back", "Return to the main pause menu.");
             return r;
         }
         switch (row_cmd) {
@@ -504,33 +512,36 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             return r;
         }
         case Command::gfx_preset: {
-            static const char *const kPresets[] = {"Nocturne Turbo (Vulkan)", "Balanced 1080p", "Authentic PS2", "4K Ultra"};
-            r.label = "1-Click Performance Preset";
+            const std::string presets[4] = {nocturne::i18n::tr("launcher.settings.preset_turbo", "Nocturne Turbo (4x + FSR)"),
+                                            nocturne::i18n::tr("launcher.settings.preset_balanced", "Balanced 1080p (3x)"),
+                                            nocturne::i18n::tr("launcher.settings.preset_authentic", "Authentic PS2 (4:3 1x)"),
+                                            nocturne::i18n::tr("launcher.settings.preset_ultra", "4K Ultra (6x + FXAA)")};
+            r.label = nocturne::i18n::tr("qm.graphics.preset", "Performance Preset");
             r.kind = WidgetKind::selector;
             r.value = (v.preset_index == 4 && v.experimental_beta)
                 ? "[BETA] " + nocturne::i18n::tr("launcher.settings.preset_nfg", "NFG Hardware (4x)")
-                : std::string(kPresets[std::clamp(v.preset_index, 0, 3)]);
+                : presets[std::clamp(v.preset_index, 0, 3)];
             r.badge = nocturne::i18n::tr_fmt("qm.graphics.preset_apply", "{0} = Apply", {nocturne::prompts::act(Act::Enter)});
-            r.help = "Press Left/Right to pick a preset, or Enter to apply it immediately (Nocturne Turbo = Vulkan + 16:9 Hor+ + SSAO 20).";
+            r.help = nocturne::i18n::tr("qm.help.preset", "Pick a preset with Left/Right, then press Enter to apply it.");
             return r;
         }
         case Command::scale_pow2: {
-            r.label = "Internal Resolution (2^n)";
+            r.label = nocturne::i18n::tr("launcher.settings.scale", "Internal Resolution Scale");
             r.kind = WidgetKind::selector;
             r.locked = v.scale_locked;
             const int sc = v.scale_locked ? v.scale_now : v.scale_next;
             r.value = std::to_string(sc) + "x  " + std::to_string(512 * sc) + "x" + std::to_string(448 * sc);
             r.badge = v.scale_locked ? "PS2_SCALE"
-                : ("~" + Menu::format_bytes(v.vram_bytes_next) + (sc == v.scale_now ? " (live)" : (sc <= v.scale_live_limit ? " (live)" : " (next start)")));
-            r.help = "Internal PS2 GS multiplier. Switches live, up to the largest scale your GPU can hold.";
+                : ("~" + Menu::format_bytes(v.vram_bytes_next) + (sc == v.scale_now || sc <= v.scale_live_limit ? "" : "  " + nocturne::i18n::tr("qm.common.next_start", "next start")));
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_scale", "Multiplies the original PS1/PS2 internal rendering resolution (e.g. 4x = ~1440p/4K crispness). Higher values sharpen 3D geometry and text at higher GPU cost.");
             return r;
         }
         case Command::scale_custom_begin: {
-            r.label = "Custom Resolution Scale (1-" + std::to_string(v.scale_max) + ")";
+            r.label = nocturne::i18n::tr_fmt("qm.graphics.scale_custom", "Custom Resolution Scale (1-{0})", {std::to_string(v.scale_max)});
             r.kind = WidgetKind::text_input;
             r.locked = v.scale_locked;
             if (v.scale_locked) {
-                r.value = "Locked";
+                r.value = nocturne::i18n::tr("qm.common.locked", "Locked");
                 r.badge = "PS2_SCALE";
             } else if (typing_scale) {
                 const int typed = scale_input.empty() ? 0 : std::atoi(scale_input.c_str());
@@ -543,19 +554,19 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
                     ? now
                     : nocturne::i18n::tr_fmt("qm.graphics.scale_type", "{0} to type  {1}", {nocturne::prompts::act(Act::Enter), now});
             }
-            r.help = typing_scale ? "Type digits 0-9, Backspace to erase, Enter to apply live, or Esc to cancel."
-                                  : "Press Enter to type any integer scale from 1x up to your GPU's max safe multiplier.";
+            r.help = typing_scale ? nocturne::i18n::tr("qm.help.scale_typing", "Type digits 0-9. Backspace erases, Enter applies, Esc cancels.")
+                                  : nocturne::i18n::tr("qm.help.scale_custom", "Press Enter, then type any whole number from 1 up to the most your GPU can hold.");
             return r;
         }
         case Command::adaptive_scale:
-            r.label = "Adaptive Battle Scale";
+            r.label = nocturne::i18n::tr("launcher.settings.adaptive", "Adaptive Battle Scale");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.adaptive_scale;
-            r.badge = v.adaptive_scale ? "auto 4x->3x" : "";
-            r.help = "Temporarily trims 4x scale to 3x during heavy multi-spell battles to keep 60 FPS locked.";
+            r.badge = v.adaptive_scale ? "4x -> 3x" : "";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_adapt", "Steps down internal battle resolution only under heavy spell effects to hold 60 FPS.");
             return r;
         case Command::present_mode: {
-            r.label = "VSync / Present Mode";
+            r.label = nocturne::i18n::tr("launcher.settings.vsync", "VSync / Present Mode");
             r.kind = WidgetKind::selector;
             std::string pm_low = v.present_mode;
             for (char &ch : pm_low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
@@ -564,44 +575,43 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             else if (pm_low == "immediate") r.value = nocturne::i18n::tr("qm.graphics.vsync_off", "VSync Off (Immediate)");
             else if (pm_low == "fiforelaxed" || pm_low == "relaxed") r.value = nocturne::i18n::tr("qm.graphics.vsync_relaxed", "Adaptive VSync (Relaxed)");
             else r.value = v.present_mode;
-            r.help = "Fast VSync (Mailbox) gives tear-free low latency; VSync On (Fifo) enforces strict sync; VSync Off (Immediate) minimizes input lag.";
+            r.help = nocturne::i18n::tr("launcher.settings.vsync_tip", "Fast VSync (Mailbox): tear-free low latency. VSync On (Fifo): strict display sync. VSync Off (Immediate): lowest input lag.");
             return r;
         }
         case Command::look:
-            r.label = "Picture Filter / Look";
+            r.label = nocturne::i18n::tr("qm.graphics.look", "Picture Filter");
             r.kind = WidgetKind::selector;
             r.value = v.look;
-            r.help = "Controls presentation filtering and edge sharpening applied to the final frame.";
+            r.help = nocturne::i18n::tr("qm.help.look", "How the finished picture is smoothed and sharpened on its way to the screen.");
             return r;
         case Command::sharp_2d: {
+            r.label = nocturne::i18n::tr("launcher.settings.sharp_2d", "2D Text & UI Filtering");
+            r.kind = WidgetKind::selector;
             if (is_ps1) {
-                r.label = "2D Text & UI Sharpness";
-                r.kind = WidgetKind::selector;
-                r.value = (v.sharp_now <= 0) ? "Smooth (Linear)" : "Crisp (Nearest)";
-                r.help = "Controls 2D background, menu, and output scaling sharpness (Smooth Linear vs Crisp Nearest).";
+                r.value = (v.sharp_now <= 0) ? nocturne::i18n::tr("opt.smooth", "Smooth") : nocturne::i18n::tr("opt.crisp", "Crisp");
+                r.help = nocturne::i18n::tr("launcher.tooltip.set_kdl_s2d", "Chooses Linear smooth or Nearest crisp scaling on Koudelka 2D menus and portraits.");
                 return r;
             }
-            static const char *const kNames[] = {"Soft", "Sharp", "Sharpest", "HD Crisp-AA"};
-            const auto name = [](int n) { return kNames[n >= 0 && n <= 3 ? n : 1]; };
-            r.label = "2D Text & UI Sharpness";
-            r.kind = WidgetKind::selector;
+            const std::string names[4] = {nocturne::i18n::tr("opt.soft", "Soft"), nocturne::i18n::tr("opt.sharp", "Sharp"),
+                                          nocturne::i18n::tr("opt.sharpest", "Sharpest"), "HD Crisp-AA"};
+            const int n = v.sharp_locked ? v.sharp_now : v.sharp_next;
             r.locked = v.sharp_locked;
-            r.value = name(v.sharp_locked ? v.sharp_now : v.sharp_next);
-            r.badge = v.sharp_locked ? "PS2_SHARP_2D" : (v.sharp_next != v.sharp_now ? "next start" : "");
-            r.help = "Controls 2D UI, Judgment Ring, and Shift-JIS dialogue text sampling sharpness.";
+            r.value = names[n >= 0 && n <= 3 ? n : 1];
+            r.badge = v.sharp_locked ? "PS2_SHARP_2D" : (v.sharp_next != v.sharp_now ? nocturne::i18n::tr("qm.common.next_start", "next start") : "");
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_s2d", "Controls 2D text, HUD, and portrait scaling sharpness (HD Crisp-AA gives the cleanest edges).");
             return r;
         }
         case Command::sharp_3d:
-            r.label = "3D Texture Filter (Sharp-Bilinear)";
+            r.label = nocturne::i18n::tr("launcher.settings.sharp_3d", "Sharp-Bilinear 3D Textures");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.sharp_3d_next;
-            r.badge = (v.sharp_3d_next != v.sharp_3d_now) ? "next start" : "";
-            r.help = "Smooth Hermite 3D bilinear sampling for crisper floors, walls, and models at oblique angles (zero FPS cost).";
+            r.badge = (v.sharp_3d_next != v.sharp_3d_now) ? nocturne::i18n::tr("qm.common.next_start", "next start") : "";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_s3d", "Applies sharp-bilinear filtering to 3D character and world textures.");
             return r;
         case Command::anisotropy:
             r.label = nocturne::i18n::tr("launcher.settings.anisotropy", "Anisotropic Texture Filtering");
             r.kind = WidgetKind::selector;
-            r.value = v.anisotropy <= 1 ? "Off (1x)" : (std::to_string(v.anisotropy) + "x Anisotropic");
+            r.value = v.anisotropy <= 1 ? nocturne::i18n::tr("launcher.common.off", "Off") : (std::to_string(v.anisotropy) + "x");
             r.help = nocturne::i18n::tr("launcher.settings.anisotropy_tip", "Sharpens 3D textures at oblique angles (16x recommended for crisp models & floors).");
             return r;
         case Command::force_bilinear_3d:
@@ -620,13 +630,14 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             r.label = "[BETA] " + nocturne::i18n::tr("launcher.settings.nfg_hwgs", "Hardware GS (NFG-HWGS)");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.nfg_hwgs;
-            r.value = v.nfg_hwgs ? "ON (next start)" : "OFF";
+            r.badge = nocturne::i18n::tr("qm.common.next_start", "next start");
             r.help = nocturne::i18n::tr("launcher.settings.nfg_hwgs_tip", "[BETA] Enables the standalone NFG-HWGS hardware PS2 GS rasterizer and live takeover (fallback to gs.wgsl for unsupported passes).");
             return r;
         case Command::nfg_hwgs_msaa:
             r.label = "[BETA] " + nocturne::i18n::tr("launcher.settings.nfg_hwgs_msaa", "Hardware GS MSAA");
             r.kind = WidgetKind::selector;
-            r.value = (v.nfg_hwgs_msaa == 4) ? "4x MSAA (next start)" : (v.nfg_hwgs_msaa == 2) ? "2x MSAA (next start)" : "1x (next start)";
+            r.value = (v.nfg_hwgs_msaa == 4) ? "4x MSAA" : (v.nfg_hwgs_msaa == 2) ? "2x MSAA" : "1x";
+            r.badge = nocturne::i18n::tr("qm.common.next_start", "next start");
             r.help = nocturne::i18n::tr("launcher.settings.nfg_hwgs_msaa_tip", "[BETA] Selects multisample anti-aliasing (1x, 2x or 4x MSAA) for the NFG-HWGS hardware GS renderer. 2x is lighter on laptops and integrated GPUs; a GPU without 2x uses 4x (applies on next start).");
             return r;
         case Command::fmv_keep_43:
@@ -656,7 +667,7 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
                     ? nocturne::i18n::tr("qm.graphics.fmv_strong", "Strong (Deep Deblock + Sharp)")
                     : (v.fmv_upscale == 1
                         ? nocturne::i18n::tr("qm.graphics.fmv_standard", "Standard (Deblock + Upscale)")
-                        : nocturne::i18n::tr("qm.common.off", "Off")));
+                        : nocturne::i18n::tr("launcher.common.off", "Off")));
             r.help = nocturne::i18n::tr("launcher.settings.fmv_upscale_tip",
                 "Real-time GPU video enhancer for built-in FMVs: 8x8 macroblock deblocking + edge-directed upscale + adaptive detail sharpening (Off by default). When Off, AMD FSR (if on) still upscales FMVs with the rest of the screen.");
             return r;
@@ -685,7 +696,7 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
                 ? nocturne::i18n::tr("qm.graphics.fmv_split_need_enh", "Enable FMV Enhancer First")
                 : (sp > 0
                     ? (std::to_string(sp) + "% (" + nocturne::i18n::tr("qm.graphics.fmv_split_sides", "Native | Enhanced") + ")")
-                    : nocturne::i18n::tr("qm.common.off", "Off"));
+                    : nocturne::i18n::tr("launcher.common.off", "Off"));
             r.help = nocturne::i18n::tr("qm.graphics.fmv_split_tip",
                 "Session-only tuning aid (resets Off on next launch). Click/Enter toggles 50%; Left/Right or mouse wheel sweeps the gold divider (5% to 95%) across live FMVs.");
             return r;
@@ -697,230 +708,229 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             r.help = nocturne::i18n::tr("launcher.settings.gameplay_60fps_tip", "[BETA] Unlocks 60 FPS field/battle gameplay in Covenant & From the New World (auto-reverts to 30 FPS during FMVs; rebuild Covenant game.dll once to activate hooks).");
             return r;
         case Command::fsr_upscale:
+            r.label = nocturne::i18n::tr("launcher.settings.fsr", "AMD FSR 1.0 Spatial Upscaling");
             if (is_ps1) {
-                r.label = "AMD FSR 1.0 Upscaling (EASU)";
                 r.kind = WidgetKind::toggle;
                 r.toggle_on = (v.fsr_upscale != 0);
-                r.help = "Edge-adaptive Lanczos spatial upscaling for sharp 3D characters and pre-rendered backgrounds.";
+                r.help = nocturne::i18n::tr("launcher.tooltip.set_kdl_fsr", "AMD FSR 1.0 EASU edge-adaptive spatial upscaling for crisper fullscreen D3D11 presentation.");
                 return r;
             }
-            r.label = "AMD FSR 1.0 Spatial Upscaling";
             r.kind = WidgetKind::selector;
-            r.value = v.fsr_upscale == 2 ? "Ultra (EASU+RCAS)" : (v.fsr_upscale == 1 ? "Quality (EASU+RCAS)" : "Off");
-            r.help = "Pure-WGSL edge-adaptive Lanczos spatial upscaling + sharpening (NVIDIA, AMD & Intel, zero ghosting).";
+            r.value = v.fsr_upscale == 2 ? nocturne::i18n::tr("opt.ultra", "Ultra") : (v.fsr_upscale == 1 ? nocturne::i18n::tr("opt.quality", "Quality") : nocturne::i18n::tr("launcher.common.off", "Off"));
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_fsr", "AMD FidelityFX Super Resolution 1.0 edge-adaptive upscaling. Sharpens lower internal scales to fill 1440p/4K monitors.");
             return r;
         case Command::cas_sharpen:
+            r.label = nocturne::i18n::tr("launcher.settings.cas", "AMD CAS Adaptive Sharpening");
             if (is_ps1) {
-                r.label = "AMD CAS Sharpening";
                 r.kind = WidgetKind::toggle;
                 r.toggle_on = (v.cas_sharpen != 0);
-                r.help = "Contrast-Adaptive Sharpening for crisp upscaled PS1 edges without ringing.";
+                r.help = nocturne::i18n::tr("launcher.tooltip.set_kdl_cas", "AMD Contrast Adaptive Sharpening to bring out surface detail without halo artifacts.");
                 return r;
             }
-            r.label = "AMD CAS Sharpening";
             r.kind = WidgetKind::slider;
             r.slider_ratio = static_cast<float>(v.cas_sharpen) / 100.0f;
-            r.value = v.cas_sharpen == 0 ? "Off" : (std::to_string(v.cas_sharpen) + "%");
-            r.help = "Contrast-Adaptive Sharpening for crisp upscaled 3D textures and HD packs without ringing.";
+            r.value = v.cas_sharpen == 0 ? nocturne::i18n::tr("launcher.common.off", "Off") : (std::to_string(v.cas_sharpen) + "%");
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_cas", "AMD Contrast Adaptive Sharpening strength. Adds crisp detail without ringing artifacts.");
             return r;
         case Command::aa_mode:
+            r.label = nocturne::i18n::tr("launcher.settings.fxaa", "FXAA Edge Anti-Aliasing");
             if (is_ps1) {
-                r.label = "FXAA Edge Anti-Aliasing";
                 r.kind = WidgetKind::toggle;
                 r.toggle_on = (v.aa_mode != 0);
-                r.help = "Luminance-aware subpixel edge smoothing to reduce jagged edges on 3D character models.";
+                r.help = nocturne::i18n::tr("launcher.tooltip.set_kdl_fxaa", "Post-process FXAA anti-aliasing to smooth jagged polygon edges on Koudelka 3D models.");
                 return r;
             }
-            r.label = "FXAA Edge Anti-Aliasing";
             r.kind = WidgetKind::selector;
-            r.value = v.aa_mode == 2 ? "FXAA Quality" : (v.aa_mode == 1 ? "FXAA Fast" : "Off");
-            r.help = "Luminance-aware subpixel edge smoothing to eliminate jagged stair-stepping on gothic silhouettes.";
+            r.value = v.aa_mode == 2 ? nocturne::i18n::tr("opt.quality", "Quality") : (v.aa_mode == 1 ? nocturne::i18n::tr("opt.fast", "Fast") : nocturne::i18n::tr("launcher.common.off", "Off"));
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_aa", "Post-process anti-aliasing to smooth jagged polygon edges (Off, Fast FXAA, or Quality FXAA).");
             return r;
         case Command::lod_bias: {
             char lbuf[24];
             std::snprintf(lbuf, sizeof lbuf, "%+.1f", static_cast<double>(v.lod_bias) * 0.1);
-            r.label = "Mipmap LOD Bias";
+            r.label = nocturne::i18n::tr("launcher.settings.lod_bias", "GS Mipmap LOD Bias");
             r.kind = WidgetKind::slider;
             r.slider_ratio = static_cast<float>(v.lod_bias + 20) / 40.0f;
             r.value = lbuf;
-            r.help = "Negative values (0.0 default) select crisper higher-resolution mipmap levels on angled surfaces.";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_lod_bias", "Adjusts PS2 mipmap sharpness. Slightly negative values (-0.5) sharpen distant textures; too low can cause shimmering.");
             return r;
         }
         case Command::color_temp:
-            r.label = "Gothic Color Temperature";
+            r.label = nocturne::i18n::tr("launcher.settings.temp", "Gothic Color Temperature");
             r.kind = WidgetKind::slider;
             r.slider_ratio = static_cast<float>(v.color_temp + 50) / 100.0f;
-            r.value = v.color_temp == 0 ? "Neutral" : (v.color_temp < 0 ? ("Cool " + std::to_string(v.color_temp)) : ("Warm +" + std::to_string(v.color_temp)));
-            r.help = "Shifts scene mood from Cool Moonlight (-50) to Warm Candlelight (+50).";
+            r.value = v.color_temp == 0 ? nocturne::i18n::tr("qm.graphics.neutral", "Neutral")
+                : (v.color_temp < 0 ? nocturne::i18n::tr_fmt("qm.graphics.cool", "Cool {0}", {std::to_string(v.color_temp)})
+                                    : nocturne::i18n::tr_fmt("qm.graphics.warm", "Warm +{0}", {std::to_string(v.color_temp)}));
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_temp", "Shifts color temperature cooler (blue) or warmer (amber).");
             return r;
         case Command::crt_mask:
-            r.label = "CRT Phosphor Mask";
+            r.label = nocturne::i18n::tr("launcher.settings.crt", "CRT Phosphor Mask");
             r.kind = WidgetKind::selector;
-            r.value = v.crt_mask == 2 ? "Shadow Mask" : (v.crt_mask == 1 ? "Aperture Grille" : "Off");
-            r.help = "Subtle RGB phosphor triad mask that pairs cleanly with CRT Scanlines.";
+            r.value = v.crt_mask == 2 ? nocturne::i18n::tr("opt.shadow_mask", "Shadow Mask") : (v.crt_mask == 1 ? nocturne::i18n::tr("opt.aperture", "Aperture Grille") : nocturne::i18n::tr("launcher.common.off", "Off"));
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_crt_mask", "Optional subtle CRT phosphor grille overlay (Aperture or Shadow Mask).");
             return r;
         case Command::film_grain:
-            r.label = "Cinema Film Grain";
+            r.label = nocturne::i18n::tr("launcher.settings.grain", "Animated Film Grain");
             r.kind = WidgetKind::slider;
             r.slider_ratio = static_cast<float>(v.film_grain) / 100.0f;
-            r.value = v.film_grain == 0 ? "Off" : (std::to_string(v.film_grain) + "%");
-            r.help = "Subtle animated horror cinema film grain for atmospheric gothic presentation.";
+            r.value = v.film_grain == 0 ? nocturne::i18n::tr("launcher.common.off", "Off") : (std::to_string(v.film_grain) + "%");
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_grain", "Adds subtle animated cinematic film grain.");
             return r;
         case Command::aspect: {
-            if (is_ps1) {
-                static const char *const kPs1Aspect[] = {
-                    "Auto (Native 4:3)", "4:3 Classic", "16:10 Widescreen", "16:9 Widescreen",
-                    "21:9 Ultrawide", "32:9 Super-Ultrawide", "Stretch to Fill"
-                };
-                r.label = "Aspect Ratio";
-                r.kind = WidgetKind::selector;
-                r.value = kPs1Aspect[std::clamp(v.aspect_mode, 0, 6)];
-                r.help = "Auto preserves Koudelka's native 4:3 pre-rendered backgrounds cleanly without stretching.";
-                return r;
-            }
-            static const char *const kAspect[] = {
-                "4:3 Classic", "16:9 Widescreen", "Stretch to Fill",
-                "Auto (Match Window)", "16:10 Widescreen", "21:9 Ultrawide", "32:9 Super-Ultrawide"
+            const std::string names[7] = {
+                nocturne::i18n::tr("launcher.aspect.0", "4:3 Classic"),
+                nocturne::i18n::tr("launcher.aspect.1", "16:9 Wide"),
+                nocturne::i18n::tr("launcher.aspect.2", "Stretch"),
+                nocturne::i18n::tr("launcher.aspect.3", "Auto Window"),
+                nocturne::i18n::tr("launcher.aspect.4", "16:10 Wide"),
+                nocturne::i18n::tr("launcher.aspect.5", "21:9 Ultrawide"),
+                nocturne::i18n::tr("launcher.aspect.6", "32:9 Superwide")
             };
-            r.label = "Aspect Ratio";
+            // Koudelka's host counts Auto first; the PS2 host uses the keys.ini order.
+            static constexpr int kPs1Order[7] = {3, 0, 4, 1, 5, 6, 2};
+            const int m = std::clamp(v.aspect_mode, 0, 6);
+            r.label = nocturne::i18n::tr("launcher.settings.aspect", "Aspect Ratio");
             r.kind = WidgetKind::selector;
-            r.value = kAspect[std::clamp(v.aspect_mode, 0, 6)];
-            r.help = "Choose Auto Window Match, 4:3, 16:10, 16:9, 21:9 Ultrawide, 32:9 Super-Ultrawide, or Stretch.";
+            r.value = names[is_ps1 ? kPs1Order[m] : m];
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_aspect", "Output aspect ratio. Auto matches your monitor; 16:9 / 21:9 / 32:9 work best with True Hor+ Widescreen enabled.");
             return r;
         }
         case Command::true_widescreen:
-            r.label = "True Hor+ Widescreen Camera";
+            r.label = nocturne::i18n::tr("launcher.settings.true_ws", "True Hor+ Widescreen Camera");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.true_widescreen;
-            r.badge = (v.aspect_mode != 0) ? (v.true_widescreen ? "active" : "stretched") : "";
-            r.help = "Dynamically expands 3D camera FOV & clip frustum to match 16:10, 16:9, 21:9, 32:9, or Auto window aspect.";
+            r.badge = (v.aspect_mode != 0) ? (v.true_widescreen ? nocturne::i18n::tr("qm.graphics.ws_active", "active") : nocturne::i18n::tr("qm.graphics.ws_stretched", "stretched")) : "";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_true_ws", "Widens the 3D camera Hor+ projection cleanly on widescreen and ultrawide displays.");
             return r;
         case Command::hud_anchor: {
-            static const char *const kAnchor[] = {
-                "Off (Stretched HUD)",
-                "Ultrawide Only (21:9 / 32:9)",
-                "All Widescreen (16:10+)"
-            };
-            r.label = "2D HUD & Judgment Ring Pillar-Anchor";
+            const std::string anchor[3] = {nocturne::i18n::tr("launcher.common.off", "Off"), nocturne::i18n::tr("opt.ultrawide", "Ultrawide"),
+                                           nocturne::i18n::tr("opt.all_wide", "All Wide")};
+            r.label = nocturne::i18n::tr("launcher.settings.hud_anchor", "2D HUD & Judgment Ring Pillar-Anchor");
             r.kind = WidgetKind::selector;
-            r.value = kAnchor[std::clamp(v.hud_anchor_mode, 0, 2)];
-            r.help = "Keeps the Judgment Ring perfectly circular and 2D HUD centered in 4:3 while 3D worlds fill the screen.";
+            r.value = anchor[std::clamp(v.hud_anchor_mode, 0, 2)];
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_hud_anchor", "Keeps 2D menus, battle HUD, and the Judgment Ring centered in a clean 4:3/16:9 safe zone on widescreen/ultrawide displays.");
             return r;
         }
         case Command::brightness:
-            r.label = "Brightness";
+            r.label = nocturne::i18n::tr("launcher.settings.brightness", "Brightness");
             r.kind = WidgetKind::slider;
             r.slider_ratio = static_cast<float>(v.brightness + 50) / 100.0f;
             r.value = std::string(v.brightness > 0 ? "+" : "") + std::to_string(v.brightness) + "%";
-            r.help = "Adjusts overall image luminance offset (-50% to +50%).";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_bright", "Adjusts overall screen brightness offset.");
             return r;
         case Command::contrast:
-            r.label = "Contrast";
+            r.label = nocturne::i18n::tr("launcher.settings.contrast", "Contrast");
             r.kind = WidgetKind::slider;
             r.slider_ratio = static_cast<float>(v.contrast - 50) / 100.0f;
             r.value = std::to_string(v.contrast) + "%";
-            r.help = "Adjusts separation between deep shadows and bright highlights (50% to 150%).";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_contrast", "Adjusts image contrast strength (100% = default).");
             return r;
         case Command::saturation:
-            r.label = "Color Saturation";
+            r.label = nocturne::i18n::tr("launcher.settings.saturation", "Color Saturation");
             r.kind = WidgetKind::slider;
             r.slider_ratio = static_cast<float>(v.saturation) / 200.0f;
             r.value = std::to_string(v.saturation) + "%";
-            r.help = "Adjusts color richness (0% monochrome, 100% original, up to 200% vivid).";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_sat", "Adjusts overall color saturation (100% = original colors).");
             return r;
         case Command::gamma: {
             char buf[32];
             std::snprintf(buf, sizeof buf, "%.2f", static_cast<double>(v.gamma) / 100.0);
-            r.label = "Gamma Curve";
+            r.label = nocturne::i18n::tr("launcher.settings.gamma", "Gamma");
             r.kind = WidgetKind::slider;
             r.slider_ratio = static_cast<float>(v.gamma - 50) / 150.0f;
             r.value = buf;
-            r.help = "Fine-tunes midtone shadow brightness (1.00 = neutral PS2 reference).";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_gamma", "Adjusts display gamma curve (1.00 = default).");
             return r;
         }
         case Command::scanlines:
-            r.label = "CRT Scanlines";
+            r.label = nocturne::i18n::tr("launcher.settings.scanlines", "CRT Scanlines");
             r.kind = WidgetKind::slider;
             r.slider_ratio = static_cast<float>(v.scanlines) / 100.0f;
-            r.value = v.scanlines <= 0 ? "Off" : (std::to_string(v.scanlines) + "%");
-            r.help = "Optional subtle CRT scanline overlay intensity (0% = clean modern pixels).";
+            r.value = v.scanlines <= 0 ? nocturne::i18n::tr("launcher.common.off", "Off") : (std::to_string(v.scanlines) + "%");
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_scanlines", "[BETA] Optional subtle horizontal CRT scanline overlay (0% = Off).");
             return r;
         case Command::deinterlace:
-            r.label = "Deinterlacing";
+            r.label = nocturne::i18n::tr("launcher.settings.deint", "Interlaced Field Blend");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.deinterlace;
-            r.help = "Eliminates PS2 480i field weave jitter during menus and cutscenes.";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_deint", "Blends odd/even interlaced 480i PS2 fields to eliminate combing flicker.");
             return r;
         case Command::ssao:
-            r.label = "SSAO (Depth Occlusion)";
+            r.label = nocturne::i18n::tr("launcher.settings.ssao", "SSAO Ambient Occlusion");
             r.kind = WidgetKind::slider;
             r.slider_ratio = static_cast<float>(v.ssao) / 100.0f;
-            r.value = v.ssao <= 0 ? "Off" : (std::to_string(v.ssao) + "%");
-            r.help = "Adds depth-aware ambient contact shadows in corners and around characters.";
+            r.value = v.ssao <= 0 ? nocturne::i18n::tr("launcher.common.off", "Off") : (std::to_string(v.ssao) + "%");
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_ssao", "Screen-Space Ambient Occlusion adds soft contact shadows in corners and creases.");
             return r;
         case Command::bloom:
-            r.label = "Bloom / HDR Glow";
+            r.label = nocturne::i18n::tr("launcher.settings.bloom", "HDR Bloom Glow");
             r.kind = WidgetKind::slider;
             r.slider_ratio = static_cast<float>(v.bloom) / 100.0f;
-            r.value = v.bloom <= 0 ? "Off" : (std::to_string(v.bloom) + "%");
-            r.help = "Soft atmospheric halo around spells, lanterns, and bright highlights.";
+            r.value = v.bloom <= 0 ? nocturne::i18n::tr("launcher.common.off", "Off") : (std::to_string(v.bloom) + "%");
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_bloom", "Soft glow around bright spells, lamps, and highlights.");
             return r;
         case Command::ssgi:
-            r.label = "SSGI Light Bounce";
+            r.label = nocturne::i18n::tr("launcher.settings.ssgi", "SSGI Light Bounce");
             r.kind = WidgetKind::slider;
             r.slider_ratio = static_cast<float>(v.ssgi) / 100.0f;
-            r.value = v.ssgi <= 0 ? "Off" : (std::to_string(v.ssgi) + "%");
-            r.help = "Screen-space indirect color bounce lighting from bright surfaces.";
+            r.value = v.ssgi <= 0 ? nocturne::i18n::tr("launcher.common.off", "Off") : (std::to_string(v.ssgi) + "%");
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_ssgi", "Screen-Space Global Illumination adds subtle bounced lighting from bright surfaces (heavier GPU cost).");
             return r;
         case Command::filmic:
-            r.label = "Filmic Tone Mapping";
+            r.label = nocturne::i18n::tr("launcher.settings.filmic", "Filmic Tone Mapping");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.filmic;
-            r.help = "Applies cinematic highlight roll-off to prevent blown-out spell effects.";
+            r.help = nocturne::i18n::tr("launcher.settings.filmic_sub", "Softens very bright highlights so spells keep their color");
             return r;
         case Command::vignette:
-            r.label = "Gothic Vignette";
+            r.label = nocturne::i18n::tr("launcher.settings.vignette", "Gothic Vignette");
             r.kind = WidgetKind::slider;
             r.slider_ratio = static_cast<float>(v.vignette) / 100.0f;
-            r.value = v.vignette <= 0 ? "Off" : (std::to_string(v.vignette) + "%");
-            r.help = "Darkens the outer corners of the frame for a moodier gothic presentation.";
+            r.value = v.vignette <= 0 ? nocturne::i18n::tr("launcher.common.off", "Off") : (std::to_string(v.vignette) + "%");
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_vig", "Subtle dark gothic frame around the screen edges.");
             return r;
         case Command::toast_theme:
-            r.label = "Achievement Toast Theme";
+            r.label = nocturne::i18n::tr("qm.graphics.toast_theme", "Achievement Banner Theme");
             r.kind = WidgetKind::selector;
-            r.value = achievements::catalog_toast_theme_name(v.toast_theme);
-            r.help = "Visual palette used for in-game achievement unlock banners.";
+            {
+                const std::string themes[4] = {nocturne::i18n::tr("qm.toast_theme.0", "By Achievement Type"),
+                                               nocturne::i18n::tr("qm.toast_theme.1", "Soul Graveyard Eclipse"),
+                                               nocturne::i18n::tr("qm.toast_theme.2", "Judgment Ring Crimson"),
+                                               nocturne::i18n::tr("qm.toast_theme.3", "1915 Occult Grimoire")};
+                r.value = themes[v.toast_theme >= 0 && v.toast_theme < 4 ? v.toast_theme : 0];
+            }
+            r.help = nocturne::i18n::tr("qm.help.toast_theme", "Colors of the banner that shows when you unlock an achievement.");
             return r;
         case Command::gpu_adapter:
-            r.label = "Graphics Adapter";
+            r.label = nocturne::i18n::tr("qm.graphics.adapter", "Graphics Adapter");
             r.kind = WidgetKind::selector;
             r.locked = v.gpu_adapter_locked;
             r.value = v.gpu_adapter;
-            r.badge = v.gpu_adapter_locked ? "ENV" : (v.gpu_adapter_next ? "next start" : "");
-            r.help = "Selects which GPU renders the game (takes effect on next launch).";
+            r.badge = v.gpu_adapter_locked ? "ENV" : (v.gpu_adapter_next ? nocturne::i18n::tr("qm.common.next_start", "next start") : "");
+            r.help = nocturne::i18n::tr("qm.help.adapter", "Which GPU draws the game. Changes on the next start.");
             return r;
         case Command::gpu_api:
-            r.label = "Graphics API";
+            r.label = nocturne::i18n::tr("launcher.settings.api", "Graphics API (Vulkan / DX12)");
             r.kind = WidgetKind::selector;
             r.locked = v.gpu_api_locked;
             r.value = v.gpu_api;
-            r.badge = v.gpu_api_locked ? "ENV" : (v.gpu_api_next ? "next start" : "");
-            r.help = "Vulkan is fastest & smoothest on Windows (recommended); Direct3D 12 as alternative (next launch).";
+            r.badge = v.gpu_api_locked ? "ENV" : (v.gpu_api_next ? nocturne::i18n::tr("qm.common.next_start", "next start") : "");
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_api", "Selects the GPU backend. Auto tries Vulkan first and falls back to Direct3D 12 automatically.");
             return r;
         case Command::gpu_submit:
-            r.label = "Async GPU Submit";
+            r.label = nocturne::i18n::tr("launcher.settings.gpu_submit", "Async GPU Submit Thread");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.gpu_submit_on;
-            r.help = "Overlaps CPU emulation with GPU command execution for smoother 60 FPS pacing.";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_gpu_submit", "Moves GPU command submission onto a dedicated background thread.");
             return r;
         case Command::gpu_binning:
-            r.label = "GPU Tile Binning";
+            r.label = nocturne::i18n::tr("launcher.settings.binning", "GPU Tile Binning");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.gpu_binning_on;
-            r.help = "Accelerates Compute Rasterizer fallback via GPU tile binning (bypassed when HW Rasterizer is On).";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_bin", "Enables GPU shared-memory tile binning for faster high-scale PS2 rendering.");
             return r;
         case Command::hd_textures:
-            r.label = "HD Texture Packs";
+            r.label = nocturne::i18n::tr("qm.packs.hd_textures", "HD Texture Packs");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.hd_textures_on;
             r.badge = v.hd_textures_detail;
@@ -928,7 +938,7 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
                                          "Replaces the game's textures with 2x, 4x or 8x versions from texture_packs/.");
             return r;
         case Command::hd_fmv:
-            r.label = "HD FMV Cutscenes";
+            r.label = nocturne::i18n::tr("qm.packs.hd_fmv", "HD Video Packs");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.hd_fmv_on;
             r.badge = v.hd_fmv_detail;
@@ -945,21 +955,21 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             r.help = nocturne::i18n::tr("qm.packs.tex_dump_help", "Saves newly encountered static textures to dumps/textures/ for upscaling.");
             return r;
         case Command::fmv_dump:
-            r.label = "Dump FMV Streams";
+            r.label = nocturne::i18n::tr("qm.packs.fmv_dump", "Dump Cutscene Videos");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.fmv_dump_on;
-            r.help = "Logs cutscene IDs and saves clean MPEG-2 streams to dumps/fmv/ during playback.";
+            r.help = nocturne::i18n::tr("qm.help.fmv_dump", "Saves each cutscene to dumps/fmv/ as it plays.");
             return r;
         case Command::reload_packs:
-            r.label = "Reload HD Texture & FMV Packs";
+            r.label = nocturne::i18n::tr("qm.packs.reload", "Reload Texture & Video Packs");
             r.value = "Enter";
-            r.help = "Hot-reloads newly added texture packs and HD .mp4 cutscenes from mods/ without restarting.";
+            r.help = nocturne::i18n::tr("qm.help.reload", "Loads packs you just added, without restarting the game.");
             return r;
         case Command::fullscreen:
-            r.label = "Full Screen";
+            r.label = nocturne::i18n::tr("qm.graphics.fullscreen", "Full Screen");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.fullscreen;
-            r.help = "Toggles borderless fullscreen display (also bound to F11 / Alt+Enter).";
+            r.help = nocturne::i18n::tr("qm.help.fullscreen", "Borderless full screen. F11 and Alt+Enter do the same.");
             return r;
         case Command::perf_hud: {
             r.label = nocturne::i18n::tr("qm.graphics.debug_hud", "Debug & Performance HUD (F10)");
@@ -967,7 +977,7 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             const int m = std::clamp(v.perf_hud, 0, 2);
             if (m == 1) r.value = nocturne::i18n::tr("qm.graphics.debug_hud_compact", "Compact");
             else if (m == 2) r.value = nocturne::i18n::tr("qm.graphics.debug_hud_full", "Full");
-            else r.value = nocturne::i18n::tr("qm.common.off", "Off");
+            else r.value = nocturne::i18n::tr("launcher.common.off", "Off");
             r.help = nocturne::i18n::tr("qm.graphics.debug_hud_help", "Cycles Off -> Compact FPS Pill -> Full F3-style Debug Overlay with frame-time graph and live telemetry.");
             return r;
         }
@@ -979,22 +989,22 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
                                         "Records every frame that comes late and what held it up. Turn it off (or close the game) to write the summary into the stutter folder next to your logs.");
             return r;
         case Command::ring_hud:
-            r.label = "Battle Judgment Ring Streak HUD";
+            r.label = nocturne::i18n::tr("qm.graphics.ring_hud", "Judgment Ring Streak HUD");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.ring_hud;
-            r.help = "Optional live battle telemetry pill showing Judgment Ring Hit %, Perfects, and current streak (SH2/SH3).";
+            r.help = nocturne::i18n::tr("qm.help.ring_hud", "Shows your Judgment Ring hit rate, perfects and current streak during battle.");
             return r;
         case Command::strict_ring:
-            r.label = "Strict Ring Challenge Badge";
+            r.label = nocturne::i18n::tr("qm.graphics.strict_ring", "Strict Ring Challenge");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.strict_ring;
-            r.help = "Tracks an unbroken zero-miss Judgment Ring challenge streak live in the corner HUD.";
+            r.help = nocturne::i18n::tr("qm.help.strict_ring", "Counts how long you go without a single Judgment Ring miss.");
             return r;
         case Command::title_perf:
-            r.label = "Titlebar FPS & Perf Telemetry";
+            r.label = nocturne::i18n::tr("launcher.settings.title_perf", "Titlebar Performance Telemetry");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.title_perf;
-            r.help = "Shows live FPS, frame time, and audio sync metrics in the window titlebar.";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_title_perf", "Shows live FPS and frame-time metrics in the game window titlebar.");
             return r;
         case Command::reset_graphics:
             r.label = nocturne::i18n::tr("qm.graphics.reset_defaults", "Reset Graphics & Beta to Defaults");
@@ -1003,25 +1013,25 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             r.help = nocturne::i18n::tr("qm.graphics.reset_defaults_help", "Resets graphics, Post-FX, and turns Experimental / Beta Features OFF.");
             return r;
         case Command::ps1_renderer:
-            r.label = "Renderer Backend";
+            r.label = nocturne::i18n::tr("launcher.settings.kdl_rend", "Koudelka Renderer");
             r.kind = WidgetKind::selector;
-            r.value = v.ps1_hw_renderer ? "Direct3D 11 (Hardware GPU)" : "Software (CPU Rasterizer)";
-            r.help = "Direct3D 11 hardware rasterizer (recommended for 4x-8x HD & PGXP) vs CPU software rasterizer.";
+            r.value = v.ps1_hw_renderer ? nocturne::i18n::tr("opt.d3d11", "Direct3D 11") : nocturne::i18n::tr("opt.cpu_soft", "Software (CPU)");
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_kdl_rend", "D3D11 HW renders Koudelka at high resolution with PGXP and filters. CPU Soft uses authentic 1x PS1 software rasterization.");
             return r;
         case Command::ps1_scale: {
             char sbuf[40];
             std::snprintf(sbuf, sizeof sbuf, "%dx (%dx%d)", v.ps1_scale, 320 * v.ps1_scale, 240 * v.ps1_scale);
-            r.label = "Internal Resolution Scale";
+            r.label = nocturne::i18n::tr("launcher.settings.scale", "Internal Resolution Scale");
             r.kind = WidgetKind::selector;
             r.value = sbuf;
-            r.help = "Live PS1 internal 3D rendering resolution multiplier (1x native up to 8x 4K+).";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_scale", "Multiplies the original PS1/PS2 internal rendering resolution (e.g. 4x = ~1440p/4K crispness). Higher values sharpen 3D geometry and text at higher GPU cost.");
             return r;
         }
         case Command::ps1_pgxp:
-            r.label = "[BETA] PGXP Subpixel Precision";
+            r.label = nocturne::i18n::tr("launcher.settings.kdl_pgxp", "PGXP Geometry Precision");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.ps1_pgxp;
-            r.help = "[BETA] Subpixel GTE vertex precision & perspective-correct textures — eliminates PS1 polygon wobble.";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_kdl_pgxp", "Sub-pixel vertex snapping that eliminates classic PS1 polygon wobble and texture swimming.");
             return r;
         case Command::ps1_seam_fill:
             r.label = "[BETA] " + nocturne::i18n::tr("qm.ps1.seam_fill", "Seam Fill (Upscaled Models)");
@@ -1064,28 +1074,29 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             return r;
         }
         case Command::ps1_filter_3d: {
-            static const char *const kF3d[] = {"Nearest (Authentic PS1)", "Bilinear (Smooth 3D)", "Sharp-3D (Crisp HD)"};
-            r.label = "3D Texture Filtering";
+            const std::string kF3d[3] = {nocturne::i18n::tr("opt.nearest", "Nearest"), nocturne::i18n::tr("opt.bilinear", "Bilinear"), nocturne::i18n::tr("opt.sharp", "Sharp")};
+            r.label = nocturne::i18n::tr("launcher.settings.kdl_f3d", "3D Texture Filter");
             r.kind = WidgetKind::selector;
             r.value = kF3d[std::clamp(v.ps1_filter_3d, 0, 2)];
-            r.help = "Texture filtering mode for 3D character models and props while keeping 2D backgrounds sharp.";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_kdl_f3d", "Texture filtering for Koudelka's 3D characters and objects. Nearest = crisp PS1 pixels; Sharp = clean HD edges without blur.");
             return r;
         }
         case Command::ps1_vsync:
-            r.label = "VSync";
+            r.label = nocturne::i18n::tr("launcher.settings.kdl_vsync", "VSync (Sync to Display)");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.ps1_vsync;
-            r.help = "Synchronizes presentation to monitor refresh rate to prevent screen tearing.";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_kdl_vsync", "Synchronizes Koudelka frames to your monitor refresh rate. Turn Off for lowest input lag or VRR/G-Sync displays.");
             return r;
         case Command::ps1_dedither:
-            r.label = "24-Bit Smooth De-Dither";
+            r.label = nocturne::i18n::tr("launcher.settings.kdl_dedither", "24-Bit Smooth De-Dither");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.ps1_dedither;
-            r.help = "Removes PS1 15-bit 4x4 Bayer checkerboard dithering for smooth dark gothic gradients.";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_kdl_dedither", "Reconstructs smooth 24-bit color gradients instead of classic PS1 15-bit checkerboard dithering.");
             return r;
         case Command::ps1_visual_preset: {
-            static const char *const kPres[] = {"Raw PS1", "Gothic Noir", "Crisp Classic", "Vibrant HD", "Candlelight"};
-            r.label = "Visual Preset";
+            const std::string kPres[5] = {nocturne::i18n::tr("opt.raw_ps1", "Raw PS1"), nocturne::i18n::tr("opt.noir", "Noir"), nocturne::i18n::tr("opt.crisp", "Crisp"),
+                                          nocturne::i18n::tr("opt.vibrant", "Vibrant"), nocturne::i18n::tr("opt.candle", "Candlelight")};
+            r.label = nocturne::i18n::tr("launcher.settings.kdl_preset", "Koudelka Visual Preset");
             r.kind = WidgetKind::selector;
             r.value = kPres[std::clamp(v.ps1_visual_preset, 0, 4)];
             r.help = nocturne::i18n::tr("qm.ps1.visual_preset_help", "Curated gothic lighting and tone presets tailored for Nemeton Monastery.");
@@ -1095,7 +1106,7 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             r.label = "[BETA] " + nocturne::i18n::tr("qm.graphics.hdr_mode", "Native HDR Output (scRGB)");
             r.kind = WidgetKind::selector;
             const int hm = std::clamp(v.ps1_hdr_mode, 0, 2);
-            if (hm == 0) r.value = nocturne::i18n::tr("qm.common.off", "Off");
+            if (hm == 0) r.value = nocturne::i18n::tr("launcher.common.off", "Off");
             else if (hm == 1) r.value = v.ps1_hdr_active
                 ? nocturne::i18n::tr("qm.graphics.hdr_auto_on", "Auto (scRGB HDR Active)")
                 : nocturne::i18n::tr("qm.graphics.hdr_auto_sdr", "Auto (SDR Display)");
@@ -1134,9 +1145,9 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
     }
     if (tab == SettingsTab::audio) {
         if (i == tab_entry_count(SettingsTab::audio, beta_on, prof) - 1) {
-            r.label = "Back to Pause Menu";
+            r.label = nocturne::i18n::tr("qm.common.back_main", "Back to Main Menu");
             r.value = "Esc";
-            r.help = "Return to the main pause menu.";
+            r.help = nocturne::i18n::tr("qm.help.back", "Return to the main pause menu.");
             return r;
         }
         switch (row_cmd) {
@@ -1158,78 +1169,78 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
                 "Unlocks Master Volume up to 200% with a soft-knee limiter to boost quiet games without harsh clipping.");
             return r;
         case Command::mute:
-            r.label = "Mute All Audio";
+            r.label = nocturne::i18n::tr("qm.audio.mute", "Mute Audio");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.muted;
-            r.help = "Silences all game and UI audio immediately.";
+            r.help = nocturne::i18n::tr("qm.help.mute", "Silences the game and the menus.");
             return r;
         case Command::audio_device:
-            r.label = "Output Device";
+            r.label = nocturne::i18n::tr("qm.audio.device", "Output Device");
             r.kind = WidgetKind::selector;
             r.value = v.audio_device;
-            r.help = "Selects the Windows playback device (reopens audio stream live).";
+            r.help = nocturne::i18n::tr("qm.help.audio_device", "Where the game's sound plays. Switches right away.");
             return r;
         case Command::audio_stretch:
-            r.label = "Audio Time-Stretch";
+            r.label = nocturne::i18n::tr("launcher.settings.audio_stretch", "Audio Time-Stretch");
             r.kind = WidgetKind::toggle;
             r.toggle_on = v.audio_stretch;
-            r.help = "Smooths tiny frame-pacing variations to prevent audio pops and crackles.";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_audio_stretch", "Smooths tiny frame-pacing variations to prevent audio pops and crackles.");
             return r;
         case Command::chime_volume:
-            r.label = "Achievement & UI Chime";
+            r.label = nocturne::i18n::tr("launcher.settings.chime_vol", "Achievement & Launcher Chimes");
             r.kind = WidgetKind::slider;
             r.slider_ratio = static_cast<float>(v.chime_volume) / 100.0f;
             r.value = std::to_string(v.chime_volume) + "%";
-            r.help = "Volume of the gothic harmonic chime played when unlocking achievements.";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_cvol", "Launcher click chimes and in-game Trophy unlock chime volume.");
             return r;
         case Command::bgm_volume:
-            r.label = is_ps1 ? "BGM / FMV (XA) Volume" : "Music & Voices (SPU2 Core 0)";
+            r.label = is_ps1 ? nocturne::i18n::tr("launcher.settings.bgm_vol_ps1", "BGM / FMV (XA) Volume")
+                       : nocturne::i18n::tr("launcher.settings.bgm_vol", "Music & Voices (SPU2 Core 0)");
             r.kind = WidgetKind::slider;
             r.slider_ratio = static_cast<float>(v.bgm_volume) / 100.0f;
             r.value = std::to_string(v.bgm_volume) + "%";
-            r.help = "Independent volume control for soundtrack and voiced dialogue.";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_bgm", "Music and voice volume (PS2 SPU2 Core 0).");
             return r;
         case Command::sfx_volume:
-            r.label = is_ps1 ? "SFX / SPU1 Voice Volume" : "Sound Effects (SPU2 Core 1)";
+            r.label = is_ps1 ? nocturne::i18n::tr("launcher.settings.sfx_vol_ps1", "SFX / SPU1 Voice Volume")
+                       : nocturne::i18n::tr("launcher.settings.sfx_vol", "Sound Effects (SPU2 Core 1)");
             r.kind = WidgetKind::slider;
             r.slider_ratio = static_cast<float>(v.sfx_volume) / 100.0f;
             r.value = std::to_string(v.sfx_volume) + "%";
-            r.help = is_ps1 ? "Independent volume control for PS1 SPU1 sound effects and menu audio."
-                            : "Independent volume control for Judgment Ring hits, spells, and menu SFX.";
+            r.help = nocturne::i18n::tr("launcher.tooltip.set_sfx", "Sound effects volume (PS2 SPU2 Core 1).");
             return r;
         default:
             return r;
         }
     }
     if (i == tab_entry_count(SettingsTab::controls, beta_on, prof) - 1) {
-        r.label = "Back to Pause Menu";
+        r.label = nocturne::i18n::tr("qm.common.back_main", "Back to Main Menu");
         r.value = "Esc";
-        r.help = "Return to the main pause menu.";
+        r.help = nocturne::i18n::tr("qm.help.back", "Return to the main pause menu.");
         return r;
     }
     switch (row_cmd) {
     case Command::fast_disc:
-        r.label = is_ps1 ? "Fast CD Loading (16x Smart)" : "Fast Disc Loading (SSD)";
+        r.label = nocturne::i18n::tr("launcher.settings.fast_disc", "Fast SSD Disc Loading");
         r.kind = WidgetKind::toggle;
         r.toggle_on = v.fast_disc;
-        r.help = is_ps1 ? "Accelerates PS1 CD-ROM data loads (16x) while keeping XA voice & FMV playback at 1x."
-                        : "Eliminates PS2 DVD seek delays for near-instant area transitions and battles.";
+        r.help = nocturne::i18n::tr("launcher.tooltip.set_fast", "Eliminates emulated CD/DVD seek delays for near-instant area transitions and battles.");
         return r;
     case Command::switch_disc:
-        r.label = "Active Disc";
+        r.label = nocturne::i18n::tr("qm.controls.active_disc", "Active Disc");
         r.kind = WidgetKind::selector;
         r.locked = (v.disc_count <= 1);
         r.value = v.disc_count <= 1
-            ? "Disc 1 (single disc)"
-            : ("Disc " + std::to_string(v.active_disc + 1) + " of " + std::to_string(v.disc_count));
-        r.help = is_ps1 ? "Swap between Koudelka Disc 1, 2, 3, and 4 when prompted at disc breaks."
-                        : "Manually swap between Disc 1 and Disc 2 (NTSC-U also swaps automatically at the disc break).";
+            ? nocturne::i18n::tr("qm.controls.disc_single", "Disc 1 (single disc)")
+            : nocturne::i18n::tr_fmt("qm.controls.disc_of", "Disc {0} of {1}", {std::to_string(v.active_disc + 1), std::to_string(v.disc_count)});
+        r.help = is_ps1 ? nocturne::i18n::tr("qm.help.disc_ps1", "Pick the disc the game asks for at a disc change.")
+                       : nocturne::i18n::tr("qm.help.disc_ps2", "Change discs by hand. The game also changes them by itself at the disc break.");
         return r;
     case Command::ps1_pad_modern:
-        r.label = "[BETA] Modernized Gamepad Layout";
+        r.label = nocturne::i18n::tr("launcher.settings.kdl_pad_modern", "Modernized Gamepad Layout");
         r.kind = WidgetKind::toggle;
         r.toggle_on = v.ps1_pad_modern;
-        r.help = "[BETA] Swaps Circle/Cross on PS1 controllers (Cross = Confirm/Action, Circle = Cancel/Run).";
+        r.help = nocturne::i18n::tr("launcher.tooltip.set_kdl_pad_modern", "[BETA] Swaps A/Cross (Confirm) and B/Circle (Cancel) on Koudelka controllers.");
         return r;
     case Command::ps1_save_hint:
         r.label = "[BETA] " + nocturne::i18n::tr("qm.ps1.save_hint", "Save Point Hint");
@@ -1280,22 +1291,22 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             "Walking around never starts a random battle. Story battles still happen. Achievements pause while it is on. Off in co-op.");
         return r;
     case Command::ps1_flush_memcard:
-        r.label = "Flush Memory Card to Disk";
+        r.label = nocturne::i18n::tr("qm.ps1.flush_card", "Write Memory Card Now");
         r.value = "Enter";
-        r.help = "Immediately commits the PS1 Memory Card (memcard.mcr) to disk.";
+        r.help = nocturne::i18n::tr("qm.help.flush_card", "Writes the memory card (memcard.mcr) to disk right away.");
         return r;
     case Command::autosave:
-        r.label = "Area-Transition Autosave";
+        r.label = nocturne::i18n::tr("launcher.settings.autosave", "Area-Transition Autosave");
         r.kind = WidgetKind::toggle;
         r.toggle_on = v.autosave;
-        r.help = "Automatically writes a rolling Autosave (separate from Slots 0-9) when entering a new area.";
+        r.help = nocturne::i18n::tr("launcher.tooltip.set_autosave", "Automatically saves a rolling Area Autosave whenever entering a new area.");
         return r;
     case Command::turbo_speed:
         r.label = nocturne::i18n::tr_fmt("qm.controls.turbo_speed", "Turbo Speed (Hold {0}, Toggle {1})",
                                          {nocturne::prompts::turbo_hold(), nocturne::prompts::turbo_toggle()});
         r.kind = WidgetKind::selector;
-        r.value = v.turbo_speed <= 0 ? "Max (Uncapped)" : (v.turbo_speed == 15 ? "1.5x Speed" : (std::to_string(v.turbo_speed) + "x Speed"));
-        r.help = "Fast-forward multiplier with selective non-displayed frame-skipping (1.5x, 2x, 3x, 4x, or Max).";
+        r.value = v.turbo_speed <= 0 ? nocturne::i18n::tr("qm.controls.turbo_max", "Max (uncapped)") : (v.turbo_speed == 15 ? "1.5x" : (std::to_string(v.turbo_speed) + "x"));
+        r.help = nocturne::i18n::tr("launcher.tooltip.set_turbo", "Fast-forward multiplier when holding Tab / F3 / Select+R2 (or toggling L3). Max runs uncapped.");
         return r;
     case Command::turbo_loads:
         r.label = nocturne::i18n::tr("qm.controls.turbo_loads", "Turbo Load Screens");
@@ -1322,31 +1333,30 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             "[BETA] Shows your controller's own buttons in these menus. Auto follows the last device you used. Pick one by hand if Auto guesses wrong.");
         return r;
     case Command::turbo_ring_pause:
-        r.label = "Auto-Pause Turbo on Judgment Ring";
+        r.label = nocturne::i18n::tr("launcher.settings.turbo_ring", "Auto-Pause Turbo on Judgment Ring");
         r.kind = WidgetKind::toggle;
         r.toggle_on = v.turbo_ring_pause;
-        r.help = "Temporarily suspends F3/L3 fast-forward while a Judgment Ring is on screen, restoring it afterward if it was on.";
+        r.help = nocturne::i18n::tr("launcher.tooltip.set_turbo_ring_pause", "[BETA] Automatically suspends F3/L3 fast-forward during Judgment Rings and restores it afterward.");
         return r;
     case Command::keys:
-        r.label = "Show Current Keybindings";
+        r.label = nocturne::i18n::tr("qm.controls.show_keys", "Show Current Controls");
         r.value = "Enter";
-        r.help = "Prints a summary of the current keyboard and controller mapping to the notice banner.";
+        r.help = nocturne::i18n::tr("qm.help.show_keys", "Shows your keyboard and controller mapping on screen.");
         return r;
     case Command::change_keys:
-        r.label = "Remap Keyboard & Mouse Controls";
-        r.value = "Open  >";
-        r.help = is_ps1 ? "Customize every PS1 button mapping and save directly to keys.ini."
-                        : "Customize every PS2 button mapping and save directly to keys.ini.";
+        r.label = nocturne::i18n::tr("qm.controls.change_keys", "Change Keyboard & Mouse Controls");
+        r.value = nocturne::i18n::tr("qm.common.open", "Open  >");
+        r.help = nocturne::i18n::tr("qm.help.change_keys", "Set the key for every button. Saved to keys.ini.");
         return r;
     case Command::coop_pass_control:
-        r.label = "Co-op: Pass Control / Stick (F6)";
-        r.value = v.coop_active ? (v.coop_room_code.empty() ? "Pass Now" : ("Room " + v.coop_room_code)) : "Solo";
-        r.help = "Passes active controller authority to the next connected co-op partner (or requests control if spectating).";
+        r.label = nocturne::i18n::tr_fmt("qm.coop.prefix", "Co-op: {0}", {nocturne::i18n::tr("qm.coop.pass", "Pass Control (F6)")});
+        r.value = v.coop_active ? (v.coop_room_code.empty() ? nocturne::i18n::tr("qm.coop.pass_now", "Pass Now") : nocturne::i18n::tr_fmt("qm.coop.room", "Room {0}", {v.coop_room_code})) : nocturne::i18n::tr("qm.coop.solo", "Solo");
+        r.help = nocturne::i18n::tr("qm.help.coop_pass", "Hands the controls to the next player, or asks for them if you are watching.");
         return r;
     case Command::coop_resync:
-        r.label = "Co-op: Force State Checkpoint Resync";
-        r.value = v.coop_active ? (std::to_string(v.coop_peer_count) + "P Live") : "Solo";
-        r.help = "Broadcasts or requests a fresh compressed delta-state checkpoint to immediately eliminate any drift.";
+        r.label = nocturne::i18n::tr_fmt("qm.coop.prefix", "Co-op: {0}", {nocturne::i18n::tr("qm.coop.resync", "Resync Now")});
+        r.value = v.coop_active ? nocturne::i18n::tr_fmt("qm.coop.live", "{0} connected", {std::to_string(v.coop_peer_count)}) : nocturne::i18n::tr("qm.coop.solo", "Solo");
+        r.help = nocturne::i18n::tr("qm.help.coop_resync", "Sends everyone the same fresh game state if the games drifted apart.");
         return r;
     case Command::coop_slot_1:
     case Command::coop_slot_2:
@@ -1356,50 +1366,43 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
         static constexpr const char *kKoudelkaSlots[3] = {"Koudelka", "Edward", "James"};
         const std::string slot_lbl = (is_ps1 && slot >= 0 && slot < 3)
             ? std::string(kKoudelkaSlots[slot])
-            : ("Slot " + std::to_string(slot + 1));
+            : nocturne::i18n::tr_fmt("qm.common.slot", "Slot {0}", {std::to_string(slot + 1)});
         const unsigned p_mod = is_ps1 ? 3u : 4u;
-        r.label = "Co-op: " + slot_lbl + " Owner";
+        r.label = nocturne::i18n::tr_fmt("qm.coop.prefix", "Co-op: {0}", {nocturne::i18n::tr_fmt("qm.coop.owner", "Who Plays {0}", {slot_lbl})});
         r.kind = WidgetKind::selector;
-        r.value = "Player " + std::to_string(static_cast<int>(v.coop_slot_owners[slot] % p_mod) + 1);
-        r.help = is_ps1 ? "Assigns which co-op player owns this party member's battle turns."
-                        : "Assigns which co-op player owns this party member's battle turns and Relay Combo Judgment Rings.";
+        r.value = nocturne::i18n::tr_fmt("qm.common.player", "Player {0}", {std::to_string(static_cast<int>(v.coop_slot_owners[slot] % p_mod) + 1)});
+        r.help = nocturne::i18n::tr("qm.help.coop_owner", "The player who takes this party member's battle turns.");
         return r;
     }
     case Command::coop_auto_turn:
-        r.label = "Co-op: Auto Battle-Turn Authority";
+        r.label = nocturne::i18n::tr_fmt("qm.coop.prefix", "Co-op: {0}", {nocturne::i18n::tr("qm.coop.auto_turn", "Auto Battle Turns")});
         r.kind = WidgetKind::toggle;
         r.toggle_on = v.coop_auto_turn;
-        r.value = v.coop_auto_turn ? "On" : "Off";
-        r.help = is_ps1 ? "Automatically hands turn authority to each party member's assigned player."
-                        : "Automatically hands zero-lag Judgment Ring authority to each party member's assigned player.";
+        r.help = nocturne::i18n::tr("qm.help.coop_auto_turn", "On each battle turn, control goes to the player who owns that party member.");
         return r;
     case Command::coop_relay_combos:
-        r.label = "Co-op: Relay Combos (Baton Pass)";
+        r.label = nocturne::i18n::tr_fmt("qm.coop.prefix", "Co-op: {0}", {nocturne::i18n::tr("qm.coop.relay", "Relay Combos")});
         r.kind = WidgetKind::toggle;
         r.toggle_on = v.coop_relay_combos;
-        r.value = v.coop_relay_combos ? "On" : "Off";
-        r.help = "Passes Judgment Ring authority mid-combo so teammates chain multi-character Combos together.";
+        r.help = nocturne::i18n::tr("qm.help.coop_relay", "Passes the Judgment Ring from player to player during a Combo.");
         return r;
     case Command::coop_hud_toggle:
-        r.label = "Co-op: Turn Spotlight & Callout HUD";
+        r.label = nocturne::i18n::tr_fmt("qm.coop.prefix", "Co-op: {0}", {nocturne::i18n::tr("qm.coop.hud", "Turn Display")});
         r.kind = WidgetKind::toggle;
         r.toggle_on = v.coop_show_hud;
-        r.value = v.coop_show_hud ? "On" : "Off";
-        r.help = "Shows the Turn Spotlight corner pill and live partner Strike/Perfect callout banners.";
+        r.help = nocturne::i18n::tr("qm.help.coop_hud", "Shows whose turn it is and calls out your partners' hits.");
         return r;
     case Command::coop_ping_toggle:
-        r.label = "Co-op: Spectator Emote Pings (F7)";
+        r.label = nocturne::i18n::tr_fmt("qm.coop.prefix", "Co-op: {0}", {nocturne::i18n::tr("qm.coop.pings", "Emotes (F7)")});
         r.kind = WidgetKind::toggle;
         r.toggle_on = v.coop_allow_pings;
-        r.value = v.coop_allow_pings ? "On" : "Off";
-        r.help = "Allows teammates to open the F7 emote picker (Nice!, Heal!, Combo!, Pass Stick!).";
+        r.help = nocturne::i18n::tr("qm.help.coop_pings", "Lets players send quick messages with F7, such as Nice! or Heal!");
         return r;
     case Command::coop_chat_toggle:
-        r.label = "Co-op: Show In-Game Chat (F8)";
+        r.label = nocturne::i18n::tr_fmt("qm.coop.prefix", "Co-op: {0}", {nocturne::i18n::tr("qm.coop.chat", "In-Game Chat (F8)")});
         r.kind = WidgetKind::toggle;
         r.toggle_on = v.coop_show_chat;
-        r.value = v.coop_show_chat ? "On" : "Off";
-        r.help = "Shows auto-fading room chat in the bottom-left corner during Co-op. Press F8 to type.";
+        r.help = nocturne::i18n::tr("qm.help.coop_chat", "Shows room chat in the bottom left corner. Press F8 to type.");
         return r;
     default:
         return r;
@@ -2147,12 +2150,13 @@ void Menu::draw_main(int window_width, int window_height, const Values &values, 
     ui_draw::draw_text(surf, ix, y, ui_draw::FontStyle::Serif, title_px, true,
                        game_display_title(profile_), pal::kTitle, true);
     const std::string pause_sub = values.dc_badge.empty()
-        ? "PAUSE MENU"
-        : ("PAUSE MENU  •  " + values.dc_badge);
+        ? nocturne::i18n::tr("qm.main.pause", "PAUSE MENU")
+        : (nocturne::i18n::tr("qm.main.pause", "PAUSE MENU") + "  •  " + values.dc_badge);
     ui_draw::draw_text(surf, ix, y + spx(28.0f, 20), ui_draw::FontStyle::Sans, sub_px, false,
                        pause_sub, values.dc_badge.empty() ? pal::kDim : pal::kTitle, false);
 
-    const std::string meta_pill = "Disc " + std::to_string(values.active_disc + 1) + "  •  Slot " + std::to_string(values.active_slot);
+    const std::string meta_pill = nocturne::i18n::tr_fmt("qm.common.disc", "Disc {0}", {std::to_string(values.active_disc + 1)}) + "  •  " +
+                                  nocturne::i18n::tr_fmt("qm.common.slot", "Slot {0}", {std::to_string(values.active_slot)});
     const int mp_px = spx(11.0f, 9);
     const int mp_h = spx(24.0f, 18);
     const int mp_w = ui_draw::measure_text(ui_draw::FontStyle::Sans, mp_px, true, meta_pill).width + spx(18.0f, 12);
@@ -2185,12 +2189,12 @@ void Menu::draw_main(int window_width, int window_height, const Values &values, 
         bool is_trophy_pill = false;
         switch (c) {
         case Command::resume:            label = nocturne::i18n::tr("qm.main.resume", "Resume Game"); break;
-        case Command::save:              label = nocturne::i18n::tr("qm.main.save", "Quick Save"); sub_tag = "Slot " + std::to_string(values.active_slot); break;
-        case Command::load:              label = nocturne::i18n::tr("qm.main.load", "Quick Load"); sub_tag = "Slot " + std::to_string(values.active_slot); break;
+        case Command::save:              label = nocturne::i18n::tr("qm.main.save", "Quick Save"); sub_tag = nocturne::i18n::tr_fmt("qm.common.slot", "Slot {0}", {std::to_string(values.active_slot)}); break;
+        case Command::load:              label = nocturne::i18n::tr("qm.main.load", "Quick Load"); sub_tag = nocturne::i18n::tr_fmt("qm.common.slot", "Slot {0}", {std::to_string(values.active_slot)}); break;
         case Command::open_save_states:  label = nocturne::i18n::tr("qm.main.save_states", "Save States (0-9)"); break;
-        case Command::photo_mode:        label = nocturne::i18n::tr("qm.main.photo_mode", "Photo Mode (Free-Cam)"); sub_tag = "HUD Toggle & Tilt"; break;
+        case Command::photo_mode:        label = nocturne::i18n::tr("qm.main.photo_mode", "Photo Mode (Free-Cam)"); sub_tag = nocturne::i18n::tr("qm.main.photo_sub", "Move the camera, hide the HUD"); break;
         case Command::screenshot:        label = nocturne::i18n::tr("qm.main.screenshot", "Take Screenshot"); break;
-        case Command::bug_snapshot:      label = nocturne::i18n::tr("qm.main.bug_snapshot", "Capture Bug Snapshot"); sub_tag = "Saves .md + .png to bug_reports/"; break;
+        case Command::bug_snapshot:      label = nocturne::i18n::tr("qm.main.bug_snapshot", "Capture Bug Snapshot"); sub_tag = nocturne::i18n::tr("qm.main.bug_sub", "Saves a report to bug_reports/"); break;
         case Command::open_achievements:
             label = "[BETA] " + nocturne::i18n::tr("qm.main.retroachievements", "RetroAchievements");
             is_trophy_pill = true;
@@ -2198,8 +2202,8 @@ void Menu::draw_main(int window_width, int window_height, const Values &values, 
         case Command::open_mods:
             label = "[BETA] " + nocturne::i18n::tr("qm.main.mods", "Gameplay Mods");
             sub_tag = values.active_mod_count > 0
-                ? (std::to_string(values.active_mod_count) + " active (live toggle)")
-                : "Layer 1-3 Mod Manager";
+                ? nocturne::i18n::tr_fmt("qm.main.mods_active", "{0} active", {std::to_string(values.active_mod_count)})
+                : nocturne::i18n::tr("qm.main.mods_none", "Turn mods on and off");
             right_badge = ">";
             break;
         case Command::open_settings:     label = nocturne::i18n::tr("qm.main.settings", "Settings"); right_badge = ">"; break;
@@ -2232,10 +2236,15 @@ void Menu::draw_main(int window_width, int window_height, const Values &values, 
         ui_draw::draw_text(surf, lx, cy - lm.height / 2, ui_draw::FontStyle::Sans, lbl_px, lit || danger, label, tc, lit);
 
         if (!sub_tag.empty()) {
-            const auto sm = ui_draw::measure_text(ui_draw::FontStyle::Sans, sub_row_px, false, sub_tag);
-            ui_draw::draw_text(surf, lx + lm.width + spx(10.0f, 6), cy - sm.height / 2 + 1,
-                               ui_draw::FontStyle::Sans, sub_row_px, false, sub_tag,
-                               lit ? pal::kTitle : pal::kDim, false);
+            const int sx = lx + lm.width + spx(10.0f, 6);
+            const int right_w = (is_trophy_pill || !right_badge.empty()) ? spx(74.0f, 52) : spx(14.0f, 9);
+            const int room = ix + iw - right_w - sx;
+            if (room > spx(30.0f, 20)) {
+                const std::string fit = ui_draw::fit_text_px(ui_draw::FontStyle::Sans, sub_row_px, false, sub_tag, room);
+                const auto sm = ui_draw::measure_text(ui_draw::FontStyle::Sans, sub_row_px, false, fit);
+                ui_draw::draw_text(surf, sx, cy - sm.height / 2 + 1, ui_draw::FontStyle::Sans, sub_row_px, false, fit,
+                                   lit ? pal::kTitle : pal::kDim, false);
+            }
         }
 
         const int rx = ix + iw - spx(12.0f, 8);
@@ -2289,7 +2298,7 @@ void Menu::draw_settings(int window_width, int window_height, const Values &valu
     ui_draw::draw_text(surf, ix, y, ui_draw::FontStyle::Serif, title_px, true,
                        nocturne::i18n::tr_fmt("qm.settings.header", "{0}  —  Settings", {game_display_title(profile_)}), pal::kTitle, true);
     if (n > shown) {
-        const std::string rng = std::to_string(top_ + 1) + "–" + std::to_string(top_ + shown) + " of " + std::to_string(n);
+        const std::string rng = nocturne::i18n::tr_fmt("qm.common.range", "{0}-{1} of {2}", {std::to_string(top_ + 1), std::to_string(top_ + shown), std::to_string(n)});
         const int rpx = spx(12.0f, 9);
         const auto rm = ui_draw::measure_text(ui_draw::FontStyle::Sans, rpx, true, rng);
         ui_draw::draw_text(surf, ix + iw - rm.width, y + spx(6.0f, 3), ui_draw::FontStyle::Sans, rpx, true, rng, pal::kDim, false);
@@ -2346,7 +2355,7 @@ void Menu::draw_settings(int window_width, int window_height, const Values &valu
     y += spx(10.0f, 6);
 
     // 3. Scrollable Settings List with Real Gothic Widgets
-    const int footer_total_h = spx(66.0f, 48);
+    const int footer_total_h = spx(82.0f, 60);
     const int body_h = std::max(spx(220.0f, 160), panel_h - y - footer_total_h - pad);
     const int scroll_w = (n > shown) ? spx(10.0f, 7) : 0;
     const int scroll_gap = (n > shown) ? spx(10.0f, 6) : 0;
@@ -2388,12 +2397,10 @@ void Menu::draw_settings(int window_width, int window_height, const Values &valu
         int widget_w = 0;
         switch (info.kind) {
         case WidgetKind::toggle:
-            draw_toggle_widget(surf, rx, cy, row_h, info.toggle_on, lit, sc);
-            widget_w = spx(62.0f, 52);
+            widget_w = draw_toggle_widget(surf, rx, cy, row_h, info.toggle_on, lit, sc) + spx(8.0f, 6);
             break;
         case WidgetKind::slider:
-            draw_slider_widget(surf, rx, cy, slider_bar_w, info.slider_ratio, info.value, lit, sc);
-            widget_w = slider_bar_w + spx(66.0f, 52);
+            widget_w = draw_slider_widget(surf, rx, cy, slider_bar_w, info.slider_ratio, info.value, lit, sc) + spx(8.0f, 6);
             break;
         case WidgetKind::selector:
             widget_w = draw_selector_pill(surf, rx, cy, row_h, info.value, lit, info.locked, sel_max_w, sc) + spx(8.0f, 6);
@@ -2448,16 +2455,22 @@ void Menu::draw_settings(int window_width, int window_height, const Values &valu
     const int fy = panel_h - pad - footer_total_h + spx(6.0f, 3);
     surf.fill_rect(ix, fy - spx(6.0f, 3), iw, 1, pal::kDivider);
 
-    const int desc_box_h = spx(30.0f, 22);
+    const int desc_box_h = spx(46.0f, 34);
     surf.fill_rounded_rect(ix, fy, iw, desc_box_h, static_cast<float>(spx(6.0f, 4)), ui_draw::rgba(16, 16, 28, 225));
     surf.stroke_rounded_rect(ix, fy, iw, desc_box_h, static_cast<float>(spx(6.0f, 4)), 1.0f, ui_draw::rgba(124, 104, 72, 160));
     surf.fill_diamond(static_cast<float>(ix + spx(13.0f, 9)), static_cast<float>(fy + desc_box_h / 2), 4.0f * sc, 4.0f * sc, pal::kTitle);
     const int hpx = spx(12.0f, 9);
-    const std::string hfit = ui_draw::fit_text_px(ui_draw::FontStyle::Sans, hpx, false, active_help, iw - spx(36.0f, 22));
-    const auto hm = ui_draw::measure_text(ui_draw::FontStyle::Sans, hpx, false, hfit);
-    ui_draw::draw_text(surf, ix + spx(24.0f, 16), fy + (desc_box_h - hm.height) / 2,
-                       ui_draw::FontStyle::Sans, hpx, false, hfit,
-                       typing_scale_ ? pal::kTitle : ui_draw::rgba(226, 222, 206, 245), false);
+    const int help_w = iw - spx(36.0f, 22);
+    const auto hm = ui_draw::measure_text(ui_draw::FontStyle::Sans, hpx, false, active_help);
+    const std::uint32_t help_col = typing_scale_ ? pal::kTitle : ui_draw::rgba(226, 222, 206, 245);
+    const int help_x = ix + spx(24.0f, 16);
+    if (hm.width <= help_w) {
+        ui_draw::draw_text(surf, help_x, fy + (desc_box_h - hm.height) / 2, ui_draw::FontStyle::Sans, hpx, false, active_help, help_col, false);
+    } else {
+        const int line_gap = spx(2.0f, 1);
+        ui_draw::draw_wrapped_text(surf, help_x, fy + std::max(1, (desc_box_h - hm.height * 2 - line_gap) / 2), help_w, 2, line_gap,
+                                   ui_draw::FontStyle::Sans, hpx, false, active_help, help_col, false);
+    }
 
     const int hint_y = fy + desc_box_h + spx(8.0f, 5);
     const int fpx = spx(11.0f, 8);
@@ -2491,9 +2504,9 @@ void Menu::draw_keys(int window_width, int window_height, const Values &values, 
 
     // Header
     ui_draw::draw_text(surf, ix, y, ui_draw::FontStyle::Serif, spx(22.0f, 15), true,
-                       "Change Keyboard & Mouse Controls", pal::kTitle, true);
+                       nocturne::i18n::tr("qm.controls.change_keys", "Change Keyboard & Mouse Controls"), pal::kTitle, true);
     if (n > shown) {
-        const std::string rng = std::to_string(top_ + 1) + "–" + std::to_string(top_ + shown) + " of " + std::to_string(n);
+        const std::string rng = nocturne::i18n::tr_fmt("qm.common.range", "{0}-{1} of {2}", {std::to_string(top_ + 1), std::to_string(top_ + shown), std::to_string(n)});
         const int rpx = spx(12.0f, 9);
         const auto rm = ui_draw::measure_text(ui_draw::FontStyle::Sans, rpx, true, rng);
         ui_draw::draw_text(surf, ix + iw - rm.width, y + spx(6.0f, 3), ui_draw::FontStyle::Sans, rpx, true, rng, pal::kDim, false);
@@ -2537,7 +2550,7 @@ void Menu::draw_keys(int window_width, int window_height, const Values &values, 
             const bool is_hk = (n >= 2 && index >= n - 2);
             const std::string prompt = is_hk
                 ? nocturne::i18n::tr("qm.keys.press_chord", "Press key or chord... (Backspace/Del clears, Esc cancels)")
-                : "Press any key or mouse button...  (Esc to cancel)";
+                : nocturne::i18n::tr("qm.keys.press_key", "Press any key or mouse button... (Esc cancels)");
             const auto pm = ui_draw::measure_text(ui_draw::FontStyle::Sans, lbl_px, true, prompt);
             ui_draw::draw_text(surf, lx, cy - pm.height / 2, ui_draw::FontStyle::Sans, lbl_px, true, prompt,
                                ui_draw::rgba(255, 240, 224, 255), true);
@@ -2585,7 +2598,7 @@ void Menu::draw_keys(int window_width, int window_height, const Values &values, 
     {
         const bool lit = (selected_ == n + 1);
         draw_nocturne_row(surf, ix, fy_rows, list_w, row_h, sc, lit, false, true);
-        const std::string txt = "Back to Settings";
+        const std::string txt = nocturne::i18n::tr("qm.common.back_settings", "Back to Settings");
         const auto tm = ui_draw::measure_text(ui_draw::FontStyle::Sans, lbl_px, lit, txt);
         ui_draw::draw_text(surf, ix + spx(14.0f, 9), fy_rows + (row_h - tm.height) / 2, ui_draw::FontStyle::Sans, lbl_px, lit, txt,
                            lit ? ui_draw::rgba(255, 246, 214, 255) : pal::kTextSoft, lit);
@@ -2603,7 +2616,9 @@ void Menu::draw_keys(int window_width, int window_height, const Values &values, 
     ui_draw::draw_text(surf, ix, ny + spx(19.0f, 14), ui_draw::FontStyle::Sans, spx(11.0f, 8), false,
                        nocturne::prompts::hint({{Act::Click, "rebind", "Rebind Action"}, {Act::Back, "back", "Back"}}), pal::kTextSoft, false);
     ui_draw::draw_text(surf, ix, ny + spx(35.0f, 26), ui_draw::FontStyle::Sans, spx(10.5f, 8), false,
-                       "Reserved hotkeys: F1 (Menu), F2, F3 (Turbo), F4 (Photo), F6/F7 (Co-op), F10 (HUD), F11 (Fullscreen), F12 (Shot), Ctrl/Shift+Num 0-9 (Save/Load)", pal::kDim, false);
+
+                       ui_draw::fit_text_px(ui_draw::FontStyle::Sans, spx(10.5f, 8), false,
+                                            nocturne::i18n::tr("qm.keys.reserved", "Reserved: F1 menu, F2 filter, F3 turbo, F4 photo, F6/F7 co-op, F10 HUD, F11 full screen, F12 screenshot, Ctrl/Shift+Num 0-9 save and load"), iw), pal::kDim, false);
 }
 
 namespace {
@@ -2886,7 +2901,7 @@ void Menu::draw_achievements(int window_width, int window_height, const Values &
             const int tag_px = spx(10.0f, 8);
             const int top_y = cy + spx(8.0f, 4);
             if (e.unlocked) {
-                const std::string dt = e.unlocked_at.size() >= 10 ? e.unlocked_at.substr(0, 10) : "UNLOCKED";
+                const std::string dt = e.unlocked_at.size() >= 10 ? e.unlocked_at.substr(0, 10) : nocturne::i18n::tr("qm.common.unlocked", "Unlocked");
                 const int dw = ui_draw::measure_text(ui_draw::FontStyle::Sans, tag_px, true, dt).width + spx(14.0f, 8);
                 right_edge -= dw;
                 ui_draw::draw_pill(surf, right_edge, top_y, tag_h, ui_draw::FontStyle::Sans, tag_px, true, dt,
@@ -2894,9 +2909,9 @@ void Menu::draw_achievements(int window_width, int window_height, const Values &
                 right_edge -= spx(6.0f, 4);
             }
             if (e.missable) {
-                const int mw = ui_draw::measure_text(ui_draw::FontStyle::Sans, tag_px, true, "MISSABLE").width + spx(14.0f, 8);
+                const int mw = ui_draw::measure_text(ui_draw::FontStyle::Sans, tag_px, true, nocturne::i18n::tr("qm.common.missable", "MISSABLE")).width + spx(14.0f, 8);
                 right_edge -= mw;
-                ui_draw::draw_pill(surf, right_edge, top_y, tag_h, ui_draw::FontStyle::Sans, tag_px, true, "MISSABLE",
+                ui_draw::draw_pill(surf, right_edge, top_y, tag_h, ui_draw::FontStyle::Sans, tag_px, true, nocturne::i18n::tr("qm.common.missable", "MISSABLE"),
                                    ui_draw::rgba(92, 46, 16, 235), ui_draw::rgba(250, 178, 72, 245), ui_draw::rgba(255, 228, 172, 255));
                 right_edge -= spx(6.0f, 4);
             }
@@ -3115,10 +3130,8 @@ void Menu::draw_achievements(int window_width, int window_height, const Values &
     surf.fill_rect(inner_x, fy - spx(6.0f, 3), inner_w, 1, ui_draw::rgba(140, 114, 72, 100));
     const int foot_px = spx(11.5f, 9);
     const std::string pos_str = (n > 0 && selected_ < n)
-        ? ("Showing " + std::to_string(selected_ + 1) + " of " + std::to_string(n) + "  (Page " +
-           std::to_string(selected_ / std::max(1, ach_visible_) + 1) + " / " +
-           std::to_string((n + std::max(1, ach_visible_) - 1) / std::max(1, ach_visible_)) + ")")
-        : (n > 0 ? ("Back  (" + std::to_string(n) + " achievements)") : std::string("0 matching achievements"));
+        ? nocturne::i18n::tr_fmt("qm.ra.page_count", "{0}-{1}: Page {2} of {3}", {std::to_string(selected_ + 1), std::to_string(n), std::to_string(selected_ / std::max(1, ach_visible_) + 1), std::to_string((n + std::max(1, ach_visible_) - 1) / std::max(1, ach_visible_))})
+        : nocturne::i18n::tr_fmt("qm.ra.back_count", "Back ({0} achievements)", {std::to_string(n)});
     ui_draw::draw_text(surf, inner_x, fy + spx(4.0f, 2), ui_draw::FontStyle::Sans, foot_px, true,
                        pos_str, ui_draw::rgba(218, 194, 134, 240), false);
     std::string hint = nocturne::i18n::tr("qm.ra.hint", "Up/Down/Wheel: Browse  |  PgUp/PgDn: Jump  |  Q/E or Click: Type  |  L/R: Status  |  Esc: Back");
@@ -3149,11 +3162,11 @@ void Menu::draw_save_states(int window_width, int window_height, const Values &v
     int y = pad;
 
     // 1. Header
-    const std::string title = save_mode_ == SavePickerMode::save_pick ? "Quick Save  —  Choose Slot (0–9)"
-                            : (save_mode_ == SavePickerMode::load_pick ? "Quick Load  —  Choose Slot (0–9)"
-                                                                       : (std::string(game_display_title(profile_)) + "  —  Save States"));
+    const std::string title = save_mode_ == SavePickerMode::save_pick ? nocturne::i18n::tr("qm.saves.title_save", "Quick Save: Choose a Slot")
+                            : (save_mode_ == SavePickerMode::load_pick ? nocturne::i18n::tr("qm.saves.title_load", "Quick Load: Choose a Slot")
+                                                                       : nocturne::i18n::tr_fmt("qm.saves.title", "{0}: Save States", {game_display_title(profile_)}));
     ui_draw::draw_text(surf, ix, y, ui_draw::FontStyle::Serif, spx(22.0f, 15), true, title, pal::kTitle, true);
-    const std::string active_lbl = "Active: Slot " + std::to_string(values.active_slot);
+    const std::string active_lbl = nocturne::i18n::tr_fmt("qm.saves.active_slot", "Active: Slot {0}", {std::to_string(values.active_slot)});
     const int apx = spx(11.5f, 9);
     const int aph = spx(24.0f, 18);
     const int apw = ui_draw::measure_text(ui_draw::FontStyle::Sans, apx, true, active_lbl).width + spx(18.0f, 12);
@@ -3204,7 +3217,7 @@ void Menu::draw_save_states(int window_width, int window_height, const Values &v
         }
         cx += spx(12.0f, 8);
 
-        const std::string slot_lbl = is_auto ? "Auto" : ("Slot " + std::to_string(i));
+        const std::string slot_lbl = is_auto ? nocturne::i18n::tr("qm.saves.auto", "Auto") : nocturne::i18n::tr_fmt("qm.common.slot", "Slot {0}", {std::to_string(i)});
         const auto slm = ui_draw::measure_text(ui_draw::FontStyle::Sans, lbl_px, true, slot_lbl);
         ui_draw::draw_text(surf, cx, cy - slm.height / 2, ui_draw::FontStyle::Sans, lbl_px, true, slot_lbl,
                            lit ? ui_draw::rgba(255, 246, 214, 255) : (sl.exists ? pal::kTitle : pal::kDim), lit);
@@ -3218,10 +3231,10 @@ void Menu::draw_save_states(int window_width, int window_height, const Values &v
 
         std::string summary;
         if (!sl.exists) {
-            summary = is_auto ? "No Area Autosave Yet" : "Empty Slot";
+            summary = is_auto ? nocturne::i18n::tr("qm.saves.no_auto", "No Autosave Yet") : nocturne::i18n::tr("qm.saves.empty", "Empty Slot");
         } else {
-            summary = !sl.area.empty() ? sl.area : ("Frame " + std::to_string(sl.frame));
-            if (sl.max_level > 0) summary += "  •  Lv " + std::to_string(sl.max_level);
+            summary = !sl.area.empty() ? sl.area : nocturne::i18n::tr_fmt("qm.saves.frame", "Frame {0}", {std::to_string(sl.frame)});
+            if (sl.max_level > 0) summary += "  •  " + nocturne::i18n::tr_fmt("qm.saves.level", "Lv {0}", {std::to_string(sl.max_level)});
         }
         const int max_sum_w = std::max(40, (rx - sz_w) - cx - spx(6.0f, 4));
         const std::string sfit = ui_draw::fit_text_px(ui_draw::FontStyle::Sans, lbl_px, false, summary, max_sum_w);
@@ -3235,7 +3248,7 @@ void Menu::draw_save_states(int window_width, int window_height, const Values &v
     {
         const bool back_lit = (selected_ >= 11);
         draw_nocturne_row(surf, ix, back_y, left_w, row_h, sc, back_lit, false, true);
-        const std::string blbl = direct_picker_ ? "Cancel" : "Back to Pause Menu";
+        const std::string blbl = direct_picker_ ? nocturne::i18n::tr("qm.common.cancel", "Cancel") : nocturne::i18n::tr("qm.common.back_main", "Back to Main Menu");
         const auto bm = ui_draw::measure_text(ui_draw::FontStyle::Sans, lbl_px, back_lit, blbl);
         ui_draw::draw_text(surf, ix + spx(14.0f, 9), back_y + (row_h - bm.height) / 2, ui_draw::FontStyle::Sans, lbl_px, back_lit, blbl,
                            back_lit ? ui_draw::rgba(255, 246, 214, 255) : pal::kTextSoft, back_lit);
@@ -3266,7 +3279,8 @@ void Menu::draw_save_states(int window_width, int window_height, const Values &v
         surf.blit_rgba_fit(cx0 + 3, cy_pos + 3, thumb_w - 6, thumb_h - 6,
                            values.slot_thumb_rgba->data(), values.slot_thumb_w, values.slot_thumb_h, std::max(3.0f, trad - 2.0f));
     } else {
-        const std::string ph = cur.exists ? "No Preview Captured" : (cur_is_auto ? "Auto-Saved on Area Entry" : "Empty Save Slot");
+        const std::string ph = cur.exists ? nocturne::i18n::tr("qm.saves.no_preview", "No Preview")
+                               : (cur_is_auto ? nocturne::i18n::tr("qm.saves.auto_when", "Saved when you enter a new area") : nocturne::i18n::tr("qm.saves.empty", "Empty Slot"));
         const auto pm = ui_draw::measure_text(ui_draw::FontStyle::Serif, spx(15.0f, 11), false, ph);
         ui_draw::draw_text(surf, cx0 + (thumb_w - pm.width) / 2, cy_pos + (thumb_h - pm.height) / 2,
                            ui_draw::FontStyle::Serif, spx(15.0f, 11), false, ph, pal::kDim, false);
@@ -3276,17 +3290,17 @@ void Menu::draw_save_states(int window_width, int window_height, const Values &v
     cy_pos += thumb_h + spx(14.0f, 8);
 
     // Slot Header + Active / Autosave pill
-    const std::string hdr = cur_is_auto ? "Area Autosave" : ("Slot " + std::to_string(cur_slot));
+    const std::string hdr = cur_is_auto ? nocturne::i18n::tr("qm.saves.area_auto", "Area Autosave") : nocturne::i18n::tr_fmt("qm.common.slot", "Slot {0}", {std::to_string(cur_slot)});
     ui_draw::draw_text(surf, cx0, cy_pos, ui_draw::FontStyle::Serif, spx(20.0f, 14), true, hdr, pal::kTitle, true);
     if (cur_is_auto) {
         const int ph = spx(21.0f, 16);
-        const int pw = ui_draw::measure_text(ui_draw::FontStyle::Sans, sm_px, true, "ROLLING").width + spx(16.0f, 10);
-        ui_draw::draw_pill(surf, cx0 + cw - pw, cy_pos + spx(2.0f, 1), ph, ui_draw::FontStyle::Sans, sm_px, true, "ROLLING",
+        const int pw = ui_draw::measure_text(ui_draw::FontStyle::Sans, sm_px, true, nocturne::i18n::tr("qm.saves.rolling", "LATEST")).width + spx(16.0f, 10);
+        ui_draw::draw_pill(surf, cx0 + cw - pw, cy_pos + spx(2.0f, 1), ph, ui_draw::FontStyle::Sans, sm_px, true, nocturne::i18n::tr("qm.saves.rolling", "LATEST"),
                            ui_draw::rgba(56, 36, 22, 235), pal::kGoldFrame, pal::kTitle);
     } else if (cur_slot == values.active_slot) {
         const int ph = spx(21.0f, 16);
-        const int pw = ui_draw::measure_text(ui_draw::FontStyle::Sans, sm_px, true, "ACTIVE").width + spx(16.0f, 10);
-        ui_draw::draw_pill(surf, cx0 + cw - pw, cy_pos + spx(2.0f, 1), ph, ui_draw::FontStyle::Sans, sm_px, true, "ACTIVE",
+        const int pw = ui_draw::measure_text(ui_draw::FontStyle::Sans, sm_px, true, nocturne::i18n::tr("qm.saves.active", "ACTIVE")).width + spx(16.0f, 10);
+        ui_draw::draw_pill(surf, cx0 + cw - pw, cy_pos + spx(2.0f, 1), ph, ui_draw::FontStyle::Sans, sm_px, true, nocturne::i18n::tr("qm.saves.active", "ACTIVE"),
                            pal::kOnBg, pal::kOnBdr, pal::kOnText);
     }
     cy_pos += spx(28.0f, 20);
@@ -3295,18 +3309,18 @@ void Menu::draw_save_states(int window_width, int window_height, const Values &v
         // Metadata badge strip: Disc + Level
         const int ph = spx(22.0f, 16);
         int bx = cx0;
-        const std::string d_lbl = "DISC " + std::to_string(cur.disc);
+        const std::string d_lbl = nocturne::i18n::tr_fmt("qm.common.disc", "Disc {0}", {std::to_string(cur.disc)});
         const int dw = ui_draw::draw_pill(surf, bx, cy_pos, ph, ui_draw::FontStyle::Sans, sm_px, true, d_lbl,
                                           ui_draw::rgba(36, 28, 56, 235), pal::kGoldFrame, pal::kTitle);
         bx += dw + spx(6.0f, 4);
         if (cur.max_level > 0) {
-            const std::string lv_lbl = "LV " + std::to_string(cur.max_level);
+            const std::string lv_lbl = nocturne::i18n::tr_fmt("qm.saves.level", "Lv {0}", {std::to_string(cur.max_level)});
             const int lw = ui_draw::draw_pill(surf, bx, cy_pos, ph, ui_draw::FontStyle::Sans, sm_px, true, lv_lbl,
                                               pal::kOnBg, pal::kOnBdr, pal::kOnText);
             bx += lw + spx(6.0f, 4);
         }
         if (cur.bytes > 0) {
-            ui_draw::draw_pill(surf, bx, cy_pos, ph, ui_draw::FontStyle::Sans, sm_px, false, format_bytes(cur.bytes) + " LZ4",
+            ui_draw::draw_pill(surf, bx, cy_pos, ph, ui_draw::FontStyle::Sans, sm_px, false, format_bytes(cur.bytes),
                                ui_draw::rgba(22, 24, 40, 235), pal::kOffBdr, pal::kTextSoft);
         }
         cy_pos += ph + spx(12.0f, 7);
@@ -3319,15 +3333,16 @@ void Menu::draw_save_states(int window_width, int window_height, const Values &v
         }
         if (!cur.timestamp.empty()) {
             ui_draw::draw_text(surf, cx0, cy_pos, ui_draw::FontStyle::Sans, spx(12.5f, 9), false,
-                               ui_draw::fit_text_px(ui_draw::FontStyle::Sans, spx(12.5f, 9), false, "Saved:  " + cur.timestamp, cw),
+                               ui_draw::fit_text_px(ui_draw::FontStyle::Sans, spx(12.5f, 9), false, nocturne::i18n::tr_fmt("qm.saves.saved_at", "Saved: {0}", {cur.timestamp}), cw),
                                pal::kTextSoft, false);
             cy_pos += spx(20.0f, 14);
         }
         if (cur.playtime_sec > 0.5f) {
             const int sec = static_cast<int>(cur.playtime_sec);
             char pt[48];
-            std::snprintf(pt, sizeof pt, "Playtime:  %d:%02d:%02d", sec / 3600, (sec / 60) % 60, sec % 60);
-            ui_draw::draw_text(surf, cx0, cy_pos, ui_draw::FontStyle::Sans, spx(12.5f, 9), false, pt, pal::kTextSoft, false);
+            std::snprintf(pt, sizeof pt, "%d:%02d:%02d", sec / 3600, (sec / 60) % 60, sec % 60);
+            ui_draw::draw_text(surf, cx0, cy_pos, ui_draw::FontStyle::Sans, spx(12.5f, 9), false,
+                               nocturne::i18n::tr_fmt("qm.saves.playtime", "Playtime: {0}", {pt}), pal::kTextSoft, false);
             cy_pos += spx(22.0f, 16);
         }
 
@@ -3403,9 +3418,9 @@ void Menu::draw_mods(int window_width, int window_height, const Values &values, 
     if (in_cfg) {
         const auto &cm = values.mod_rows[static_cast<std::size_t>(mod_settings_idx_)];
         ui_draw::draw_text(surf, ix, y, ui_draw::FontStyle::Serif, spx(20.0f, 15), true,
-                           ui_draw::fit_text_px(ui_draw::FontStyle::Serif, spx(20.0f, 15), true, cm.name + " — SETTINGS", iw),
+                           ui_draw::fit_text_px(ui_draw::FontStyle::Serif, spx(20.0f, 15), true, nocturne::i18n::tr_fmt("qm.mods.settings_title", "{0}: Settings", {cm.name}), iw),
                            pal::kTitle, true);
-        const std::string sub = "Live per-mod settings  •  Saved immediately to mod_config.ini";
+        const std::string sub = nocturne::i18n::tr("qm.mods.settings_sub", "Changes apply right away and are saved for this mod.");
         ui_draw::draw_text(surf, ix, y + spx(26.0f, 20), ui_draw::FontStyle::Sans, spx(11.5f, 9), false,
                            ui_draw::fit_text_px(ui_draw::FontStyle::Sans, spx(11.5f, 9), false, sub, iw), pal::kDim, false);
         y += hdr_h;
@@ -3445,17 +3460,17 @@ void Menu::draw_mods(int window_width, int window_height, const Values &values, 
 
         const bool rst_lit = (selected_ == mod_settings_rows_);
         draw_nocturne_row(surf, ix, y, iw, row_h - spx(4.0f, 2), sc, rst_lit, false, true);
-        const auto rm = ui_draw::measure_text(ui_draw::FontStyle::Sans, spx(13.0f, 10), rst_lit, "Reset to Defaults");
+        const auto rm = ui_draw::measure_text(ui_draw::FontStyle::Sans, spx(13.0f, 10), rst_lit, nocturne::i18n::tr("qm.common.reset_defaults", "Reset to Defaults"));
         ui_draw::draw_text(surf, ix + spx(12.0f, 8), y + (row_h - spx(4.0f, 2) - rm.height) / 2,
-                           ui_draw::FontStyle::Sans, spx(13.0f, 10), rst_lit, "Reset to Defaults",
+                           ui_draw::FontStyle::Sans, spx(13.0f, 10), rst_lit, nocturne::i18n::tr("qm.common.reset_defaults", "Reset to Defaults"),
                            rst_lit ? ui_draw::rgba(255, 226, 156, 255) : pal::kTitle, rst_lit);
         y += row_h;
 
         const bool back_lit = (selected_ == mod_settings_rows_ + 1);
         draw_nocturne_row(surf, ix, y, iw, row_h - spx(4.0f, 2), sc, back_lit, false, true);
-        const auto bm = ui_draw::measure_text(ui_draw::FontStyle::Sans, spx(13.0f, 10), back_lit, "< Back to Mods List");
+        const auto bm = ui_draw::measure_text(ui_draw::FontStyle::Sans, spx(13.0f, 10), back_lit, nocturne::i18n::tr("qm.mods.back", "Back to the Mod List"));
         ui_draw::draw_text(surf, ix + spx(12.0f, 8), y + (row_h - spx(4.0f, 2) - bm.height) / 2,
-                           ui_draw::FontStyle::Sans, spx(13.0f, 10), back_lit, "< Back to Mods List",
+                           ui_draw::FontStyle::Sans, spx(13.0f, 10), back_lit, nocturne::i18n::tr("qm.mods.back", "Back to the Mod List"),
                            back_lit ? ui_draw::rgba(255, 244, 206, 255) : pal::kTextSoft, back_lit);
 
         const int fy = ph - pad - spx(14.0f, 10);
@@ -3467,9 +3482,8 @@ void Menu::draw_mods(int window_width, int window_height, const Values &values, 
     }
 
     ui_draw::draw_text(surf, ix, y, ui_draw::FontStyle::Serif, spx(20.0f, 15), true,
-                       "GAMEPLAY MODS (LIVE)", pal::kTitle, true);
-    const std::string sub = std::to_string(values.active_mod_count) + " / " + std::to_string(mod_rows_) +
-                            " active  •  Layer 2 (.pnach) & Layer 3 (.lua) hot-toggle immediately";
+                       nocturne::i18n::tr("qm.mods.title", "GAMEPLAY MODS"), pal::kTitle, true);
+    const std::string sub = nocturne::i18n::tr_fmt("qm.mods.sub", "{0} of {1} on. Patch and script mods switch right away.", {std::to_string(values.active_mod_count), std::to_string(mod_rows_)});
     ui_draw::draw_text(surf, ix, y + spx(26.0f, 20), ui_draw::FontStyle::Sans, spx(11.5f, 9), false,
                        ui_draw::fit_text_px(ui_draw::FontStyle::Sans, spx(11.5f, 9), false, sub, iw), pal::kDim, false);
     y += hdr_h;
@@ -3482,7 +3496,7 @@ void Menu::draw_mods(int window_width, int window_height, const Values &values, 
 
     if (mod_rows_ == 0) {
         ui_draw::draw_text(surf, ix + spx(12.0f, 8), y + spx(12.0f, 8), ui_draw::FontStyle::Sans, spx(13.0f, 10), false,
-                           "No mods installed in games/<game>/mods/ yet. Install or create mods in the Launcher.",
+                           nocturne::i18n::tr("qm.mods.none", "No mods installed yet. Add or create them in the launcher."),
                            pal::kTextSoft, false);
         y += row_h;
     } else {
@@ -3495,7 +3509,7 @@ void Menu::draw_mods(int window_width, int window_height, const Values &values, 
             const int rh = row_h - spx(4.0f, 2);
             draw_nocturne_row(surf, ix, ry, iw, rh, sc, lit, false, !m.enabled);
 
-            const std::string pill_txt = m.enabled ? "ON" : "OFF";
+            const std::string pill_txt = m.enabled ? nocturne::i18n::tr("qm.common.on", "ON") : nocturne::i18n::tr("qm.common.off", "OFF");
             const int pill_w = spx(46.0f, 36);
             const int pill_h = spx(22.0f, 18);
             const int px = ix + iw - pill_w - spx(10.0f, 6);
@@ -3511,8 +3525,8 @@ void Menu::draw_mods(int window_width, int window_height, const Values &values, 
 
             int right_edge = px;
             if (!m.settings.empty()) {
-                const std::string cfg_txt = "Settings ->";
-                const int cfg_w = spx(86.0f, 68);
+                const std::string cfg_txt = nocturne::i18n::tr("qm.mods.settings", "Settings");
+                const int cfg_w = std::max(spx(86.0f, 68), ui_draw::measure_text(ui_draw::FontStyle::Sans, spx(10.5f, 8), true, cfg_txt).width + spx(16.0f, 10));
                 const int cx = px - cfg_w - spx(8.0f, 6);
                 surf.fill_rounded_rect(cx, py, cfg_w, pill_h, 5.0f, ui_draw::rgba(82, 58, 28, 210));
                 surf.stroke_rounded_rect(cx, py, cfg_w, pill_h, 5.0f, 1.0f, pal::kTitle);
@@ -3529,10 +3543,8 @@ void Menu::draw_mods(int window_width, int window_height, const Values &values, 
                                ui_draw::fit_text_px(ui_draw::FontStyle::Sans, spx(13.5f, 11), lit || m.enabled, title, text_max),
                                lit ? ui_draw::rgba(255, 244, 206, 255) : (m.enabled ? pal::kText : pal::kDim), lit);
 
-            std::string meta = "Files: " + std::to_string(m.file_count) +
-                               "  •  Patches: " + std::to_string(m.patch_count) +
-                               "  •  Lua Scripts: " + std::to_string(m.script_count);
-            if (m.file_count > 0) meta += "  (files need restart)";
+            std::string meta = nocturne::i18n::tr_fmt("qm.mods.meta", "Files: {0}  •  Patches: {1}  •  Scripts: {2}", {std::to_string(m.file_count), std::to_string(m.patch_count), std::to_string(m.script_count)});
+            if (m.file_count > 0) meta += "  " + nocturne::i18n::tr("qm.mods.restart", "(files need a restart)");
             ui_draw::draw_text(surf, ix + spx(12.0f, 8), ry + spx(25.0f, 19), ui_draw::FontStyle::Sans, spx(10.5f, 8), false,
                                ui_draw::fit_text_px(ui_draw::FontStyle::Sans, spx(10.5f, 8), false, meta, text_max),
                                m.script_count > 0 ? pal::kTitle : pal::kDim, false);
@@ -3628,7 +3640,7 @@ void Menu::draw_bug_snapshot_done(int window_width, int window_height, Picture &
         const std::string md_fit = ui_draw::fit_text_px(ui_draw::FontStyle::Sans, path_px, true, bug_md_path_, ciw);
         ui_draw::draw_text(surf, cpx, y + spx(11.0f, 7), ui_draw::FontStyle::Sans, path_px, true, md_fit, pal::kTitle, false);
         if (!bug_png_name_.empty()) {
-            const std::string png_line = "+ Screenshot: " + bug_png_name_ + "  (in the same bug_reports/ folder)";
+            const std::string png_line = nocturne::i18n::tr_fmt("qm.bug.png_line", "Screenshot: {0} (same folder)", {bug_png_name_});
             const std::string png_fit = ui_draw::fit_text_px(ui_draw::FontStyle::Sans, path_px, false, png_line, ciw);
             ui_draw::draw_text(surf, cpx, y + spx(35.0f, 25), ui_draw::FontStyle::Sans, path_px, false, png_fit, pal::kText, false);
         }
@@ -3644,7 +3656,7 @@ void Menu::draw_bug_snapshot_done(int window_width, int window_height, Picture &
             y += ph + spx(16.0f, 10);
         }
     } else {
-        const std::string err = bug_err_.empty() ? "Could not write to bug_reports/ folder." : bug_err_;
+        const std::string err = bug_err_.empty() ? nocturne::i18n::tr("qm.bug.write_failed", "Could not write to the bug_reports/ folder.") : bug_err_;
         ui_draw::draw_text(surf, ix, y, ui_draw::FontStyle::Sans, body_px, false,
                            ui_draw::fit_text_px(ui_draw::FontStyle::Sans, body_px, false, err, iw), pal::kText, false);
         y += spx(34.0f, 24);

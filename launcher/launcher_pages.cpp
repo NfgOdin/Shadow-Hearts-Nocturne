@@ -307,7 +307,8 @@ void LauncherApp::render_saves_media(ID2D1RenderTarget *rt, D2D1_RECT_F area, co
                         });
         } else {
             draw_text(rt, nocturne::i18n::tr("launcher.saves.empty_hint", "Press Ctrl + Numpad 0-9 (or F5 for slots) in-game to save into this slot."),
-                      fmt_small_, D2D1::RectF(tx, cr.top + 42, cr.right - 14, cr.top + 66), pal.text_dim);
+                      fmt_small_, D2D1::RectF(tx, cr.top + 42, cr.right - 14, cr.top + 78), pal.text_dim,
+                      DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
         }
     }
 
@@ -522,8 +523,10 @@ void LauncherApp::render_links(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
     const D2D1_RECT_F lview{x0, y, x1 + 12.0f, area.bottom - 14.0f};
     const float lview_h = std::max(1.0f, lview.bottom - lview.top);
     ensure_credits_loaded(false);
+    const float card_h = 60.0f;
+    const float card_gap = 8.0f;
     const float poll_h = credits_roster_.active_poll.active() ? 64.0f : 0.0f;
-    const float links_content_h = poll_h + 114.0f + 24.0f + 5.0f * (54.0f + 8.0f) + 64.0f;
+    const float links_content_h = poll_h + 114.0f + 24.0f + 5.0f * (card_h + card_gap) + 70.0f;
     links_max_scroll_ = std::max(0.0f, links_content_h - lview_h);
     links_scroll_ = std::clamp(links_scroll_, 0.0f, links_max_scroll_);
 
@@ -658,9 +661,6 @@ void LauncherApp::render_links(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
     };
 
     const std::string open_label = nocturne::i18n::tr("launcher.links.open", "Open");
-    const float card_h = 54.0f;
-    const float card_gap = 8.0f;
-
     for (int i = 0; i < 5; ++i) {
         const auto &row = rows[i];
         const D2D1_RECT_F cr{x0, y, x1, y + card_h};
@@ -697,9 +697,9 @@ void LauncherApp::render_links(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
         const float tx0 = icon_r.right + 14.0f;
         const float btn_w = 84.0f;
         const float tx1 = cr.right - btn_w - 26.0f;
-        draw_text(rt, row.title, fmt_card_title_, D2D1::RectF(tx0, cr.top + 10.0f, tx1, cr.top + 32.0f),
+        draw_text(rt, row.title, fmt_card_title_, D2D1::RectF(tx0, cr.top + 10.0f, tx1, cr.top + 30.0f),
                   hov ? col_rgba(255, 250, 236) : pal.text);
-        draw_text(rt, row.subtitle, fmt_small_, D2D1::RectF(tx0, cr.top + 34.0f, tx1, cr.bottom - 9.0f),
+        draw_text(rt, row.subtitle, fmt_small_, D2D1::RectF(tx0, cr.top + 32.0f, tx1, cr.bottom - 8.0f),
                   pal.text_dim);
 
         // Right-aligned "Open" pill
@@ -740,8 +740,8 @@ void LauncherApp::render_links(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
     draw_text(rt, nocturne::i18n::tr("launcher.links.donate_note",
                                      "Donations are voluntary gifts that support development time and Co-op relay server hosting. "
                                      "They are not a purchase and unlock no extra builds or perks — Shadow Hearts: Nocturne is and will remain free and open-source."),
-              fmt_small_, D2D1::RectF(note_r.left + 16.0f, note_r.top + 12.0f, note_r.right - 16.0f, note_r.bottom - 12.0f),
-              pal.text_dim);
+              fmt_small_, D2D1::RectF(note_r.left + 16.0f, note_r.top + 10.0f, note_r.right - 16.0f, note_r.bottom - 8.0f),
+              pal.text_dim, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
 
     has_clip_rect_ = false;
     rt->PopAxisAlignedClip();

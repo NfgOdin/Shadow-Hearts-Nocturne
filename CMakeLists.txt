@@ -820,6 +820,7 @@ if(PS2_GENERATED)
                 launcher/launcher_gamepad.cpp
                 launcher/launcher_chronicle.cpp
                 launcher/launcher_settings.cpp
+                launcher/launcher_game_settings.cpp
                 launcher/launcher_auto_update.cpp
                 launcher/launcher_special_builds.cpp
                 launcher/launcher_pages.cpp
@@ -959,6 +960,7 @@ if(PSX_GENERATED AND NOT EMSCRIPTEN)
                     launcher/launcher_gamepad.cpp
                     launcher/launcher_chronicle.cpp
                     launcher/launcher_settings.cpp
+                    launcher/launcher_game_settings.cpp
                     launcher/launcher_auto_update.cpp
                     launcher/launcher_special_builds.cpp
                     launcher/launcher_pages.cpp
@@ -1045,6 +1047,7 @@ if(NOT EMSCRIPTEN)
             launcher/launcher_gamepad.cpp
             launcher/launcher_chronicle.cpp
             launcher/launcher_settings.cpp
+            launcher/launcher_game_settings.cpp
             launcher/launcher_auto_update.cpp
             launcher/launcher_special_builds.cpp
             launcher/launcher_pages.cpp
