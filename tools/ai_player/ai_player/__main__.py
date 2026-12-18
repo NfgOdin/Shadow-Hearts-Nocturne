@@ -172,7 +172,7 @@ def battle(game_dir: Path, min_hp: int, battles: int) -> int:
                          say=lambda t: print(f"{time.strftime('%H:%M:%S')}  {t}", flush=True)).run()
     finally:
         b.close()
-    print(f"Stopped: {res.reason}. {res.battles} battles won, {res.turns} turns, {res.attacks} attacks.")
+    print(f"Stopped: {res.reason}. {res.battles} battles won, {res.turns} turns, {res.moves} moves, {res.attacks} attacks.")
     return 0
 
 

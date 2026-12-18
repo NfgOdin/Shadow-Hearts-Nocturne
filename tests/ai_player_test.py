@@ -96,9 +96,67 @@ def test_turn_choices() -> None:
     assert fb.pressed == [("triangle",)], fb.pressed
     # After a dead-end attack was cancelled, the next Action menu waits instead of attacking again.
     bot, fb = make()
-    bot.blocked = True
+    bot.blocked, bot.actor = True, 0  # the same character as before the cancel
     bot.turn(kd.BattleMenu(4, kd.ACTION, True), res)
     assert fb.pressed == [("down",), ("down",)], fb.pressed
+
+
+def test_moves() -> None:
+    U = kd.Unit
+    # The slot 5 random battle as it starts: party on rank 1, the enemy on d7.
+    start = [U(0, "Koudelka", False, (900, 900), 0, -3), U(1, "Edward", False, (900, 900), -1, -3),
+             U(2, "James", False, (1600, 1600), 1, -3), U(3, "Enemy 1", True, (2704, 2704), 0, 3)]
+    p = kd.paths(start[2], start)
+    assert p[(1, 0)] == ["up", "up", "up"] and (1, 1) not in p  # three squares at most
+    assert (0, -3) not in p and (2, -3) in p                     # never onto Koudelka
+    # Measured: James walked d1 to d4 with up, up, up; the planner picks that walk.
+    assert kd.plan_move(start[2], start) == ((1, 0), ["up", "up", "up"])
+    # A foe already in reach: stay. Edward at b2 next to the enemy on c3 (the slot 8 battle).
+    s8 = [U(0, "Koudelka", False, (508, 900), 0, -3), U(1, "Edward", False, (4356, 4356), -1, -2),
+          U(2, "James", False, (1936, 1936), 1, -2), U(3, "Enemy 1", True, (8063, 11664), 0, -1)]
+    assert kd.plan_move(s8[1], s8) is None
+    # Koudelka on c1 could step up to c2 between the two and reach it (auto-battle keeps her back; see ADVANCE).
+    assert kd.plan_move(s8[0], s8) == ((0, -2), ["up"])
+    # Paths go around units: Edward at b1 boxed by Koudelka at c1 and James at b2 has to go via a1.
+    boxed = [U(0, "Koudelka", False, (9, 9), 0, -3), U(1, "Edward", False, (9, 9), -1, -3),
+             U(2, "James", False, (9, 9), -1, -2), U(3, "Enemy 1", True, (9, 9), -1, 3)]
+    assert kd.paths(boxed[1], boxed)[(-2, -1)] == ["left", "up", "up"]
+    # No conscious foe: nowhere to go.
+    assert kd.plan_move(start[1], start[:3] + [U(3, "Enemy 1", True, (0, 9), 0, 3)]) is None
+
+
+def test_move_turn() -> None:
+    res = ab.Result("")
+    U = kd.Unit
+    units = [U(1, "Edward", False, (900, 900), -1, -3), U(3, "Enemy 1", True, (9, 9), -1, 1)]
+    orig = kd.read_board, kd.read_actor
+    kd.read_board, kd.read_actor = (lambda b: units), (lambda b: 1)
+    try:
+        bot, fb = make()
+        # On Action with the enemy out of reach: one step down to Move, then read again.
+        bot.turn(kd.BattleMenu(1, kd.ACTION, True), res)
+        assert fb.pressed == [("down",)] and bot.want_move == ["up", "up", "up"], (fb.pressed, bot.want_move)
+        fb.pressed.clear()
+        # On Move: confirm, walk the path, confirm.
+        bot.turn(kd.BattleMenu(1, kd.MOVE, True), res)
+        assert fb.pressed == [("cross",), ("up",), ("up",), ("up",), ("cross",)] and res.moves == 1, fb.pressed
+        fb.pressed.clear()
+        # Back on Action after the walk: attack, not another move.
+        bot.turn(kd.BattleMenu(2, kd.ACTION, True), res)
+        assert fb.pressed == [("cross",)] * 3, fb.pressed
+        # The cursor wasn't on Move when the move was due: drop it and decide again, never confirm the wrong entry.
+        bot, fb = make()
+        bot.turn(kd.BattleMenu(1, kd.ACTION, True), res)
+        fb.pressed.clear()
+        bot.turn(kd.BattleMenu(1, kd.ACTION, True), res)
+        assert fb.pressed == [] and bot.want_move is None
+        # Koudelka stays back.
+        kd.read_actor = lambda b: 0
+        bot, fb = make()
+        bot.turn(kd.BattleMenu(1, kd.ACTION, True), res)
+        assert fb.pressed == [("cross",)] * 3, fb.pressed
+    finally:
+        kd.read_board, kd.read_actor = orig
 
 
 def test_low_member() -> None:
@@ -142,7 +200,7 @@ def test_board() -> None:
 
 
 def main() -> int:
-    tests = [test_parse_menu, test_config_buttons, test_turn_choices, test_low_member, test_board]
+    tests = [test_parse_menu, test_config_buttons, test_turn_choices, test_low_member, test_board, test_moves, test_move_turn]
     for t in tests:
         t()
     print(f"ai_player_test: {len(tests)} tests passed")

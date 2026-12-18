@@ -198,6 +198,9 @@ def find_battle_menu(b: Bridge, hint: int | None = None) -> BattleMenu | None:
 #   loaded ammunition and a clear line of fire.
 # The player's own rule of thumb (each side's home row only ever holds that side) follows from the row rule.
 _UNITS = 0x800AFA58
+# Whose turn: party index (0 Koudelka, 1 Edward, 2 James) of the acting character, right once the command menu has
+# focus (nine turns on slot 8 against the shifted name in the HP panel). Earlier or later in a turn it can lag.
+_ACTOR = 0x800B4D5C
 SQUARE = 2400
 ROWS = (-3, 3)
 COLS = (-2, 2)
@@ -240,6 +243,11 @@ def read_board(b: Bridge) -> list[Unit]:
     return out
 
 
+def read_actor(b: Bridge) -> int:
+    """The acting party member's index. Only meaningful while the command menu has focus."""
+    return b.read((_ACTOR, 1))[0][0]
+
+
 def move_limits(units: list[Unit]) -> tuple[int, int]:
     """The farthest row the party may step into, and the nearest row enemies may: one short of the other side's
     closest conscious unit, and never the other side's home row."""
@@ -250,27 +258,62 @@ def move_limits(units: list[Unit]) -> tuple[int, int]:
     return party_max, enemy_min
 
 
-def reachable(unit: Unit, units: list[Unit]) -> set[tuple[int, int]]:
-    """Squares `unit` can move to this turn: up to three steps (one square per step, no diagonals assumed), through
-    and onto empty squares only, inside its side's row limit."""
+# Move mode, measured 2026-12-17 on slots 8 and 5: each d-pad press extends the path one square and confirm walks it.
+# With the camera behind a party member, up is toward the enemies (+row), down back, left and right along the row,
+# and that holds for every press of a path. A path ending in a row the rule forbids is refused: confirm does nothing
+# and Move mode stays open until cancelled.
+_STEPS = {(1, 0): "right", (-1, 0): "left", (0, 1): "up", (0, -1): "down"}
+
+
+def paths(unit: Unit, units: list[Unit]) -> dict[tuple[int, int], list[str]]:
+    """Every square `unit` can move to this turn, with the presses that walk there: up to three steps of one square
+    (no diagonals), through and onto empty squares only, inside its side's row limit."""
     party_max, enemy_min = move_limits(units)
     taken = {(u.col, u.row) for u in units if u is not unit}
     ok_row = (lambda r: r >= enemy_min) if unit.enemy else (lambda r: r <= party_max)
-    seen = {(unit.col, unit.row)}
-    edge = [(unit.col, unit.row)]
+    start = (unit.col, unit.row)
+    found: dict[tuple[int, int], list[str]] = {start: []}
+    edge = [start]
     for _ in range(MOVE_SQUARES):
         nxt = []
         for c, r in edge:
-            for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            for (dc, dr), key in _STEPS.items():
                 sq = (c + dc, r + dr)
-                if (sq in seen or sq in taken or not COLS[0] <= sq[0] <= COLS[1] or not ROWS[0] <= sq[1] <= ROWS[1]
+                if (sq in found or sq in taken or not COLS[0] <= sq[0] <= COLS[1] or not ROWS[0] <= sq[1] <= ROWS[1]
                         or not ok_row(sq[1])):
                     continue
-                seen.add(sq)
+                found[sq] = found[(c, r)] + [key]
                 nxt.append(sq)
         edge = nxt
-    seen.discard((unit.col, unit.row))
-    return seen
+    del found[start]
+    return found
+
+
+def reachable(unit: Unit, units: list[Unit]) -> set[tuple[int, int]]:
+    return set(paths(unit, units))
+
+
+def plan_move(unit: Unit, units: list[Unit]) -> tuple[tuple[int, int], list[str]] | None:
+    """Where `unit` should walk to get a conscious foe in melee reach, and the presses for it. If no square this turn
+    reaches one, the square that ends closest to a foe, when that is closer than where it stands. None to stay."""
+    foes = [f for f in units if f.enemy != unit.enemy and f.up]
+    if not foes:
+        return None
+
+    def gap(sq: tuple[int, int]) -> int:
+        return min(max(abs(sq[0] - f.col), abs(sq[1] - f.row)) for f in foes)
+
+    here = gap((unit.col, unit.row))
+    if here <= 1:
+        return None
+    options = paths(unit, units)
+    if not options:
+        return None
+    # Closest to a foe first, then the shortest walk (a long walk makes the next turn come later), then stay central.
+    best = min(options, key=lambda sq: (gap(sq), len(options[sq]), abs(sq[0])))
+    if gap(best) >= here:
+        return None
+    return best, options[best]
 
 
 def in_melee(a: Unit, b: Unit) -> bool:

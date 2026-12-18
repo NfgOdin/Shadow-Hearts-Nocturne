@@ -61,10 +61,15 @@ firearms need ammunition and a clear line of fire. The guide calls the field six
 
 ### Auto-battle (Beta)
 
-Each turn, when the command menu opens on Action, it picks Action, Attack and the target the game offers (the nearest
-in reach). When the character already acted, or nothing is in reach, it picks Wait. It confirms the victory and
-level-up screens, then waits for the next battle. It never moves characters, casts magic, uses items or changes
-equipment, so enemies that keep their distance get waited out, and healing is up to you.
+Each turn, when the command menu opens on Action and no enemy is in melee reach, Edward and James first walk to the
+square that puts one in reach, or as close as three squares get them, by the shortest path around everyone. Koudelka
+stays back. Then it picks Action, Attack and the target the game offers (the nearest in reach). When the character
+already acted, or nothing is in reach, it picks Wait. It confirms the victory and level-up screens, then waits for the
+next battle. It never casts magic, uses items or changes equipment, so healing is up to you.
+
+Whose turn it is comes from 0x800B4D5C, read once the menu has focus. In Move mode, up walks toward the enemies, down
+away, and left and right along the row, for every press of the path. A path the game refuses leaves Move mode open;
+it cancels that after 8 seconds and attacks from where it stands.
 
 It stops and lets go when someone drops under `--min-hp`, when a story scene or movie starts, or when a screen it
 doesn't know stays up. Touch the controller during a battle and that battle is yours; it picks up again at the next

@@ -1,10 +1,11 @@
 # Written by NFG.
 """Auto-battle for Koudelka: plays every battle that comes up while you walk around yourself.
 
-Each turn: if the command menu opens on Action, Action, Attack, then confirm on the target the game picks (the nearest
-in reach). If there is nothing in reach (the game then shows a lone target box that confirm won't take, and it gets
-cancelled after 8 s) or the character already acted, Wait. Victory and level-up screens
-are confirmed. It never moves characters, uses items or magic, or changes equipment.
+Each turn: if no enemy is in melee reach, Edward and James first walk to a square that has one in reach (or as close as
+a move gets them); Koudelka stays back. Then Action, Attack, and confirm on the target the game picks. If there is
+nothing in reach (the game then shows a lone target box that confirm won't take, and it gets cancelled after 8 s) or
+the character already acted, Wait. Victory and level-up screens are confirmed. It never uses items or magic, or
+changes equipment.
 
 It stops and lets go when a party member's HP drops under the set share, when a story scene or movie starts, when a
 screen it doesn't know stays up, or after the set number of battles. Touch the controller in a battle and that battle
@@ -23,6 +24,7 @@ POLL_FRAMES = 10
 STUCK_FRAMES = 900       # 15 s in a battle with no command menu: maybe left in target select, so cancel once
 AFTER_ATTACK_FRAMES = 480  # 8 s after our own attack: a real one brings the menu back on Move in about 5 s
 STUCK_CANCELS = 4
+ADVANCE = {1, 2}         # who walks up to fight: Edward and James. Koudelka is the weakest in melee, so she stays back
 UNKNOWN_FRAMES = 1200    # 20 s on a screen the reader doesn't know
 
 
@@ -32,6 +34,7 @@ class Result:
     battles: int = 0
     turns: int = 0
     attacks: int = 0
+    moves: int = 0
     log: list[str] = field(default_factory=list)
 
 
@@ -53,6 +56,10 @@ class AutoBattle:
         self.tried_attack = False   # an attack was tried from the menu that is open now
         self.blocked = False        # this character's attack had no target it could hit: wait instead
         self.attack_pending = False  # attacked, and the menu hasn't come back yet
+        self.move_pending = False   # moved, and the menu hasn't come back yet
+        self.moved = False          # this character moved this turn
+        self.want_move: list[str] | None = None  # presses of the move being set up
+        self.actor: int | None = None
         self.in_battle = False
         self.yours = False          # the player took this battle over
 
@@ -117,7 +124,8 @@ class AutoBattle:
                 if menu is None:
                     self.menu_hint, self.tried_attack = None, False
                     stuck += POLL_FRAMES
-                    if stuck >= (AFTER_ATTACK_FRAMES if self.attack_pending else STUCK_FRAMES):
+                    pending = self.attack_pending or self.move_pending
+                    if stuck >= (AFTER_ATTACK_FRAMES if pending else STUCK_FRAMES):
                         cancels += 1
                         if cancels > STUCK_CANCELS:
                             res.reason = "no command menu through five cancels in a row. Handing the battle back to you"
@@ -125,13 +133,14 @@ class AutoBattle:
                         # Measured: an attack with no target in reach parks on a lone target box that confirm
                         # won't take; cancel goes back to the menu on Action. Wait this turn instead.
                         self.tap("cancel")
+                        # A refused move leaves Move mode open the same way: cancel, and attack from where it stands.
                         self.blocked = self.attack_pending
-                        self.attack_pending = False
+                        self.attack_pending = self.move_pending = False
                         stuck = 0
                     self.idle(POLL_FRAMES)
                     continue
                 stuck = cancels = 0
-                self.attack_pending = False
+                self.attack_pending = self.move_pending = False
                 self.menu_hint = menu.addr
                 self.turn(menu, res)
                 continue
@@ -167,13 +176,56 @@ class AutoBattle:
                 return
             self.idle(30)
 
+    def new_turn(self) -> None:
+        self.tried_attack = self.blocked = self.moved = False
+        self.want_move = None
+
+    def plan(self) -> list[str] | None:
+        """The presses for this character's move, if it should walk up to a foe first."""
+        if self.moved or self.actor not in ADVANCE:
+            return None
+        units = kd.read_board(self.b)
+        me = next((u for u in units if not u.enemy and u.index == self.actor), None)
+        if me is None:
+            return None
+        got = kd.plan_move(me, units)
+        if got is None:
+            return None
+        sq, keys = got
+        self.say(f"{me.name} moves {kd.square_name(me.col, me.row)} to {kd.square_name(*sq)}")
+        return keys
+
     def turn(self, menu: kd.BattleMenu, res: Result) -> None:
         if not menu.focused:
             # The Action list is open over the menu: back out of it.
             self.tap("cancel")
             return
+        actor = kd.read_actor(self.b)
+        if actor != self.actor:
+            self.actor = actor
+            self.new_turn()
+        if self.want_move is not None:
+            if menu.cursor != kd.MOVE:
+                self.want_move = None  # the cursor isn't where the move needs it: decide again
+                return
+            keys, self.want_move = self.want_move, None
+            self.tap("confirm", gap=30)
+            for key in keys:
+                self.b.press(tap(key, hold=3, gap=25))
+            self.tap("confirm", gap=30)
+            self.moved = self.move_pending = True
+            res.moves += 1
+            self.idle(60)
+            return
         if menu.cursor == kd.ACTION and not self.tried_attack and not self.blocked:
+            keys = self.plan()
+            if keys:
+                self.want_move = keys
+                self.b.press(tap("down", hold=3, gap=12))
+                return  # read it again: confirm only once the cursor is on Move
             self.tried_attack = True
+            if self.moved:
+                self.moved = False  # moving and attacking are this turn's two commands; the next menu is a new turn
             res.attacks += 1
             for _ in range(3):  # Action, Attack, the target the game picked
                 self.tap("confirm", gap=30)
@@ -187,6 +239,6 @@ class AutoBattle:
                 self.b.press(tap(key, hold=3, gap=12))
             return  # read it again before confirming, so a missed step never confirms the wrong entry
         self.tap("confirm", gap=30)
-        self.tried_attack = self.blocked = False
+        self.new_turn()
         res.turns += 1
         self.idle(30)
