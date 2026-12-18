@@ -91,6 +91,50 @@ def test_catalog_and_offline_install() -> None:
     print("PASS: test_catalog_and_offline_install")
 
 
+def test_nightly_only_and_install_files() -> None:
+    """The AI Player bridge is offered on nightly only, and its DLL comes from the install, not the repo."""
+    with tempfile.TemporaryDirectory(prefix="nocturne_mods_test_") as tmp:
+        inst = Path(tmp)
+        (inst / "games" / "koudelka").mkdir(parents=True)
+        (inst / "games" / "koudelka" / "keys.ini").write_text("active_mods = \n", encoding="utf-8")
+
+        main_ids = {m["id"] for m in nm.list_catalog_mods(inst, "koudelka", "main", offline=True)["mods"]}
+        nightly_ids = {m["id"] for m in nm.list_catalog_mods(inst, "koudelka", "nightly", offline=True)["mods"]}
+        assert "nfg_ai_player" not in main_ids and "nfg_ai_player" in nightly_ids
+        assert "kdl_nemeton_lantern" in main_ids and "kdl_nemeton_lantern" in nightly_ids
+        assert "nfg_ai_player" not in {m["id"] for m in nm.list_catalog_mods(inst, "sh1", "nightly", offline=True)["mods"]}
+
+        r = nm.install_catalog_mod(inst, "koudelka", "nfg_ai_player", "main", offline=True)
+        assert r["ok"] is False and "nightly" in r["error"]
+        # No release bridge in this install: refuse rather than install a mod that can't load.
+        r = nm.install_catalog_mod(inst, "koudelka", "nfg_ai_player", "nightly", offline=True)
+        assert r["ok"] is False and "engine/plugins/ai_bridge.dll" in r["error"], r
+        assert not (inst / "games" / "koudelka" / "mods" / "NFG-AIPlayer").exists()
+
+        (inst / "engine" / "plugins").mkdir(parents=True)
+        (inst / "engine" / "plugins" / "ai_bridge.dll").write_bytes(b"MZ bridge")
+        r = nm.install_catalog_mod(inst, "koudelka", "nfg_ai_player", "nightly", offline=True)
+        assert r["ok"] is True, r
+        mod = inst / "games" / "koudelka" / "mods" / "NFG-AIPlayer"
+        assert (mod / "plugins" / "ai_bridge.dll").read_bytes() == b"MZ bridge"
+        assert '"nfg_ai_player"' in (mod / "mod.json").read_text(encoding="utf-8")
+
+        for bad in ({"plugins/x.dll": "../outside.dll"}, {"../x.dll": "engine/plugins/ai_bridge.dll"}):
+            entry = {"id": "t", "folder": "T", "repo_path": "tools/ai_player/mod", "files": ["mod.json"],
+                     "install_files": bad}
+            try:
+                orig = nm.load_catalog
+                nm.load_catalog = lambda channel, offline=False: ({"mods": [entry]}, "local")
+                nm.install_catalog_mod(inst, "koudelka", "t", "main", offline=True)
+                raise AssertionError(f"install_files {bad} should be refused")
+            except ValueError:
+                pass
+            finally:
+                nm.load_catalog = orig
+    print("PASS: test_nightly_only_and_install_files")
+
+
 if __name__ == "__main__":
     test_catalog_and_offline_install()
+    test_nightly_only_and_install_files()
     print("ALL NOCTURNE MODS CATALOG TESTS PASSED!")

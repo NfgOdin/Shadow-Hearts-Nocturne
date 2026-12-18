@@ -124,11 +124,19 @@ def installed_version(install_dir: Path, game_slug: str, entry: dict) -> tuple[s
     return "not_installed", ""
 
 
+def on_channel(entry: dict, channel: str) -> bool:
+    """An entry marked "channel": "nightly" is only offered to players on the nightly channel."""
+    want = str(entry.get("channel") or "").strip().lower()
+    return not want or want == (channel or "").strip().lower()
+
+
 def list_catalog_mods(install_dir: Path, game_slug: str, channel: str, offline: bool = False) -> dict:
     cat, source = load_catalog(channel, offline=offline)
     out_mods: list[dict] = []
     for entry in cat.get("mods", []):
         if not isinstance(entry, dict):
+            continue
+        if not on_channel(entry, channel):
             continue
         if game_slug and not mod_matches_game(str(entry.get("game") or ""), game_slug):
             continue
@@ -188,6 +196,8 @@ def install_catalog_mod(install_dir: Path, game_slug: str, mod_id: str, channel:
             break
     if entry is None:
         return {"ok": False, "error": f"Mod '{mod_id}' not found in catalog."}
+    if not on_channel(entry, channel):
+        return {"ok": False, "error": f"Mod '{mod_id}' is only on the {entry.get('channel')} channel."}
 
     target_dir = resolve_target_dir(install_dir, game_slug, entry)
     was_installed = (target_dir / "mod.json").is_file()
@@ -217,6 +227,16 @@ def install_catalog_mod(install_dir: Path, game_slug: str, mod_id: str, channel:
             else:
                 return {"ok": False, "error": f"Failed to download '{rel_p.as_posix()}' and no local copy exists."}
         downloaded.append((rel_p, data))
+
+    # Built files can't come from the repo (no DLLs are committed). "install_files" maps a path in the mod to a path
+    # in the player's install that the release zip put there, e.g. the AI Player bridge in engine/plugins/.
+    for rel, src_rel in (entry.get("install_files") or {}).items():
+        rel_p = _safe_rel_path(str(rel))
+        src = install_dir / _safe_rel_path(str(src_rel))
+        if not src.is_file():
+            return {"ok": False, "error": f"This mod needs {Path(src_rel).as_posix()} from the release download, and "
+                                          "this install doesn't have it. Run Quick Update and try again."}
+        downloaded.append((rel_p, src.read_bytes()))
 
     # Stage into temp dir then copy into target_dir, preserving user configs & state files
     with tempfile.TemporaryDirectory(prefix="nocturne_mod_") as tmp:

@@ -587,6 +587,23 @@ def _apply_staged_extract(extract_dir: str, install_dir: str) -> bool:
     for fn in os.listdir(extract_dir):
         if fn.lower().endswith(".dll"):
             ui.copy_dll_if_needed(os.path.join(extract_dir, fn), os.path.join(install_dir, fn))
+    # Native mod plugins we build ourselves (the AI Player bridge); the catalog installs them from here.
+    zip_plugins = os.path.join(extract_dir, "engine", "plugins")
+    if os.path.isdir(zip_plugins):
+        dst_plugins = os.path.join(install_dir, "engine", "plugins")
+        os.makedirs(dst_plugins, exist_ok=True)
+        for fn in os.listdir(zip_plugins):
+            if fn.lower().endswith(".dll"):
+                _atomic_replace_with_retry(os.path.join(zip_plugins, fn), os.path.join(dst_plugins, fn))
+    # The AI Player program that talks to that bridge.
+    zip_aip = os.path.join(extract_dir, "tools", "ai_player")
+    if os.path.isdir(zip_aip):
+        for root_p, _dirs, files in os.walk(zip_aip):
+            rel_dir = os.path.relpath(root_p, extract_dir)
+            os.makedirs(os.path.join(install_dir, rel_dir), exist_ok=True)
+            for fn in files:
+                if fn.lower().endswith((".py", ".cmd", ".md", ".json")):
+                    _atomic_replace_with_retry(os.path.join(root_p, fn), os.path.join(install_dir, rel_dir, fn))
     zip_lang_dir = os.path.join(extract_dir, "assets", "lang")
     if os.path.isdir(zip_lang_dir):
         dst_lang_dir = os.path.join(install_dir, "assets", "lang")

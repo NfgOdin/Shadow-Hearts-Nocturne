@@ -16,6 +16,10 @@ grinder and the playtester come next.
 
 ## Setup
 
+On the nightly channel, install "AI Player Bridge [BETA]" from the launcher's Mod Catalog. The nightly download carries
+the built bridge in `engine\plugins` and this program in `tools\ai_player`, so nothing needs building; run the
+commands below from the install folder. From a source checkout, build and install it instead:
+
 ```powershell
 tools\portable\ninja\ninja.exe -C build\engine nocturne_ai_bridge
 tools\ai_player\ai_player.cmd install

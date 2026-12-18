@@ -40,15 +40,20 @@ def _connect(game_dir: Path) -> Bridge:
 def install(game_dir: Path, build_dir: Path) -> int:
     src = _built_mod(build_dir)
     dll = src / "plugins" / "ai_bridge.dll"
+    meta = src / "mod.json"
     if not dll.is_file():
-        print(f"No built bridge at {dll}. Build it first: ninja -C {build_dir} nocturne_ai_bridge")
+        # A release install has no build folder: the zip puts the bridge in engine\plugins.
+        dll = REPO / "engine" / "plugins" / "ai_bridge.dll"
+        meta = Path(__file__).resolve().parents[1] / "mod" / "mod.json"
+    if not dll.is_file():
+        print(f"No built bridge in {src} or {dll.parent}. Build it first: ninja -C {build_dir} nocturne_ai_bridge")
         return 1
     if not (game_dir / "keys.ini").is_file():
         print(f"{game_dir} doesn't look like a Nocturne game folder (no keys.ini).")
         return 1
     dst = game_dir / "mods" / MOD_FOLDER
     (dst / "plugins").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src / "mod.json", dst / "mod.json")
+    shutil.copy2(meta, dst / "mod.json")
     shutil.copy2(dll, dst / "plugins" / "ai_bridge.dll")
     print(f"Installed the bridge to {dst}")
     print("Before it runs:")

@@ -122,6 +122,11 @@ def test_staged_update_apply_and_cleanup() -> None:
         (extract / "assets" / "lang" / "en.json").write_text('{"ok": true}\n', encoding="utf-8")
         (extract / "assets" / "credits.json").write_text('{"entries": []}\n', encoding="utf-8")
         (extract / "scripts" / "nocturne_update.py").write_text('# updated\n', encoding="utf-8")
+        (extract / "engine" / "plugins").mkdir(parents=True)
+        (extract / "engine" / "plugins" / "ai_bridge.dll").write_bytes(b"BRIDGE")
+        (extract / "tools" / "ai_player" / "ai_player").mkdir(parents=True)
+        (extract / "tools" / "ai_player" / "ai_player.cmd").write_text("@echo off\n", encoding="utf-8")
+        (extract / "tools" / "ai_player" / "ai_player" / "battle.py").write_text("# battle\n", encoding="utf-8")
 
         # Seed legacy pre-rebrand executables to confirm they are pruned cleanly
         (install / "engine").mkdir(parents=True, exist_ok=True)
@@ -139,6 +144,9 @@ def test_staged_update_apply_and_cleanup() -> None:
         assert (install / "assets" / "lang" / "en.json").read_text(encoding="utf-8") == '{"ok": true}\n'
         assert (install / "assets" / "credits.json").read_text(encoding="utf-8") == '{"entries": []}\n'
         assert (install / "scripts" / "nocturne_update.py").read_text(encoding="utf-8") == '# updated\n'
+        assert (install / "engine" / "plugins" / "ai_bridge.dll").read_bytes() == b"BRIDGE"
+        assert (install / "tools" / "ai_player" / "ai_player.cmd").is_file()
+        assert (install / "tools" / "ai_player" / "ai_player" / "battle.py").read_text(encoding="utf-8") == "# battle\n"
 
         # Missing required binary must cleanly return False
         (extract / "engine" / "nfg_psx.exe").unlink()

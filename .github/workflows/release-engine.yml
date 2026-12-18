@@ -51,7 +51,7 @@ jobs:
             bash scripts/fetch_wgpu.sh
           }
 
-      - name: Build nocturne_launcher, nfg_ps2, nfg_psx, nfg_texconv
+      - name: Build nocturne_launcher, nfg_ps2, nfg_psx, nfg_texconv, nocturne_ai_bridge
         shell: pwsh
         run: |
           . .\tools\portable\env.ps1
@@ -60,7 +60,7 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang++ `
             -DPS2_WGPU_DIR="$PWD/third_party/wgpu-native" `
             -DCMAKE_PREFIX_PATH="$PWD/third_party/sdl2"
-          ninja -j 2 -C build/engine nocturne_launcher nfg_ps2 nfg_psx nfg_texconv
+          ninja -j 2 -C build/engine nocturne_launcher nfg_ps2 nfg_psx nfg_texconv nocturne_ai_bridge
 
       - name: Package nocturne-engine-win64.zip & engine-manifest.json
         shell: pwsh
@@ -90,6 +90,17 @@ jobs:
             New-Item -ItemType Directory -Force -Path "$stage/scripts" | Out-Null
             Copy-Item "scripts/*.py" "$stage/scripts/" -Force
             if (Test-Path "scripts/portable.ps1") { Copy-Item "scripts/portable.ps1" "$stage/scripts/" -Force }
+          }
+          # AI Player bridge (our own code, no game data): the mod catalog copies it from engine/plugins into the
+          # NFG-AIPlayer mod, and tools/ai_player is the program that drives it.
+          $bridge = "build/engine/ai_player_game/mods/NFG-AIPlayer/plugins/ai_bridge.dll"
+          if (Test-Path $bridge) {
+            New-Item -ItemType Directory -Force -Path "$stage/engine/plugins" | Out-Null
+            Copy-Item $bridge "$stage/engine/plugins/ai_bridge.dll"
+            New-Item -ItemType Directory -Force -Path "$stage/tools" | Out-Null
+            robocopy "tools/ai_player" "$stage/tools/ai_player" *.py *.cmd *.md *.json /S /XD __pycache__ bridge /NFL /NDL /NJH /NJS | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw "robocopy tools/ai_player failed ($LASTEXITCODE)" }
+            $global:LASTEXITCODE = 0
           }
           if ("${{ github.ref_name }}" -eq "nightly") {
             Set-Content -Encoding UTF8 "$stage/launcher.ini" "update_channel = nightly"

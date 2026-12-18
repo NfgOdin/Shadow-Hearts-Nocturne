@@ -75,6 +75,29 @@
         "mod.json",
         "scripts/judgment_ring_assist.lua"
       ]
+    },
+    {
+      "id": "nfg_ai_player",
+      "folder": "NFG-AIPlayer",
+      "name": "AI Player Bridge [BETA]",
+      "version": "0.1.0",
+      "author": "NFG",
+      "game": "koudelka",
+      "install_scope": "game",
+      "channel": "nightly",
+      "coop_safe": false,
+      "pauses_achievements": true,
+      "optional": true,
+      "default_enabled": false,
+      "category": "Tools",
+      "description": "[BETA] Lets the AI Player program on this PC watch the game and hold controller 1, for auto-battles and the chess-style battle board. Does nothing on its own: run tools\\ai_player\\ai_player.cmd from the install folder. Needs allow_native_plugins = 1 in keys.ini. Achievements pause while it is on, and it is off in online co-op. Touch your controller to take over at any time. Nightly only.",
+      "repo_path": "tools/ai_player/mod",
+      "files": [
+        "mod.json"
+      ],
+      "install_files": {
+        "plugins/ai_bridge.dll": "engine/plugins/ai_bridge.dll"
+      }
     }
   ]
 }
