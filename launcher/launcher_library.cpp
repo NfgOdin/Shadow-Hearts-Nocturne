@@ -16,6 +16,24 @@
 namespace launcher {
 
 namespace {
+
+// "1915 • Strategy Guide": the year stays, the kind of book is in the player's language
+std::string library_tag(const LibraryItem &item) {
+    const std::string sep = " • ";
+    const std::size_t at = item.timeline_tag.find(sep);
+    std::string kind = at == std::string::npos ? item.timeline_tag : item.timeline_tag.substr(at + sep.size());
+    if (item.kind == LibraryKind::Manga && kind.rfind("Manga Vol. ", 0) == 0)
+        kind = nocturne::i18n::tr_fmt("launcher.library.tag_manga", "Manga Vol. {0}", {kind.substr(11)});
+    else if (item.kind == LibraryKind::StrategyGuide) kind = nocturne::i18n::tr("launcher.library.tag_guide", "Strategy Guide");
+    else if (item.kind == LibraryKind::Novel) kind = nocturne::i18n::tr("launcher.library.tag_novel", "Light Novel");
+    else if (item.kind == LibraryKind::Guidebook) kind = nocturne::i18n::tr("launcher.library.tag_guidebook", "Guidebook");
+    else if (item.kind == LibraryKind::Custom) kind = nocturne::i18n::tr("launcher.library.tag_custom", "Your Own Book");
+    return at == std::string::npos ? kind : item.timeline_tag.substr(0, at + sep.size()) + kind;
+}
+
+}  // namespace
+
+namespace {
 // The reader's page turning hint: the D-pad for a controller, otherwise the keys, the wheel and the page edges.
 std::string reader_turn_hint() {
     namespace pr = nocturne::prompts;
@@ -208,7 +226,7 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
     draw_button(rt, "lib_import_custom", D2D1::RectF(bx_bar, bar_y, bx_bar + b_w3, bar_y + 34.0f),
                 nocturne::i18n::tr("launcher.library.import_custom", "+ Import Custom Book"),
                 with_a(pal.accent, 0.22f), pal.accent, pal.text, false, [this]() {
-                    const auto picked = pick_book_file_dialog(L"Import Custom PDF or CBZ Book / Manga");
+                    const auto picked = pick_book_file_dialog(utf8_to_wide(nocturne::i18n::tr("launcher.dlg.book_custom", "Import Custom PDF or CBZ Book / Manga")));
                     if (!picked.empty()) {
                         std::string cid, msg;
                         if (import_custom_library_file(state_, picked, &cid, &msg)) {
@@ -231,7 +249,8 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
 
     // Strictly Categorized Tabs (Game Manuals live exclusively on each game's Home Hub)
     y += wrap_bar ? 96.0f : 58.0f;
-    const char *const kCats[4] = {"Manga", "Strategy Guides", "Novels & Lore", "Custom"};
+    const std::string kCats[4] = {nocturne::i18n::tr("launcher.library.cat_manga", "Manga"), nocturne::i18n::tr("launcher.library.cat_guides", "Strategy Guides"),
+                                  nocturne::i18n::tr("launcher.library.cat_novels", "Novels & Lore"), nocturne::i18n::tr("launcher.library.cat_custom", "Custom")};
     const auto matches_cat = [](LibraryKind k, int cat) -> bool {
         if (cat == 0) return k == LibraryKind::Manga;
         if (cat == 1) return k == LibraryKind::StrategyGuide;
@@ -290,8 +309,8 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
 
     if (filtered.empty()) {
         const std::string empty_msg = global_cfg_.library_hide_unshelved
-            ? "No shelved tomes yet. Turn 'Hide Unshelved' OFF to import Manga / Strategy Guides, or click '+ Import Custom Book'."
-            : "No custom tomes shelved yet. Click '+ Import Custom Book' above to add any PDF or CBZ.";
+            ? nocturne::i18n::tr("launcher.library.empty_hidden", "No books here yet. Turn Hide Unshelved off to import manga and guides, or add your own with + Import Custom Book.")
+            : nocturne::i18n::tr("launcher.library.empty_custom", "No books of your own yet. Click + Import Custom Book above to add any PDF or CBZ.");
         draw_text(rt, empty_msg,
                   fmt_body_, shelf_view, pal.text_dim, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         library_max_scroll_ = 0.0f;
@@ -444,7 +463,7 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                     rt->DrawLine(D2D1::Point2F(cx, cy - rad * 1.15f), D2D1::Point2F(cx, cy + rad * 1.15f), b, 1.2f);
                     rt->DrawLine(D2D1::Point2F(cx - rad * 1.15f, cy), D2D1::Point2F(cx + rad * 1.15f, cy), b, 1.2f);
                 }
-                draw_text(rt, ready ? "OPEN TO READ" : "UNSHELVED", fmt_pill_,
+                draw_text(rt, ready ? nocturne::i18n::tr("launcher.library.open_to_read", "OPEN TO READ") : nocturne::i18n::tr("launcher.library.unshelved", "NOT IMPORTED"), fmt_pill_,
                           D2D1::RectF(art_r.left + 6, art_r.bottom - 22, art_r.right - 6, art_r.bottom - 4),
                           ready ? pal.accent : pal.text_dim, DWRITE_TEXT_ALIGNMENT_CENTER);
             }
@@ -454,7 +473,7 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
 
             // Embossed gold title plate & metadata below the cover inset
             const float ty = art_r.bottom + 10.0f;
-            draw_text(rt, item.timeline_tag, fmt_pill_,
+            draw_text(rt, library_tag(item), fmt_pill_,
                       D2D1::RectF(fx0, ty, fx1, ty + 16.0f), pal.accent, DWRITE_TEXT_ALIGNMENT_CENTER);
             draw_text(rt, item.title, fmt_card_title_,
                       D2D1::RectF(fx0, ty + 18.0f, fx1, ty + 54.0f),
@@ -462,9 +481,9 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                       DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
 
             std::string status_txt;
-            if (!ready) status_txt = "Click to Import PDF / CBZ";
-            else if (item.total_pages > 0) status_txt = "Page " + std::to_string(item.last_page + 1) + " / " + std::to_string(item.total_pages);
-            else status_txt = "Ready  •  " + format_bytes(item.bytes);
+            if (!ready) status_txt = nocturne::i18n::tr("launcher.library.click_import", "Click to Import PDF / CBZ");
+            else if (item.total_pages > 0) status_txt = nocturne::i18n::tr_fmt("launcher.reader.page_of", "Page {0} / {1}", {std::to_string(item.last_page + 1), std::to_string(item.total_pages)});
+            else status_txt = nocturne::i18n::tr("launcher.library.ready", "Ready") + "  •  " + format_bytes(item.bytes);
             draw_text(rt, status_txt, fmt_small_,
                       D2D1::RectF(fx0, tr.bottom - (ready ? 58.0f : 36.0f), fx1, tr.bottom - (ready ? 38.0f : 14.0f)),
                       ready ? pal.good : pal.text_dim, DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -476,7 +495,7 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                 if (ready) {
                     open_library_reader(item_id);
                 } else {
-                    const auto picked = pick_book_file_dialog(L"Import PDF or CBZ Tome into Library");
+                    const auto picked = pick_book_file_dialog(utf8_to_wide(nocturne::i18n::tr("launcher.dlg.book_shelf", "Import PDF or CBZ Tome into Library")));
                     if (!picked.empty()) {
                         std::string msg;
                         if (import_library_file(state_, item_id, picked, &msg)) {
@@ -493,8 +512,8 @@ void LauncherApp::render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const 
                 const float btn_y = tr.bottom - 34.0f;
                 const float half_b = (fw_in - 8.0f) * 0.5f;
                 draw_button(rt, "lib_rep_" + item_id, D2D1::RectF(fx0, btn_y, fx0 + half_b, btn_y + 24.0f),
-                            "Swap", col_rgba(22, 14, 16, 0.85f), pal.border, pal.text_dim, false, [this, item_id]() {
-                                const auto picked = pick_book_file_dialog(L"Select Replacement PDF or CBZ File");
+                            nocturne::i18n::tr("launcher.library.swap", "Swap"), col_rgba(22, 14, 16, 0.85f), pal.border, pal.text_dim, false, [this, item_id]() {
+                                const auto picked = pick_book_file_dialog(utf8_to_wide(nocturne::i18n::tr("launcher.dlg.book_swap", "Select Replacement PDF or CBZ File")));
                                 if (!picked.empty()) {
                                     std::string msg;
                                     import_library_file(state_, item_id, picked, &msg);
@@ -566,17 +585,16 @@ void LauncherApp::render_reader_overlay(ID2D1RenderTarget *rt, float w, float h,
     std::string page_lbl;
     if (total > 0) {
         if (reader_spread_ && reader_page_ + 1 < total) {
-            page_lbl = "Pages " + std::to_string(reader_page_ + 1) + "-" + std::to_string(reader_page_ + 2) +
-                       " / " + std::to_string(total);
+            page_lbl = nocturne::i18n::tr_fmt("launcher.reader.pages_of", "Pages {0}-{1} / {2}", {std::to_string(reader_page_ + 1), std::to_string(reader_page_ + 2), std::to_string(total)});
         } else {
-            page_lbl = "Page " + std::to_string(reader_page_ + 1) + " / " + std::to_string(total);
+            page_lbl = nocturne::i18n::tr_fmt("launcher.reader.page_of", "Page {0} / {1}", {std::to_string(reader_page_ + 1), std::to_string(total)});
         }
     } else {
-        page_lbl = "Opening tome...";
+        page_lbl = nocturne::i18n::tr("launcher.reader.opening", "Opening the book...");
     }
 
     draw_text(rt, reader_title_, fmt_card_title_, D2D1::RectF(16, 6, w - 664.0f, 26), pal.accent);
-    draw_text(rt, page_lbl + "   •   " + (reader_rtl_ ? "RTL (Manga)" : "LTR (Book)") +
+    draw_text(rt, page_lbl + "   •   " + (reader_rtl_ ? nocturne::i18n::tr("launcher.reader.rtl", "Right to left (manga)") : nocturne::i18n::tr("launcher.reader.ltr", "Left to right")) +
                   "   •   " + reader_turn_hint(),
               fmt_small_, D2D1::RectF(16, 26, w - 664.0f, 46), pal.text_dim);
 
@@ -588,9 +606,9 @@ void LauncherApp::render_reader_overlay(ID2D1RenderTarget *rt, float w, float h,
         bx += bw + 6.0f;
     };
 
-    bar_btn("rdr_prev", 50, "Prev", false, [this]() { reader_turn_page(-1); });
-    bar_btn("rdr_next", 50, "Next", false, [this]() { reader_turn_page(+1); });
-    bar_btn("rdr_spread", 74, reader_spread_ ? "2-Page" : "1-Page", reader_spread_, [this]() {
+    bar_btn("rdr_prev", 50, nocturne::i18n::tr("launcher.reader.prev", "Prev"), false, [this]() { reader_turn_page(-1); });
+    bar_btn("rdr_next", 50, nocturne::i18n::tr("launcher.reader.next", "Next"), false, [this]() { reader_turn_page(+1); });
+    bar_btn("rdr_spread", 74, reader_spread_ ? nocturne::i18n::tr("launcher.reader.two_page", "2-Page") : nocturne::i18n::tr("launcher.reader.one_page", "1-Page"), reader_spread_, [this]() {
         reader_spread_ = !reader_spread_;
         reader_pan_x_ = reader_pan_y_ = 0.0f;
         library_reader_.ensure_pages(reader_page_, reader_spread_ ? 4 : 3);
@@ -600,18 +618,18 @@ void LauncherApp::render_reader_overlay(ID2D1RenderTarget *rt, float w, float h,
         reader_rtl_ = !reader_rtl_;
         save_library_progress(state_.paths.library_dir, reader_item_id_, reader_page_, library_reader_.page_count(), reader_spread_, reader_rtl_);
     });
-    static const char *const kZoomLbls[4] = {"Fit", "125%", "150%", "200%"};
+    const std::string kZoomLbls[4] = {nocturne::i18n::tr("launcher.reader.fit", "Fit"), "125%", "150%", "200%"};
     static constexpr float kZoomVals[4] = {1.0f, 1.25f, 1.50f, 2.0f};
-    bar_btn("rdr_zoom", 72, std::string("Z: ") + kZoomLbls[reader_zoom_idx_], reader_zoom_idx_ > 0, [this]() {
+    bar_btn("rdr_zoom", 72, kZoomLbls[reader_zoom_idx_], reader_zoom_idx_ > 0, [this]() {
         reader_zoom_idx_ = (reader_zoom_idx_ + 1) % 4;
         if (reader_zoom_idx_ == 0) reader_pan_x_ = reader_pan_y_ = 0.0f;
     });
-    bar_btn("rdr_anim", 86, global_cfg_.library_animations ? "Anim: ON" : "Anim: OFF", global_cfg_.library_animations, [this]() {
+    bar_btn("rdr_anim", 86, global_cfg_.library_animations ? nocturne::i18n::tr("launcher.library.anim_on", "Anim: ON") : nocturne::i18n::tr("launcher.library.anim_off", "Anim: OFF"), global_cfg_.library_animations, [this]() {
         global_cfg_.library_animations = !global_cfg_.library_animations;
         if (!global_cfg_.library_animations) reader_flipping_ = false;
         persist_global_config();
     });
-    bar_btn("rdr_ext", 104, "Open External", false, [this]() {
+    bar_btn("rdr_ext", 104, nocturne::i18n::tr("launcher.reader.open_external", "Open External"), false, [this]() {
         ShellExecuteW(nullptr, L"open", reader_file_path_.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     });
     {
@@ -638,7 +656,7 @@ void LauncherApp::render_reader_overlay(ID2D1RenderTarget *rt, float w, float h,
     const auto path2 = (p_second >= 0) ? library_reader_.page_image_path(p_second) : std::filesystem::path{};
 
     if (path1.empty()) {
-        draw_text(rt, "Rendering page " + std::to_string(reader_page_ + 1) + "...",
+        draw_text(rt, nocturne::i18n::tr_fmt("launcher.reader.rendering", "Drawing page {0}...", {std::to_string(reader_page_ + 1)}),
                   fmt_h2_, vp, pal.accent, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         return;
     }
@@ -646,7 +664,7 @@ void LauncherApp::render_reader_overlay(ID2D1RenderTarget *rt, float w, float h,
     ID2D1Bitmap *bmp1 = load_bitmap_cached(rt, path1, 1600, 1600);
     ID2D1Bitmap *bmp2 = !path2.empty() ? load_bitmap_cached(rt, path2, 1600, 1600) : nullptr;
     if (!bmp1) {
-        draw_text(rt, "Could not decode page image (" + path1.filename().string() + ") — try Open External.",
+        draw_text(rt, nocturne::i18n::tr_fmt("launcher.reader.bad_page", "This page could not be shown ({0}). Try Open External.", {path1.filename().string()}),
                   fmt_h2_, vp, pal.warn, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         return;
     }

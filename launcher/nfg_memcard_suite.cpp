@@ -43,7 +43,7 @@ bool read_all_bytes(const fs::path &p, std::vector<std::uint8_t> &out, std::stri
     }
     const auto sz = ifs.tellg();
     if (sz < 0) {
-        if (err) *err = "Could not determine size of: " + p.string();
+        if (err) *err = nocturne::i18n::tr_fmt("launcher.mc.err_read", "Could not read {0}", {p.filename().string()});
         return false;
     }
     // Every file the suite reads (a whole card, .gme, .mcs, .psu or a file of a folder save) fits in one 8 MB PS2 card.
@@ -56,7 +56,7 @@ bool read_all_bytes(const fs::path &p, std::vector<std::uint8_t> &out, std::stri
     out.resize(static_cast<std::size_t>(sz));
     ifs.seekg(0, std::ios::beg);
     if (sz > 0 && !ifs.read(reinterpret_cast<char *>(out.data()), sz)) {
-        if (err) *err = "Failed to read file: " + p.string();
+        if (err) *err = nocturne::i18n::tr_fmt("launcher.mc.err_read", "Could not read {0}", {p.filename().string()});
         return false;
     }
     return true;
@@ -68,7 +68,7 @@ bool backup_existing_card(const fs::path &card_path, const fs::path &backups_dir
     if (backups_dir.empty()) return true;
     fs::create_directories(backups_dir, ec);
     if (ec) {
-        if (err) *err = "Aborted: could not create backups folder (" + ec.message() + ")";
+        if (err) *err = nocturne::i18n::tr_fmt("launcher.mc.err_backup", "Nothing was changed, because the backup could not be made ({0})", {ec.message()});
         return false;
     }
     const std::time_t now_t = std::time(nullptr);
@@ -88,7 +88,7 @@ bool backup_existing_card(const fs::path &card_path, const fs::path &backups_dir
     }
     fs::copy_file(card_path, dst, fs::copy_options::overwrite_existing, ec);
     if (ec) {
-        if (err) *err = "Aborted: failed to back up existing memory card (" + ec.message() + ")";
+        if (err) *err = nocturne::i18n::tr_fmt("launcher.mc.err_backup", "Nothing was changed, because the backup could not be made ({0})", {ec.message()});
         return false;
     }
     return true;
@@ -101,7 +101,7 @@ bool atomic_write_bytes(const fs::path &dst, const std::uint8_t *data, std::size
     {
         std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
         if (!ofs.is_open()) {
-            if (err) *err = "Could not open temp file for writing: " + tmp.string();
+            if (err) *err = nocturne::i18n::tr_fmt("launcher.mc.err_write", "Could not write {0}", {tmp.filename().string()});
             return false;
         }
         if (size > 0) {
@@ -109,7 +109,7 @@ bool atomic_write_bytes(const fs::path &dst, const std::uint8_t *data, std::size
         }
         ofs.flush();
         if (!ofs.good()) {
-            if (err) *err = "Failed writing temp file: " + tmp.string();
+            if (err) *err = nocturne::i18n::tr_fmt("launcher.mc.err_write", "Could not write {0}", {tmp.filename().string()});
             return false;
         }
     }
@@ -117,14 +117,14 @@ bool atomic_write_bytes(const fs::path &dst, const std::uint8_t *data, std::size
     if (!MoveFileExW(tmp.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         const DWORD we = GetLastError();
         fs::remove(tmp, ec);
-        if (err) *err = "Failed to replace target file (Win32 error " + std::to_string(we) + ")";
+        if (err) *err = nocturne::i18n::tr_fmt("launcher.mc.err_write", "Could not write {0}", {dst.filename().string() + " (Win32 " + std::to_string(we) + ")"});
         return false;
     }
 #else
     fs::rename(tmp, dst, ec);
     if (ec) {
         fs::remove(tmp, ec);
-        if (err) *err = "Failed to replace target file: " + ec.message();
+        if (err) *err = nocturne::i18n::tr_fmt("launcher.mc.err_write", "Could not write {0}", {dst.filename().string() + " (" + ec.message() + ")"});
         return false;
     }
 #endif
@@ -332,14 +332,14 @@ struct Ps2CardImage {
         if (!verify_ps2_card_ecc(bytes.data(), bytes.size(), err)) return false;
         raw = std::move(bytes);
         if (std::memcmp(raw.data(), kPs2Magic, sizeof(kPs2Magic)) != 0) {
-            if (err) *err = "Not a formatted PS2 Memory Card (missing Sony PS2 superblock)";
+            if (err) *err = nocturne::i18n::tr("launcher.mc.err_ps2_format", "This is not a formatted PS2 memory card");
             return false;
         }
         const std::uint16_t page_len = rd16(raw.data() + 0x28);
         const std::uint16_t ppc = rd16(raw.data() + 0x2A);
         const std::uint32_t cpc = rd32(raw.data() + 0x30);
         if (page_len != 512u || ppc != 2u || cpc != 8192u) {
-            if (err) *err = "Unsupported PS2 Memory Card geometry (only standard 8 MB cards supported)";
+            if (err) *err = nocturne::i18n::tr("launcher.mc.err_ps2_size", "Only standard 8 MB PS2 memory cards are supported");
             return false;
         }
         alloc_offset = rd32(raw.data() + 0x34);
@@ -347,7 +347,7 @@ struct Ps2CardImage {
         rootdir_cluster = rd32(raw.data() + 0x3C);
         for (int i = 0; i < 32; ++i) ifc_list[i] = rd32(raw.data() + 0x50 + i * 4);
         if (alloc_offset >= kPs2TotalClusters || alloc_end == 0 || alloc_offset + alloc_end > kPs2TotalClusters) {
-            if (err) *err = "Corrupted PS2 superblock alloc bounds";
+            if (err) *err = nocturne::i18n::tr("launcher.mc.err_ps2_damaged", "This PS2 memory card is damaged");
             return false;
         }
         return true;
@@ -607,7 +607,7 @@ struct Ps2CardImage {
                          std::string *err) {
         if (dir_name.empty() || dir_name.size() > 31u || dir_name == "." || dir_name == ".." ||
             dir_name.find('/') != std::string::npos || dir_name.find('\\') != std::string::npos) {
-            if (err) *err = "Invalid PS2 save directory name: " + dir_name;
+            if (err) *err = nocturne::i18n::tr_fmt("launcher.mc.err_name", "This is not a valid PS2 save name: {0}", {dir_name});
             return false;
         }
         // Remove existing directory with same name first so we reclaim its clusters cleanly
@@ -620,8 +620,7 @@ struct Ps2CardImage {
         }
         need_clusters += 1u;  // potential root dir growth
         if (count_free_clusters() < need_clusters) {
-            if (err) *err = "Not enough free space on PS2 Memory Card (need " + std::to_string(need_clusters) +
-                            " KB, only " + std::to_string(count_free_clusters()) + " KB free)";
+            if (err) *err = nocturne::i18n::tr_fmt("launcher.mc.err_space", "Not enough free space on the PS2 memory card (needs {0} KB, {1} KB free)", {std::to_string(need_clusters), std::to_string(count_free_clusters())});
             return false;
         }
 
@@ -663,7 +662,7 @@ struct Ps2CardImage {
         for (const auto &f : files) {
             std::uint32_t fcluster = 0xFFFFFFFFu;
             if (!write_file_data(f.data.data(), f.data.size(), fcluster)) {
-                if (err) *err = "Failed allocating clusters for file: " + f.name;
+                if (err) *err = nocturne::i18n::tr("launcher.mc.err_dir", "The save could not be written to the memory card. The card was not changed.");
                 return false;
             }
             Ps2DirEntry fe;
@@ -685,12 +684,12 @@ struct Ps2CardImage {
         std::vector<std::uint32_t> sub_chain;
         const std::uint32_t sub_need = static_cast<std::uint32_t>((sub.size() + 1u) / 2u);
         if (!alloc_chain(sub_need, sub_chain)) {
-            if (err) *err = "Failed allocating PS2 directory clusters";
+            if (err) *err = nocturne::i18n::tr("launcher.mc.err_dir", "The save could not be written to the memory card. The card was not changed.");
             return false;
         }
         sub_cluster = sub_chain.front();
         if (!write_dir_entries(sub_cluster, sub)) {
-            if (err) *err = "Failed writing PS2 directory entries";
+            if (err) *err = nocturne::i18n::tr("launcher.mc.err_dir", "The save could not be written to the memory card. The card was not changed.");
             return false;
         }
 
@@ -706,7 +705,7 @@ struct Ps2CardImage {
 
         std::uint32_t rc = rootdir_cluster;
         if (!write_dir_entries(rc, root)) {
-            if (err) *err = "Failed updating PS2 root directory";
+            if (err) *err = nocturne::i18n::tr("launcher.mc.err_dir", "The save could not be written to the memory card. The card was not changed.");
             return false;
         }
         return true;
@@ -747,7 +746,7 @@ Ps1CardSummary inspect_ps1_card(const fs::path &card_path) {
     std::vector<std::uint8_t> data;
     if (!read_all_bytes(card_path, data, &res.error)) return res;
     if (data.size() != kPs1CardBytes || data[0] != 'M' || data[1] != 'C') {
-        res.error = "Invalid PS1 Memory Card (expected 131,072 bytes with 'MC' header)";
+        res.error = nocturne::i18n::tr("launcher.mc.err_ps1_format", "This is not a PS1 memory card");
         return res;
     }
     res.valid = true;

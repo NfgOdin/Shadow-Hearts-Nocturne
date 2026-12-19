@@ -1,6 +1,8 @@
 // Written by NFG.
 #pragma once
 
+#include "../host/i18n.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -20,26 +22,26 @@ enum class DojoMode : int {
     Count = 6
 };
 
-inline const char *dojo_mode_name(DojoMode m) {
+inline std::string dojo_mode_name(DojoMode m) {
     switch (m) {
-    case DojoMode::Standard:   return "Standard (3-Hit)";
-    case DojoMode::Tight:      return "Tight (Technical)";
-    case DojoMode::Blind:      return "Blind Ring";
-    case DojoMode::Fake:       return "Fake (Modulated)";
-    case DojoMode::Gamble:     return "Gamble / Lottery";
-    case DojoMode::RelayCombo: return "Relay Combo";
-    default:                   return "Standard";
+    case DojoMode::Standard:   return nocturne::i18n::tr("launcher.dojo.m_standard", "Standard (3 hits)");
+    case DojoMode::Tight:      return nocturne::i18n::tr("launcher.dojo.m_tight", "Tight");
+    case DojoMode::Blind:      return nocturne::i18n::tr("launcher.dojo.m_blind", "Blind Ring");
+    case DojoMode::Fake:       return nocturne::i18n::tr("launcher.dojo.m_fake", "Fake (changing speed)");
+    case DojoMode::Gamble:     return nocturne::i18n::tr("launcher.dojo.m_gamble", "Gamble");
+    case DojoMode::RelayCombo: return nocturne::i18n::tr("launcher.dojo.m_relay", "Relay Combo");
+    default:                   return {};
     }
 }
 
-inline const char *dojo_mode_desc(DojoMode m) {
+inline std::string dojo_mode_desc(DojoMode m) {
     switch (m) {
-    case DojoMode::Standard:   return "Classic 3-wedge Shadow Hearts attack ring. Land crimson trailing edges for Perfect Strikes.";
-    case DojoMode::Tight:      return "Narrower hit & strike areas with faster needle velocity — simulates Technical Ring / Mind's Eye.";
-    case DojoMode::Blind:      return "Hit wedges fade away once the needle passes 95 deg. Pure rhythm and muscle memory.";
-    case DojoMode::Fake:       return "Needle subtly accelerates and decelerates mid-sweep to test nerves under pressure.";
-    case DojoMode::Gamble:     return "Single razor-thin high-stakes strike wedge (Lottery / Gamble Ring practice).";
-    case DojoMode::RelayCombo: return "Back-to-back combo sweeps that speed up each chain — ideal for SH2/SH3 & Co-op Relay Combos.";
+    case DojoMode::Standard:   return nocturne::i18n::tr("launcher.dojo.d_standard", "The classic ring with 3 hit areas. Stop on the red edge for a Perfect Strike.");
+    case DojoMode::Tight:      return nocturne::i18n::tr("launcher.dojo.d_tight", "Narrower areas and a faster needle, like the Technical Ring or the Mind's Eye.");
+    case DojoMode::Blind:      return nocturne::i18n::tr("launcher.dojo.d_blind", "The areas fade away early in the turn. Pure rhythm.");
+    case DojoMode::Fake:       return nocturne::i18n::tr("launcher.dojo.d_fake", "The needle speeds up and slows down during the turn.");
+    case DojoMode::Gamble:     return nocturne::i18n::tr("launcher.dojo.d_gamble", "One very thin strike area, as in the Lottery and the Gamble ring.");
+    case DojoMode::RelayCombo: return nocturne::i18n::tr("launcher.dojo.d_relay", "One turn after another, faster each time. Good practice for combos.");
     default:                   return "";
     }
 }
@@ -90,7 +92,7 @@ public:
         combo_chain_ = 0;
         history_.clear();
         last_grade_ = DojoGrade::None;
-        last_label_ = "Press SPACE, Click, or Gamepad A to spin the Judgment Ring";
+        last_label_.clear();
     }
 
     void update(float dt_sec) {
@@ -183,7 +185,10 @@ public:
 
     DojoGrade last_grade() const { return last_grade_; }
     float last_delta_ms() const { return last_delta_ms_; }
-    const std::string &last_label() const { return last_label_; }
+    // The last strike in words; before the first one, how to start
+    std::string last_label() const {
+        return last_label_.empty() ? nocturne::i18n::tr("launcher.dojo.start_hint", "Press SPACE, Click, or Gamepad A to spin the Judgment Ring") : last_label_;
+    }
 
     int attempts() const { return attempts_; }
     int hits() const { return hits_; }
@@ -269,21 +274,22 @@ private:
             ++perfect_streak_;
             if (streak_ > best_streak_) best_streak_ = streak_;
             if (perfect_streak_ > best_perfect_streak_) best_perfect_streak_ = perfect_streak_;
-            std::snprintf(buf, sizeof(buf), "PERFECT STRIKE!  (%+.1f ms)", static_cast<double>(delta_ms));
+            std::snprintf(buf, sizeof(buf), "  (%+.1f ms)", static_cast<double>(delta_ms));
+            last_label_ = nocturne::i18n::tr("launcher.dojo.perfect", "PERFECT STRIKE!") + buf;
         } else if (g == DojoGrade::Hit) {
             ++hits_;
             ++streak_;
             perfect_streak_ = 0;
             if (streak_ > best_streak_) best_streak_ = streak_;
-            std::snprintf(buf, sizeof(buf), "STRIKE HIT  (%.1f ms EARLY)", static_cast<double>(-delta_ms));
+            std::snprintf(buf, sizeof(buf), "  (%+.1f ms)", static_cast<double>(delta_ms));
+            last_label_ = nocturne::i18n::tr("launcher.dojo.hit", "STRIKE HIT") + buf;
         } else {
             ++misses_;
             streak_ = 0;
             perfect_streak_ = 0;
-            std::snprintf(buf, sizeof(buf), "RING MISS  (%+.1f ms %s)",
-                          static_cast<double>(delta_ms), delta_ms < 0.0f ? "EARLY" : "LATE");
+            std::snprintf(buf, sizeof(buf), "  (%+.1f ms)", static_cast<double>(delta_ms));
+            last_label_ = nocturne::i18n::tr("launcher.dojo.miss", "RING MISS") + buf;
         }
-        last_label_ = buf;
     }
 
     DojoMode mode_ = DojoMode::Standard;
@@ -295,7 +301,7 @@ private:
 
     DojoGrade last_grade_ = DojoGrade::None;
     float last_delta_ms_ = 0.0f;
-    std::string last_label_ = "Press SPACE, Click, or Gamepad A to spin the Judgment Ring";
+    std::string last_label_;
 
     int attempts_ = 0;
     int hits_ = 0;

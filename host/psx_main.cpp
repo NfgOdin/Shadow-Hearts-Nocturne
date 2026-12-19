@@ -782,12 +782,12 @@ int main(int argc, char **argv) {
     if (load_state_arg.empty() && !load_slot_arg.empty()) {
         if (load_slot_arg == "auto" || load_slot_arg == "autosave") {
             load_state_arg = (states_dir / "autosave.state").string();
-            startup_toast = "Loaded Autosave";
+            startup_toast = nocturne::i18n::tr("toast.loaded_auto", "Autosave loaded");
         } else {
             const int s = std::clamp(std::atoi(load_slot_arg.c_str()), 0, 9);
             cfg.save_slot = s;
             load_state_arg = (states_dir / ("slot_" + std::to_string(s) + ".state")).string();
-            startup_toast = "Loaded State from Slot " + std::to_string(s);
+            startup_toast = nocturne::i18n::tr_fmt("toast.loaded_slot", "Slot {0} loaded", {std::to_string(s)});
         }
     }
     if (!load_state_arg.empty()) {
@@ -2218,7 +2218,7 @@ int main(int argc, char **argv) {
                     show_toast(nocturne::i18n::tr_fmt("toast.bug_saved", "Bug Snapshot saved: bug_reports/{0}.md", {stem}));
                 } else {
                     qm.open_bug_snapshot_result(false, "", "", false,
-                        "Could not write to bug_reports/ folder — check folder permissions.");
+                        nocturne::i18n::tr("qm.bug.write_failed", "Could not write to the bug_reports/ folder."));
                     kdl_chimes.trigger(ui_chimes::Kind::Trouble);
                     show_toast(nocturne::i18n::tr("qm.bug.write_failed", "Could not write to the bug_reports/ folder."));
                 }
@@ -2430,8 +2430,8 @@ int main(int argc, char **argv) {
         if (capturing_key_row >= 0) {
             v.key_note = (capturing_key_row == kPsxQuickSaveKbRow || capturing_key_row == kPsxQuickLoadKbRow ||
                           capturing_key_row == kPsxRewindKbRow)
-                ? "Press any key or chord (Backspace/Del to clear, Esc to cancel)..."
-                : "Press a new key to bind (Esc to cancel)...";
+                ? nocturne::i18n::tr("qm.keys.press_chord", "Press key or chord... (Backspace/Del clears, Esc cancels)")
+                : nocturne::i18n::tr("qm.keys.press_key", "Press any key or mouse button... (Esc cancels)");
         }
         // Achievements page
         qm_ach_entries = kdl_list.entries();
@@ -2446,7 +2446,7 @@ int main(int argc, char **argv) {
         // Same rule and wording as the PS2 page: what kdl_ra->frame() is told to pause on.
         v.ach_paused = kdl_mod_engine.achievements_paused() || kdl_cheat_engine.achievements_paused() || kdl_no_battles_on();
         v.ach_paused_by = kdl_no_battles_on() ? nocturne::i18n::tr("qm.ps1.no_battles", "No Random Battles")
-                        : kdl_cheat_engine.achievements_paused() ? ("Cheats: " + kdl_cheat_engine.active_summary())
+                        : kdl_cheat_engine.achievements_paused() ? (nocturne::i18n::tr("launcher.mods.tab_cheats", "Cheats") + ": " + kdl_cheat_engine.active_summary())
                         : kdl_mod_engine.achievements_paused_by();
         // Mods page
         v.mod_rows.reserve(kdl_installed_mods.size());
@@ -3753,8 +3753,8 @@ int main(int argc, char **argv) {
                 sound_pipe.set_paused(true);
                 SDL_ShowSimpleMessageBox(
                     SDL_MESSAGEBOX_INFORMATION,
-                    "Co-op Session Ended",
-                    "Host ended the co-op session.\nReturning to the Shadow Hearts: Nocturne Launcher.",
+                    nocturne::i18n::tr("coop.ended_title", "Co-op Session Ended").c_str(),
+                    nocturne::i18n::tr("coop.ended_body", "The host ended the co-op session.\nReturning to the Shadow Hearts: Nocturne Launcher.").c_str(),
                     window);
                 coop_session.stop();
                 running = false;
@@ -4289,7 +4289,7 @@ int main(int argc, char **argv) {
                         const auto drop = kdl_cards.roll_single_card(
                             cards::SeriesGame::Koudelka, 1, "Achievement: " + u, {}, trophy_cat, false);
                         if (const auto *def = cards::find_card_def(drop.card_id)) {
-                            show_toast(nocturne::i18n::tr_fmt("toast.card_earned", "Soul Tarot earned! [{0}] {1}", {cards::variant_label(drop.rarity, drop.foil), def->name}));
+                            show_toast(nocturne::i18n::tr_fmt("toast.card_earned", "Soul Tarot earned! [{0}] {1}", {card_text::tier_label(drop.rarity, drop.foil), def->name}));
                         }
                     }
                 }
@@ -4321,7 +4321,7 @@ int main(int argc, char **argv) {
                                 cards::SeriesGame::Koudelka, is_boss ? 2 : 0,
                                 is_boss ? "Boss Victory" : "Battle Drop", {}, bcat, is_boss);
                             if (const auto *def = cards::find_card_def(drop.card_id)) {
-                                show_toast(nocturne::i18n::tr_fmt("toast.card_drop", "Soul Tarot card found! [{0}] {1}", {cards::variant_label(drop.rarity, drop.foil), def->name}));
+                                show_toast(nocturne::i18n::tr_fmt("toast.card_drop", "Soul Tarot card found! [{0}] {1}", {card_text::tier_label(drop.rarity, drop.foil), def->name}));
                             }
                         }
                     } else if (cur_exp < kdl_prev_total_exp) {
@@ -4348,7 +4348,7 @@ int main(int argc, char **argv) {
                                 cards::SeriesGame::Koudelka, pk.luck_tier,
                                 "Hidden Pickup: " + pk.area_name, pk.fixed_card_id);
                             if (const auto *def = cards::find_card_def(drop.card_id)) {
-                                show_toast(nocturne::i18n::tr_fmt("toast.card_hidden", "Hidden card found! [{0}] {1}", {cards::variant_label(drop.rarity, drop.foil), def->name}));
+                                show_toast(nocturne::i18n::tr_fmt("toast.card_hidden", "Hidden card found! [{0}] {1}", {card_text::tier_label(drop.rarity, drop.foil), def->name}));
                             }
                             break;
                         }

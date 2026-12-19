@@ -129,7 +129,7 @@ void LauncherApp::send_coop_lobby_chat() {
     coop_net_.send_chat_message(msg);
     coop::ChatLine ln;
     ln.sender_slot = coop_net_.local_slot();
-    ln.sender_name = global_cfg_.coop_player_name.empty() ? "You" : global_cfg_.coop_player_name;
+    ln.sender_name = global_cfg_.coop_player_name.empty() ? nocturne::i18n::tr("coop.you", "You") : global_cfg_.coop_player_name;
     ln.text = msg;
     ln.received_ms = coop::steady_now_ms();
     coop_lobby_chat_.push_back(std::move(ln));
@@ -251,7 +251,7 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
         : (nocturne::i18n::tr_fmt("launcher.coop.subtitle",
                "{0}  •  Up to {1} Players  •  0 ms Local Judgment Ring  •  Isolated Auto-Mirrored Co-op Saves",
                {std::string(prof.full_title), std::to_string(max_p)}) +
-           "  •  [BETA - PS2 Unverified]");
+           "  •  " + nocturne::i18n::tr("launcher.coop.ps2_unverified", "[BETA - PS2 Unverified]"));
     draw_text(rt, coop_sub, fmt_small_, D2D1::RectF(x0, y, x1, y + 20.0f), pal.text_dim);
     y += 28.0f;
 
@@ -375,8 +375,7 @@ void LauncherApp::render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, con
                      }
                  });
     } else {
-        const std::string code_lbl = "Code: " + coop::format_room_code_pretty(coop_net_.room_code()) +
-                                     "  (Port " + std::to_string(coop_net_.local_port()) + ")";
+        const std::string code_lbl = nocturne::i18n::tr_fmt("launcher.coop.code_port", "Code: {0}  (Port {1})", {coop::format_room_code_pretty(coop_net_.room_code()), std::to_string(coop_net_.local_port())});
         coop_btn("coop_copy_code", code_lbl, D2D1::RectF(x0 + 16, conn_btn_y, x0 + 16 + btn_w, conn_btn_y + conn_btn_h), false,
                  [this]() {
                      const std::string code = coop_net_.room_code();

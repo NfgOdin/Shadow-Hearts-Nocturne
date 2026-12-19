@@ -3077,7 +3077,7 @@ void Menu::draw_achievements(int window_width, int window_height, const Values &
                 const auto &thumb = lookup_ach_thumb(e.id, e.title, std::string(), iw - 8, img_h);
                 if (thumb.ok && !thumb.rgba.empty() && thumb.w > 0 && thumb.h > 0) {
                     ui_draw::draw_text(surf, ix, iy, ui_draw::FontStyle::Sans, spx(11.5f, 9), true,
-                                       "CAPTURED MOMENT", ui_draw::rgba(216, 186, 118, 235), false);
+                                       nocturne::i18n::tr("qm.ach.captured", "CAPTURED MOMENT"), ui_draw::rgba(216, 186, 118, 235), false);
                     const int fy = iy + spx(18.0f, 13);
                     const int fw = std::min(iw, thumb.w + 6);
                     const int fh = std::min(rem_h - spx(20.0f, 14), thumb.h + 6);
@@ -3120,7 +3120,7 @@ void Menu::draw_achievements(int window_width, int window_height, const Values &
         }
     } else {
         ui_draw::draw_text(surf, ix, iy + spx(20.0f, 12), ui_draw::FontStyle::Serif, spx(16.0f, 12), false,
-                           "Select an achievement to inspect.", ui_draw::rgba(176, 182, 204, 230), false);
+                           nocturne::i18n::tr("qm.ach.select", "Select an achievement to see it here."), ui_draw::rgba(176, 182, 204, 230), false);
     }
 
     // -------------------------------------------------------------------------
@@ -3680,10 +3680,10 @@ void Menu::draw_bug_snapshot_done(int window_width, int window_height, Picture &
         if (bug_ok_) {
             if (i == 0) {
                 lbl = nocturne::i18n::tr("qm.bug.open_folder", "Open bug_reports Folder in Explorer");
-                sub = "Highlights the saved .md & .png";
+                sub = nocturne::i18n::tr("qm.bug.open_folder_sub", "Shows the saved .md and .png");
             } else if (i == 1) {
                 lbl = nocturne::i18n::tr("qm.bug.open_github", "Open GitHub Bug Report Form");
-                sub = "Opens browser (report is in your clipboard)";
+                sub = nocturne::i18n::tr("qm.bug.open_github_sub", "Opens your browser (the report is in your clipboard)");
             } else {
                 lbl = nocturne::i18n::tr("qm.bug.done", "Done — Back to Menu");
             }
@@ -3791,13 +3791,15 @@ void Menu::draw_photo_mode_bar(int window_width, int window_height, float zoom, 
     ui_draw::Surface surf(out.rgba.data(), bar_w, bar_h);
     draw_nocturne_panel(surf, bar_w, bar_h, sc);
 
-    char stat_buf[256];
+    char stat_buf[512];
     std::snprintf(stat_buf, sizeof stat_buf,
-                  "PHOTO MODE  •  %s  •  2D HUD: %s  •  Zoom: %.2fx  •  Tilt: %+.1f deg  •  Pan: (%+.2f, %+.2f)",
-                  frozen ? "FROZEN" : "LIVE",
-                  hud_hidden ? "HIDDEN" : "SHOWN",
-                  static_cast<double>(zoom),
-                  static_cast<double>(roll_deg),
+                  "%s  •  %s  •  %s  •  %s: %.2fx  •  %s: %+.1f°  •  %s: (%+.2f, %+.2f)",
+                  nocturne::i18n::tr("photo.bar_title", "PHOTO MODE").c_str(),
+                  (frozen ? nocturne::i18n::tr("photo.bar_frozen", "FROZEN") : nocturne::i18n::tr("photo.bar_live", "LIVE")).c_str(),
+                  (hud_hidden ? nocturne::i18n::tr("photo.bar_hud_off", "2D HUD: HIDDEN") : nocturne::i18n::tr("photo.bar_hud_on", "2D HUD: SHOWN")).c_str(),
+                  nocturne::i18n::tr("photo.bar_zoom", "Zoom").c_str(), static_cast<double>(zoom),
+                  nocturne::i18n::tr("photo.bar_tilt", "Tilt").c_str(), static_cast<double>(roll_deg),
+                  nocturne::i18n::tr("photo.bar_pan", "Pan").c_str(),
                   static_cast<double>(pan_x),
                   static_cast<double>(pan_y));
 

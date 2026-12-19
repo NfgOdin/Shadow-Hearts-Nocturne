@@ -154,7 +154,7 @@ const char *action_name(int action);  // the word used in keys.ini
 // The quick menu's "Change keys" page (docs/keys.md): one line for every PS2 controller button, in the order of
 // keys.ini (the actions 0 to kChangeableCount - 1; help and menu are left to the file).
 constexpr int kChangeableCount = Select + 1;
-const char *action_label(int action);                      // "Square", "Left stick Up", "Start"
+std::string action_label(int action);                      // "Square", "Left stick Up", "Start", in the player's language
 std::string keys_text(const Config &config, int action);   // "Left Mouse", "Space, Enter, Keypad Enter", "none"
 // keys.ini text with the line of `action` set to the keys in `config` (other lines, comments included, untouched; the line is added at the end when missing)
 std::string with_inputs(const std::string &file_text, int action, const std::vector<int> &inputs);

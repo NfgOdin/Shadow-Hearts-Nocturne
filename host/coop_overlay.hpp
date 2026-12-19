@@ -5,6 +5,7 @@
 // for both nfg_ps2 (host/window.cpp) and nfg_psx (host/psx_main.cpp).
 
 #include "coop_session.hpp"
+#include "i18n.hpp"
 #include "ui_draw.hpp"
 
 #include <SDL_events.h>
@@ -243,17 +244,17 @@ struct CoopOverlayState {
                 ui_draw::draw_text(s, x0 + pad + 4, iy + 3, ui_draw::FontStyle::Sans, font_px, false,
                                    shown, ui_draw::rgba(255, 248, 224, 255), false);
                 ui_draw::draw_text(s, x0 + pad, iy + ih + 3, ui_draw::FontStyle::Sans, small_px, false,
-                                   "Enter: Send   Esc: Cancel", ui_draw::rgba(176, 168, 152, 220), false);
+                                   nocturne::i18n::tr("coop.overlay.chat_keys", "Enter: Send   Esc: Cancel"), ui_draw::rgba(176, 168, 152, 220), false);
             }
         }
 
         // 2. Bottom-right Emote Picker Popup (F7)
         if (emote_open) {
-            static const char *const kLabels[4] = {
-                "[1] Nice!",
-                "[2] Heal!",
-                "[3] Combo!",
-                "[4] Pass Stick!",
+            const std::string kLabels[4] = {
+                "[1] " + nocturne::i18n::tr("coop.emote.nice", "NICE!"),
+                "[2] " + nocturne::i18n::tr("coop.emote.heal", "HEAL UP!"),
+                "[3] " + nocturne::i18n::tr("coop.emote.combo", "CHAIN COMBO!"),
+                "[4] " + nocturne::i18n::tr("coop.emote.pass", "PASS THE STICK!"),
             };
             const int pad = std::max(10, static_cast<int>(12.0f * scale));
             const int row_h = std::max(24, static_cast<int>(28.0f * scale));
@@ -266,7 +267,7 @@ struct CoopOverlayState {
             s.stroke_rounded_rect(px, py, pw, ph, 10.0f, 1.5f, ui_draw::rgba(152, 200, 255, 220));
 
             ui_draw::draw_text(s, px + pad, py + pad, ui_draw::FontStyle::Serif, font_px, true,
-                               "EMOTE PING", ui_draw::rgba(152, 200, 255, 255), true);
+                               nocturne::i18n::tr("coop.overlay.title", "QUICK MESSAGE"), ui_draw::rgba(152, 200, 255, 255), true);
 
             int ry = py + pad + line_h + 4;
             for (int i = 0; i < 4; ++i) {
@@ -280,7 +281,7 @@ struct CoopOverlayState {
                 ry += row_h;
             }
             ui_draw::draw_text(s, px + pad, ry + 2, ui_draw::FontStyle::Sans, small_px, false,
-                               "1-4 / Enter: Send   Esc: Close", ui_draw::rgba(166, 174, 192, 220), false);
+                               nocturne::i18n::tr("coop.overlay.keys", "1-4 / Enter: Send   Esc: Close"), ui_draw::rgba(166, 174, 192, 220), false);
         }
     }
 };

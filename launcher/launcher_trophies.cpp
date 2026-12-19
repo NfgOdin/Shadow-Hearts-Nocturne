@@ -34,9 +34,9 @@ void LauncherApp::render_ring_dojo(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
     const float w = x1 - x0;
     float y = area.top + 18.0f;
 
-    draw_text(rt, "JUDGMENT RING DOJO", fmt_h1_, D2D1::RectF(x0, y, x1, y + 32.0f), pal.accent);
+    draw_text(rt, nocturne::i18n::tr("launcher.dojo.title", "JUDGMENT RING DOJO"), fmt_h1_, D2D1::RectF(x0, y, x1, y + 32.0f), pal.accent);
     y += 32.0f;
-    draw_text(rt, "0 ms Native Practice Simulator  •  Click Ring, press SPACE / ENTER, or Gamepad A to spin & strike",
+    draw_text(rt, nocturne::i18n::tr("launcher.dojo.sub", "Practice the Judgment Ring: click it, press SPACE / ENTER, or Gamepad A to spin and strike"),
               fmt_small_, D2D1::RectF(x0, y, x1, y + 20.0f), pal.text_dim);
     y += 28.0f;
 
@@ -180,7 +180,7 @@ void LauncherApp::render_ring_dojo(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
               grade_col, DWRITE_TEXT_ALIGNMENT_CENTER);
     draw_button(rt, "dojo_spin_btn",
                 D2D1::RectF(ring_card.left + 24, ring_card.bottom - 50, ring_card.right - 24, ring_card.bottom - 14),
-                ring_dojo_.sweeping() ? "STRIKE NOW!  (SPACE / CLICK / A)" : "SPIN JUDGMENT RING  (SPACE / CLICK / A)",
+                ring_dojo_.sweeping() ? nocturne::i18n::tr("launcher.dojo.strike_now", "STRIKE NOW!") : nocturne::i18n::tr("launcher.dojo.spin", "SPIN THE RING"),
                 with_a(pal.accent_crimson, 0.72f), pal.border_hi, pal.accent, true,
                 [this]() { trigger_ring_dojo_press(); });
 
@@ -195,7 +195,7 @@ void LauncherApp::render_ring_dojo(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
     const bool dojo_compact = (rc_h < 510.0f);
     float ry = right_card.top + (dojo_compact ? 10.0f : 14.0f);
 
-    draw_text(rt, "PRACTICE RING MODE", fmt_card_title_, D2D1::RectF(rx0 + 16, ry, right_card.right - 16, ry + 22), pal.accent);
+    draw_text(rt, nocturne::i18n::tr("launcher.dojo.mode_hdr", "RING MODE"), fmt_card_title_, D2D1::RectF(rx0 + 16, ry, right_card.right - 16, ry + 22), pal.accent);
     ry += dojo_compact ? 22.0f : 28.0f;
     const float mw = (right_w - 40.0f) * 0.5f;
     const float mode_step = dojo_compact ? 28.0f : 34.0f;
@@ -212,19 +212,20 @@ void LauncherApp::render_ring_dojo(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
     ry += mode_step * 3.0f + (dojo_compact ? 4.0f : 6.0f);
     if (!dojo_compact) {
         draw_text(rt, dojo_mode_desc(ring_dojo_.mode()), fmt_small_,
-                  D2D1::RectF(rx0 + 16, ry, right_card.right - 16, ry + 34.0f), pal.text_dim);
+                  D2D1::RectF(rx0 + 16, ry, right_card.right - 16, ry + 34.0f), pal.text_dim,
+                  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
         ry += 40.0f;
     }
 
     // Session & Personal Best telemetry
-    char stat1[128], stat2[128];
-    std::snprintf(stat1, sizeof(stat1), "Hit Rate: %.0f%% (%d/%d)   •   Perfects: %d (%.0f%%)",
-                  static_cast<double>(ring_dojo_.hit_rate_pct()), ring_dojo_.hits(), ring_dojo_.attempts(),
-                  ring_dojo_.perfects(), static_cast<double>(ring_dojo_.perfect_rate_pct()));
-    std::snprintf(stat2, sizeof(stat2), "Streak: %d  (Best: %d)   •   Perfect Streak: %d  (Best: %d)",
-                  ring_dojo_.streak(), ring_dojo_.best_streak(),
-                  ring_dojo_.perfect_streak(), ring_dojo_.best_perfect_streak());
-    draw_text(rt, "PRECISION TELEMETRY", fmt_card_title_, D2D1::RectF(rx0 + 16, ry, right_card.right - 16, ry + 20), pal.accent);
+    const auto pct = [](float v) { return std::to_string(static_cast<int>(std::lround(v))); };
+    const std::string stat1 = nocturne::i18n::tr_fmt("launcher.dojo.stat_hits", "Hit Rate: {0}% ({1}/{2})   •   Perfects: {3} ({4}%)",
+        {pct(ring_dojo_.hit_rate_pct()), std::to_string(ring_dojo_.hits()), std::to_string(ring_dojo_.attempts()),
+         std::to_string(ring_dojo_.perfects()), pct(ring_dojo_.perfect_rate_pct())});
+    const std::string stat2 = nocturne::i18n::tr_fmt("launcher.dojo.stat_streak", "Streak: {0}  (Best: {1})   •   Perfect Streak: {2}  (Best: {3})",
+        {std::to_string(ring_dojo_.streak()), std::to_string(ring_dojo_.best_streak()),
+         std::to_string(ring_dojo_.perfect_streak()), std::to_string(ring_dojo_.best_perfect_streak())});
+    draw_text(rt, nocturne::i18n::tr("launcher.dojo.stats_hdr", "YOUR TIMING"), fmt_card_title_, D2D1::RectF(rx0 + 16, ry, right_card.right - 16, ry + 20), pal.accent);
     ry += 22.0f;
     draw_text(rt, stat1, fmt_small_, D2D1::RectF(rx0 + 16, ry, right_card.right - 16, ry + 18), pal.text); ry += 18.0f;
     draw_text(rt, stat2, fmt_small_, D2D1::RectF(rx0 + 16, ry, right_card.right - 16, ry + 18), pal.text_dim); ry += dojo_compact ? 20.0f : 24.0f;
@@ -253,21 +254,21 @@ void LauncherApp::render_ring_dojo(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
             rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx + 2, y0, bx + slot_w - 4, y0 + h_px), 2, 2), br);
         }
     }
-    draw_text(rt, "EARLY (-ms)", fmt_small_, D2D1::RectF(gbox.left + 8, gbox.top + 3, gbox.left + 110, gbox.top + 18), pal.text_dim);
-    draw_text(rt, "LATE (+ms)", fmt_small_, D2D1::RectF(gbox.left + 8, gbox.bottom - 18, gbox.left + 110, gbox.bottom - 3), pal.text_dim);
+    draw_text(rt, nocturne::i18n::tr("launcher.dojo.early", "EARLY (-ms)"), fmt_small_, D2D1::RectF(gbox.left + 8, gbox.top + 3, gbox.left + 110, gbox.top + 18), pal.text_dim);
+    draw_text(rt, nocturne::i18n::tr("launcher.dojo.late", "LATE (+ms)"), fmt_small_, D2D1::RectF(gbox.left + 8, gbox.bottom - 18, gbox.left + 110, gbox.bottom - 3), pal.text_dim);
     ry += gbox_h + (dojo_compact ? 6.0f : 12.0f);
 
     if (active_game_ == GameId::Covenant || active_game_ == GameId::FromTheNewWorld) {
         // Live In-Game Battle Ring HUD & Strict Ring Challenge toggles
-        draw_toggle_row(rt, "dojo_ring_hud", rx0 + 10, ry, right_w - 20, "In-Game Battle Ring Streak HUD",
-                        "Shows live Hit % & Perfect count in the corner during SH2/SH3 battles",
+        draw_toggle_row(rt, "dojo_ring_hud", rx0 + 10, ry, right_w - 20, nocturne::i18n::tr("qm.graphics.ring_hud", "Judgment Ring Streak HUD"),
+                        nocturne::i18n::tr("launcher.dojo.hud_sub", "Shows your hits and perfects in the corner during battles"),
                         state_.settings.ring_hud, pal, [this](bool v) {
                             state_.settings.ring_hud = v;
                             persist_settings(nocturne::i18n::tr_fmt("launcher.settings.saved_toast", "Saved: {0}", {nocturne::i18n::tr("qm.graphics.ring_hud", "Judgment Ring Streak HUD") + " (" + (v ? nocturne::i18n::tr("launcher.common.on", "On") : nocturne::i18n::tr("launcher.common.off", "Off")) + ")"}));
                         });
         ry += dojo_compact ? 42.0f : 46.0f;
-        draw_toggle_row(rt, "dojo_strict_ring", rx0 + 10, ry, right_w - 20, "Strict Ring Challenge Mode",
-                        "Tracks an unbroken zero-miss Judgment Ring challenge badge live in-game",
+        draw_toggle_row(rt, "dojo_strict_ring", rx0 + 10, ry, right_w - 20, nocturne::i18n::tr("qm.graphics.strict_ring", "Strict Ring Challenge"),
+                        nocturne::i18n::tr("launcher.dojo.strict_sub", "Shows whether you are still without a single miss"),
                         state_.settings.strict_ring_challenge, pal, [this](bool v) {
                             state_.settings.strict_ring_challenge = v;
                             persist_settings(nocturne::i18n::tr_fmt("launcher.settings.saved_toast", "Saved: {0}", {nocturne::i18n::tr("qm.graphics.strict_ring", "Strict Ring Challenge") + " (" + (v ? nocturne::i18n::tr("launcher.common.on", "On") : nocturne::i18n::tr("launcher.common.off", "Off")) + ")"}));
@@ -276,13 +277,13 @@ void LauncherApp::render_ring_dojo(ID2D1RenderTarget *rt, D2D1_RECT_F area, cons
     } else {
         draw_text(rt,
                   active_game_ == GameId::Koudelka
-                      ? "Koudelka uses tactical grid battles; practice Shadow Hearts Judgment Rings here in the Dojo."
-                      : "In-game Ring Streak HUD telemetry is active for Covenant & From the New World.",
+                      ? nocturne::i18n::tr("launcher.dojo.note_kdl", "Koudelka has no Judgment Ring. Practice for the Shadow Hearts games here.")
+                      : nocturne::i18n::tr("launcher.dojo.note_sh1", "The in-game Ring Streak HUD works in Covenant and From the New World."),
                   fmt_small_, D2D1::RectF(rx0 + 14, ry + 4.0f, right_card.right - 14, ry + 42.0f), pal.text_dim);
         ry += dojo_compact ? 42.0f : 54.0f;
     }
     draw_button(rt, "dojo_reset_btn", D2D1::RectF(rx0 + 16, std::min(ry, right_card.bottom - 36.0f), right_card.right - 16, std::min(ry, right_card.bottom - 36.0f) + 30.0f),
-                "Reset Session Stats", pal.card_hover, pal.border, pal.text_dim, false,
+                nocturne::i18n::tr("launcher.dojo.reset", "Reset Session Stats"), pal.card_hover, pal.border, pal.text_dim, false,
                 [this]() { ring_dojo_.reset_stats(); });
     has_clip_rect_ = false;
     rt->PopAxisAlignedClip();

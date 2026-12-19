@@ -1,5 +1,6 @@
 // Written by NFG.
 #include "nfg_card_packs.hpp"
+#include "../host/i18n.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -1021,7 +1022,7 @@ BuildScanSummary PackManager::scan_source_folder(const std::filesystem::path &sr
         if (cid.empty()) {
             ++sum.skipped_count;
             if (sum.warnings.size() < 24) {
-                sum.warnings.push_back("Skipped unmatched image: " + rel_s);
+                sum.warnings.push_back(nocturne::i18n::tr_fmt("launcher.cards.warn_skip", "Skipped, no card has this name: {0}", {rel_s}));
             }
             continue;
         }
@@ -1077,12 +1078,12 @@ BuildReport PackManager::build_nctp_pack(const std::filesystem::path &src_dir,
     rep.out_path = out_nctp_path;
     std::error_code ec;
     if (src_dir.empty() || !std::filesystem::is_directory(src_dir, ec)) {
-        rep.error = "Select a valid source artwork folder first.";
+        rep.error = nocturne::i18n::tr("launcher.cards.err_folder", "Pick a folder with your card images first.");
         return rep;
     }
     const BuildScanSummary scan = scan_source_folder(src_dir);
     if (scan.matched.empty()) {
-        rep.error = "No matching card images found (name files by card ID like kdl_koudelka.png or card_back.png).";
+        rep.error = nocturne::i18n::tr("launcher.cards.err_none", "No matching card images found (name the files after the card, like kdl_koudelka.png or card_back.png).");
         return rep;
     }
 
@@ -1116,7 +1117,7 @@ BuildReport PackManager::build_nctp_pack(const std::filesystem::path &src_dir,
     }
 
     if (!write_zip_archive(out_nctp_path, zentries)) {
-        rep.error = "Failed to write archive: " + out_nctp_path.string();
+        rep.error = nocturne::i18n::tr_fmt("launcher.mc.err_write", "Could not write {0}", {out_nctp_path.filename().string()});
         return rep;
     }
 

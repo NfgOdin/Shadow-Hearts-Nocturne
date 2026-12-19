@@ -146,11 +146,11 @@ void LauncherApp::render_card_packs_modal(ID2D1RenderTarget *rt, float w, float 
                           pk.enabled ? pal.accent : pal.text_dim);
 
                 std::string meta = "v" + (pk.version.empty() ? std::string("1.0") : pk.version) +
-                                   "  |  " + std::to_string(pk.card_count) + " cards";
-                if (pk.has_card_back) meta += " + Back";
+                                   "  |  " + nocturne::i18n::tr_fmt("launcher.cards.pack_cards", "{0} cards", {std::to_string(pk.card_count)});
+                if (pk.has_card_back) meta += " + " + nocturne::i18n::tr("launcher.cards.pack_back", "Card back");
                 meta += pk.is_archive
-                    ? (pk.source_path.extension() == ".nctp" ? "  |  .nctp" : "  |  .zip")
-                    : "  |  Folder";
+                    ? std::string(pk.source_path.extension() == ".nctp" ? "  |  .nctp" : "  |  .zip")
+                    : "  |  " + nocturne::i18n::tr("launcher.cards.pack_folder", "Folder");
                 draw_text(rt, meta, fmt_pill_, D2D1::RectF(tx, row.top + 49.0f, tr_x, row.top + 66.0f), pal.text_dim);
 
                 // Priority Up / Down + Enable/Disable controls
@@ -226,7 +226,7 @@ void LauncherApp::render_card_packs_modal(ID2D1RenderTarget *rt, float w, float 
                 col_rgba(32, 24, 52, 0.94f), pal.border_hi, pal.accent, false, [this]() {
                     card_packs_edit_field_ = 0;
                     const std::filesystem::path chosen = browse_for_folder_win32(
-                        hwnd_, L"Select Folder Containing Card Art Images");
+                        hwnd_, utf8_to_wide(nocturne::i18n::tr("launcher.dlg.pack_art", "Select Folder Containing Card Art Images")).c_str());
                     if (chosen.empty()) return;
                     cpack_src_dir_ = chosen;
                     if (cpack_name_.empty()) {
@@ -281,14 +281,14 @@ void LauncherApp::render_card_packs_modal(ID2D1RenderTarget *rt, float w, float 
 
     draw_input_field(1, "cpack_field_name",
                      nocturne::i18n::tr("launcher.cards.builder_name", "Pack Name"),
-                     cpack_name_, "e.g. NfgOdin Cards", bx, by, bw);
+                     cpack_name_, nocturne::i18n::tr("launcher.cards.eg_name", "e.g. My Cards"), bx, by, bw);
     by += 54.0f;
 
     const float ver_w = 108.0f;
     const float art_w = bw - ver_w - 10.0f;
     draw_input_field(2, "cpack_field_artist",
                      nocturne::i18n::tr("launcher.cards.builder_artist", "Artist Credit (printed on bottom of cards)"),
-                     cpack_artist_, "e.g. NfgOdin", bx, by, art_w);
+                     cpack_artist_, nocturne::i18n::tr("launcher.cards.eg_artist", "e.g. Your name"), bx, by, art_w);
     draw_input_field(3, "cpack_field_version",
                      nocturne::i18n::tr("launcher.cards.builder_version", "Version"),
                      cpack_version_, "1.0", bx + art_w + 10.0f, by, ver_w);
@@ -324,8 +324,8 @@ void LauncherApp::render_card_packs_modal(ID2D1RenderTarget *rt, float w, float 
                   cpack_scan_.matched_count > 0 ? pal.good : pal.warn);
         sy += 24.0f;
 
-        std::string tier_line = "Tiers: " + (cpack_scan_.tier_summary.empty() ? std::string("none") : cpack_scan_.tier_summary);
-        if (cpack_scan_.has_card_back) tier_line += "  |  card_back included";
+        std::string tier_line = nocturne::i18n::tr_fmt("launcher.cards.tiers", "Sizes: {0}", {cpack_scan_.tier_summary.empty() ? std::string("-") : cpack_scan_.tier_summary});
+        if (cpack_scan_.has_card_back) tier_line += "  |  + card_back";
         draw_text(rt, tier_line, fmt_small_, D2D1::RectF(scan_r.left + 12.0f, sy, scan_r.right - 12.0f, sy + 18.0f),
                   pal.accent);
         sy += 22.0f;
@@ -337,7 +337,7 @@ void LauncherApp::render_card_packs_modal(ID2D1RenderTarget *rt, float w, float 
             sy += 17.0f;
         }
         if (cpack_scan_.warnings.size() > max_warn && sy + 16.0f <= scan_r.bottom - 8.0f) {
-            draw_text(rt, "... +" + std::to_string(cpack_scan_.warnings.size() - max_warn) + " more", fmt_pill_,
+            draw_text(rt, "... +" + std::to_string(cpack_scan_.warnings.size() - max_warn), fmt_pill_,
                       D2D1::RectF(scan_r.left + 12.0f, sy, scan_r.right - 12.0f, sy + 16.0f), pal.text_dim);
         }
     }

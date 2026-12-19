@@ -1065,7 +1065,7 @@ void LauncherApp::render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
                     scanning ? nocturne::i18n::tr("launcher.setup.scanning_short", "Scanning...")
                              : nocturne::i18n::tr("launcher.setup.scan_btn", "Scan ROM Folder..."),
                     pal.accent_crimson, pal.border_hi, col_rgba(255, 250, 236), true, [this]() {
-                        const auto dir = browse_for_folder_win32(hwnd_, L"Select your PS1 / PS2 ROMs folder to auto-detect Koudelka & Shadow Hearts discs");
+                        const auto dir = browse_for_folder_win32(hwnd_, utf8_to_wide(nocturne::i18n::tr("launcher.dlg.roms", "Select your PS1 / PS2 ROMs folder to auto-detect Koudelka & Shadow Hearts discs")).c_str());
                         if (!dir.empty()) start_setup_rom_scan(dir);
                     });
         register_tooltip(r_scan, nocturne::i18n::tr("launcher.tooltip.setup_scan",
@@ -1137,7 +1137,7 @@ void LauncherApp::render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
                 draw_button(rt, "setup_browse_d1_2", b1,
                             nocturne::i18n::tr("launcher.setup.disc1_btn", "Disc 1..."),
                             pal.card_hover, pal.border, pal.text, false, [this]() {
-                                const auto p = browse_for_disc_win32(hwnd_, L"Select Shadow Hearts: Covenant Disc 1 (.iso / .chd / .cso)");
+                                const auto p = browse_for_disc_win32(hwnd_, utf8_to_wide(nocturne::i18n::tr("launcher.dlg.sh2_d1", "Select Shadow Hearts: Covenant Disc 1 (.iso / .chd / .cso)")).c_str());
                                 if (!p.empty()) {
                                     setup_disc1_[2] = path_utf8(p);
                                     setup_selected_[2] = true;
@@ -1156,7 +1156,7 @@ void LauncherApp::render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
                 draw_button(rt, "setup_browse_d2_2", b2,
                             nocturne::i18n::tr("launcher.setup.disc2_btn", "Disc 2..."),
                             pal.card_hover, pal.border, pal.text, false, [this]() {
-                                const auto p = browse_for_disc_win32(hwnd_, L"Select Shadow Hearts: Covenant Disc 2 (.iso / .chd / .cso)");
+                                const auto p = browse_for_disc_win32(hwnd_, utf8_to_wide(nocturne::i18n::tr("launcher.dlg.sh2_d2", "Select Shadow Hearts: Covenant Disc 2 (.iso / .chd / .cso)")).c_str());
                                 if (!p.empty()) { setup_disc2_[2] = path_utf8(p); setup_selected_[2] = true; }
                             });
                 register_tooltip(b2, nocturne::i18n::tr("launcher.tooltip.setup_browse_d2", "Browse for Shadow Hearts: Covenant Disc 2 (optional, recommended)."));
@@ -1167,8 +1167,8 @@ void LauncherApp::render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
                                      : nocturne::i18n::tr("launcher.setup.browse_btn", "Browse Disc..."),
                             pal.card_hover, pal.border, pal.text, false, [this, i]() {
                                 const auto p = (i == 0)
-                                    ? browse_for_folder_win32(hwnd_, L"Select folder containing Koudelka Discs 1-4 (.chd or .bin/.cue)")
-                                    : browse_for_disc_win32(hwnd_, L"Select retail PS2 disc image (.iso / .chd / .cso)");
+                                    ? browse_for_folder_win32(hwnd_, utf8_to_wide(nocturne::i18n::tr("launcher.dlg.kdl", "Select folder containing Koudelka Discs 1-4 (.chd or .bin/.cue)")).c_str())
+                                    : browse_for_disc_win32(hwnd_, utf8_to_wide(nocturne::i18n::tr("launcher.dlg.ps2_disc", "Select retail PS2 disc image (.iso / .chd / .cso)")).c_str());
                                 if (!p.empty()) { setup_disc1_[i] = path_utf8(p); setup_selected_[i] = true; }
                             });
                 register_tooltip(b1, nocturne::i18n::tr("launcher.tooltip.setup_browse", "Browse for a retail disc image (.iso, .chd, .cso, .bin/.cue)."));
@@ -1293,7 +1293,7 @@ void LauncherApp::render_setup_wizard(ID2D1RenderTarget *rt, D2D1_RECT_F area, c
                                 const int max_mode = setup_dc_d1_.empty() ? 2 : 3;
                                 int next = (setup_dc_mode_ + 1) % (max_mode + 1);
                                 if ((next == 1 || next == 2) && setup_dc_d1_.empty()) {
-                                    const auto p = browse_for_disc_win32(hwnd_, L"Select JP Shadow Hearts II: Director's Cut Disc 1");
+                                    const auto p = browse_for_disc_win32(hwnd_, utf8_to_wide(nocturne::i18n::tr("launcher.dlg.dc_d1", "Select JP Shadow Hearts II: Director's Cut Disc 1")).c_str());
                                     if (!p.empty()) {
                                         setup_dc_d1_ = path_utf8(p);
                                     } else {

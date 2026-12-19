@@ -35,6 +35,12 @@ inline std::wstring utf8_to_wide(const std::string &s) {
     return w;
 }
 
+// Shown when a game has not been built on this PC yet
+inline std::string build_first_text(GameId id) {
+    const GameProfile &p = game_profile(id);
+    return nocturne::i18n::tr_fmt("launcher.game.build_first", "{0} is not built yet. Run Setup to add your disc and build it.", {p.full_title});
+}
+
 inline D2D1_COLOR_F col_rgba(int r, int g, int b, float a = 1.0f) {
     return D2D1::ColorF(static_cast<float>(r) / 255.0f, static_cast<float>(g) / 255.0f,
                         static_cast<float>(b) / 255.0f, std::clamp(a, 0.0f, 1.0f));

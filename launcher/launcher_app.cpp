@@ -1510,7 +1510,7 @@ void LauncherApp::start_update_check() {
         std::error_code ec;
         if (script.empty() || !std::filesystem::is_regular_file(script, ec)) {
             res.ok = false;
-            res.error = "Updater script not found. Re-run Install Shadow Hearts Nocturne.cmd in this folder (saves & games are preserved), or verify source_repo in launcher.ini.";
+            res.error = nocturne::i18n::tr("launcher.updates.err_script", "The updater is missing. Run Install Shadow Hearts Nocturne.cmd in this folder again (your saves and games stay), or check source_repo in launcher.ini.");
         } else {
             const std::filesystem::path portable_py = root_dir / "tools" / "portable" / "python" / "python.exe";
             const std::wstring py_exe = std::filesystem::is_regular_file(portable_py, ec) ? portable_py.wstring() : L"python.exe";
@@ -1554,13 +1554,13 @@ void LauncherApp::start_update_check() {
                     res = parse_update_check_json(output);
                 } else {
                     res.ok = false;
-                    res.error = "Could not launch Python to check GitHub updates.";
+                    res.error = nocturne::i18n::tr("launcher.updates.err_generic", "Could not check GitHub updates.");
                 }
                 if (h_write) CloseHandle(h_write);
                 CloseHandle(h_read);
             } else {
                 res.ok = false;
-                res.error = "Could not create pipe for update checker.";
+                res.error = nocturne::i18n::tr("launcher.updates.err_generic", "Could not check GitHub updates.");
             }
         }
         {
@@ -1740,6 +1740,7 @@ void LauncherApp::render_lang_popup(ID2D1RenderTarget *rt, float w, float h, con
             audio_.play(SoundCue::Click);
             global_cfg_.ui_language = code;
             nocturne::i18n::set_language(code);
+            evaluate_health(state_);  // the rows of System Health are written in the language of the moment
             persist_global_config();
             lang_popup_open_ = false;
             show_toast(nocturne::i18n::tr_fmt("launcher.lang_changed_toast", "Language: {0}", {nname}));

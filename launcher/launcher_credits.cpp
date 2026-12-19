@@ -1067,12 +1067,12 @@ void LauncherApp::render_credits_view(ID2D1RenderTarget *rt, D2D1_RECT_F view, c
             audio_.play(SoundCue::TabSwitch);
             ShellExecuteW(hwnd_, L"open", L"https://github.com/NfgOdin", nullptr, nullptr, SW_SHOWNORMAL);
         }, nullptr, false});
-        register_tooltip(r_odin, "NfgOdin — Co-Creator & Lead Engineer (Click to open GitHub profile)");
+        register_tooltip(r_odin, "NfgOdin: " + nocturne::i18n::tr("launcher.credits.creator_tip", "Co-Creator & Lead Engineer (Click to open GitHub profile)"));
         push_hit({"cred_creator_anarchy", r_anarchy, [this]() {
             audio_.play(SoundCue::TabSwitch);
             ShellExecuteW(hwnd_, L"open", L"https://github.com/NfgAnarchy", nullptr, nullptr, SW_SHOWNORMAL);
         }, nullptr, false});
-        register_tooltip(r_anarchy, "NfgAnarchy — Co-Creator & Lead Engineer (Click to open GitHub profile)");
+        register_tooltip(r_anarchy, "NfgAnarchy: " + nocturne::i18n::tr("launcher.credits.creator_tip", "Co-Creator & Lead Engineer (Click to open GitHub profile)"));
 
         draw_text(rt, "The NfgBro's — NfgOdin & NfgAnarchy", fmt_card_title_,
                   D2D1::RectF(cr.left + 118.0f, cr.top + 7.0f, cr.right - 14.0f, cr.top + 28.0f),
@@ -1366,7 +1366,7 @@ void LauncherApp::render_credit_hover_card(ID2D1RenderTarget *rt, float w, float
     const std::string name_hdr = nocturne::i18n::tr_fmt("launcher.credits.tip_name", "Name: {0}", {p.name});
     draw_text(rt, name_hdr, fmt_card_title_, D2D1::RectF(lx, y, rx - 74.0f, y + 20.0f), col_rgba(255, 250, 238));
     if (p.rank >= 1 && p.rank <= 3) {
-        const char *rlabel = (p.rank == 1) ? "#1 GOLD" : ((p.rank == 2) ? "#2 SILVER" : "#3 COPPER");
+        const std::string rlabel = (p.rank == 1) ? "#1 " + nocturne::i18n::tr("launcher.credits.gold", "GOLD") : ((p.rank == 2) ? "#2 " + nocturne::i18n::tr("launcher.credits.silver", "SILVER") : "#3 " + nocturne::i18n::tr("launcher.credits.copper", "COPPER"));
         draw_text(rt, rlabel, fmt_pill_, D2D1::RectF(rx - 76.0f, y + 2.0f, rx, y + 18.0f),
                   accent, DWRITE_TEXT_ALIGNMENT_TRAILING);
     }
@@ -1417,7 +1417,7 @@ void LauncherApp::render_credit_hover_card(ID2D1RenderTarget *rt, float w, float
     }
     for (const auto &b : p.badges) {
         if (shown >= 7) break;
-        std::string line = std::string(credit_badge_glyph(b)) + " " + (b.role.empty() ? "Contributor" : b.role);
+        std::string line = std::string(credit_badge_glyph(b)) + " " + (b.role.empty() ? nocturne::i18n::tr("launcher.credits.contributor", "Contributor") : b.role);
         if (b.count > 0) line += " (" + std::to_string(b.count) + ")";
         if (!b.note.empty()) line += " — " + b.note;
         draw_text(rt, line, fmt_small_, D2D1::RectF(lx, y, rx, y + 17.0f), pal.text);
@@ -1425,7 +1425,7 @@ void LauncherApp::render_credit_hover_card(ID2D1RenderTarget *rt, float w, float
         ++shown;
     }
     if (p.stargazer && shown < 7) {
-        draw_text(rt, "★ GitHub Stargazer", fmt_small_, D2D1::RectF(lx, y, rx, y + 17.0f), pal.accent);
+        draw_text(rt, "★ " + nocturne::i18n::tr("launcher.credits.stargazer", "Starred the project on GitHub"), fmt_small_, D2D1::RectF(lx, y, rx, y + 17.0f), pal.accent);
         y += 18.0f;
     }
     const std::string foot_hint = is_safe_http_url(p.url)
@@ -1707,8 +1707,8 @@ void LauncherApp::render_credit_proof_modal(ID2D1RenderTarget *rt, float w, floa
     for (const auto &b : p.badges) {
         const D2D1_COLOR_F bcol = credit_category_color(b.category);
         const std::string m_hdr = std::string(credit_badge_glyph(b)) + "  " +
-                                  (b.role.empty() ? "Contributor" : b.role) +
-                                  (b.count > 0 ? ("  •  " + std::to_string(b.count) + " verified") : "");
+                                  (b.role.empty() ? nocturne::i18n::tr("launcher.credits.contributor", "Contributor") : b.role) +
+                                  (b.count > 0 ? ("  •  " + nocturne::i18n::tr_fmt("launcher.credits.n_verified", "{0} verified", {std::to_string(b.count)})) : "");
         const float note_h = b.note.empty() ? 0.0f : 34.0f;
         float ev_total_h = 0.0f;
         for (const auto &ev : b.evidence) {
@@ -1740,7 +1740,7 @@ void LauncherApp::render_credit_proof_modal(ID2D1RenderTarget *rt, float w, floa
                 if (ID2D1SolidColorBrush *qbar = solid_brush(rt, with_a(bcol, 0.85f))) {
                     rt->FillRectangle(D2D1::RectF(qr.left, qr.top + 4.0f, qr.left + 3.0f, qr.bottom - 4.0f), qbar);
                 }
-                const std::string ref_txt = ev.ref.empty() ? "Reference" : ev.ref;
+                const std::string ref_txt = ev.ref.empty() ? nocturne::i18n::tr("launcher.credits.reference", "Reference") : ev.ref;
                 const D2D1_RECT_F ref_r{qr.right - 134.0f, qr.top + 4.0f, qr.right - 6.0f, qr.top + 22.0f};
                 const int bid = ev_btn_uid++;
                 if (is_safe_http_url(ev.url)) {

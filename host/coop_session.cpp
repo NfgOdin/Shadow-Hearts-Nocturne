@@ -1,5 +1,6 @@
 // Written by NFG.
 #include "coop_session.hpp"
+#include "i18n.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -31,12 +32,15 @@ std::string sanitize_campaign(const std::string &in) {
     return out.empty() ? "nocturne_coop" : out;
 }
 
-const char *emote_label(EmoteKind e) {
+using nocturne::i18n::tr;
+using nocturne::i18n::tr_fmt;
+
+std::string emote_label(EmoteKind e) {
     switch (e) {
-    case EmoteKind::Nice:      return "NICE!";
-    case EmoteKind::Heal:      return "HEAL UP!";
-    case EmoteKind::Combo:     return "CHAIN COMBO!";
-    case EmoteKind::PassStick: return "PASS THE STICK!";
+    case EmoteKind::Nice:      return tr("coop.emote.nice", "NICE!");
+    case EmoteKind::Heal:      return tr("coop.emote.heal", "HEAL UP!");
+    case EmoteKind::Combo:     return tr("coop.emote.combo", "CHAIN COMBO!");
+    case EmoteKind::PassStick: return tr("coop.emote.pass", "PASS THE STICK!");
     }
     return "PING!";
 }
@@ -52,6 +56,20 @@ const char *reason_label(AuthorityReason r) {
     case AuthorityReason::FieldReturn: return "EXPLORATION";
     }
     return "TURN";
+}
+
+// The same in the player's language, for the banners. The log keeps the English words.
+std::string reason_text(AuthorityReason r) {
+    switch (r) {
+    case AuthorityReason::BattleTurn:  return tr("coop.reason.battle", "BATTLE TURN");
+    case AuthorityReason::RelayCombo:  return tr("coop.reason.relay", "RELAY COMBO!");
+    case AuthorityReason::PassStick:   return tr("coop.reason.pass", "PASS THE STICK");
+    case AuthorityReason::ManualF6:    return tr("coop.reason.handoff", "HANDOFF");
+    case AuthorityReason::Initial:     return tr("coop.reason.start", "SESSION START");
+    case AuthorityReason::LevelUp:     return tr("coop.reason.level_up", "LEVEL UP!");
+    case AuthorityReason::FieldReturn: return tr("coop.reason.field", "EXPLORATION");
+    }
+    return reason_label(r);
 }
 
 const char *koudelka_char_name(std::uint8_t slot) {
@@ -144,8 +162,8 @@ bool CoopSession::start(const LaunchConfig &cfg, const std::string &game_root_di
     pending_grant_active_ = false;
     pending_grant_started_ms_ = 0;
     jitter_.reset(0);
-    push_banner(cfg.is_host ? "CO-OP ROOM HOSTED" : "CONNECTING TO CO-OP...",
-                cfg.is_host ? ("Campaign: " + settings_.campaign_name) : "Syncing with host...",
+    push_banner(cfg.is_host ? tr("coop.banner.hosted", "CO-OP ROOM HOSTED") : tr("coop.banner.connecting", "CONNECTING TO CO-OP..."),
+                cfg.is_host ? tr_fmt("coop.banner.campaign", "Campaign: {0}", {settings_.campaign_name}) : tr("coop.banner.syncing", "Syncing with the host..."),
                 0xD8B458FFu, 3200);
 
     // When launched by the Launcher in Relay mode (--coop-code-file), immediately pump the
@@ -242,23 +260,22 @@ void CoopSession::setup_callbacks() {
                 }
             }
         }
-        push_banner("CO-OP ROOM READY", "Code: " + format_room_code_pretty(code), 0xD8B458FFu, 4500);
+        push_banner(tr("coop.banner.ready", "CO-OP ROOM READY"), tr_fmt("coop.banner.code", "Code: {0}", {format_room_code_pretty(code)}), 0xD8B458FFu, 4500);
     };
 
     cb.on_joined_room = [this](std::uint8_t slot, std::uint32_t) {
-        char sub[64];
-        std::snprintf(sub, sizeof(sub), "Joined as P%u  |  Waiting for host checkpoint", unsigned(slot) + 1u);
-        push_banner("CONNECTED TO CO-OP", sub, 0x70D898FFu, 3200);
+        push_banner(tr("coop.banner.connected", "CONNECTED TO CO-OP"),
+                    tr_fmt("coop.banner.joined_as", "Joined as P{0}, waiting for the host", {std::to_string(unsigned(slot) + 1u)}), 0x70D898FFu, 3200);
         transport_.send_mod_manifest(local_mod_hash_, local_mod_summary_);
         transport_.send_resync_request(true);
     };
 
     cb.on_error = [this](const std::string &reason) {
-        push_banner("CO-OP NOTICE", reason, 0xE05050FFu, 4000);
+        push_banner(tr("coop.banner.notice", "CO-OP NOTICE"), reason, 0xE05050FFu, 4000);
     };
 
     cb.on_peer_joined = [this](std::uint8_t slot, const PeerInfo &peer) {
-        push_banner("PARTNER JOINED", peer.name + " (P" + std::to_string(unsigned(slot) + 1u) + ")", 0x70D898FFu, 3000);
+        push_banner(tr("coop.banner.partner_joined", "PARTNER JOINED"), peer.name + " (P" + std::to_string(unsigned(slot) + 1u) + ")", 0x70D898FFu, 3000);
         transport_.send_mod_manifest(local_mod_hash_, local_mod_summary_);
         // Send initial full keyframe so the new peer immediately matches our frame.
         // In 2P sessions, broadcast (0xFF) so Host & Guest lock onto the exact same delta baseline.
@@ -288,10 +305,10 @@ void CoopSession::setup_callbacks() {
         if (!is_host() && slot == 0) {
             // The Host ended the co-op session (Leave packet or heartbeat timeout)
             host_disconnected_.store(true, std::memory_order_release);
-            push_banner("HOST ENDED SESSION", "Returning to Launcher...", 0xE05050FFu, 4000);
+            push_banner(tr("coop.banner.host_ended", "HOST ENDED THE SESSION"), tr("coop.banner.to_launcher", "Returning to the Launcher..."), 0xE05050FFu, 4000);
             return;
         }
-        push_banner("PARTNER DISCONNECTED", "P" + std::to_string(unsigned(slot) + 1u) + " left the session", 0xE07050FFu, 3000);
+        push_banner(tr("coop.banner.partner_left", "PARTNER DISCONNECTED"), tr_fmt("coop.banner.left", "{0} left the session", {"P" + std::to_string(unsigned(slot) + 1u)}), 0xE07050FFu, 3000);
         if (pending_grant_active_ && pending_grant_target_ == slot) {
             pending_grant_active_ = false;
         }
@@ -371,34 +388,34 @@ void CoopSession::setup_callbacks() {
             const std::string cname = koudelka_char_name(party_slot);
             if (reason == AuthorityReason::LevelUp) {
                 if (is_local) {
-                    push_banner("LEVEL UP — " + cname + "!", "Allocate Bonus Points", 0xFFE060FFu, 3200);
+                    push_banner(tr_fmt("coop.banner.level_up", "LEVEL UP: {0}!", {cname}), tr("coop.banner.bonus", "Hand out the Bonus Points"), 0xFFE060FFu, 3200);
                 } else {
-                    push_banner(authority_owner_name() + " — LEVEL UP (" + cname + ")", "Allocating Bonus Points", 0x8AA8E0FFu, 2400);
+                    push_banner(tr_fmt("coop.banner.their_level_up", "{0}: LEVEL UP ({1})", {authority_owner_name(), cname}), tr("coop.banner.bonus", "Hand out the Bonus Points"), 0x8AA8E0FFu, 2400);
                 }
             } else if (reason == AuthorityReason::FieldReturn) {
                 if (is_local) {
-                    push_banner("FIELD EXPLORATION", "Control returned to Host", 0x70D898FFu, 2200);
+                    push_banner(tr("coop.banner.field", "FIELD EXPLORATION"), tr("coop.banner.host_controls", "The host has control again"), 0x70D898FFu, 2200);
                 } else {
-                    push_banner("FIELD EXPLORATION", authority_owner_name() + " exploring", 0x8AA8E0FFu, 2000);
+                    push_banner(tr("coop.banner.field", "FIELD EXPLORATION"), tr_fmt("coop.banner.controls", "{0} has control", {authority_owner_name()}), 0x8AA8E0FFu, 2000);
                 }
             } else if (reason == AuthorityReason::BattleTurn) {
                 if (is_local) {
-                    push_banner("YOUR TURN — " + cname, "Battle Turn", 0xF0C850FFu, 2600);
+                    push_banner(tr_fmt("coop.banner.your_turn_name", "YOUR TURN: {0}", {cname}), tr("coop.reason.battle", "BATTLE TURN"), 0xF0C850FFu, 2600);
                 } else {
-                    push_banner(authority_owner_name() + "'S TURN — " + cname, "Battle Turn", 0x8AA8E0FFu, 2000);
+                    push_banner(tr_fmt("coop.banner.their_turn_name", "{0}'S TURN: {1}", {authority_owner_name(), cname}), tr("coop.reason.battle", "BATTLE TURN"), 0x8AA8E0FFu, 2000);
                 }
             } else if (is_local) {
-                push_banner("YOUR TURN!", reason_label(reason), 0xF0C850FFu, 2600);
+                push_banner(tr("coop.banner.your_turn", "YOUR TURN!"), reason_text(reason), 0xF0C850FFu, 2600);
             } else {
-                push_banner(authority_owner_name() + "'S TURN", reason_label(reason), 0x8AA8E0FFu, 2000);
+                push_banner(tr_fmt("coop.banner.their_turn", "{0}'S TURN", {authority_owner_name()}), reason_text(reason), 0x8AA8E0FFu, 2000);
             }
         } else if (is_local) {
-            push_banner("YOUR TURN — RING READY!",
-                        std::string(reason_label(reason)) + "  (Slot " + std::to_string(unsigned(party_slot) + 1u) + ")",
+            push_banner(tr("coop.banner.ring_ready", "YOUR TURN: RING READY!"),
+                        reason_text(reason) + "  (" + tr_fmt("coop.banner.slot", "Slot {0}", {std::to_string(unsigned(party_slot) + 1u)}) + ")",
                         0xF0C850FFu, 2800);
         } else {
-            push_banner(authority_owner_name() + "'S TURN",
-                        reason_label(reason), 0x8AA8E0FFu, 2000);
+            push_banner(tr_fmt("coop.banner.their_turn", "{0}'S TURN", {authority_owner_name()}),
+                        reason_text(reason), 0x8AA8E0FFu, 2000);
         }
     };
 
@@ -445,9 +462,9 @@ void CoopSession::setup_callbacks() {
                 jitter_.reset(0);
             }
             if (is_quickload) {
-                push_banner("SYNCED QUICK-LOAD", "Loaded partner quick-state", 0x80C8F0FFu, 2200);
+                push_banner(tr("coop.banner.quickload", "QUICK LOAD SYNCED"), tr("coop.banner.quickload_sub", "Loaded your partner's quick save"), 0x80C8F0FFu, 2200);
             } else if ((flags & 0x04u) == 0) {
-                push_banner("CO-OP SYNCED", "Matched host game state", 0x70D898FFu, 2000);
+                push_banner(tr("coop.banner.synced", "CO-OP SYNCED"), tr("coop.banner.synced_sub", "Your game matches the host"), 0x70D898FFu, 2000);
             }
         }
     };
@@ -498,7 +515,7 @@ void CoopSession::setup_callbacks() {
                 replaced = !ec;
 #endif
                 if (replaced) {
-                    push_banner("CO-OP SAVE MIRRORED", "Campaign memory card backed up locally", 0x70D898FFu, 2400);
+                    push_banner(tr("coop.banner.mirrored", "CO-OP SAVE COPIED"), tr("coop.banner.mirrored_sub", "The co-op memory card is also saved on this PC"), 0x70D898FFu, 2400);
                     if (hooks_.on_memcard_mirrored) hooks_.on_memcard_mirrored(memcard_path_);
                 }
             }
@@ -513,13 +530,13 @@ void CoopSession::setup_callbacks() {
         std::string title;
         std::uint32_t col = 0xD8B458FFu;
         switch (outcome) {
-        case RingOutcome::Perfect:    title = who + " — PERFECT STRIKE!"; col = 0xFFE060FFu; break;
-        case RingOutcome::Strike:     title = who + " — STRIKE!";         col = 0x70E098FFu; break;
-        case RingOutcome::Miss:       title = who + " — RING MISS!";      col = 0xE05858FFu; break;
-        case RingOutcome::RelayCombo: title = who + " — RELAY COMBO x" + std::to_string(combo_count) + "!"; col = 0xFF9840FFu; break;
-        case RingOutcome::Hit:        title = who + " — RING HIT!";       col = 0xB8D0F0FFu; break;
+        case RingOutcome::Perfect:    title = who + ": " + tr("launcher.dojo.perfect", "PERFECT STRIKE!"); col = 0xFFE060FFu; break;
+        case RingOutcome::Strike:     title = who + ": " + tr("launcher.duel.strike", "STRIKE!");         col = 0x70E098FFu; break;
+        case RingOutcome::Miss:       title = who + ": " + tr("launcher.dojo.miss", "RING MISS");      col = 0xE05858FFu; break;
+        case RingOutcome::RelayCombo: title = who + ": " + tr_fmt("coop.banner.relay_x", "RELAY COMBO x{0}!", {std::to_string(combo_count)}); col = 0xFF9840FFu; break;
+        case RingOutcome::Hit:        title = who + ": " + tr("coop.banner.ring_hit", "RING HIT!");       col = 0xB8D0F0FFu; break;
         }
-        push_banner(title, char_name.empty() ? "Judgment Ring" : char_name, col, 2200);
+        push_banner(title, char_name.empty() ? tr("coop.banner.ring", "Judgment Ring") : char_name, col, 2200);
     };
 
     cb.on_trophy_share = [this](std::uint8_t sender, const std::string &tid, const std::string &tname) {
@@ -527,7 +544,7 @@ void CoopSession::setup_callbacks() {
         const std::string who = (sender < kMaxPlayers && !transport_.peers()[sender].name.empty())
                                     ? transport_.peers()[sender].name
                                     : ("P" + std::to_string(unsigned(sender) + 1u));
-        push_banner("SHARED TROPHY UNLOCKED", tname + " (via " + who + ")", 0xF0C850FFu, 3600);
+        push_banner(tr("coop.banner.trophy", "SHARED TROPHY UNLOCKED"), tname + " (" + who + ")", 0xF0C850FFu, 3600);
         if (hooks_.on_shared_trophy) hooks_.on_shared_trophy(tid, tname);
     };
 
@@ -536,7 +553,7 @@ void CoopSession::setup_callbacks() {
         const std::string who = (sender < kMaxPlayers && !transport_.peers()[sender].name.empty())
                                     ? transport_.peers()[sender].name
                                     : ("P" + std::to_string(unsigned(sender) + 1u));
-        push_banner(who + ": " + emote_label(emote), "Partner Ping", 0x98C8FFFFu, 2000);
+        push_banner(who + ": " + emote_label(emote), tr("coop.banner.ping", "Message from your partner"), 0x98C8FFFFu, 2000);
     };
 
     cb.on_chat_message = [this](std::uint8_t sender, const std::string &sender_name, const std::string &text) {
@@ -565,15 +582,15 @@ void CoopSession::setup_callbacks() {
                                         ? transport_.peers()[sender].name
                                         : ("P" + std::to_string(unsigned(sender) + 1u));
             mod_mismatch_detail_ = "Local: " + local_mod_summary_ + " | " + who + ": " +
-                                   (remote_summary.empty() ? "none" : remote_summary);
-            push_banner("MOD MISMATCH — GAMEPLAY MODS PAUSED",
-                        "Co-op Safe visual/HUD mods stay active (" + mod_mismatch_detail_ + ")",
+                                   (remote_summary.empty() ? std::string("-") : remote_summary);
+            push_banner(tr("coop.banner.mods_differ", "DIFFERENT MODS: GAMEPLAY MODS PAUSED"),
+                        tr("coop.banner.mods_differ_sub", "Mods marked Co-op Safe stay on") + " (" + mod_mismatch_detail_ + ")",
                         0xE8A848FFu, 5200);
             log_debug_event("MOD_MISMATCH " + mod_mismatch_detail_);
         } else if (!any_mismatch && was_mismatch) {
             mod_mismatch_.store(false, std::memory_order_release);
             mod_mismatch_detail_.clear();
-            push_banner("MODS MATCHED", "Gameplay mods resumed in sync", 0x70D898FFu, 2600);
+            push_banner(tr("coop.banner.mods_match", "MODS MATCH"), tr("coop.banner.mods_match_sub", "Gameplay mods are on again"), 0x70D898FFu, 2600);
         }
     };
 
@@ -1149,9 +1166,9 @@ void CoopSession::observe_koudelka_ram() {
                 if (first_battle_frame) maybe_auto_checkpoint();
                 const std::string cname = koudelka_char_name(active_char);
                 if (phase == KdlPhase::LevelUp) {
-                    push_banner("LEVEL UP — " + cname + "!", "Allocate Bonus Points", 0xFFE060FFu, 3000);
+                    push_banner(tr_fmt("coop.banner.level_up", "LEVEL UP: {0}!", {cname}), tr("coop.banner.bonus", "Hand out the Bonus Points"), 0xFFE060FFu, 3000);
                 } else {
-                    push_banner("YOUR TURN — " + cname, "Battle Turn", 0xF0C850FFu, 2200);
+                    push_banner(tr_fmt("coop.banner.your_turn_name", "YOUR TURN: {0}", {cname}), tr("coop.reason.battle", "BATTLE TURN"), 0xF0C850FFu, 2200);
                 }
             }
         }
@@ -1393,16 +1410,17 @@ void CoopSession::pass_authority_next(AuthorityReason reason) {
         if (is_host() && (peer_silent || double_tap)) {
             last_f6_request_ms_ = 0;
             commit_authority_grant(0, active_party_slot_, reason);
-            push_banner("RECLAIMED CONTROL (F6)",
-                        peer_silent ? "Host force-reclaimed silent authority" : "Host force-reclaimed (F6 x2)",
+            push_banner(tr("coop.banner.took_control", "YOU HAVE CONTROL (F6)"),
+                        peer_silent ? tr("coop.banner.took_silent", "Your partner did not answer") : tr("coop.banner.took_f6", "Taken back by the host (F6 twice)"),
                         0xF0C850FFu, 2200);
             return;
         }
         last_f6_request_ms_ = now;
         // Ask current authority to pass to us
         transport_.send_authority_request(transport_.local_slot(), reason);
-        push_banner("REQUESTED CONTROL",
-                    is_host() ? "Asked partner (press F6 again to force reclaim)" : ("Asked " + authority_owner_name() + " to pass the stick"),
+        push_banner(tr("coop.banner.asked", "ASKED FOR CONTROL"),
+                    is_host() ? tr("coop.banner.asked_host", "Press F6 again to take control right away")
+                              : tr_fmt("coop.banner.asked_sub", "Waiting for {0}", {authority_owner_name()}),
                     0x98C8FFFFu, 2200);
         return;
     }
@@ -1460,27 +1478,27 @@ void CoopSession::commit_authority_grant(std::uint8_t target_player, std::uint8_
         const std::string cname = koudelka_char_name(party_slot);
         if (reason == AuthorityReason::LevelUp) {
             if (is_local) {
-                push_banner("LEVEL UP — " + cname + "!", "Allocate Bonus Points", 0xFFE060FFu, 3200);
+                push_banner(tr_fmt("coop.banner.level_up", "LEVEL UP: {0}!", {cname}), tr("coop.banner.bonus", "Hand out the Bonus Points"), 0xFFE060FFu, 3200);
             } else {
-                push_banner("LEVEL UP — " + cname, "Passed to " + authority_owner_name(), 0x8AA8E0FFu, 2400);
+                push_banner(tr_fmt("coop.banner.level_up", "LEVEL UP: {0}!", {cname}), tr_fmt("coop.banner.passed", "PASSED TO {0}", {authority_owner_name()}), 0x8AA8E0FFu, 2400);
             }
         } else if (reason == AuthorityReason::FieldReturn) {
-            push_banner("FIELD EXPLORATION", "Returned to " + authority_owner_name(), 0x8AA8E0FFu, 2000);
+            push_banner(tr("coop.banner.field", "FIELD EXPLORATION"), tr_fmt("coop.banner.passed", "PASSED TO {0}", {authority_owner_name()}), 0x8AA8E0FFu, 2000);
         } else if (reason == AuthorityReason::BattleTurn) {
             if (is_local) {
-                push_banner("YOUR TURN — " + cname, "Battle Turn", 0xF0C850FFu, 2600);
+                push_banner(tr_fmt("coop.banner.your_turn_name", "YOUR TURN: {0}", {cname}), tr("coop.reason.battle", "BATTLE TURN"), 0xF0C850FFu, 2600);
             } else {
-                push_banner("PASSED TO " + authority_owner_name() + " (" + cname + ")", "Battle Turn", 0x8AA8E0FFu, 2000);
+                push_banner(tr_fmt("coop.banner.passed", "PASSED TO {0}", {authority_owner_name()}) + " (" + cname + ")", tr("coop.reason.battle", "BATTLE TURN"), 0x8AA8E0FFu, 2000);
             }
         } else if (is_local) {
-            push_banner("YOUR TURN!", reason_label(reason), 0xF0C850FFu, 2600);
+            push_banner(tr("coop.banner.your_turn", "YOUR TURN!"), reason_text(reason), 0xF0C850FFu, 2600);
         } else {
-            push_banner("PASSED TO " + authority_owner_name(), reason_label(reason), 0x8AA8E0FFu, 2000);
+            push_banner(tr_fmt("coop.banner.passed", "PASSED TO {0}", {authority_owner_name()}), reason_text(reason), 0x8AA8E0FFu, 2000);
         }
     } else if (is_local) {
-        push_banner("YOUR TURN — RING READY!", reason_label(reason), 0xF0C850FFu, 2600);
+        push_banner(tr("coop.banner.ring_ready", "YOUR TURN: RING READY!"), reason_text(reason), 0xF0C850FFu, 2600);
     } else {
-        push_banner("PASSED TO " + authority_owner_name(), reason_label(reason), 0x8AA8E0FFu, 2000);
+        push_banner(tr_fmt("coop.banner.passed", "PASSED TO {0}", {authority_owner_name()}), reason_text(reason), 0x8AA8E0FFu, 2000);
     }
 }
 
@@ -1558,7 +1576,7 @@ void CoopSession::request_resync(bool force_full) {
     if (!active_) return;
     transport_.send_resync_request(force_full);
     if (force_full) {
-        push_banner("RESYNCING...", "Requesting full checkpoint from authority", 0x80C8F0FFu, 1800);
+        push_banner(tr("coop.banner.resync", "RESYNCING..."), tr("coop.banner.resync_sub", "Asking for the current game state"), 0x80C8F0FFu, 1800);
     }
 }
 
@@ -1646,7 +1664,7 @@ void CoopSession::share_trophy_unlock(const std::string &trophy_id, const std::s
 void CoopSession::send_emote(EmoteKind emote) {
     if (!active_ || !settings_.allow_pings) return;
     transport_.send_emote_ping(emote);
-    push_banner("SENT PING: " + std::string(emote_label(emote)), "Broadcast to partners", 0x98C8FFFFu, 1600);
+    push_banner(tr_fmt("coop.banner.sent", "SENT: {0}", {emote_label(emote)}), tr("coop.banner.sent_sub", "Your partners can see it"), 0x98C8FFFFu, 1600);
 }
 
 void CoopSession::cycle_emote_ping() {
@@ -1675,7 +1693,7 @@ void CoopSession::send_chat(const std::string &text) {
 
     ChatLine line;
     line.sender_slot = transport_.local_slot();
-    line.sender_name = launch_.player_name.empty() ? "You" : launch_.player_name;
+    line.sender_name = launch_.player_name.empty() ? tr("coop.you", "You") : launch_.player_name;
     line.text = clean;
     line.received_ms = now;
     std::lock_guard<std::mutex> lk(chat_mtx_);
@@ -1744,23 +1762,13 @@ std::string CoopSession::authority_owner_name() const {
 }
 
 std::string CoopSession::status_summary() const {
-    if (!active_) return "Solo";
-    char buf[160];
+    if (!active_) return tr("coop.status.solo", "Solo");
     const int pct = transport_.state_transfer_percent();
-    char sync_buf[32] = "";
-    if (pct >= 0) {
-        std::snprintf(sync_buf, sizeof(sync_buf), "  |  Sync %d%%", pct);
-    }
-    if (has_authority()) {
-        std::snprintf(buf, sizeof(buf), "YOUR TURN  |  %s (P%u)  |  %dP  |  %u ms%s",
-                      authority_owner_name().c_str(), unsigned(authority_owner_) + 1u,
-                      connected_peers(), max_peer_rtt_ms(), sync_buf);
-    } else {
-        std::snprintf(buf, sizeof(buf), "WATCHING  |  %s (P%u)  |  %dP  |  %u ms%s",
-                      authority_owner_name().c_str(), unsigned(authority_owner_) + 1u,
-                      connected_peers(), max_peer_rtt_ms(), sync_buf);
-    }
-    return buf;
+    std::string out = has_authority() ? tr("coop.status.your_turn", "YOUR TURN") : tr("coop.status.watching", "WATCHING");
+    out += "  |  " + authority_owner_name() + " (P" + std::to_string(unsigned(authority_owner_) + 1u) + ")  |  " +
+           std::to_string(connected_peers()) + "P  |  " + std::to_string(max_peer_rtt_ms()) + " ms";
+    if (pct >= 0) out += "  |  " + tr_fmt("coop.status.sync", "Sync {0}%", {std::to_string(pct)});
+    return out;
 }
 
 void CoopSession::push_banner(const std::string &title, const std::string &subtitle,

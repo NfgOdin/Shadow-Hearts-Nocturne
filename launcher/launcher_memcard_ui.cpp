@@ -535,7 +535,7 @@ void LauncherApp::run_memcard_async(std::function<bool(const nfg::memcard::Progr
             msg = e.what();
         } catch (...) {
             ok = false;
-            msg = "The memory card task stopped with an error.";
+            msg = nocturne::i18n::tr("launcher.mc.task_failed", "The memory card task stopped with an error.");
         }
         {
             std::lock_guard<std::mutex> lk(mc_mu_);
@@ -687,7 +687,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                         if (busy_now) return;
                         const auto src = pick_open_file(hwnd_,
                             L"PS1 Memory Cards (*.mcr;*.mcd;*.srm;*.gme)\0*.mcr;*.mcd;*.srm;*.gme\0All Files (*.*)\0*.*\0",
-                            L"Import PS1 Memory Card");
+                            utf8_to_wide(nocturne::i18n::tr("launcher.dlg.mc_ps1_in", "Import PS1 Memory Card")).c_str());
                         if (src.empty()) return;
                         const auto dst = mc_view_path();
                         if (mc_card_busy(dst)) return;
@@ -705,7 +705,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                         if (busy_now) return;
                         const auto dst = pick_save_file(hwnd_,
                             L"Raw PS1 Card (*.mcr)\0*.mcr\0DuckStation Card (*.mcd)\0*.mcd\0RetroArch Save (*.srm)\0*.srm\0DexDrive Card (*.gme)\0*.gme\0",
-                            L"mcr", L"koudelka_memcard.mcr", L"Export PS1 Memory Card");
+                            L"mcr", L"koudelka_memcard.mcr", utf8_to_wide(nocturne::i18n::tr("launcher.dlg.mc_ps1_out", "Export PS1 Memory Card")).c_str());
                         if (dst.empty()) return;
                         const auto src = mc_view_path();
                         run_memcard_async([src, dst](const nfg::memcard::ProgressFn &p, std::string *m) {
@@ -721,7 +721,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                         if (busy_now) return;
                         const auto src = pick_open_file(hwnd_,
                             L"PS1 Single Save (*.mcs)\0*.mcs\0All Files (*.*)\0*.*\0",
-                            L"Import PS1 .mcs Single Save");
+                            utf8_to_wide(nocturne::i18n::tr("launcher.dlg.mc_mcs_in", "Import PS1 .mcs Single Save")).c_str());
                         if (src.empty()) return;
                         const auto dst = mc_view_path();
                         if (mc_card_busy(dst)) return;
@@ -745,7 +745,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                         if (busy_now) return;
                         const auto src = pick_open_file(hwnd_,
                             L"PCSX2 8MB Memory Card (*.ps2)\0*.ps2\0All Files (*.*)\0*.*\0",
-                            L"Import 8 MB PS2 Memory Card");
+                            utf8_to_wide(nocturne::i18n::tr("launcher.dlg.mc_ps2_in", "Import 8 MB PS2 Memory Card")).c_str());
                         if (src.empty()) return;
                         const auto dst = mc_view_path();
                         if (mc_card_busy(dst)) return;
@@ -764,7 +764,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                         const std::wstring def_name = utf8_to_wide_mc(std::string(game_profile(active_game_).slug) + "_memcard.ps2");
                         const auto dst = pick_save_file(hwnd_,
                             L"PCSX2 8MB Memory Card (*.ps2)\0*.ps2\0All Files (*.*)\0*.*\0",
-                            L"ps2", def_name, L"Export 8 MB PS2 Memory Card");
+                            L"ps2", def_name, utf8_to_wide(nocturne::i18n::tr("launcher.dlg.mc_ps2_out", "Export 8 MB PS2 Memory Card")).c_str());
                         if (dst.empty()) return;
                         const auto src = mc_view_path();
                         run_memcard_async([src, dst](const nfg::memcard::ProgressFn &p, std::string *m) {
@@ -780,7 +780,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                         if (busy_now) return;
                         const auto src = pick_open_file(hwnd_,
                             L"PS2 Single Save (*.psu)\0*.psu\0All Files (*.*)\0*.*\0",
-                            L"Import PS2 .psu Save Archive");
+                            utf8_to_wide(nocturne::i18n::tr("launcher.dlg.mc_psu_in", "Import PS2 .psu Save Archive")).c_str());
                         if (src.empty()) return;
                         const auto dst = mc_view_path();
                         if (mc_card_busy(dst)) return;
@@ -796,7 +796,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                     nocturne::i18n::tr("launcher.mc.ps2_imp_dir", "Import PCSX2 Folder"),
                     with_a(pal.accent_crimson, 0.42f), pal.border_hi, pal.text, false, [this, busy_now]() {
                         if (busy_now) return;
-                        const auto src = pick_folder_dialog(hwnd_, L"Select a PCSX2 Folder Memory Card (Mcd001) or Save Folder (BASLUS-...)");
+                        const auto src = pick_folder_dialog(hwnd_, utf8_to_wide(nocturne::i18n::tr("launcher.dlg.mc_folder_in", "Select a PCSX2 Folder Memory Card (Mcd001) or Save Folder (BASLUS-...)")).c_str());
                         if (src.empty()) return;
                         const auto dst = mc_view_path();
                         if (mc_card_busy(dst)) return;
@@ -843,9 +843,9 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
             if (ID2D1SolidColorBrush *bd = solid_brush(rt, with_a(pal.border, 0.65f))) {
                 rt->DrawRoundedRectangle(D2D1::RoundedRect(rr, 8, 8), bd, 1.0f);
             }
-            const std::string hdr = "Block " + std::to_string(sl.start_block) + " (" + std::to_string(sl.block_count) + " blk)  •  " + sl.filename;
+            const std::string hdr = nocturne::i18n::tr_fmt("launcher.mc.block", "Block {0} (size {1})", {std::to_string(sl.start_block), std::to_string(sl.block_count)}) + "  •  " + sl.filename;
             draw_text(rt, hdr, fmt_card_title_, D2D1::RectF(rr.left + 14, rr.top + 8, rr.right - 466, rr.top + 30), pal.accent);
-            draw_text(rt, sl.title.empty() ? "(PS1 Save Data)" : sl.title, fmt_small_,
+            draw_text(rt, sl.title.empty() ? nocturne::i18n::tr("launcher.mc.ps1_save", "PS1 save") : sl.title, fmt_small_,
                       D2D1::RectF(rr.left + 14, rr.top + 32, rr.right - 466, rr.bottom - 8), pal.text_dim);
 
             const D2D1_RECT_F b_copy{rr.right - 452, rr.top + 14, rr.right - 350, rr.bottom - 14};
@@ -860,7 +860,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                         pal.card_hover, pal.border, pal.text, false, [this, blk, fn_copy, busy_now]() {
                             if (busy_now) return;
                             const auto dst = pick_save_file(hwnd_, L"PS1 Single Save (*.mcs)\0*.mcs\0", L"mcs",
-                                                            utf8_to_wide_mc(fn_copy + ".mcs"), L"Export PS1 .mcs Save");
+                                                            utf8_to_wide_mc(fn_copy + ".mcs"), utf8_to_wide(nocturne::i18n::tr("launcher.dlg.mc_mcs_out", "Export PS1 .mcs Save")).c_str());
                             if (dst.empty()) return;
                             const auto src = mc_view_path();
                             run_memcard_async([src, blk, dst](const nfg::memcard::ProgressFn &p, std::string *m) {
@@ -907,7 +907,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                 rt->DrawRoundedRectangle(D2D1::RoundedRect(rr, 8, 8), bd, 1.0f);
             }
             draw_text(rt, sv.dir_name, fmt_card_title_, D2D1::RectF(rr.left + 14, rr.top + 8, rr.right - 576, rr.top + 30), pal.accent);
-            const std::string sub = std::to_string(sv.file_count) + " files  •  " +
+            const std::string sub = nocturne::i18n::tr_fmt("launcher.mc.n_files", "{0} files", {std::to_string(sv.file_count)}) + "  •  " +
                                     std::to_string(sv.total_clusters) + " KB" +
                                     (sv.modified_str.empty() ? "" : ("  •  " + sv.modified_str));
             draw_text(rt, sub, fmt_small_, D2D1::RectF(rr.left + 14, rr.top + 32, rr.right - 576, rr.bottom - 8), pal.text_dim);
@@ -925,7 +925,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                         pal.card_hover, pal.border, pal.text, false, [this, dname, busy_now]() {
                             if (busy_now) return;
                             const auto dst = pick_save_file(hwnd_, L"PS2 Save Archive (*.psu)\0*.psu\0", L"psu",
-                                                            utf8_to_wide_mc(dname + ".psu"), L"Export PS2 .psu Save");
+                                                            utf8_to_wide_mc(dname + ".psu"), utf8_to_wide(nocturne::i18n::tr("launcher.dlg.mc_psu_out", "Export PS2 .psu Save")).c_str());
                             if (dst.empty()) return;
                             const auto src = mc_view_path();
                             run_memcard_async([src, dname, dst](const nfg::memcard::ProgressFn &p, std::string *m) {
@@ -939,7 +939,7 @@ void LauncherApp::render_memcard_manager(ID2D1RenderTarget *rt, D2D1_RECT_F view
                         nocturne::i18n::tr("launcher.mc.export_folder", "Export Folder"),
                         pal.card_hover, pal.border, pal.text, false, [this, dname, busy_now]() {
                             if (busy_now) return;
-                            const auto dst = pick_folder_dialog(hwnd_, L"Select Destination Folder (e.g. PCSX2 Mcd001 folder)");
+                            const auto dst = pick_folder_dialog(hwnd_, utf8_to_wide(nocturne::i18n::tr("launcher.dlg.mc_folder_out", "Select Destination Folder (e.g. PCSX2 Mcd001 folder)")).c_str());
                             if (dst.empty()) return;
                             const auto src = mc_view_path();
                             run_memcard_async([src, dname, dst](const nfg::memcard::ProgressFn &p, std::string *m) {

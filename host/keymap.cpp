@@ -885,34 +885,50 @@ std::string default_file_text(bool is_ps1) {
 }
 
 std::string card_text(const Config &c) {
-    std::string t = "Shadow Hearts: Covenant Controls (game window must be in front)\n\n";
+    std::string t = nocturne::i18n::tr("keys.card.title", "Controls (the game window must be in front)") + "\n\n";
     const auto line = [&](const std::string &label, const std::string &keys) { t += label + ":  " + keys + "\n"; };
-    line("Move (up, left, down, right)", list(c, LeftUp) + ", " + list(c, LeftLeft) + ", " + list(c, LeftDown) + ", " + list(c, LeftRight));
-    line("Camera / Right stick", list(c, RightUp) + ", " + list(c, RightLeft) + ", " + list(c, RightDown) + ", " + list(c, RightRight));
-    line("Cross (Confirm / Judgment Ring / Interact)", list(c, Cross));
-    line("Circle (Cancel / Back / Run toggle)", list(c, Circle));
-    line("Triangle (Camp Menu / Status)", list(c, Triangle));
-    line("Square (Field Map / Info)", list(c, Square));
-    line("L1 / R1 (Cycle targets / Menu pages)", list(c, L1) + " / " + list(c, R1));
-    line("L2 / R2 (Camera / Battle view)", list(c, L2) + " / " + list(c, R2));
-    line("Start (Pause / Skip)", list(c, Start));
-    line("Select (Help / Display)", list(c, Select));
-    line("D-pad (Menus / Movement)", list(c, DpadUp) + ", " + list(c, DpadDown) + ", " + list(c, DpadLeft) + ", " + list(c, DpadRight));
-    line("L3, R3 (Sticks pressed in)", list(c, L3) + ", " + list(c, R3));
-    t += "\nF1: Quick Menu (Save States, Achievements, Graphics, Audio, Controls, Quit)";
-    if (!c.inputs[Menu].empty()) t += "; also " + list(c, Menu);
-    t += "\nController: hold Select + press Start (or press the Guide button)\n";
-    t += "F5 Quick Save   F6/F7 Prev/Next Slot   F8 Quick Load   F9 Report   F11 Full Screen   F12 Screenshot\n";
-    t += "F2 Picture Look, now: " + std::string(look_name(c.look < 0 ? kDefaultLook : c.look)) + " (sharp + smooth edges, sharp, crisp, crisp + smooth edges, soft, soft + smooth edges)\n";
-    t += "On some laptops the F keys need the Fn key held down: Fn + F1 opens the quick menu.\n";
-    if (!c.inputs[Help].empty()) t += "This card at once: " + list(c, Help) + "\n";
+    line(nocturne::i18n::tr("keys.card.move", "Move (up, left, down, right)"), list(c, LeftUp) + ", " + list(c, LeftLeft) + ", " + list(c, LeftDown) + ", " + list(c, LeftRight));
+    line(nocturne::i18n::tr("keys.card.camera", "Camera / Right stick"), list(c, RightUp) + ", " + list(c, RightLeft) + ", " + list(c, RightDown) + ", " + list(c, RightRight));
+    line(nocturne::i18n::tr("keys.card.cross", "Cross (Confirm / Judgment Ring / Interact)"), list(c, Cross));
+    line(nocturne::i18n::tr("keys.card.circle", "Circle (Cancel / Back / Run)"), list(c, Circle));
+    line(nocturne::i18n::tr("keys.card.triangle", "Triangle (Camp Menu / Status)"), list(c, Triangle));
+    line(nocturne::i18n::tr("keys.card.square", "Square (Field Map / Info)"), list(c, Square));
+    line(nocturne::i18n::tr("keys.card.l1", "L1 / R1 (Next target / Menu pages)"), list(c, L1) + " / " + list(c, R1));
+    line(nocturne::i18n::tr("keys.card.l2", "L2 / R2 (Camera / Battle view)"), list(c, L2) + " / " + list(c, R2));
+    line(nocturne::i18n::tr("keys.card.start", "Start (Pause / Skip)"), list(c, Start));
+    line(nocturne::i18n::tr("keys.card.select", "Select (Help / Display)"), list(c, Select));
+    line(nocturne::i18n::tr("keys.card.dpad", "D-pad (Menus / Movement)"), list(c, DpadUp) + ", " + list(c, DpadDown) + ", " + list(c, DpadLeft) + ", " + list(c, DpadRight));
+    line(nocturne::i18n::tr("keys.card.l3", "L3, R3 (Sticks pressed in)"), list(c, L3) + ", " + list(c, R3));
+    t += "\nF1: " + nocturne::i18n::tr("keys.card.f1", "Quick Menu (Save States, Achievements, Graphics, Audio, Controls, Quit)");
+    if (!c.inputs[Menu].empty()) t += "; " + list(c, Menu);
+    t += "\n" + nocturne::i18n::tr("keys.card.pad", "Controller: hold Select and press Start (or press the Guide button)") + "\n";
+    t += nocturne::i18n::tr("keys.card.fkeys", "F5 Quick Save   F6/F7 Previous/Next Slot   F8 Quick Load   F9 Report   F11 Full Screen   F12 Screenshot") + "\n";
+    t += "F2 " + nocturne::i18n::tr("qm.graphics.look", "Picture Filter") + "\n";
+    t += nocturne::i18n::tr("keys.card.fn", "On some laptops you have to hold Fn for the F keys: Fn + F1 opens the quick menu.") + "\n";
+    if (!c.inputs[Help].empty()) t += nocturne::i18n::tr("keys.card.this", "Opens this list") + ": " + list(c, Help) + "\n";
     return t;
 }
 
-const char *action_label(int action) {
+std::string action_label(int action) {
+    using nocturne::i18n::tr;
+    switch (action) {
+    case DpadUp:     return tr("keys.action.dpad_up", "D-pad Up");
+    case DpadDown:   return tr("keys.action.dpad_down", "D-pad Down");
+    case DpadLeft:   return tr("keys.action.dpad_left", "D-pad Left");
+    case DpadRight:  return tr("keys.action.dpad_right", "D-pad Right");
+    case LeftUp:     return tr("keys.action.left_up", "Left stick Up");
+    case LeftDown:   return tr("keys.action.left_down", "Left stick Down");
+    case LeftLeft:   return tr("keys.action.left_left", "Left stick Left");
+    case LeftRight:  return tr("keys.action.left_right", "Left stick Right");
+    case RightUp:    return tr("keys.action.right_up", "Right stick Up");
+    case RightDown:  return tr("keys.action.right_down", "Right stick Down");
+    case RightLeft:  return tr("keys.action.right_left", "Right stick Left");
+    case RightRight: return tr("keys.action.right_right", "Right stick Right");
+    default: break;
+    }
+    // Cross, L1, Start and the like are the names on the pad in every language
     static const char *const labels[kChangeableCount] = {
-        "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Left stick Up", "Left stick Down", "Left stick Left", "Left stick Right",
-        "Right stick Up", "Right stick Down", "Right stick Left", "Right stick Right", "Cross", "Circle", "Square", "Triangle",
+        "", "", "", "", "", "", "", "", "", "", "", "", "Cross", "Circle", "Square", "Triangle",
         "L1", "R1", "L2", "R2", "L3", "R3", "Start", "Select"};
     return action >= 0 && action < kChangeableCount ? labels[action] : action_name(action);
 }

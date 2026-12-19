@@ -661,6 +661,10 @@ void draw_hud_and_toast(ui_draw::Surface &surf, bool show_hud, double fps, bool 
     }
 }
 
+static std::string photo_hud_text(bool hidden) {
+    return hidden ? nocturne::i18n::tr("photo.bar_hud_off", "2D HUD: HIDDEN") : nocturne::i18n::tr("photo.bar_hud_on", "2D HUD: SHOWN");
+}
+
 void draw_photo_mode_bar(ui_draw::Surface &surf, float zoom, float roll_deg,
                          float pan_x, float pan_y, bool frozen, bool hud_hidden, int free_cam) {
     using namespace ui_draw;
@@ -679,18 +683,19 @@ void draw_photo_mode_bar(ui_draw::Surface &surf, float zoom, float roll_deg,
     surf.fill_gradient_rounded_rect(bx, by, bar_w, bar_h, 10.0f, rgba(24, 17, 28, 236), rgba(14, 10, 18, 240));
     surf.stroke_rounded_rect(bx, by, bar_w, bar_h, 10.0f, 1.4f, rgba(196, 154, 88, 230));
 
-    char stat_buf[256];
+    char stat_buf[512];
     if (free_cam == 2) {
-        std::snprintf(stat_buf, sizeof stat_buf, "PHOTO MODE  •  %s  •  2D HUD: %s",
-                      nocturne::i18n::tr("photo.bar_freecam", "FREE CAMERA [BETA]").c_str(),
-                      hud_hidden ? "HIDDEN" : "SHOWN");
+        std::snprintf(stat_buf, sizeof stat_buf, "%s  •  %s  •  %s",
+                      nocturne::i18n::tr("photo.bar_title", "PHOTO MODE").c_str(),
+                      nocturne::i18n::tr("photo.bar_freecam", "FREE CAMERA [BETA]").c_str(), photo_hud_text(hud_hidden).c_str());
     } else {
         std::snprintf(stat_buf, sizeof stat_buf,
-                      "PHOTO MODE  •  %s  •  2D HUD: %s  •  Zoom: %.2fx  •  Tilt: %+.1f deg  •  Pan: (%+.2f, %+.2f)",
-                      frozen ? "FROZEN" : "LIVE",
-                      hud_hidden ? "HIDDEN" : "SHOWN",
-                      static_cast<double>(zoom),
-                      static_cast<double>(roll_deg),
+                      "%s  •  %s  •  %s  •  %s: %.2fx  •  %s: %+.1f°  •  %s: (%+.2f, %+.2f)",
+                      nocturne::i18n::tr("photo.bar_title", "PHOTO MODE").c_str(),
+                      (frozen ? nocturne::i18n::tr("photo.bar_frozen", "FROZEN") : nocturne::i18n::tr("photo.bar_live", "LIVE")).c_str(),
+                      photo_hud_text(hud_hidden).c_str(), nocturne::i18n::tr("photo.bar_zoom", "Zoom").c_str(),
+                      static_cast<double>(zoom), nocturne::i18n::tr("photo.bar_tilt", "Tilt").c_str(),
+                      static_cast<double>(roll_deg), nocturne::i18n::tr("photo.bar_pan", "Pan").c_str(),
                       static_cast<double>(pan_x),
                       static_cast<double>(pan_y));
     }

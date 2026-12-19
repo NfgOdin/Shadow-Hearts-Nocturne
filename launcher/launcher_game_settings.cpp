@@ -766,7 +766,7 @@ struct LauncherApp::GameSettingsPage {
         std::error_code ec;
         const auto &paths = a.state_.paths;
         if (paths.precompile_vu1_script.empty() || !std::filesystem::is_regular_file(paths.precompile_vu1_script, ec)) {
-            a.show_toast(game_profile(a.active_game_).coming_soon_msg);
+            a.show_toast(build_first_text(a.active_game_));
             return;
         }
         const std::filesystem::path sr = paths.scripts_root.empty() ? paths.root_dir : paths.scripts_root;
@@ -781,7 +781,7 @@ struct LauncherApp::GameSettingsPage {
         std::error_code ec;
         const auto &paths = a.state_.paths;
         if (paths.build_cmd.empty() || !std::filesystem::is_regular_file(paths.build_cmd, ec)) {
-            a.show_toast(game_profile(a.active_game_).coming_soon_msg);
+            a.show_toast(build_first_text(a.active_game_));
             return;
         }
         const std::wstring build_arg = (a.active_game_ == GameId::ShadowHearts1) ? L"build-sh1"

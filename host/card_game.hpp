@@ -19,6 +19,7 @@
 //   - Optional Live Judgment Ring Strike toggle (+1 Hit / +2 Red Strike)
 
 #include "card_album.hpp"
+#include "card_text.hpp"
 
 #include <algorithm>
 #include <array>
@@ -31,6 +32,9 @@
 #include <vector>
 
 namespace card_game {
+
+using nocturne::i18n::tr;
+using nocturne::i18n::tr_fmt;
 
 constexpr int kNodeCount = 5;
 constexpr int kDeckSize = 20;
@@ -290,6 +294,7 @@ struct DeckValidation {
     int count = 0;
     int legendary_count = 0;
     int exotic_count = 0;
+    bool wrong_count = false;  // the only thing wrong is the number of cards
     std::string error;
 };
 
@@ -301,18 +306,18 @@ inline DeckValidation validate_deck(const std::vector<std::string> &deck,
     for (const auto &cid : deck) {
         const cards::CardDef *def = cards::find_card_def(cid);
         if (!def) {
-            v.error = "Unknown card in deck: " + cid;
+            v.error = tr_fmt("card.deck.unknown", "Unknown card in deck: {0}", {cid});
             return v;
         }
         const int c = ++freq[cid];
         if (c > kMaxCopiesPerCard) {
-            v.error = "Max " + std::to_string(kMaxCopiesPerCard) + " copies of " + def->name + ".";
+            v.error = tr_fmt("card.deck.max_copies", "Max {0} copies of {1}.", {std::to_string(kMaxCopiesPerCard), def->name});
             return v;
         }
         if (col) {
             const auto *oc = col->find_owned(cid);
             if (!oc || oc->total_copies() < c) {
-                v.error = "Not enough owned copies of " + def->name + ".";
+                v.error = tr_fmt("card.deck.not_owned", "Not enough owned copies of {0}.", {def->name});
                 return v;
             }
         }
@@ -320,15 +325,16 @@ inline DeckValidation validate_deck(const std::vector<std::string> &deck,
         if (def->rarity == cards::Rarity::Exotic) ++v.exotic_count;
     }
     if (v.legendary_count > kMaxLegendaries) {
-        v.error = "Max " + std::to_string(kMaxLegendaries) + " Legendary cards per deck.";
+        v.error = tr_fmt("card.deck.max_legendary", "Max {0} Legendary cards per deck.", {std::to_string(kMaxLegendaries)});
         return v;
     }
     if (v.exotic_count > kMaxExotics) {
-        v.error = "Max " + std::to_string(kMaxExotics) + " Exotic cards per deck.";
+        v.error = tr_fmt("card.deck.max_exotic", "Max {0} Exotic cards per deck.", {std::to_string(kMaxExotics)});
         return v;
     }
     if (v.count != kDeckSize) {
-        v.error = "Deck needs exactly " + std::to_string(kDeckSize) + " cards (" + std::to_string(v.count) + "/20).";
+        v.wrong_count = true;
+        v.error = tr_fmt("card.deck.wrong_count", "Deck needs exactly {0} cards ({1}/{0}).", {std::to_string(kDeckSize), std::to_string(v.count)});
         return v;
     }
     v.valid = true;
@@ -527,8 +533,9 @@ public:
         }
         initial_hand[0] = players[0].hand;
         initial_hand[1] = players[1].hand;
-        push_log("Judgment Ring Duel vs " + opps[static_cast<std::size_t>(opponent_idx)].name +
-                 " [" + opps[static_cast<std::size_t>(opponent_idx)].arena_name + "]");
+        push_log(tr_fmt("card.log.start", "Judgment Ring Duel vs {0} [{1}]",
+                        {opps[static_cast<std::size_t>(opponent_idx)].name,
+                         card_text::text("arena", opps[static_cast<std::size_t>(opponent_idx)].arena_name)}));
         if (skip_mulligan) {
             begin_round_initiative();
         }
@@ -560,7 +567,7 @@ public:
             for (const auto &cid : returned) players[0].deck.push_back(cid);
             std::shuffle(players[0].deck.begin(), players[0].deck.end(), rng);
             for (std::size_t k = 0; k < returned.size(); ++k) draw_card(0);
-            push_log("Mulligan: redrew " + std::to_string(returned.size()) + " card(s).");
+            push_log(tr_fmt("card.log.mulligan", "Mulligan: redrew {0} card(s).", {std::to_string(returned.size())}));
         }
         mulligan_marks.fill(false);
         initial_hand[0] = players[0].hand;
@@ -659,8 +666,9 @@ public:
         players[p].channeled_this_round = true;
         players[p].soul_energy += 1;
         players[p].sanity = std::min(kStartingSanity, players[p].sanity + 1);
-        push_log(std::string(p == 0 ? "You" : "Opponent") + " channeled " +
-                 (def ? def->name : cid) + " (+1 Soul Energy, +1 Sanity)!");
+        const std::string card = def ? def->name : cid;
+        push_log(p == 0 ? tr_fmt("card.log.channel_you", "You channeled {0} (+1 Soul Energy, +1 Sanity)!", {card})
+                        : tr_fmt("card.log.channel_foe", "Opponent channeled {0} (+1 Soul Energy, +1 Sanity)!", {card}));
         return true;
     }
 
@@ -768,13 +776,14 @@ public:
         players[p].soul_energy -= eff_cost;
         players[p].next_play_discount = 0;
         players[p].hand.erase(players[p].hand.begin() + hand_idx);
-        const std::string who = (p == 0) ? "You" : opponents()[static_cast<std::size_t>(opponent_idx)].name;
+        const std::string foe = opponents()[static_cast<std::size_t>(opponent_idx)].name;
         const int opp = 1 - p;
 
         // Crest Spell Resolution (goes straight to Graveyard after firing!)
         if (def->is_spell()) {
             players[p].graveyard.push_back(cid);
-            push_log(who + " cast CREST [" + def->name + "]!");
+            push_log(p == 0 ? tr_fmt("card.log.cast_you", "You cast CREST [{0}]!", {def->name})
+                            : tr_fmt("card.log.cast_foe", "{0} cast CREST [{1}]!", {foe, def->name}));
             switch (def->ability) {
             case cards::AbilityId::SpellRevive: {
                 int best_idx = -1, best_pwr = -1;
@@ -796,7 +805,7 @@ public:
                         sl.is_boss = rd->is_boss;
                         sl.element = rd->element;
                         sl.ability = rd->ability;
-                        pending_vfx.push_back({node_idx, p, "REVIVED " + rd->name + "!", 0xE078FFu, 0.55f, true, true, 2});
+                        pending_vfx.push_back({node_idx, p, tr_fmt("card.fx.revived", "REVIVED {0}!", {rd->name}), 0xE078FFu, 0.55f, true, true, 2});
                     }
                 }
                 break;
@@ -804,65 +813,65 @@ public:
             case cards::AbilityId::SpellWardBuff:
                 nodes[node_idx].slots[p].ward_active = true;
                 nodes[node_idx].slots[p].round_buff += 2;
-                pending_vfx.push_back({node_idx, p, "WARD +2P!", 0x80E4FFu, 0.30f, true, false, 5});
+                pending_vfx.push_back({node_idx, p, tr("card.fx.ward", "WARD +2P!"), 0x80E4FFu, 0.30f, true, false, 5});
                 break;
             case cards::AbilityId::SpellBloodDraw:
                 draw_card(p);
                 draw_card(p);
                 players[p].sanity = std::max(1, players[p].sanity - 2);
-                pending_vfx.push_back({-1, p, "DRAW 2 (-2 SP)", 0xC868F8u, 0.25f, true, false, 2});
+                pending_vfx.push_back({-1, p, tr("card.fx.blood_draw", "DRAW 2 (-2 SP)"), 0xC868F8u, 0.25f, true, false, 2});
                 break;
             case cards::AbilityId::SpellReverseCCW:
                 reverse_sweep_this_round = !reverse_sweep_this_round;
                 draw_card(p);
-                pending_vfx.push_back({-1, p, "RING REVERSED CCW!", 0x60F0B8u, 0.45f, true, false, 4});
+                pending_vfx.push_back({-1, p, tr("card.fx.reversed", "RING REVERSED!"), 0x60F0B8u, 0.45f, true, false, 4});
                 break;
             case cards::AbilityId::SpellGraveBuff: {
                 const int bonus = std::clamp(static_cast<int>(players[p].graveyard.size()) / 2, 1, 3);
                 for (int ni = 0; ni < kNodeCount; ++ni) {
                     if (nodes[ni].slots[p].occupied) nodes[ni].slots[p].round_buff += bonus;
                 }
-                pending_vfx.push_back({-1, p, "GRAVEYARD +" + std::to_string(bonus) + "P ALL!", 0xB878FFu, 0.40f, true, false, 2});
+                pending_vfx.push_back({-1, p, tr_fmt("card.fx.graveyard", "GRAVEYARD +{0}P ALL!", {std::to_string(bonus)}), 0xB878FFu, 0.40f, true, false, 2});
                 break;
             }
             case cards::AbilityId::SpellPurge:
                 nodes[node_idx].slots[opp].ward_active = false;
                 nodes[node_idx].slots[opp].round_buff -= 3;
-                pending_vfx.push_back({node_idx, opp, "PURGED -3P!", 0xFFF090u, 0.45f, true, false, 5});
+                pending_vfx.push_back({node_idx, opp, tr("card.fx.purged", "PURGED -3P!"), 0xFFF090u, 0.45f, true, false, 5});
                 break;
             case cards::AbilityId::SpellMistletoe:
                 nodes[node_idx].slots[opp].ward_active = false;
                 nodes[node_idx].slots[opp].erosion += 2;
-                pending_vfx.push_back({node_idx, opp, "MISTLETOE -2 EROSION!", 0xF05880u, 0.55f, true, false, 3});
+                pending_vfx.push_back({node_idx, opp, tr("card.fx.mistletoe", "MISTLETOE -2 EROSION!"), 0xF05880u, 0.55f, true, false, 3});
                 break;
             case cards::AbilityId::SpellRingShift: {
                 const int dst = right_node(node_idx);
                 std::swap(nodes[node_idx].slots[p], nodes[dst].slots[p]);
                 if (nodes[dst].slots[p].occupied) nodes[dst].slots[p].round_buff += 1;
-                pending_vfx.push_back({dst, p, "RING SHIFT +1P!", 0x70E8B8u, 0.30f, true, true, 2});
+                pending_vfx.push_back({dst, p, tr("card.fx.shift", "RING SHIFT +1P!"), 0x70E8B8u, 0.30f, true, true, 2});
                 break;
             }
             case cards::AbilityId::SpellSoulSurge:
                 players[p].soul_energy += 2;
-                pending_vfx.push_back({-1, p, "+2 SOUL ENERGY!", 0x70C8FFu, 0.35f, true, false, 2});
+                pending_vfx.push_back({-1, p, tr("card.fx.soul", "+2 SOUL ENERGY!"), 0x70C8FFu, 0.35f, true, false, 2});
                 break;
             case cards::AbilityId::SpellSealLock:
                 nodes[node_idx].seal_owner = p;
                 players[p].sanity = std::min(kStartingSanity, players[p].sanity + 3);
-                pending_vfx.push_back({node_idx, p, "SEAL LOCK +3 SP!", 0xF8D068u, 0.35f, true, false, 4});
+                pending_vfx.push_back({node_idx, p, tr("card.fx.seal_lock", "SEAL LOCK +3 SP!"), 0xF8D068u, 0.35f, true, false, 4});
                 break;
             case cards::AbilityId::SpellMaliceNova:
                 for (int ni = 0; ni < kNodeCount; ++ni) {
                     if (nodes[ni].slots[opp].occupied) nodes[ni].slots[opp].round_buff -= 2;
                 }
                 players[opp].sanity = std::max(0, players[opp].sanity - 2);
-                pending_vfx.push_back({-1, opp, "MALICE NOVA -2P ALL!", 0xFF5868u, 0.65f, true, false, 3});
+                pending_vfx.push_back({-1, opp, tr("card.fx.nova", "MALICE NOVA -2P ALL!"), 0xFF5868u, 0.65f, true, false, 3});
                 break;
             case cards::AbilityId::SpellAwakerVis:
                 draw_card(p);
                 draw_card(p);
                 players[p].next_play_discount += 1;
-                pending_vfx.push_back({-1, p, "DRAW 2 & -1 COST!", 0x70D8FFu, 0.30f, true, false, 2});
+                pending_vfx.push_back({-1, p, tr("card.fx.vision", "DRAW 2 & -1 COST!"), 0x70D8FFu, 0.30f, true, false, 2});
                 break;
             default: break;
             }
@@ -889,35 +898,41 @@ public:
         slot.element = def->element;
         slot.ability = def->ability;
 
-        push_log(who + (fusion ? " FUSED " : " played ") + def->name + " on Node " + std::to_string(node_idx + 1) +
-                 (fusion ? (" (+" + std::to_string(inherited_bonus) + " Pwr)") : ""));
-        pending_vfx.push_back({node_idx, p, fusion ? ("FUSED +" + std::to_string(inherited_bonus) + "P!") : def->name,
+        const std::string at = std::to_string(node_idx + 1), plus = std::to_string(inherited_bonus);
+        if (fusion)
+            push_log(p == 0 ? tr_fmt("card.log.fused_you", "You FUSED {0} on Altar {1} (+{2} Pwr)", {def->name, at, plus})
+                            : tr_fmt("card.log.fused_foe", "{0} FUSED {1} on Altar {2} (+{3} Pwr)", {foe, def->name, at, plus}));
+        else
+            push_log(p == 0 ? tr_fmt("card.log.played_you", "You played {0} on Altar {1}", {def->name, at})
+                            : tr_fmt("card.log.played_foe", "{0} played {1} on Altar {2}", {foe, def->name, at}));
+        pending_vfx.push_back({node_idx, p, fusion ? tr_fmt("card.fx.fused", "FUSED +{0}P!", {plus}) : def->name,
                                fusion ? 0xE078FFu : cards::element_color_rgb(def->element),
                                fusion ? 0.55f : 0.22f, true, true, fusion ? 2 : 1});
 
         if (def->ability == cards::AbilityId::Quickstep) {
             players[opp].sanity = std::max(0, players[opp].sanity - 1);
-            push_log("  Quickstep: -1 Sanity to " + std::string(opp == 0 ? "You" : "Opponent") + "!");
+            push_log("  " + (opp == 0 ? tr("card.log.quickstep_you", "Quickstep: you lose 1 Sanity!")
+                                     : tr("card.log.quickstep_foe", "Quickstep: the opponent loses 1 Sanity!")));
         } else if (def->ability == cards::AbilityId::ArcaneEcho) {
             if (nodes[left_node(node_idx)].slots[p].occupied) nodes[left_node(node_idx)].slots[p].round_buff += 1;
             if (nodes[right_node(node_idx)].slots[p].occupied) nodes[right_node(node_idx)].slots[p].round_buff += 1;
         } else if (def->ability == cards::AbilityId::Eclipse) {
             if (nodes[node_idx].slots[opp].occupied) {
                 nodes[node_idx].slots[opp].round_buff -= 2;
-                push_log("  Eclipse: weakened opposing card on Node " + std::to_string(node_idx + 1) + " (-2 Pwr)!");
+                push_log("  " + tr_fmt("card.log.eclipse", "Eclipse: weakened the opposing card on Altar {0} (-2 Pwr)!", {at}));
             }
         } else if (def->ability == cards::AbilityId::DrawCard) {
             draw_card(p);
-            push_log("  Arcane Insight: drew 1 card!");
+            push_log("  " + tr("card.log.insight", "Arcane Insight: drew 1 card!"));
         } else if (def->ability == cards::AbilityId::Breaker) {
             if (nodes[node_idx].slots[opp].occupied) {
                 nodes[node_idx].slots[opp].ward_active = false;
                 nodes[node_idx].slots[opp].erosion += 1;
-                push_log("  Ward Breaker: stripped Ward & inflicted -1 Erosion!");
+                push_log("  " + tr("card.log.breaker", "Ward Breaker: stripped Ward & inflicted -1 Erosion!"));
             }
         } else if (def->ability == cards::AbilityId::RampSoul) {
             players[p].soul_energy += 1;
-            push_log("  Leyline Tap: +1 Soul Energy this round!");
+            push_log("  " + tr("card.log.leyline", "Leyline Tap: +1 Soul Energy this round!"));
         }
         check_victory();
         return true;
@@ -1102,13 +1117,13 @@ public:
         if (phase != DuelPhase::LiveRing) return;
         if (live_ring_angle >= 270.0f && live_ring_angle <= 298.0f) {
             live_ring_bonus = 2;
-            push_log("STRIKE! Judgment Ring grants +2 Power to your strongest Node!");
+            push_log(tr("card.log.ring_strike", "STRIKE! Judgment Ring grants +2 Power to your strongest Altar!"));
         } else if (live_ring_angle >= 205.0f && live_ring_angle <= 298.0f) {
             live_ring_bonus = 1;
-            push_log("HIT! Judgment Ring grants +1 Power to your strongest Node!");
+            push_log(tr("card.log.ring_hit", "HIT! Judgment Ring grants +1 Power to your strongest Altar!"));
         } else {
             live_ring_bonus = 0;
-            push_log("Judgment Ring missed — no strike bonus.");
+            push_log(tr("card.log.ring_miss", "Judgment Ring missed: no strike bonus."));
         }
         sweep_cursor = 0;
         reverse_sweep_this_round = false;
@@ -1138,21 +1153,17 @@ public:
             nodes[n].seal_owner = 0;
             const int dmg = std::max(1, p0 / 2) + (chain_streak >= 2 ? chain_bonus_dmg : 0);
             players[1].sanity = std::max(0, players[1].sanity - dmg);
-            pending_vfx.push_back({n, 0, (chain_streak >= 2 ? ("CHAIN x" + std::to_string(chain_streak) + "  -" + std::to_string(dmg) + " SP!") : ("-" + std::to_string(dmg) + " SP")),
+            pending_vfx.push_back({n, 0, (chain_streak >= 2 ? (tr_fmt("card.fx.chain", "CHAIN x{0}", {std::to_string(chain_streak)}) + "  -" + std::to_string(dmg) + " SP!") : ("-" + std::to_string(dmg) + " SP")),
                                    chain_streak >= 2 ? 0xFFD860u : 0x5CE8A0u, dmg >= 3 ? 0.45f : 0.20f, true, false,
                                    chain_streak >= 2 ? 4 : 3});
-            push_log("Node " + std::to_string(n + 1) + ": Unopposed!" +
-                     (chain_streak >= 2 ? (" [CHAIN x" + std::to_string(chain_streak) + "]") : "") +
-                     " Dealt " + std::to_string(dmg) + " Sanity.");
+            push_log(tr_fmt("card.log.open_you", "Altar {0}: Unopposed!{1} Dealt {2} Sanity.", {std::to_string(n + 1), chain_note(), std::to_string(dmg)}));
         } else if (!u0.occupied && u1.occupied) {
             advance_chain(1);
             nodes[n].seal_owner = 1;
             const int dmg = std::max(1, p1 / 2) + (chain_streak >= 2 ? chain_bonus_dmg : 0);
             players[0].sanity = std::max(0, players[0].sanity - dmg);
-            pending_vfx.push_back({n, 1, "-" + std::to_string(dmg) + " YOUR SP", 0xF05868u, dmg >= 3 ? 0.50f : 0.22f, true, false, 3});
-            push_log("Node " + std::to_string(n + 1) + ": Foe unopposed!" +
-                     (chain_streak >= 2 ? (" [CHAIN x" + std::to_string(chain_streak) + "]") : "") +
-                     " Lost " + std::to_string(dmg) + " Sanity.");
+            pending_vfx.push_back({n, 1, tr_fmt("card.fx.your_sp", "-{0} YOUR SP", {std::to_string(dmg)}), 0xF05868u, dmg >= 3 ? 0.50f : 0.22f, true, false, 3});
+            push_log(tr_fmt("card.log.open_foe", "Altar {0}: Foe unopposed!{1} Lost {2} Sanity.", {std::to_string(n + 1), chain_note(), std::to_string(dmg)}));
         } else if (p0 > p1) {
             advance_chain(0);
             apply_clash_win(n, 0, p0 - p1);
@@ -1162,7 +1173,7 @@ public:
         } else {
             chain_owner = -1;
             chain_streak = 0;
-            push_log("Node " + std::to_string(n + 1) + ": Clash tied (" + std::to_string(p0) + " vs " + std::to_string(p1) + ") — Chain broken!");
+            push_log(tr_fmt("card.log.tied", "Altar {0}: Clash tied ({1} vs {2}). Chain broken!", {std::to_string(n + 1), std::to_string(p0), std::to_string(p1)}));
         }
         check_victory();
     }
@@ -1192,7 +1203,7 @@ public:
             live_ring_angle += dt_sec * 240.0f;
             if (live_ring_angle >= 360.0f) {
                 live_ring_bonus = 0;
-                push_log("Judgment Ring expired — no strike bonus.");
+                push_log(tr("card.log.ring_expired", "Judgment Ring expired: no strike bonus."));
                 sweep_cursor = 0;
                 sweep_timer = 0.0f;
                 phase = DuelPhase::Sweeping;
@@ -1261,46 +1272,51 @@ private:
             win_u.erosion += 1;
         }
 
-        const std::string chain_tag = (chain_streak >= 2) ? (" [CHAIN x" + std::to_string(chain_streak) + "]") : "";
+        const std::string at = std::to_string(n + 1), chain_tag = chain_note(), hurt = std::to_string(dmg);
         const bool protected_by_sanctuary =
             (lose_u.ability == cards::AbilityId::Sanctuary && !win_u.is_boss);
         if (lose_u.ward_active) {
             lose_u.ward_active = false;
-            pending_vfx.push_back({n, lose_p, "WARD! -" + std::to_string(dmg) + " SP", 0x70D8FFu, 0.35f, true, false, 5});
-            push_log("Node " + std::to_string(n + 1) + ": " + (win_p == 0 ? "You" : "Foe") +
-                     " won" + chain_tag + " (+" + std::to_string(dmg) + " dmg), Ward absorbed banish!");
+            pending_vfx.push_back({n, lose_p, tr("card.fx.ward_held", "WARD!") + " -" + hurt + " SP", 0x70D8FFu, 0.35f, true, false, 5});
+            push_log(win_p == 0 ? tr_fmt("card.log.ward_you", "Altar {0}: You won{1} (+{2} dmg), Ward absorbed banish!", {at, chain_tag, hurt})
+                                : tr_fmt("card.log.ward_foe", "Altar {0}: Foe won{1} (+{2} dmg), Ward absorbed banish!", {at, chain_tag, hurt}));
         } else if (protected_by_sanctuary) {
-            pending_vfx.push_back({n, lose_p, "SANCTUARY! -" + std::to_string(dmg) + " SP", 0xFFE888u, 0.35f, true, false, 5});
-            push_log("Node " + std::to_string(n + 1) + ": " + (win_p == 0 ? "You" : "Foe") +
-                     " won" + chain_tag + " (+" + std::to_string(dmg) + " dmg), Sanctuary held!");
+            pending_vfx.push_back({n, lose_p, tr("card.fx.sanctuary", "SANCTUARY!") + " -" + hurt + " SP", 0xFFE888u, 0.35f, true, false, 5});
+            push_log(win_p == 0 ? tr_fmt("card.log.sanctuary_you", "Altar {0}: You won{1} (+{2} dmg), Sanctuary held!", {at, chain_tag, hurt})
+                                : tr_fmt("card.log.sanctuary_foe", "Altar {0}: Foe won{1} (+{2} dmg), Sanctuary held!", {at, chain_tag, hurt}));
         } else {
             if (lose_u.ability == cards::AbilityId::Vengeance) {
                 players[win_p].sanity = std::max(0, players[win_p].sanity - 2);
             }
             players[lose_p].graveyard.push_back(lose_u.card_id);
             lose_u = BoardUnit{};
-            pending_vfx.push_back({n, win_p, (chain_streak >= 2 ? ("CHAIN x" + std::to_string(chain_streak) + "  ") : "") +
-                                      "-" + std::to_string(dmg) + " SP!",
+            pending_vfx.push_back({n, win_p, (chain_streak >= 2 ? (tr_fmt("card.fx.chain", "CHAIN x{0}", {std::to_string(chain_streak)}) + "  ") : "") +
+                                      "-" + hurt + " SP!",
                                    win_p == 0 ? (chain_streak >= 2 ? 0xFFD860u : 0x5CE8A0u) : 0xF05868u,
                                    dmg >= 3 ? 0.65f : 0.35f, true, false, chain_streak >= 2 ? 4 : 3});
-            push_log("Node " + std::to_string(n + 1) + ": " + (win_p == 0 ? "You" : "Foe") +
-                     " won" + chain_tag + ", banished foe & dealt " + std::to_string(dmg) + " Sanity!");
+            push_log(win_p == 0 ? tr_fmt("card.log.won_you", "Altar {0}: You won{1}, banished the foe's card & dealt {2} Sanity!", {at, chain_tag, hurt})
+                                : tr_fmt("card.log.won_foe", "Altar {0}: Foe won{1}, banished your card & dealt {2} Sanity!", {at, chain_tag, hurt}));
         }
+    }
+
+    // " [CHAIN x3]" from the second win in a row on
+    std::string chain_note() const {
+        return chain_streak >= 2 ? (" [" + tr_fmt("card.fx.chain", "CHAIN x{0}", {std::to_string(chain_streak)}) + "]") : std::string();
     }
 
     void check_victory() {
         if (phase == DuelPhase::Finished) return;
         if (players[0].sanity <= 0 && players[1].sanity <= 0) {
             winner = 2;
-            win_reason = "Mutual Sanity Shatter — Draw!";
+            win_reason = tr("card.end.both_shattered", "Both Sanities shattered: Draw!");
             phase = DuelPhase::Finished;
         } else if (players[1].sanity <= 0) {
             winner = 0;
-            win_reason = "Opponent's Sanity shattered!";
+            win_reason = tr("card.end.foe_shattered", "Opponent's Sanity shattered!");
             phase = DuelPhase::Finished;
         } else if (players[0].sanity <= 0) {
             winner = 1;
-            win_reason = "Your Sanity was shattered!";
+            win_reason = tr("card.end.you_shattered", "Your Sanity was shattered!");
             phase = DuelPhase::Finished;
         }
     }
@@ -1331,13 +1347,13 @@ private:
         const int s1 = count_seals(1);
         if (s0 >= 4) {
             winner = 0;
-            win_reason = "Altar Seal Domination (" + std::to_string(s0) + "/5 Seals)!";
+            win_reason = tr_fmt("card.end.seals_you", "Altar Seal Domination ({0}/5 Seals)!", {std::to_string(s0)});
             phase = DuelPhase::Finished;
             return;
         }
         if (s1 >= 4) {
             winner = 1;
-            win_reason = "Opponent achieved Altar Seal Domination (" + std::to_string(s1) + "/5 Seals)!";
+            win_reason = tr_fmt("card.end.seals_foe", "Opponent achieved Altar Seal Domination ({0}/5 Seals)!", {std::to_string(s1)});
             phase = DuelPhase::Finished;
             return;
         }
@@ -1345,13 +1361,13 @@ private:
         players[1].consec_majority_sweeps = (s1 >= 3) ? (players[1].consec_majority_sweeps + 1) : 0;
         if (players[0].consec_majority_sweeps >= 2) {
             winner = 0;
-            win_reason = "Held Altar Seal Majority (3+ Seals) for 2 consecutive sweeps!";
+            win_reason = tr("card.end.majority_you", "Held Altar Seal Majority (3+ Seals) for 2 consecutive sweeps!");
             phase = DuelPhase::Finished;
             return;
         }
         if (players[1].consec_majority_sweeps >= 2) {
             winner = 1;
-            win_reason = "Opponent held Altar Seal Majority for 2 consecutive sweeps!";
+            win_reason = tr("card.end.majority_foe", "Opponent held Altar Seal Majority for 2 consecutive sweeps!");
             phase = DuelPhase::Finished;
             return;
         }
@@ -1365,19 +1381,19 @@ private:
         if ((players[0].hand.empty() && players[1].hand.empty()) || round_num > 14) {
             if (s0 != s1) {
                 winner = (s0 > s1) ? 0 : 1;
-                win_reason = "Final Altar Seal Decision (" + std::to_string(s0) + " vs " + std::to_string(s1) + " Seals)!";
+                win_reason = tr_fmt("card.end.seal_decision", "Final Altar Seal Decision ({0} vs {1} Seals)!", {std::to_string(s0), std::to_string(s1)});
             } else if (players[0].sanity != players[1].sanity) {
                 winner = (players[0].sanity > players[1].sanity) ? 0 : 1;
-                win_reason = "Final Sanity Decision (" + std::to_string(players[0].sanity) + " vs " + std::to_string(players[1].sanity) + " SP)!";
+                win_reason = tr_fmt("card.end.sanity_decision", "Final Sanity Decision ({0} vs {1} SP)!", {std::to_string(players[0].sanity), std::to_string(players[1].sanity)});
             } else {
                 winner = 2;
-                win_reason = "Final Altar Deadlock — Draw!";
+                win_reason = tr("card.end.deadlock", "Final Altar Deadlock: Draw!");
             }
             phase = DuelPhase::Finished;
             return;
         }
         phase = DuelPhase::PlayerDeploy;
-        push_log("--- Round " + std::to_string(round_num) + " (" + std::to_string(players[0].max_soul_energy) + " Soul) ---");
+        push_log("--- " + tr_fmt("card.log.round", "Round {0} ({1} Soul)", {std::to_string(round_num), std::to_string(players[0].max_soul_energy)}) + " ---");
         begin_round_initiative();
     }
 };

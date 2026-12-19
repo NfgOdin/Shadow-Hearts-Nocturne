@@ -1,5 +1,7 @@
 // Written by NFG.
 #include "build_stamp.hpp"
+#include "card_text.hpp"
+#include "i18n.hpp"
 #include "launcher_app.hpp"
 #include "launcher_bugreport.hpp"
 #include "launcher_data.hpp"
@@ -22,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -1801,6 +1804,45 @@ void test_card_binder_and_judgment_ring_duel() {
         check(simon_match.active_arena_mod() == card_game::ArenaMod::NeametoSurge &&
               simon_match.players[0].max_soul_energy == 2,
               "Boss Arena Modifier (Neameto Cataclysm) grants 2 starting Soul Energy on Round 1");
+    }
+    // Soul Tarot builds its language pack keys from the English text, so check_lang.py cannot see one that is missing
+    {
+        std::unordered_map<std::string, std::string> meta;
+        std::unordered_map<std::string, std::string> en;
+        const bool en_ok = nocturne::i18n::detail::parse_lang_file("assets/lang/en.json", meta, &en);
+        int missing = 0;
+        const auto want = [&](const std::string &key, const std::string &english) {
+            const auto it = en.find(key);
+            if (!english.empty() && (it == en.end() || it->second != english)) {
+                ++missing;
+                std::printf("  no matching en.json entry: %s = %s\n", key.c_str(), english.c_str());
+            }
+        };
+        const auto text = [&](const char *kind, const std::string &english) { want(card_text::key(kind, english), english); };
+        for (const auto &def : cards::catalog()) {
+            text("subtitle", def.subtitle);
+            text("lore", def.lore);
+            text("obtain", def.obtain_hint);
+            text("arcana", def.arcana.substr(def.arcana.find(' ') + 1));
+            text("rarity", cards::rarity_name(def.rarity));
+            text("element", cards::element_name(def.element));
+            text("category", cards::category_name(def.category));
+            text("category_short", cards::category_short(def.category, def.is_boss));
+        }
+        for (int a = 0; a <= static_cast<int>(cards::AbilityId::SpellAwakerVis); ++a) {
+            const auto id = static_cast<cards::AbilityId>(a);
+            text("ability", cards::ability_name(id));
+            want(card_text::key("ability_desc", cards::ability_name(id)), cards::ability_description(id));
+        }
+        for (int f = 0; f < 3; ++f) text("finish", cards::finish_name(static_cast<cards::CardFinish>(f)));
+        for (int wins = 0; wins <= 25; ++wins) text("rank", cards::duelist_rank_name(wins));
+        for (const auto &opp : card_game::opponents()) {
+            text("duelist", opp.title);
+            text("arena", opp.arena_name);
+            text("arena_desc", opp.arena_desc);
+        }
+        for (const auto &npc : card_game::npc_challengers()) text("place", npc.location);
+        check(en_ok && missing == 0, "Every Soul Tarot card, ability, duelist and place text is in the language packs");
     }
     col.duel_rules_seen = true;
     col.duel_wins = 9;

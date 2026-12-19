@@ -204,8 +204,8 @@ void LauncherApp::render_saves_media(ID2D1RenderTarget *rt, D2D1_RECT_F area, co
         draw_text(rt, nocturne::i18n::tr("launcher.saves.area_autosave", "AREA AUTOSAVE") +
                       (as.area.empty() ? std::string() : ("  —  " + as.area)),
                   fmt_card_title_, D2D1::RectF(atx, acr.top + 12, acr.right - 230, acr.top + 32), pal.accent);
-        const std::string astats = "Disc " + std::to_string(as.disc) +
-                                   (as.max_level > 0 ? ("  •  Lv " + std::to_string(as.max_level)) : "") +
+        const std::string astats = nocturne::i18n::tr_fmt("launcher.home.disc_n", "Disc {0}", {std::to_string(as.disc)}) +
+                                   (as.max_level > 0 ? ("  •  " + nocturne::i18n::tr_fmt("launcher.home.lv_n", "Lv {0}", {std::to_string(as.max_level)})) : "") +
                                    "  •  " + format_playtime(as.playtime_sec) + "  •  " +
                                    nocturne::i18n::tr("launcher.saves.rolling_checkpoint", "Rolling safety checkpoint");
         draw_text(rt, astats, fmt_body_, D2D1::RectF(atx, acr.top + 36, acr.right - 230, acr.top + 56), pal.text);
@@ -272,8 +272,8 @@ void LauncherApp::render_saves_media(ID2D1RenderTarget *rt, D2D1_RECT_F area, co
                   fmt_card_title_, D2D1::RectF(tx, cr.top + 12, cr.right - 14, cr.top + 32),
                   sl.exists ? pal.accent : pal.text_dim);
         if (sl.exists) {
-            const std::string stats = "Disc " + std::to_string(sl.disc) +
-                                      (sl.max_level > 0 ? ("  •  Lv " + std::to_string(sl.max_level)) : "") +
+            const std::string stats = nocturne::i18n::tr_fmt("launcher.home.disc_n", "Disc {0}", {std::to_string(sl.disc)}) +
+                                      (sl.max_level > 0 ? ("  •  " + nocturne::i18n::tr_fmt("launcher.home.lv_n", "Lv {0}", {std::to_string(sl.max_level)})) : "") +
                                       "  •  " + format_playtime(sl.playtime_sec);
             draw_text(rt, stats, fmt_body_, D2D1::RectF(tx, cr.top + 36, cr.right - 14, cr.top + 56), pal.text);
             draw_text(rt, sl.timestamp + "  •  " + format_bytes(sl.bytes), fmt_small_,

@@ -14,6 +14,17 @@
 
 namespace launcher {
 
+namespace {
+
+// ON and OFF in the player's language; every other value is the mod author's own
+std::string mod_setting_value(const mod_engine::ModSettingDef &sd) {
+    if (sd.type == "bool")
+        return sd.current_val >= 0.5 ? nocturne::i18n::tr("launcher.cards.packs_on", "ON") : nocturne::i18n::tr("launcher.cards.packs_off", "OFF");
+    return mod_engine::format_mod_setting_value(sd);
+}
+
+}  // namespace
+
 static std::string run_python_capture_stdout(const std::filesystem::path &root_dir, const std::wstring &cmd, DWORD timeout_ms = 20000) {
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof sa;
@@ -313,10 +324,11 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
             if (!cat_snap.loading && inst_id.empty() && cat_slug != game_profile(active_game_).slug) {
                 start_mod_catalog_fetch();
             }
-            const std::string src_lbl = cat_snap.loading ? "Fetching catalog from GitHub..."
+            const std::string src_lbl = cat_snap.loading ? nocturne::i18n::tr("launcher.mods.cat_fetching", "Fetching catalog from GitHub...")
                                       : (!cat_snap.ok && !cat_snap.error.empty()) ? cat_snap.error
-                                      : ("Source: " + (cat_snap.source.empty() ? std::string("local") : cat_snap.source) +
-                                         "  |  " + std::to_string(cat_snap.mods.size()) + " mod(s) for " + game_profile(active_game_).short_name);
+                                      : nocturne::i18n::tr_fmt("launcher.mods.cat_source", "Source: {0}  |  {1} mod(s) for {2}",
+                                                                {cat_snap.source.empty() ? std::string("local") : cat_snap.source,
+                                                                 std::to_string(cat_snap.mods.size()), game_profile(active_game_).short_name});
             float cat_tx = pc.left + 14.0f;
             if (cat_snap.loading) {
                 draw_spinner(rt, pc.left + 21.0f, pc.top + 58.0f, 6.5f, pal, 1.8f);
@@ -328,7 +340,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                                   -1.0f, true, false, pal);
             }
             draw_button(rt, "cat_refresh", D2D1::RectF(pc.right - 98, pc.top + 44, pc.right - 12, pc.top + 72),
-                        "Refresh", pal.card_hover, pal.border, pal.text, false, [this]() {
+                        nocturne::i18n::tr("launcher.mods.cat_refresh", "Refresh"), pal.card_hover, pal.border, pal.text, false, [this]() {
                             start_mod_catalog_fetch();
                         });
 
@@ -355,9 +367,9 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                     }
                     const std::string title = cm.name + "  v" + cm.version;
                     draw_text(rt, title, fmt_body_, D2D1::RectF(rr.left + 12, rr.top + 7, rr.right - 122, rr.top + 27), pal.text);
-                    const std::string tags = (cm.install_scope == "shared" ? "SHARED" : game_profile(active_game_).short_name) +
-                                             std::string("  |  ") + (cm.coop_safe ? "CO-OP SAFE" : "GAMEPLAY") +
-                                             "  |  " + cm.category + "  |  by " + cm.author;
+                    const std::string tags = (cm.install_scope == "shared" ? nocturne::i18n::tr("launcher.mods.tag_shared", "ALL GAMES") : std::string(game_profile(active_game_).short_name)) +
+                                             "  |  " + (cm.coop_safe ? nocturne::i18n::tr("launcher.mods.tag_coop", "CO-OP SAFE") : nocturne::i18n::tr("launcher.mods.tag_gameplay", "GAMEPLAY")) +
+                                             "  |  " + cm.category + "  |  " + nocturne::i18n::tr_fmt("launcher.mods.by", "by {0}", {cm.author});
                     draw_text(rt, tags, fmt_pill_, D2D1::RectF(rr.left + 12, rr.top + 27, rr.right - 122, rr.top + 43),
                               cm.coop_safe ? pal.good : pal.accent);
                     draw_text(rt, cm.description, fmt_small_, D2D1::RectF(rr.left + 12, rr.top + 45, rr.right - 122, rr.bottom - 5), pal.text_dim);
@@ -365,10 +377,10 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                     const bool is_busy = (inst_id == cm.id);
                     const bool is_upd = (cm.status == "update_available");
                     const bool is_inst = (cm.status == "installed");
-                    const std::string btn_lbl = is_busy ? "Installing..."
-                                              : is_upd ? "Update"
-                                              : is_inst ? "Reinstall"
-                                              : "Install";
+                    const std::string btn_lbl = is_busy ? nocturne::i18n::tr("launcher.mods.installing", "Installing...")
+                                              : is_upd ? nocturne::i18n::tr("launcher.mods.update", "Update")
+                                              : is_inst ? nocturne::i18n::tr("launcher.mods.reinstall", "Reinstall")
+                                              : nocturne::i18n::tr("launcher.mods.install", "Install");
                     const D2D1_COLOR_F btn_bg = is_upd ? with_a(pal.accent, 0.35f)
                                               : is_inst ? pal.card_bg
                                               : with_a(pal.accent_crimson, 0.72f);
@@ -385,7 +397,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                 py += row_pitch;
             }
             if (cat_snap.mods.empty() && !cat_snap.loading) {
-                draw_text(rt, "No catalog mods found. Click Refresh to check GitHub.", fmt_small_,
+                draw_text(rt, nocturne::i18n::tr("launcher.mods.cat_empty", "No catalog mods found. Click Refresh to check GitHub."), fmt_small_,
                           D2D1::RectF(list_view.left + 16, list_view.top + 18, list_view.right - 16, list_view.top + 48), pal.text_dim);
             }
             has_clip_rect_ = false;
@@ -404,7 +416,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                                     {L"All Files (*.*)", L"*.*"}
                                 };
                                 dlg->SetFileTypes(2, filters);
-                                dlg->SetTitle(L"Import PS2 .pnach or PS1 GameShark .txt Cheat");
+                                dlg->SetTitle(utf8_to_wide(nocturne::i18n::tr("launcher.dlg.cheat", "Import PS2 .pnach or PS1 GameShark .txt Cheat")).c_str());
                                 if (SUCCEEDED(dlg->Show(hwnd_))) {
                                     IShellItem *item = nullptr;
                                     if (SUCCEEDED(dlg->GetResult(&item)) && item) {
@@ -472,7 +484,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                         if (ce.has_code_patch) title += " [CODE]";
                         draw_text(rt, title, fmt_body_, D2D1::RectF(rr.left + 10.0f, rr.top + 5.0f, rr.right - 88.0f, rr.top + 25.0f),
                                   ce.has_code_patch ? pal.warn : pal.text);
-                        const std::string sub = ce.file_name + " • " + std::to_string(ce.ops.size()) + " op(s)" +
+                        const std::string sub = ce.file_name + " • " + nocturne::i18n::tr_fmt("launcher.cheats.codes", "{0} code(s)", {std::to_string(ce.ops.size())}) +
                                                 (ce.description.empty() ? "" : (" • " + ce.description));
                         draw_text(rt, sub, fmt_small_, D2D1::RectF(rr.left + 10.0f, rr.top + 26.0f, rr.right - 88.0f, rr.bottom - 4.0f), pal.text_dim);
 
@@ -502,15 +514,15 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
             // Drill-in per-mod Settings sub-view
             auto &cm = state_.mods[static_cast<std::size_t>(config_mod_index_)];
             draw_button(rt, "mod_cfg_back", D2D1::RectF(pc.left + 12, pc.top + 46, pc.left + 90, pc.top + 74),
-                        "< Back", pal.card_hover, pal.border, pal.text, false, [this]() {
+                        "< " + nocturne::i18n::tr("launcher.mods.cfg_back", "Back"), pal.card_hover, pal.border, pal.text, false, [this]() {
                             config_mod_index_ = -1;
                             tools_mods_scroll_ = 0.0f;
         config_mod_index_ = -1;
                         });
-            draw_text(rt, cm.name + " — Mod Settings", fmt_body_,
+            draw_text(rt, nocturne::i18n::tr_fmt("launcher.mods.cfg_title", "{0}: Mod Settings", {cm.name}), fmt_body_,
                       D2D1::RectF(pc.left + 98, pc.top + 48, pc.right - 134, pc.top + 74), pal.accent);
             draw_button(rt, "mod_cfg_reset", D2D1::RectF(pc.right - 128, pc.top + 46, pc.right - 12, pc.top + 74),
-                        "Reset Defaults", pal.card_bg, pal.border, pal.warn, false, [this]() {
+                        nocturne::i18n::tr("launcher.mods.cfg_reset", "Reset Defaults"), pal.card_bg, pal.border, pal.warn, false, [this]() {
                             if (config_mod_index_ >= 0 && config_mod_index_ < static_cast<int>(state_.mods.size())) {
                                 auto &m = state_.mods[static_cast<std::size_t>(config_mod_index_)];
                                 mod_engine::reset_mod_settings(m.settings);
@@ -543,15 +555,16 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                     }
                     const std::string sub = !sd.description.empty()
                         ? sd.description
-                        : (sd.type == "hotkey" ? "Mod trigger key (saved to mod_config.ini)"
-                          : (sd.type == "choice" ? "Select option (saved to mod_config.ini)"
-                            : (sd.type == "bool" ? "Toggle ON / OFF" : "Range: " + std::to_string(static_cast<int>(sd.min_val)) + " .. " + std::to_string(static_cast<int>(sd.max_val)))));
+                        : (sd.type == "hotkey" ? nocturne::i18n::tr("launcher.mods.cfg_key", "Key that triggers the mod (saved to mod_config.ini)")
+                          : (sd.type == "choice" ? nocturne::i18n::tr("launcher.mods.cfg_choice", "Choose an option (saved to mod_config.ini)")
+                            : (sd.type == "bool" ? nocturne::i18n::tr("launcher.mods.cfg_bool", "Turn on or off")
+                              : nocturne::i18n::tr_fmt("launcher.mods.cfg_range", "Range: {0} to {1}", {std::to_string(static_cast<int>(sd.min_val)), std::to_string(static_cast<int>(sd.max_val))}))));
                     draw_text(rt, sd.label, fmt_body_,
                               D2D1::RectF(row.left + 12, row.top + 6, row.right - 172, row.top + 27), pal.text);
                     draw_text(rt, sub, fmt_small_,
                               D2D1::RectF(row.left + 12, row.top + 28, row.right - 172, row.top + 48), pal.text_dim);
 
-                    const std::string val_txt = mod_engine::format_mod_setting_value(sd);
+                    const std::string val_txt = mod_setting_value(sd);
                     if (sd.type == "bool") {
                         const bool on = (sd.current_val >= 0.5);
                         draw_button(rt, "mcfg_tog_" + std::to_string(si),
@@ -563,7 +576,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                                             if (si < m.settings.size()) {
                                                 mod_engine::step_mod_setting(m.settings[si], 1);
                                                 mod_engine::Engine::save_mod_settings(m.path, m.settings, m.config_path);
-                                                show_toast(m.settings[si].label + ": " + mod_engine::format_mod_setting_value(m.settings[si]));
+                                                show_toast(m.settings[si].label + ": " + mod_setting_value(m.settings[si]));
                                             }
                                         }
                                     });
@@ -576,7 +589,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                                             if (si < m.settings.size()) {
                                                 mod_engine::step_mod_setting(m.settings[si], -1);
                                                 mod_engine::Engine::save_mod_settings(m.path, m.settings, m.config_path);
-                                                show_toast(m.settings[si].label + ": " + mod_engine::format_mod_setting_value(m.settings[si]));
+                                                show_toast(m.settings[si].label + ": " + mod_setting_value(m.settings[si]));
                                             }
                                         }
                                     });
@@ -591,7 +604,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                                             if (si < m.settings.size()) {
                                                 mod_engine::step_mod_setting(m.settings[si], 1);
                                                 mod_engine::Engine::save_mod_settings(m.path, m.settings, m.config_path);
-                                                show_toast(m.settings[si].label + ": " + mod_engine::format_mod_setting_value(m.settings[si]));
+                                                show_toast(m.settings[si].label + ": " + mod_setting_value(m.settings[si]));
                                             }
                                         }
                                     });
@@ -663,7 +676,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                         rt->DrawRoundedRectangle(D2D1::RoundedRect(row, 8, 8), b, has_conflict ? 1.5f : 1.0f);
                     }
                     draw_button(rt, "pk_tog_" + std::to_string(i), D2D1::RectF(row.left + 8, row.top + 11, row.left + 58, row.top + 41),
-                                en ? "ON" : "OFF", en ? with_a(pal.good, 0.30f) : pal.card_bg,
+                                en ? nocturne::i18n::tr("launcher.cards.packs_on", "ON") : nocturne::i18n::tr("launcher.cards.packs_off", "OFF"), en ? with_a(pal.good, 0.30f) : pal.card_bg,
                                 en ? pal.good : pal.border, en ? pal.text : pal.text_dim, false, [this, i]() {
                                     if (packs_view_mode_ == 0 && toggle_texture_pack(state_, i)) persist_settings(state_.texture_packs[i].enabled ? nocturne::i18n::tr_fmt("launcher.toast.pack_on", "{0} is on", {state_.texture_packs[i].name}) : nocturne::i18n::tr_fmt("launcher.toast.pack_off", "{0} is off", {state_.texture_packs[i].name}));
                                     else if (packs_view_mode_ == 1 && toggle_video_pack(state_, i)) persist_settings(state_.video_packs[i].enabled ? nocturne::i18n::tr_fmt("launcher.toast.pack_on", "{0} is on", {state_.video_packs[i].name}) : nocturne::i18n::tr_fmt("launcher.toast.pack_off", "{0} is off", {state_.video_packs[i].name}));
@@ -674,19 +687,19 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                         const auto &pk = state_.texture_packs[i];
                         draw_text(rt, pk.name, fmt_body_, D2D1::RectF(row.left + 68, row.top + 7, row.right - 92, row.top + 27),
                                   en ? pal.text : pal.text_dim);
-                        const std::string meta = std::to_string(pk.png_count) + " textures  |  " + format_bytes(pk.bytes);
+                        const std::string meta = nocturne::i18n::tr_fmt("launcher.mods.n_textures", "{0} textures", {std::to_string(pk.png_count)}) + "  |  " + format_bytes(pk.bytes);
                         draw_text(rt, meta, fmt_small_, D2D1::RectF(row.left + 68, row.top + 27, row.right - 92, row.top + 45), pal.text_dim);
-                        register_tooltip(row, pk.name + "\n" + meta + "\nHigher packs in the list override lower ones.");
+                        register_tooltip(row, pk.name + "\n" + meta + "\n" + nocturne::i18n::tr("launcher.mods.pack_order", "Packs higher in the list win over lower ones."));
                     } else if (packs_view_mode_ == 1) {
                         const auto &vp = state_.video_packs[i];
                         draw_text(rt, vp.name, fmt_body_, D2D1::RectF(row.left + 68, row.top + 7, row.right - 92, row.top + 27),
                                   en ? pal.text : pal.text_dim);
-                        const std::string meta = std::to_string(vp.mp4_count) + " cutscenes (.mp4)  |  " + format_bytes(vp.bytes);
+                        const std::string meta = nocturne::i18n::tr_fmt("launcher.mods.n_videos", "{0} cutscenes (.mp4)", {std::to_string(vp.mp4_count)}) + "  |  " + format_bytes(vp.bytes);
                         draw_text(rt, meta, fmt_small_, D2D1::RectF(row.left + 68, row.top + 27, row.right - 92, row.top + 45), pal.text_dim);
-                        register_tooltip(row, vp.name + "\n" + meta + "\nReplaces matching in-game FMV cutscenes via WMF hardware decode.");
+                        register_tooltip(row, vp.name + "\n" + meta + "\n" + nocturne::i18n::tr("launcher.mods.video_tip", "Plays instead of the matching cutscenes in the game."));
                     } else {
                         const auto &m = state_.mods[i];
-                        const float text_r = row.right - 152.0f;
+                        const float text_r = row.right - 190.0f;
                         const std::string title = m.name + "  v" + m.version;
                         draw_text(rt, title, fmt_body_, D2D1::RectF(row.left + 68, row.top + 6, text_r, row.top + 24),
                                   en ? pal.text : pal.text_dim);
@@ -694,32 +707,32 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                                   pal.text_dim, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
                         std::string layer_line;
                         if (has_conflict) {
-                            layer_line = "CONFLICT with: " + m.conflicts_with.front() + " (top priority wins)";
+                            layer_line = nocturne::i18n::tr_fmt("launcher.mods.conflict", "CONFLICT with {0} (the one higher in the list wins)", {m.conflicts_with.front()});
                         } else {
-                            layer_line = "by " + m.author + "  •  Files: " + std::to_string(m.file_override_count) +
-                                         "  •  Patches: " + std::to_string(m.pnach_patch_count) +
-                                         "  •  Lua: " + std::to_string(m.lua_hook_count);
+                            layer_line = nocturne::i18n::tr_fmt("launcher.mods.layers", "by {0}  •  Files: {1}  •  Patches: {2}  •  Lua: {3}",
+                                                                {m.author, std::to_string(m.file_override_count), std::to_string(m.pnach_patch_count),
+                                                                 std::to_string(m.lua_hook_count)});
                         }
                         draw_text(rt, layer_line, fmt_pill_, D2D1::RectF(row.left + 68, row.top + 63, text_r, row.top + 80),
                                   has_conflict ? pal.warn : pal.accent);
-                        std::string mod_tip = m.name + " v" + m.version + " by " + m.author;
+                        std::string mod_tip = m.name + " v" + m.version + "  •  " + nocturne::i18n::tr_fmt("launcher.mods.by", "by {0}", {m.author});
                         if (!m.description.empty()) mod_tip += "\n" + m.description;
-                        if (!m.settings.empty()) mod_tip += "\n(Click 'Config' to customize options)";
+                        if (!m.settings.empty()) mod_tip += "\n" + nocturne::i18n::tr("launcher.mods.config_tip", "Click Config to change its options.");
                         register_tooltip(D2D1::RectF(row.left + 64, row.top, text_r, row.bottom), mod_tip);
                     }
 
                     if (is_mod) {
                         const bool armed = (armed_delete_mod_ == static_cast<int>(i));
                         if (!state_.mods[i].settings.empty()) {
-                            draw_button(rt, "pk_cfg_" + std::to_string(i), D2D1::RectF(row.right - 146, row.top + 6, row.right - 88, row.top + 31),
-                                        "Config", with_a(pal.accent, 0.22f), pal.accent, pal.text, false, [this, i]() {
+                            draw_button(rt, "pk_cfg_" + std::to_string(i), D2D1::RectF(row.right - 184, row.top + 6, row.right - 116, row.top + 31),
+                                        nocturne::i18n::tr("launcher.mods.config", "Config"), with_a(pal.accent, 0.22f), pal.accent, pal.text, false, [this, i]() {
                                             armed_delete_mod_ = -1;
                                             config_mod_index_ = static_cast<int>(i);
                                             tools_mods_scroll_ = 0.0f;
                                         });
                         }
-                        draw_button(rt, "pk_exp_" + std::to_string(i), D2D1::RectF(row.right - 146, row.top + 35, row.right - 88, row.top + 60),
-                                    "Share", pal.card_bg, pal.border, pal.accent, false, [this, i]() {
+                        draw_button(rt, "pk_exp_" + std::to_string(i), D2D1::RectF(row.right - 184, row.top + 35, row.right - 116, row.top + 60),
+                                    nocturne::i18n::tr("launcher.mods.share", "Share"), pal.card_bg, pal.border, pal.accent, false, [this, i]() {
                                         armed_delete_mod_ = -1;
                                         std::filesystem::path pkg;
                                         std::string msg;
@@ -730,25 +743,25 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                                             show_toast(msg);
                                         }
                                     });
-                        draw_button(rt, "pk_up_" + std::to_string(i), D2D1::RectF(row.right - 84, row.top + 6, row.right - 46, row.top + 31),
-                                    "Up", pal.card_bg, pal.border, i > 0 ? pal.text : pal.text_dim, false, [this, i]() {
+                        draw_button(rt, "pk_up_" + std::to_string(i), D2D1::RectF(row.right - 112, row.top + 6, row.right - 61, row.top + 31),
+                                    "\u2191", pal.card_bg, pal.border, i > 0 ? pal.text : pal.text_dim, false, [this, i]() {
                                         armed_delete_mod_ = -1;
                                         if (move_mod(state_, i, -1)) persist_settings(nocturne::i18n::tr_fmt("launcher.toast.moved_up", "{0} moved up", {state_.mods[i - 1].name}));
                                     });
-                        draw_button(rt, "pk_dn_" + std::to_string(i), D2D1::RectF(row.right - 42, row.top + 6, row.right - 6, row.top + 31),
-                                    "Dn", pal.card_bg, pal.border, (i + 1 < active_list_count) ? pal.text : pal.text_dim, false, [this, i]() {
+                        draw_button(rt, "pk_dn_" + std::to_string(i), D2D1::RectF(row.right - 57, row.top + 6, row.right - 6, row.top + 31),
+                                    "\u2193", pal.card_bg, pal.border, (i + 1 < active_list_count) ? pal.text : pal.text_dim, false, [this, i]() {
                                         armed_delete_mod_ = -1;
                                         if (move_mod(state_, i, +1)) persist_settings(nocturne::i18n::tr_fmt("launcher.toast.moved_down", "{0} moved down", {state_.mods[i + 1].name}));
                                     });
-                        draw_button(rt, "pk_cp_" + std::to_string(i), D2D1::RectF(row.right - 84, row.top + 35, row.right - 46, row.top + 60),
-                                    "Copy", pal.card_bg, pal.border, pal.text, false, [this, i]() {
+                        draw_button(rt, "pk_cp_" + std::to_string(i), D2D1::RectF(row.right - 112, row.top + 35, row.right - 61, row.top + 60),
+                                    nocturne::i18n::tr("launcher.mods.copy", "Copy"), pal.card_bg, pal.border, pal.text, false, [this, i]() {
                                         armed_delete_mod_ = -1;
                                         std::string msg;
                                         if (duplicate_mod(state_, i, &msg)) persist_settings(msg);
                                         else show_toast(msg);
                                     });
-                        draw_button(rt, "pk_del_" + std::to_string(i), D2D1::RectF(row.right - 42, row.top + 35, row.right - 6, row.top + 60),
-                                    armed ? "Sure?" : "Del",
+                        draw_button(rt, "pk_del_" + std::to_string(i), D2D1::RectF(row.right - 57, row.top + 35, row.right - 6, row.top + 60),
+                                    armed ? nocturne::i18n::tr("launcher.mods.sure", "Sure?") : nocturne::i18n::tr("launcher.mods.del", "Del"),
                                     armed ? with_a(pal.accent_crimson, 0.85f) : pal.card_bg,
                                     armed ? pal.warn : pal.border,
                                     armed ? pal.text : pal.warn, false, [this, i, armed]() {
@@ -764,12 +777,12 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                                     });
                     } else {
                         draw_button(rt, "pk_up_" + std::to_string(i), D2D1::RectF(row.right - 82, row.top + 11, row.right - 46, row.top + 41),
-                                    "Up", pal.card_bg, pal.border, i > 0 ? pal.text : pal.text_dim, false, [this, i]() {
+                                    "\u2191", pal.card_bg, pal.border, i > 0 ? pal.text : pal.text_dim, false, [this, i]() {
                                         if (packs_view_mode_ == 0 && move_texture_pack(state_, i, -1)) persist_settings(nocturne::i18n::tr_fmt("launcher.toast.moved_up", "{0} moved up", {state_.texture_packs[i - 1].name}));
                                         else if (packs_view_mode_ == 1 && move_video_pack(state_, i, -1)) persist_settings(nocturne::i18n::tr_fmt("launcher.toast.moved_up", "{0} moved up", {state_.video_packs[i - 1].name}));
                                     });
                         draw_button(rt, "pk_dn_" + std::to_string(i), D2D1::RectF(row.right - 42, row.top + 11, row.right - 6, row.top + 41),
-                                    "Dn", pal.card_bg, pal.border, (i + 1 < active_list_count) ? pal.text : pal.text_dim, false, [this, i]() {
+                                    "\u2193", pal.card_bg, pal.border, (i + 1 < active_list_count) ? pal.text : pal.text_dim, false, [this, i]() {
                                         if (packs_view_mode_ == 0 && move_texture_pack(state_, i, +1)) persist_settings(nocturne::i18n::tr_fmt("launcher.toast.moved_down", "{0} moved down", {state_.texture_packs[i + 1].name}));
                                         else if (packs_view_mode_ == 1 && move_video_pack(state_, i, +1)) persist_settings(nocturne::i18n::tr_fmt("launcher.toast.moved_down", "{0} moved down", {state_.video_packs[i + 1].name}));
                                     });
@@ -846,7 +859,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
         auto resolve_disc1_and_py = [this](std::filesystem::path &disc_layer0, std::wstring &py_exe) -> bool {
             std::error_code ec;
             if (state_.paths.extract_pkb_script.empty() || !std::filesystem::is_regular_file(state_.paths.extract_pkb_script, ec)) {
-                show_toast(game_profile(active_game_).coming_soon_msg);
+                show_toast(build_first_text(active_game_));
                 return false;
             }
             disc_layer0 = state_.paths.game_dir / "disc1_files" / "layer0";
@@ -960,7 +973,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                             if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))) && dlg) {
                                 DWORD opts = 0;
                                 if (SUCCEEDED(dlg->GetOptions(&opts))) dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-                                dlg->SetTitle(L"Select PCSX2 Texture Pack Folder (.dds / .png)");
+                                dlg->SetTitle(utf8_to_wide(nocturne::i18n::tr("launcher.dlg.pcsx2", "Select PCSX2 Texture Pack Folder (.dds / .png)")).c_str());
                                 if (SUCCEEDED(dlg->Show(hwnd_))) {
                                     IShellItem *item = nullptr;
                                     if (SUCCEEDED(dlg->GetResult(&item)) && item) {
@@ -1072,7 +1085,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                                 {L"All Files (*.*)", L"*.*"}
                             };
                             dlg->SetFileTypes(2, filters);
-                            dlg->SetTitle(L"Import Mod or HD Pack Archive");
+                            dlg->SetTitle(utf8_to_wide(nocturne::i18n::tr("launcher.dlg.mod_zip", "Import Mod or HD Pack Archive")).c_str());
                             if (SUCCEEDED(dlg->Show(hwnd_))) {
                                 IShellItem *item = nullptr;
                                 if (SUCCEEDED(dlg->GetResult(&item)) && item) {
@@ -1123,7 +1136,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
     if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.border, 0.55f))) {
         rt->DrawRoundedRectangle(D2D1::RoundedRect(hc, 11, 11), b, 1.0f);
     }
-    draw_text(rt, "INSTALLATION & DISC HEALTH", fmt_pill_, D2D1::RectF(hc.left + 16, hc.top + 14, hc.right - 16, hc.top + 30), pal.accent);
+    draw_text(rt, nocturne::i18n::tr("launcher.health.hdr", "INSTALLATION & DISC HEALTH"), fmt_pill_, D2D1::RectF(hc.left + 16, hc.top + 14, hc.right - 16, hc.top + 30), pal.accent);
 
     float hy = hc.top + 38.0f;
     const float row_pitch = state_.health.size() >= 8 ? 48.0f : 56.0f;
@@ -1144,7 +1157,7 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
     if (ID2D1SolidColorBrush *b = solid_brush(rt, with_a(pal.border, 0.55f))) {
         rt->DrawRoundedRectangle(D2D1::RoundedRect(ac, 11, 11), b, 1.0f);
     }
-    draw_text(rt, "MAINTENANCE ACTIONS", fmt_pill_, D2D1::RectF(ac.left + 16, ac.top + 14, ac.right - 16, ac.top + 30), pal.accent);
+    draw_text(rt, nocturne::i18n::tr("launcher.health.actions", "MAINTENANCE ACTIONS"), fmt_pill_, D2D1::RectF(ac.left + 16, ac.top + 14, ac.right - 16, ac.top + 30), pal.accent);
 
     float ay = ac.top + 38.0f;
     const float bw = right_w - 32.0f;
@@ -1156,15 +1169,15 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
     if (active_game_ != GameId::Koudelka) {
         const bool has_unbaked_vu1 = state_.vu1_cache.unbaked_count > 0;
         const std::string vu_btn_lbl = has_unbaked_vu1
-            ? ("Bake Captured VU1 Programs into game.dll (+" + std::to_string(state_.vu1_cache.unbaked_count) + " new)")
-            : ("Pre-Compile Captured VU1 Programs (" + std::to_string(state_.vu1_cache.baked_programs) + " baked)");
+            ? nocturne::i18n::tr_fmt("launcher.health.bake", "Build Captured VU1 Programs into game.dll (+{0} new)", {std::to_string(state_.vu1_cache.unbaked_count)})
+            : nocturne::i18n::tr_fmt("launcher.health.precompile", "Pre-Compile Captured VU1 Programs ({0} built in)", {std::to_string(state_.vu1_cache.baked_programs)});
         draw_button(rt, "tool_bake_vu1", D2D1::RectF(ac.left + 16, ay, ac.left + 16 + bw, ay + btn_h),
                     vu_btn_lbl,
                     has_unbaked_vu1 ? with_a(pal.accent_crimson, 0.72f) : pal.card_hover,
                     has_unbaked_vu1 ? pal.border_hi : pal.border, pal.text, false, [this]() {
                         std::error_code ec;
                         if (state_.paths.precompile_vu1_script.empty() || !std::filesystem::is_regular_file(state_.paths.precompile_vu1_script, ec)) {
-                            show_toast(game_profile(active_game_).coming_soon_msg);
+                            show_toast(build_first_text(active_game_));
                             return;
                         }
                         const std::filesystem::path sr = state_.paths.scripts_root.empty() ? state_.paths.root_dir : state_.paths.scripts_root;
@@ -1177,31 +1190,31 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
         ay += btn_step;
     }
     draw_button(rt, "tool_export_bundle", D2D1::RectF(ac.left + 16, ay, ac.left + 16 + bw, ay + btn_h),
-                "Export Full Save & State Bundle (.nocturne-save.zip)", with_a(pal.accent_crimson, 0.55f), pal.border_hi, pal.text, false, [this]() {
+                nocturne::i18n::tr("launcher.health.export", "Export All Saves & States (.nocturne-save.zip)"), with_a(pal.accent_crimson, 0.55f), pal.border_hi, pal.text, false, [this]() {
                     std::string msg;
                     export_save_bundle(state_.paths, nullptr, &msg);
                     show_toast(msg);
                 });
     ay += btn_step;
     draw_button(rt, "tool_backup", D2D1::RectF(ac.left + 16, ay, ac.left + 16 + bw, ay + btn_h),
-                (active_game_ == GameId::Koudelka ? "Backup PS1 Memory Card (memcard.mcr)" : "Backup PS2 Memory Card (memcard.ps2)"), with_a(pal.accent_crimson, 0.35f), pal.border_hi, pal.text, false, [this]() {
+                (active_game_ == GameId::Koudelka ? nocturne::i18n::tr("launcher.health.backup_ps1", "Back Up PS1 Memory Card (memcard.mcr)") : nocturne::i18n::tr("launcher.health.backup_ps2", "Back Up PS2 Memory Card (memcard.ps2)")), with_a(pal.accent_crimson, 0.35f), pal.border_hi, pal.text, false, [this]() {
                     std::string msg;
                     backup_memcard(state_.paths, nullptr, &msg);
                     show_toast(msg);
                 });
     ay += btn_step;
     draw_button(rt, "tool_cache", D2D1::RectF(ac.left + 16, ay, ac.left + 16 + bw, ay + btn_h),
-                "Clear Live Recompiler Caches (ee-live / vu1-live)", pal.card_hover, pal.border, pal.text, false, [this]() {
+                nocturne::i18n::tr("launcher.health.clear_cache", "Clear Live Recompiler Caches (ee-live / vu1-live)"), pal.card_hover, pal.border, pal.text, false, [this]() {
                     const int n = clear_live_caches(state_.paths);
                     refresh_all(state_);
                     show_toast(nocturne::i18n::tr_fmt("launcher.toast.cache_cleared", "Cleared {0} cached file(s)", {std::to_string(n)}));
                 });
     ay += btn_step;
     draw_button(rt, "tool_rebuild", D2D1::RectF(ac.left + 16, ay, ac.left + 16 + bw, ay + btn_h),
-                "Run Builder / Verify Discs (Closes Launcher)", pal.card_hover, pal.border, pal.text, false, [this]() {
+                nocturne::i18n::tr("launcher.health.builder", "Run Builder / Verify Discs (Closes Launcher)"), pal.card_hover, pal.border, pal.text, false, [this]() {
                     std::error_code ec;
                     if (state_.paths.build_cmd.empty() || !std::filesystem::is_regular_file(state_.paths.build_cmd, ec)) {
-                        show_toast(game_profile(active_game_).coming_soon_msg);
+                        show_toast(build_first_text(active_game_));
                         return;
                     }
                     // Wait 1 second so Shadow Hearts Nocturne.exe exits & unlocks before the builder checks file locks.
@@ -1216,18 +1229,18 @@ void LauncherApp::render_tools(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pa
                 });
     ay += btn_step + 4.0f;
 
-    draw_text(rt, "QUICK OPEN FOLDERS", fmt_pill_, D2D1::RectF(ac.left + 16, ay, ac.right - 16, ay + 18), pal.accent);
+    draw_text(rt, nocturne::i18n::tr("launcher.health.folders", "OPEN FOLDERS"), fmt_pill_, D2D1::RectF(ac.left + 16, ay, ac.right - 16, ay + 18), pal.accent);
     ay += 28.0f;
     const float hw = (bw - 10.0f) * 0.5f;
     draw_button(rt, "dir_game", D2D1::RectF(ac.left + 16, ay, ac.left + 16 + hw, ay + 36),
-                "Game Data", pal.card_hover, pal.border, pal.text_dim, false, [this]() { open_in_explorer(state_.paths.game_dir); });
+                nocturne::i18n::tr("launcher.health.dir_game", "Game Data"), pal.card_hover, pal.border, pal.text_dim, false, [this]() { open_in_explorer(state_.paths.game_dir); });
     draw_button(rt, "dir_shots", D2D1::RectF(ac.left + 26 + hw, ay, ac.left + 16 + bw, ay + 36),
-                "Screenshots", pal.card_hover, pal.border, pal.text_dim, false, [this]() { open_in_explorer(state_.paths.screenshots_dir); });
+                nocturne::i18n::tr("launcher.health.dir_shots", "Screenshots"), pal.card_hover, pal.border, pal.text_dim, false, [this]() { open_in_explorer(state_.paths.screenshots_dir); });
     ay += 46.0f;
     draw_button(rt, "dir_states", D2D1::RectF(ac.left + 16, ay, ac.left + 16 + hw, ay + 36),
-                "Save States", pal.card_hover, pal.border, pal.text_dim, false, [this]() { open_in_explorer(state_.paths.states_dir); });
+                nocturne::i18n::tr("launcher.health.dir_states", "Save States"), pal.card_hover, pal.border, pal.text_dim, false, [this]() { open_in_explorer(state_.paths.states_dir); });
     draw_button(rt, "dir_logs", D2D1::RectF(ac.left + 26 + hw, ay, ac.left + 16 + bw, ay + 36),
-                "Logs", pal.card_hover, pal.border, pal.text_dim, false, [this]() { open_in_explorer(state_.paths.logs_dir); });
+                nocturne::i18n::tr("launcher.health.dir_logs", "Logs"), pal.card_hover, pal.border, pal.text_dim, false, [this]() { open_in_explorer(state_.paths.logs_dir); });
 }
 
 

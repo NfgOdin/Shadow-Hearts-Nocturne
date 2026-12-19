@@ -680,8 +680,7 @@ bool LauncherApp::handle_card_duel_gamepad(std::uint32_t pressed, int dx, int dy
                     card_last_drop_id_ = drop.card_id;
                     card_last_drop_finish_ = static_cast<int>(drop.finish);
                     npc_card_pick_pending_ = false;
-                    card_last_reward_msg_ = std::string("CLAIMED [") + cards::rarity_name(drop.rarity) + "] " +
-                                            (dd ? dd->name : drop.card_id) + " from " + (npc ? npc->name : "Opponent") + "'s hand!";
+                    card_last_reward_msg_ = nocturne::i18n::tr_fmt("launcher.duel.claimed", "Card claimed: [{0}] {1}", {card_text::rarity(drop.rarity), dd ? dd->name : drop.card_id});
                     if (!npc_duel_result_file_.empty()) {
                         std::ofstream rf(npc_duel_result_file_, std::ios::binary | std::ios::app);
                         if (rf.is_open()) rf << "claimed_card=" << drop.card_id << "\n";

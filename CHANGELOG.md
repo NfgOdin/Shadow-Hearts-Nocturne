@@ -12,7 +12,8 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 - The short messages in the launcher and in game are translated too, such as the ones for saving, changed settings, imports, backups and co-op connection errors. Long ones wrap instead of being cut off.
 - More than 260 German, French, Spanish, Portuguese and Italian texts got their missing accents and umlauts back.
 - Fixed text that was cut off or overlapping in several places, such as long button labels and slider values.
-- Still in English: most of Soul Tarot, the System Health tab, the settings view of each mod, and some rare error messages. If a translation reads wrong, [LOCALIZATION.md](docs/LOCALIZATION.md) explains how to fix it.
+- **Soul Tarot is translated**: menus, rules, the duel and its log, card abilities, lore and how to get each card. So are the System Health tab, the settings view of each mod, the Ring Dojo, the book reader, the co-op messages in game, photo mode and the memory card errors.
+- Still in English on purpose: card, character and game names, the text a mod's author wrote, and developer tools such as the F10 overlay and log files. Details that come from the updater or from Windows can also show up in English. If a translation reads wrong, [LOCALIZATION.md](docs/LOCALIZATION.md) explains how to fix it.
 
 ### Koudelka's Quick Map is on by default
 

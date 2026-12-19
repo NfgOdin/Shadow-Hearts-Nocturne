@@ -986,7 +986,7 @@ void show_key_card(const char *why) {
     reload_keys_if_changed();
     g_card.text = keymap::card_text(g_keys);
     if (!g_keys_path.empty())
-        g_card.text += "\nTo change keys: \"Change keys\" in the quick menu, or edit this file (the game reads it again when you come back):\n" + g_keys_path + "\n";
+        g_card.text += "\n" + nocturne::i18n::tr("keys.card.change", "To change keys, open Controls in the Quick Menu (F1) or edit this file:") + "\n" + g_keys_path + "\n";
     if (g_notice_text == start_notice()) {
         g_notice_text.clear();
         refresh_title();
@@ -1002,15 +1002,17 @@ void show_key_card(const char *why) {
     g_card.chosen.store(kCardClose);
     g_card.state.store(1, std::memory_order_release);
     std::thread([] {
+        const std::string b_close = nocturne::i18n::tr("keys.card.close", "Close"), b_save = nocturne::i18n::tr("keys.card.save", "Quick save (F5)"),
+                          b_load = nocturne::i18n::tr("keys.card.load", "Quick load (F8)"), box_title = nocturne::i18n::tr("keys.card.window", "Keys") + " (F1)";
         SDL_MessageBoxButtonData buttons[] = {
-            {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, kCardClose, "Close"},
-            {0, kCardSave, "Quick save (F5)"},
-            {0, kCardLoad, "Quick load (F8)"},
+            {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, kCardClose, b_close.c_str()},
+            {0, kCardSave, b_save.c_str()},
+            {0, kCardLoad, b_load.c_str()},
         };
         SDL_MessageBoxData box{};
         box.flags = SDL_MESSAGEBOX_INFORMATION;
         box.window = nullptr;  // the box is not tied to the game window, whose thread is not the one that waits for it
-        box.title = "Keys (F1)";
+        box.title = box_title.c_str();
         box.message = g_card.text.c_str();
         box.numbuttons = static_cast<int>(std::size(buttons));
         box.buttons = buttons;
@@ -1024,18 +1026,23 @@ void show_key_card(const char *why) {
         g_card.state.store(2, std::memory_order_release);
     }).detach();
 #else
-    SDL_MessageBoxButtonData buttons[] = {
-        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, kCardClose, "Close"},
-        {0, kCardSave, "Quick save (F5)"},
-        {0, kCardLoad, "Quick load (F8)"},
+    const std::string b_close = nocturne::i18n::tr("keys.card.close", "Close"), b_save = nocturne::i18n::tr("keys.card.save", "Quick save (F5)"),
+                      b_load = nocturne::i18n::tr("keys.card.load", "Quick load (F8)"), box_title = nocturne::i18n::tr("keys.card.window", "Keys") + " (F1)";
 #ifdef _WIN32
-        {0, kCardEdit, "Edit keys.ini"},
+    const std::string b_edit = nocturne::i18n::tr("keys.card.edit", "Edit keys.ini");
+#endif
+    SDL_MessageBoxButtonData buttons[] = {
+        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, kCardClose, b_close.c_str()},
+        {0, kCardSave, b_save.c_str()},
+        {0, kCardLoad, b_load.c_str()},
+#ifdef _WIN32
+        {0, kCardEdit, b_edit.c_str()},
 #endif
     };
     SDL_MessageBoxData box{};
     box.flags = SDL_MESSAGEBOX_INFORMATION;
     box.window = g_window;
-    box.title = "Keys (F1)";
+    box.title = box_title.c_str();
     box.message = g_card.text.c_str();
     box.numbuttons = static_cast<int>(std::size(buttons));
     box.buttons = buttons;
@@ -1634,7 +1641,7 @@ void poll_port(int port) {
                         static_cast<std::int64_t>(player_cash) + static_cast<std::int64_t>(res.money_delta),
                         0, 999999999);
                     ps2::st32(cash_addr, static_cast<std::uint32_t>(next_cash));
-                    res.summary += " (Balance: " + std::to_string(next_cash) + " Cash)";
+                    res.summary += " (" + nocturne::i18n::tr_fmt("card.bet.balance", "Balance: {0} Cash", {std::to_string(next_cash)}) + ")";
                 }
 
                 if (g_pipe) g_pipe->set_paused(false);
@@ -2354,7 +2361,7 @@ void menu_paint(bool show_again) {
             v.active_mod_count = static_cast<int>(g_mod_engine.active_mod_count());
             v.ach_paused = g_mod_engine.achievements_paused() || g_cheat_engine.achievements_paused();
             v.ach_paused_by = g_cheat_engine.achievements_paused()
-                ? ("Cheats: " + g_cheat_engine.active_summary())
+                ? (nocturne::i18n::tr("launcher.mods.tab_cheats", "Cheats") + ": " + g_cheat_engine.active_summary())
                 : g_mod_engine.achievements_paused_by();
             if (g_menu.on_mods_page()) {
                 v.mod_rows.clear();
@@ -2932,7 +2939,7 @@ void poll_achievements_emulation() {
                         : static_cast<int>(cards::CardCategory::Npc);
                     const auto drop = s_ps2_cards.roll_single_card(sg, 1, "Achievement: " + u, {}, cat, false);
                     if (const auto *def = cards::find_card_def(drop.card_id)) {
-                        queue_emu_notice(nocturne::i18n::tr_fmt("toast.card_earned", "Soul Tarot earned! [{0}] {1}", {cards::variant_label(drop.rarity, drop.foil), def->name}));
+                        queue_emu_notice(nocturne::i18n::tr_fmt("toast.card_earned", "Soul Tarot earned! [{0}] {1}", {card_text::tier_label(drop.rarity, drop.foil), def->name}));
                     }
                 }
             }
@@ -2969,7 +2976,7 @@ void poll_achievements_emulation() {
                             : static_cast<int>(cards::CardCategory::Beast);
                         const auto drop = s_ps2_cards.roll_single_card(sg, 0, "Battle Drop", {}, bcat, false);
                         if (const auto *def = cards::find_card_def(drop.card_id)) {
-                            queue_emu_notice(nocturne::i18n::tr_fmt("toast.card_drop", "Soul Tarot card found! [{0}] {1}", {cards::variant_label(drop.rarity, drop.foil), def->name}));
+                            queue_emu_notice(nocturne::i18n::tr_fmt("toast.card_drop", "Soul Tarot card found! [{0}] {1}", {card_text::tier_label(drop.rarity, drop.foil), def->name}));
                         }
                     }
                 } else if (cur_bw < s_ps2_prev_bw) {
@@ -3170,6 +3177,7 @@ bool capture_event(const SDL_Event &e) {
         const bool is_qs = (action == keymap::kChangeableCount);
         const char *ini_key = is_qs ? "hotkey_quicksave_kb" : "hotkey_quickload_kb";
         const char *label = is_qs ? "Quick Save Hotkey" : "Quick Load Hotkey";
+        const std::string shown = is_qs ? nocturne::i18n::tr("qm.keys.quicksave_kb", "Quick Save Hotkey (Optional)") : nocturne::i18n::tr("qm.keys.quickload_kb", "Quick Load Hotkey (Optional)");
         std::string &target = is_qs ? g_hotkeys.quicksave_kb : g_hotkeys.quickload_kb;
         switch (e.type) {
         case SDL_KEYDOWN: {
@@ -3177,7 +3185,7 @@ bool capture_event(const SDL_Event &e) {
             const SDL_Scancode sc = e.key.keysym.scancode;
             if (sc == SDL_SCANCODE_ESCAPE) {
                 g_menu.stop_capture();
-                g_key_note = "Nothing changed.";
+                g_key_note = nocturne::i18n::tr("toast.bind_cancelled", "Key change cancelled");
                 menu_paint();
                 return true;
             }
@@ -3185,7 +3193,7 @@ bool capture_event(const SDL_Event &e) {
                 target.clear();
                 save_setting(ini_key, "none", label);
                 g_menu.stop_capture();
-                g_key_note = std::string(label) + " cleared (Unbound).";
+                g_key_note = nocturne::i18n::tr_fmt("toast.bind_cleared", "{0}: no key set", {shown});
                 menu_paint();
                 return true;
             }
@@ -3199,16 +3207,16 @@ bool capture_event(const SDL_Event &e) {
             const std::string chord = nocturne::hotkeys::format_kb_chord(kname, kc, ks, ka);
             if (chord.empty()) return true;
             if (nocturne::hotkeys::kb_chord_is_hard_reserved(chord)) {
-                g_key_note = "F1 and Escape are reserved for the Quick Menu. Press another key or Esc to cancel.";
+                g_key_note = nocturne::i18n::tr("toast.bind_reserved", "F1 and Esc are reserved for the Quick Menu");
                 menu_paint();
                 return true;
             }
             target = chord;
             save_setting(ini_key, chord, label);
             g_menu.stop_capture();
-            g_key_note = std::string(label) + " -> " + chord;
+            g_key_note = shown + ": " + chord;
             if (nocturne::hotkeys::kb_chord_overlaps_mod_key(chord)) {
-                g_key_note += " (Note: F5-F8 also trigger Lua Mod / Co-op keys)";
+                g_key_note += " (" + nocturne::i18n::tr("toast.bind_overlap", "F5 to F8 are also used by Lua mods and co-op") + ")";
             }
             std::fprintf(stderr, "[menu] hotkey: %s\n", g_key_note.c_str());
             menu_paint();
@@ -3216,7 +3224,7 @@ bool capture_event(const SDL_Event &e) {
         }
         case SDL_CONTROLLERBUTTONDOWN:
             g_menu.stop_capture();
-            g_key_note = "Nothing changed.";
+            g_key_note = nocturne::i18n::tr("toast.bind_cancelled", "Key change cancelled");
             menu_paint();
             return true;
         case SDL_KEYUP: case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: case SDL_MOUSEWHEEL:
@@ -3232,7 +3240,7 @@ bool capture_event(const SDL_Event &e) {
         if (e.key.repeat) return true;
         if (e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
             g_menu.stop_capture();
-            g_key_note = "Nothing changed.";
+            g_key_note = nocturne::i18n::tr("toast.bind_cancelled", "Key change cancelled");
             menu_paint();
             return true;
         }
@@ -3242,7 +3250,7 @@ bool capture_event(const SDL_Event &e) {
     case SDL_MOUSEWHEEL: input = e.wheel.y > 0 ? keymap::kWheelUp : e.wheel.y < 0 ? keymap::kWheelDown : 0; break;
     case SDL_CONTROLLERBUTTONDOWN:
         g_menu.stop_capture();
-        g_key_note = "Nothing changed.";
+        g_key_note = nocturne::i18n::tr("toast.bind_cancelled", "Key change cancelled");
         menu_paint();
         return true;
     case SDL_KEYUP: case SDL_MOUSEBUTTONUP: case SDL_MOUSEMOTION: case SDL_CONTROLLERBUTTONUP: case SDL_CONTROLLERAXISMOTION: return true;
@@ -4733,7 +4741,7 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
             save_setting("hotkey_quickload_kb", "none", "Quick Load Hotkey");
             hk_changed = true;
         }
-        g_key_note = (changed.empty() && !hk_changed) ? "These are the default keys already." : "The default keys are back.";
+        g_key_note = (changed.empty() && !hk_changed) ? nocturne::i18n::tr("toast.bind_same", "These are the default keys already") : nocturne::i18n::tr("toast.bind_reset", "Default keys restored");
         std::fprintf(stderr, "[menu] the default keys are back (%zu button%s changed)\n", changed.size(), changed.size() == 1 ? "" : "s");
         break;
     }
@@ -5485,8 +5493,8 @@ void poll() {
             coop_host_exit_shown = true;
             SDL_ShowSimpleMessageBox(
                 SDL_MESSAGEBOX_INFORMATION,
-                "Co-op Session Ended",
-                "Host ended the co-op session.\nReturning to the Shadow Hearts: Nocturne Launcher.",
+                nocturne::i18n::tr("coop.ended_title", "Co-op Session Ended").c_str(),
+                nocturne::i18n::tr("coop.ended_body", "The host ended the co-op session.\nReturning to the Shadow Hearts: Nocturne Launcher.").c_str(),
                 g_window);
             ps2::flush_memory_card();
             ps2::halt("host ended co-op session");
@@ -6087,7 +6095,7 @@ void show_speed() {
         if (hud_sec >= 0.05) g_dbg_fps = fps;
         const double ms = fps > 0.1 ? (1000.0 / fps) : 0.0;
         const char *api_short = g_gpu_api_now == "vulkan" ? "VK" : (g_gpu_api_now == "metal" ? "MTL" : "DX12");
-        char hbuf[192];
+        char hbuf[384];
         if (turbo_now) {
             const int m = g_turbo_speed.load(std::memory_order_relaxed);
             if (m <= 0)
@@ -6099,7 +6107,8 @@ void show_speed() {
         } else if (load_turbo_now) {
             std::snprintf(hbuf, sizeof hbuf, "TURBO LOAD  |  %.0f FPS  |  %.1f ms  |  %dx %s", fps, ms, g_scale_now, api_short);
         } else if (turbo_ring_paused) {
-            std::snprintf(hbuf, sizeof hbuf, "TURBO PAUSED (RING)  |  %.1f FPS  |  %dx %s", fps, g_scale_now, api_short);
+            std::snprintf(hbuf, sizeof hbuf, "%s  |  %.1f FPS  |  %dx %s",
+                          nocturne::i18n::tr("hud.turbo_paused", "TURBO PAUSED (RING)").c_str(), fps, g_scale_now, api_short);
         } else if (g_perf_hud) {
             std::snprintf(hbuf, sizeof hbuf, "%.1f FPS  |  %.1f ms  |  %dx %s", fps, ms, g_scale_now, api_short);
         } else {
@@ -6111,19 +6120,16 @@ void show_speed() {
             if (rs.valid) {
                 const std::uint32_t att = rs.attempts, hit = rs.hits, perf = rs.perfects, miss = rs.misses;
                 const double pct = att > 0 ? (100.0 * static_cast<double>(hit) / static_cast<double>(att)) : 100.0;
-                char rbuf[96];
-                if (g_strict_ring) {
-                    if (miss == 0)
-                        std::snprintf(rbuf, sizeof rbuf, "STRICT RING: %u/%u (0 MISS | %u PERF)", hit, att, perf);
-                    else
-                        std::snprintf(rbuf, sizeof rbuf, "STRICT RING: %u MISS (%u/%u | %.0f%%)", miss, hit, att, pct);
-                } else {
-                    std::snprintf(rbuf, sizeof rbuf, "RING: %u/%u (%.0f%%)  |  %u PERF", hit, att, pct, perf);
-                }
+                const std::string n_hit = std::to_string(hit), n_att = std::to_string(att), n_perf = std::to_string(perf), n_miss = std::to_string(miss);
+                const std::string n_pct = std::to_string(static_cast<int>(pct + 0.5));
+                const std::string rbuf = g_strict_ring
+                    ? (miss == 0 ? nocturne::i18n::tr_fmt("hud.strict_clean", "STRICT RING: {0}/{1} (no miss, {2} perfect)", {n_hit, n_att, n_perf})
+                                 : nocturne::i18n::tr_fmt("hud.strict_miss", "STRICT RING: {0} missed ({1}/{2}, {3}%)", {n_miss, n_hit, n_att, n_pct}))
+                    : nocturne::i18n::tr_fmt("hud.ring", "RING: {0}/{1} ({2}%), {3} perfect", {n_hit, n_att, n_pct, n_perf});
                 if (hbuf[0] != '\0') {
                     std::strncat(hbuf, "  |  ", sizeof(hbuf) - std::strlen(hbuf) - 1);
                 }
-                std::strncat(hbuf, rbuf, sizeof(hbuf) - std::strlen(hbuf) - 1);
+                std::strncat(hbuf, rbuf.c_str(), sizeof(hbuf) - std::strlen(hbuf) - 1);
             }
         }
         if (hbuf[0] != '\0') {

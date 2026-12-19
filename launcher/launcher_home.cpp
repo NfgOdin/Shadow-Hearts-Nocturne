@@ -330,7 +330,7 @@ void LauncherApp::render_home(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pal
     draw_text(rt, prof.title_main, fmt_hero_, D2D1::RectF(x, y, x + 680.0f, y + 44.0f), pal.accent);
     y += 52.0f;
     // The achievement count comes from the player's cached RetroAchievements list, so it matches the real set.
-    std::string tagline = prof.tagline;
+    std::string tagline = nocturne::i18n::tr(std::string("launcher.game.tagline.") + prof.slug, prof.tagline);
     if (!state_.trophies.empty())
         tagline += "  •  " + std::to_string(state_.trophies.size()) + " " + nocturne::i18n::tr("launcher.ra.achievements", "Achievements");
     draw_text(rt, tagline,
@@ -378,7 +378,7 @@ void LauncherApp::render_home(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pal
     const bool pgxp_on = is_ps1_home && global_cfg_.experimental_beta && state_.settings.pgxp && state_.settings.renderer != 0;
     const bool hwgs_on = !is_ps1_home && global_cfg_.experimental_beta && state_.settings.nfg_hwgs;
     std::string api_lbl = is_ps1_home
-        ? (state_.settings.renderer == 0 ? "Software CPU" : (pgxp_on ? "Direct3D 11 + PGXP" : "Direct3D 11"))
+        ? (state_.settings.renderer == 0 ? nocturne::i18n::tr("launcher.game.cpu_soft", "Software CPU") : (pgxp_on ? "Direct3D 11 + PGXP" : "Direct3D 11"))
         : (state_.settings.gpu_api == "auto" ? "Auto (VK/DX12)" : (state_.settings.gpu_api == "vulkan" ? "Vulkan" : "Direct3D 12"));
     if (hwgs_on) {
         api_lbl += (state_.settings.nfg_hwgs_msaa == 4) ? " + NFG-HWGS 4x MSAA" : (state_.settings.nfg_hwgs_msaa == 2) ? " + NFG-HWGS 2x MSAA" : " + NFG-HWGS";
@@ -432,7 +432,7 @@ void LauncherApp::render_home(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pal
                         launch_game(-1);
                     } else if (!state_.exe_present) {
                         audio_.play(SoundCue::Click);
-                        show_toast(game_profile(active_game_).coming_soon_msg);
+                        show_toast(build_first_text(active_game_));
                     } else {
                         audio_.play(SoundCue::TabSwitch);
                         int wiz_idx = 2;
@@ -521,7 +521,7 @@ void LauncherApp::render_home(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pal
                         if (has_manual) {
                             open_library_reader(mid);
                         } else {
-                            const auto picked = pick_book_file_dialog(L"Import Game Instruction Booklet (PDF or CBZ)");
+                            const auto picked = pick_book_file_dialog(utf8_to_wide(nocturne::i18n::tr("launcher.dlg.manual", "Import Game Instruction Booklet (PDF or CBZ)")));
                             if (!picked.empty()) {
                                 std::string msg;
                                 if (import_library_file(state_, mid, picked, &msg)) {
@@ -550,7 +550,8 @@ void LauncherApp::render_home(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pal
                         ofn.lpstrFilter = L"Images (*.png;*.jpg;*.jpeg;*.webp)\0*.png;*.jpg;*.jpeg;*.webp\0All Files\0*.*\0";
                         ofn.lpstrFile = file_buf;
                         ofn.nMaxFile = MAX_PATH;
-                        ofn.lpstrTitle = L"Select Custom Cover Art";
+                        const std::wstring dlg_title = utf8_to_wide(nocturne::i18n::tr("launcher.dlg.cover", "Select Custom Cover Art"));
+                        ofn.lpstrTitle = dlg_title.c_str();
                         ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
                         if (GetOpenFileNameW(&ofn) && file_buf[0] != L'\0') {
                             std::string msg;
@@ -644,7 +645,7 @@ void LauncherApp::render_home(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pal
         draw_card_frame("home_card_trophies", x, nocturne::i18n::tr("launcher.ra.card_eye", "RETROACHIEVEMENTS"),
                         nocturne::i18n::tr("launcher.ra.card_empty_head", "No list yet"),
                         nocturne::i18n::tr("launcher.ra.card_empty_l1", "Log in, then play once with Experimental / Beta Features on"),
-                        std::string(prof.era_subtitle) + "  •  " + prof.serials,
+                        nocturne::i18n::tr(std::string("launcher.game.era.") + prof.slug, prof.era_subtitle) + "  •  " + prof.serials,
                         [this]() { audio_.play(SoundCue::TabSwitch); page_ = Page::Trophies; });
     }
 
@@ -672,13 +673,13 @@ void LauncherApp::render_home(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Pal
     const std::string light_summary = is_ps1_home
         ? ((state_.settings.bloom || state_.settings.scanlines || state_.settings.vignette ||
             state_.settings.cas_sharpen || state_.settings.fsr_upscale || state_.settings.aa_mode)
-               ? ("Bloom " + std::to_string(state_.settings.bloom) + "% • Sharp " + std::to_string(state_.settings.cas_sharpen) + "%")
-               : (state_.settings.dedither ? "24-bit Smooth De-Dither" : "Authentic PS1 Dither (Stock)"))
+               ? nocturne::i18n::tr_fmt("launcher.home.light_ps1", "Bloom {0}% • Sharpness {1}%", {std::to_string(state_.settings.bloom), std::to_string(state_.settings.cas_sharpen)})
+               : (state_.settings.dedither ? nocturne::i18n::tr("launcher.home.dedither", "24-bit Smooth De-Dither") : nocturne::i18n::tr("launcher.home.dither", "Original PS1 Dithering")))
         : ((state_.settings.ssao || state_.settings.bloom || state_.settings.ssgi || state_.settings.filmic)
                ? ("SSAO " + std::to_string(state_.settings.ssao) + "% • Bloom " + std::to_string(state_.settings.bloom) + "%")
                : nocturne::i18n::tr("launcher.home.lighting_stock", "Authentic PS2 Lighting (Post-FX Off)"));
     const std::string gfx_sub_line = is_ps1_home
-        ? (api_lbl + " • " + (state_.settings.psx_vsync ? "VSync" : "Uncapped") + " • 60 Hz NTSC")
+        ? (api_lbl + " • " + (state_.settings.psx_vsync ? "VSync" : nocturne::i18n::tr("launcher.home.uncapped", "Uncapped")) + " • 60 Hz NTSC")
         : (api_lbl + " • " + state_.settings.present_mode + " • 60 FPS");
     draw_card_frame("home_card_gfx", x + (cw + gap) * 2.0f, nocturne::i18n::tr("launcher.home.card_gfx_eye", "VISUAL PROFILE"),
                     nocturne::i18n::tr_fmt("launcher.home.card_gfx_head", "{0}x Internal  •  {1}",

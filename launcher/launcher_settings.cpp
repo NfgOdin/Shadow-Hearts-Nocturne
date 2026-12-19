@@ -741,7 +741,7 @@ void LauncherApp::start_quick_update() {
             std::lock_guard<std::mutex> lk(quick_upd_mu_);
             quick_upd_running_ = false;
             quick_upd_failed_ = true;
-            quick_upd_error_ = "Failed to create updater pipe.";
+            quick_upd_error_ = nocturne::i18n::tr("launcher.updates.err_start", "The updater could not be started.");
             if (target_hwnd && IsWindow(target_hwnd)) InvalidateRect(target_hwnd, nullptr, FALSE);
             return;
         }
@@ -769,7 +769,7 @@ void LauncherApp::start_quick_update() {
             std::lock_guard<std::mutex> lk(quick_upd_mu_);
             quick_upd_running_ = false;
             quick_upd_failed_ = true;
-            quick_upd_error_ = "Failed to launch portable Python updater.";
+            quick_upd_error_ = nocturne::i18n::tr("launcher.updates.err_start", "The updater could not be started.");
             if (target_hwnd && IsWindow(target_hwnd)) InvalidateRect(target_hwnd, nullptr, FALSE);
             return;
         }
@@ -793,7 +793,7 @@ void LauncherApp::start_quick_update() {
                     "A game is still open. Close it, then press Retry Update. Nothing was changed.");
             } else if (pct < 0 || st == "error") {
                 quick_upd_failed_ = true;
-                quick_upd_error_ = det.empty() ? "Update failed." : det;
+                quick_upd_error_ = det.empty() ? nocturne::i18n::tr("launcher.updates.err_plain", "The update did not finish.") : det;
             } else {
                 quick_upd_progress_ = std::clamp(static_cast<float>(pct) / 100.0f, 0.0f, 1.0f);
                 if (st == "check") quick_upd_stage_ = nocturne::i18n::tr("launcher.updates.modal_stage_check", "Checking GitHub");
@@ -839,7 +839,7 @@ void LauncherApp::start_quick_update() {
                 quick_upd_running_ = false;
                 quick_upd_failed_ = true;
                 if (quick_upd_error_.empty()) {
-                    quick_upd_error_ = "Update stage failed (exit code " + std::to_string(exit_code) + ").";
+                    quick_upd_error_ = nocturne::i18n::tr_fmt("launcher.updates.err_code", "The update did not finish (exit code {0}).", {std::to_string(exit_code)});
                 }
             } else {
                 quick_upd_progress_ = 1.0f;

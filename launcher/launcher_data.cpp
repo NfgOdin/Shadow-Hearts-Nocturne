@@ -551,7 +551,7 @@ ModCatalogResult parse_mod_catalog_json(const std::string &json_text) {
     const std::size_t lb_root = json_text.find('{');
     if (lb_root == std::string::npos) {
         r.ok = false;
-        r.error = "Invalid catalog JSON response.";
+        r.error = nocturne::i18n::tr("launcher.mods.cat_bad", "The catalog could not be read.");
         return r;
     }
     const std::string body = json_text.substr(lb_root);
@@ -761,7 +761,7 @@ UpdateCheckResult parse_update_check_json(const std::string &json) {
     r.change_notes.resize(r.changes.size());  // an older updater has none: all ""
     r.changes_total = std::max(find_int("changes_total"), static_cast<int>(r.changes.size()));
     r.error = find_str("error");
-    if (!r.ok && r.error.empty()) r.error = "Could not parse updater response.";
+    if (!r.ok && r.error.empty()) r.error = nocturne::i18n::tr("launcher.updates.err_parse", "The updater's answer could not be read.");
     return r;
 }
 
@@ -1643,58 +1643,62 @@ void evaluate_health(LauncherState &state) {
         state.dc_has_regular = false;
         state.dc_has_undub = false;
     }
-    const auto add = [&](const char *lbl, bool ok, const std::string &det) {
+    const auto add = [&](const std::string &lbl, bool ok, const std::string &det) {
         state.health.push_back({lbl, det, ok});
     };
 
     const bool exe_ok = std::filesystem::is_regular_file(state.paths.game_exe, ec);
     state.exe_present = exe_ok;
-    add("Game Module", exe_ok,
+    add(nocturne::i18n::tr("launcher.health.module", "Game Module"), exe_ok,
         exe_ok ? (state.paths.uses_shared_engine
-                      ? (std::string("Shared Engine + games/") + prof.slug + "/game.dll (Fast-Update Ready)")
-                      : (std::string("games/") + prof.slug + "/" + state.paths.game_exe.filename().string() + " (Legacy EXE)"))
-               : (std::string("Not built yet — run Setup to compile games/") + prof.slug + "/game.dll"));
+                      ? nocturne::i18n::tr_fmt("launcher.health.module_dll", "Shared Engine + {0} (ready for quick updates)", {std::string("games/") + prof.slug + "/game.dll"})
+                      : nocturne::i18n::tr_fmt("launcher.health.module_exe", "{0} (old EXE format)", {std::string("games/") + prof.slug + "/" + state.paths.game_exe.filename().string()}))
+               : nocturne::i18n::tr_fmt("launcher.health.module_none", "Not built yet. Run Setup to build {0}", {std::string("games/") + prof.slug + "/game.dll"}));
 
     const bool d1_ok = !state.paths.disc1_path.empty() && std::filesystem::exists(state.paths.disc1_path, ec);
     add(prof.disc1_label, d1_ok,
         d1_ok ? (std::filesystem::is_directory(state.paths.disc1_path, ec)
                      ? ((prof.disc_count == 4)
-                            ? "Unpacked 4-Disc SSD Library (disc_files, auto-swap ready)"
-                            : ("Unpacked SSD folder (" + state.paths.disc1_path.filename().string() + ")"))
+                            ? nocturne::i18n::tr("launcher.health.disc_4", "4 discs unpacked (disc_files, they swap by themselves)")
+                            : nocturne::i18n::tr_fmt("launcher.health.disc_folder", "Unpacked folder ({0})", {state.paths.disc1_path.filename().string()}))
                      : state.paths.disc1_path.filename().string())
-              : (std::string(prof.disc_count == 4 ? "Stage your 4 PS1 discs via Setup Menu -> Koudelka (games/" : "Stage your PS2 disc in games/") + prof.slug + "/"));
+              : (prof.disc_count == 4 ? nocturne::i18n::tr_fmt("launcher.health.disc_need_4", "Add your 4 PS1 discs in Setup ({0})", {std::string("games/") + prof.slug + "/"})
+                                     : nocturne::i18n::tr_fmt("launcher.health.disc_need", "Put your PS2 disc in {0}", {std::string("games/") + prof.slug + "/"})));
 
     if (prof.disc_count == 2) {
         const bool d2_ok = !state.paths.disc2_path.empty() && std::filesystem::exists(state.paths.disc2_path, ec);
         add(prof.disc2_label, d2_ok,
-            d2_ok ? (std::filesystem::is_directory(state.paths.disc2_path, ec) ? "Unpacked SSD folder (disc2_files, auto-swap ready)" : state.paths.disc2_path.filename().string())
-                  : "Optional until Disc 2 transition");
+            d2_ok ? (std::filesystem::is_directory(state.paths.disc2_path, ec) ? nocturne::i18n::tr("launcher.health.disc2_ok", "Unpacked folder (disc2_files, swaps by itself)") : state.paths.disc2_path.filename().string())
+                  : nocturne::i18n::tr("launcher.health.disc2_opt", "Not needed until the story asks for Disc 2"));
     }
 
     if (state.game_id == GameId::Covenant && state.dc_upgraded) {
-        add("Director's Cut Upgrade", true,
+        add(nocturne::i18n::tr("launcher.health.dc", "Director's Cut Upgrade"), true,
             state.dc_edition == "jp_native"
-                ? "Active — Native Japanese Director's Cut"
+                ? nocturne::i18n::tr("launcher.health.dc_jp", "On: the Japanese Director's Cut")
                 : (state.dc_edition == "undub"
-                       ? "Active — Director's Cut (UnDub: JP Voices / EN Subtitles)"
-                       : "Active — Director's Cut (English Dub + Bonus Content)"));
+                       ? nocturne::i18n::tr("launcher.health.dc_undub", "On: Director's Cut UnDub (Japanese voices, English subtitles)")
+                       : nocturne::i18n::tr("launcher.health.dc_en", "On: Director's Cut (English voices and the extra content)")));
     }
 
     const bool sdl_ok = std::filesystem::is_regular_file(state.paths.root_dir / "SDL2.dll", ec);
-    add("SDL2 Runtime", sdl_ok, sdl_ok ? "SDL2.dll present (shared in root)" : "Missing SDL2.dll");
+    add("SDL2 Runtime", sdl_ok, sdl_ok ? nocturne::i18n::tr_fmt("launcher.health.present", "{0} found", {"SDL2.dll"}) : nocturne::i18n::tr_fmt("launcher.health.missing", "{0} is missing", {"SDL2.dll"}));
 
     const bool dxc_ok = std::filesystem::is_regular_file(state.paths.root_dir / "dxcompiler.dll", ec) &&
                         std::filesystem::is_regular_file(state.paths.root_dir / "dxil.dll", ec);
-    add("DXC Shader Compiler", dxc_ok, dxc_ok ? "dxcompiler.dll + dxil.dll ready (fast DX12 shaders)" : "Optional (missing dxcompiler.dll or dxil.dll; falls back to FXC)");
+    add("DXC Shader Compiler", dxc_ok, dxc_ok ? nocturne::i18n::tr_fmt("launcher.health.present", "{0} found", {"dxcompiler.dll + dxil.dll"})
+                                                   : nocturne::i18n::tr("launcher.health.dxc_opt", "Optional (no dxcompiler.dll or dxil.dll, the slower FXC is used)"));
 
     const bool mc_ok = std::filesystem::is_regular_file(state.paths.memcard_path, ec);
     const bool is_ps1 = (state.game_id == GameId::Koudelka);
-    add(is_ps1 ? "PS1 Memory Card" : "PS2 Memory Card", mc_ok,
+    add(is_ps1 ? nocturne::i18n::tr("launcher.health.mc_ps1", "PS1 Memory Card") : nocturne::i18n::tr("launcher.health.mc_ps2", "PS2 Memory Card"), mc_ok,
         mc_ok ? (state.paths.memcard_path.filename().string() + " (" + format_bytes(std::filesystem::file_size(state.paths.memcard_path, ec)) + ")")
-              : (is_ps1 ? "New 128 KB PS1 card will be created on first launch" : "New 8 MB card will be created on first launch"));
+              : nocturne::i18n::tr_fmt("launcher.health.mc_new", "A new {0} card is made when you first play", {is_ps1 ? "128 KB" : "8 MB"}));
 
     const bool ini_ok = std::filesystem::is_regular_file(state.paths.keys_ini, ec);
-    add("Configuration (keys.ini)", ini_ok, ini_ok ? "Active & synced with launcher" : "Defaults active (saved on first edit)");
+    add(nocturne::i18n::tr("launcher.health.ini", "Configuration (keys.ini)"), ini_ok,
+        ini_ok ? nocturne::i18n::tr("launcher.health.ini_ok", "In use, the launcher and the game share it")
+               : nocturne::i18n::tr("launcher.health.ini_new", "Default settings (saved when you first change one)"));
 
     // Scan baked VU1 table vs captured vu1/*.bin recordings and vu1-live DLL cache (PS2 only)
     state.vu1_cache = Vu1CacheSummary{};
@@ -1762,14 +1766,13 @@ void evaluate_health(LauncherState &state) {
         const bool vu_ok = (unbaked == 0);
         std::string vu_det;
         if (state.vu1_cache.baked_programs == 0 && state.vu1_cache.captured_unique == 0) {
-            vu_det = "No VU1 captures yet (recorded automatically during play)";
+            vu_det = nocturne::i18n::tr("launcher.health.vu1_none", "Nothing captured yet (recorded while you play)");
         } else if (unbaked == 0) {
-            vu_det = std::to_string(state.vu1_cache.baked_programs) + " baked into game.dll";
+            vu_det = nocturne::i18n::tr_fmt("launcher.health.vu1_ok", "{0} built into game.dll", {std::to_string(state.vu1_cache.baked_programs)});
         } else {
-            vu_det = std::to_string(state.vu1_cache.baked_programs) + " baked, " + std::to_string(unbaked) +
-                     " new captured — click Bake VU1 to fold into game.dll";
+            vu_det = nocturne::i18n::tr_fmt("launcher.health.vu1_new", "{0} built in, {1} new ones captured. Build them in with the VU1 button", {std::to_string(state.vu1_cache.baked_programs), std::to_string(unbaked)});
         }
-        add("VU1 Microprogram Cache", vu_ok, vu_det);
+        add(nocturne::i18n::tr("launcher.health.vu1", "VU1 Microprogram Cache"), vu_ok, vu_det);
     }
 
     state.ready_to_play = exe_ok && d1_ok;
@@ -2018,7 +2021,7 @@ bool import_emulator_memcard(const LauncherPaths &paths, GameId game, const std:
     if (out_msg) {
         *out_msg = nocturne::i18n::tr_fmt("launcher.toast.imported_as", "Imported {0} as {1}", {src_path.filename().string(), paths.memcard_path.filename().string()});
         if (!bak_path.empty()) {
-            *out_msg += " (previous card backed up to backups/" + bak_path.filename().string() + ")";
+            *out_msg += " (" + nocturne::i18n::tr_fmt("launcher.toast.prev_card", "previous card saved as backups/{0}", {bak_path.filename().string()}) + ")";
         }
     }
     return true;
@@ -2278,19 +2281,18 @@ bool import_mod_or_pack_archive(const LauncherPaths &paths, const std::filesyste
 
     ArchivePackKind kind = ArchivePackKind::GameplayMod;
     std::filesystem::path target_root = paths.mods_dir;
-    const char *kind_label = "Gameplay Mod";
+    std::string kind_label = nocturne::i18n::tr("launcher.toast.kind_mod", "Gameplay Mod");
     if (has_mod_sig) {
         kind = ArchivePackKind::GameplayMod;
         target_root = paths.mods_dir;
-        kind_label = "Gameplay Mod";
     } else if (has_video_sig) {
         kind = ArchivePackKind::VideoPack;
         target_root = paths.video_packs_dir;
-        kind_label = "HD Video Pack";
+        kind_label = nocturne::i18n::tr("launcher.toast.kind_video", "HD Video Pack");
     } else if (has_tex_sig) {
         kind = ArchivePackKind::TexturePack;
         target_root = paths.texture_packs_dir;
-        kind_label = "HD Texture Pack";
+        kind_label = nocturne::i18n::tr("launcher.toast.kind_texture", "HD Texture Pack");
     }
     if (out_kind) *out_kind = kind;
 

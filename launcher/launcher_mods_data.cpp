@@ -376,11 +376,11 @@ void load_mods(LauncherState &state) {
 
             if (m.description.empty()) {
                 std::string auto_desc;
-                if (m.file_override_count > 0) auto_desc += std::to_string(m.file_override_count) + " file override(s)  ";
-                if (m.pnach_patch_count > 0) auto_desc += std::to_string(m.pnach_patch_count) + " memory patch(es)  ";
-                if (m.lua_hook_count > 0) auto_desc += std::to_string(m.lua_hook_count) + " Lua script(s)  ";
-                if (m.dll_plugin_count > 0) auto_desc += std::to_string(m.dll_plugin_count) + " C++ plugin(s)";
-                m.description = auto_desc.empty() ? "Nocturne gameplay modification" : trim(auto_desc);
+                if (m.file_override_count > 0) auto_desc += nocturne::i18n::tr_fmt("launcher.mods.auto_files", "{0} replaced file(s)", {std::to_string(m.file_override_count)}) + "  ";
+                if (m.pnach_patch_count > 0) auto_desc += nocturne::i18n::tr_fmt("launcher.mods.auto_patches", "{0} memory patch(es)", {std::to_string(m.pnach_patch_count)}) + "  ";
+                if (m.lua_hook_count > 0) auto_desc += nocturne::i18n::tr_fmt("launcher.mods.auto_lua", "{0} Lua script(s)", {std::to_string(m.lua_hook_count)}) + "  ";
+                if (m.dll_plugin_count > 0) auto_desc += nocturne::i18n::tr_fmt("launcher.mods.auto_dll", "{0} C++ plugin(s)", {std::to_string(m.dll_plugin_count)});
+                m.description = auto_desc.empty() ? nocturne::i18n::tr("launcher.mods.auto_none", "Gameplay mod") : trim(auto_desc);
             }
 
             seen_lower[low_name] = true;
