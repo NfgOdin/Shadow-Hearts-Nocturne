@@ -4,6 +4,16 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Settings at the top, and the F1 menu in your language
+
+- The launcher's **Settings** button (the gear) is now in the top bar, next to the language flag. The copies on the hub and in the sidebar are gone.
+- Game settings in the launcher are grouped more clearly, and Koudelka and the PS2 games list the same groups in the same order. The PS2 games also get the **CRT Scanlines** setting (Beta) that was missing from their Post-FX page.
+- **The `F1` menu is translated into all 10 languages.** It was mostly English before. It uses the same setting names as the launcher, and help texts take two lines instead of being cut.
+- The short messages in the launcher and in game are translated too, such as the ones for saving, changed settings, imports, backups and co-op connection errors. Long ones wrap instead of being cut off.
+- More than 260 German, French, Spanish, Portuguese and Italian texts got their missing accents and umlauts back.
+- Fixed text that was cut off or overlapping in several places, such as long button labels and slider values.
+- Still in English: most of Soul Tarot, the System Health tab, the settings view of each mod, and some rare error messages. If a translation reads wrong, [LOCALIZATION.md](docs/LOCALIZATION.md) explains how to fix it.
+
 ### Koudelka's Quick Map is on by default
 
 - **Koudelka (Beta): Quick Map** is now on by default, so with Beta on, R3 opens the map while you walk. It is switched on once for everyone when the launcher next opens; if you don't want it, turn **Quick Map (tap R3)** off under **F1 -> Settings -> Controls & Disc** or in the launcher's Gameplay & Audio settings, and it stays off.
