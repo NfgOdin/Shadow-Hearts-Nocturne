@@ -4,6 +4,11 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Koudelka: the longer Ogden movie without subtitles
+
+- **Import Extras From Your Other Koudelka Discs** now asks whether you want the prototype's longer Ogden movie with or without its Japanese subtitles. Without them, the picture comes from your US disc wherever both versions show the same thing, so nothing is blurred or cropped. The extra 12 seconds are still there, and the voices are still Japanese.
+- Already imported it? Run the import again and pick the version you want. It needs your prototype disc 3.
+
 ### Covenant Director's Cut: save names and help lines
 
 - Saves made in the Nahash Temple and the Sea of Woods now show where they were made, instead of an empty name.

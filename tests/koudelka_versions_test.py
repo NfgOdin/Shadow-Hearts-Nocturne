@@ -3,6 +3,8 @@
 """Disc-free test for scripts/koudelka_versions.py: movie list math and a full install from synthetic sectors."""
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import json
 import os
 import shutil
@@ -127,8 +129,113 @@ def test_install() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def make_str(frames: list[tuple[int, int, int]], tail: int = 0) -> bytes:
+    """A raw stream of (frame, sector count, picture byte) with an audio sector at every 8th place."""
+    video = []
+    for n, count, pic in frames:
+        for chunk in range(count):
+            s = bytearray(str_sector(n))
+            s[28:30] = chunk.to_bytes(2, "little")
+            s[30:32] = count.to_bytes(2, "little")
+            s[56:60] = bytes([pic, chunk, 0xAB, 0xCD])
+            video.append(bytes(s))
+    for _ in range(tail):  # zero-filled data sectors, like the end of the real file
+        s = bytearray(str_sector(0))
+        s[24:] = bytes(len(s) - 24)
+        video.append(bytes(s))
+    out = []
+    while video:
+        if len(out) % 8 == 7:
+            a = bytearray(str_sector(0, video=False))
+            a[24:28] = len(out).to_bytes(4, "little")
+            out.append(bytes(a))
+        else:
+            out.append(video.pop(0))
+    # Give every place its own address, to see that it stays put.
+    return b"".join(s[:12] + i.to_bytes(3, "little") + s[15:] for i, s in enumerate(out))
+
+
+def test_clean_cut() -> None:
+    # Extra: frames 1-10, where 1-3 and 6 exist only there. Release frame N is extra frame N + 3.
+    # The two use 8 and 9 sectors on different frames, and the release needs one sector more.
+    extra = make_str([(n, 8 if n % 4 == 0 else 9, 100 + n) for n in range(1, 11)], tail=3)
+    release = make_str([(n, 8 if n == 4 else 9, 200 + n) for n in range(1, 8)])
+    cut = kv.CleanCut(offset=3, keep=((1, 3), (6, 6)), name="Clean", description="d",
+                      extra_sha256=hashlib.sha256(extra).hexdigest(),
+                      release_sha256=hashlib.sha256(release).hexdigest())
+    out = kv.build_clean_str(extra, release, cut)
+    sec = [out[i:i + 2352] for i in range(0, len(out), 2352)]
+    old = [extra[i:i + 2352] for i in range(0, len(extra), 2352)]
+    check("clean cut keeps the stream length", len(out) == len(extra))
+    check("clean cut keeps every audio sector", all(a == b for a, b in zip(sec, old) if b[18] & 4))
+    check("clean cut keeps every sector address", all(a[:16] == b[:16] for a, b in zip(sec, old)))
+    got = [(int.from_bytes(s[32:36], "little"), s[56], s[57]) for s in sec if s[24:26] == b"\x60\x01"]
+    want = []
+    for n in range(1, 11):
+        kept = n <= 3 or n == 6
+        count = (8 if n % 4 == 0 else 9) if kept else (8 if n - 3 == 4 else 9)
+        want += [(n, 100 + n if kept else 200 + n - 3, c) for c in range(count)]
+    check("clean cut has every frame in order from the right movie", got == want)
+    try:
+        kv.build_clean_str(extra, make_str([(1, 9, 1)]), cut)
+        check("release without the needed frame refused", False)
+    except ValueError:
+        check("release without the needed frame refused", True)
+    try:
+        tight = make_str([(n, 8, n) for n in range(1, 11)])
+        kv.build_clean_str(tight, release, cut)
+        check("movie without enough room refused", False)
+    except ValueError:
+        check("movie without enough room refused", True)
+
+    tmp = tempfile.mkdtemp(prefix="kdl_versions_clean_")
+    try:
+        disc = os.path.join(tmp, "proto.bin")
+        with open(disc, "wb") as f:
+            f.write(extra)
+        game = os.path.join(tmp, "koudelka")
+        df = os.path.join(game, "disc_files")
+        os.makedirs(df)
+        diskno = bytearray(2896)
+        struct.pack_into("<II", diskno, 0x290, 500, 1)
+        with open(os.path.join(df, "DISKNO3.BIN"), "wb") as f:
+            f.write(diskno)
+        with open(os.path.join(df, "SC10.raw"), "wb") as f:
+            f.write(release)
+        with open(os.path.join(df, "disc_manifest.tsv"), "w", newline="\n") as f:
+            f.write("FILE\t3\t400\t2\t2896\tF1\tBIN/DISKNO3.BIN\tDISKNO3.BIN\t00\n")
+            f.write("FILE\t3\t500\t70\t1\tRAW2352\tMOVIE/SC10.STR\tSC10.raw\t00\n")
+        item = dataclasses.replace(kv.CATALOGUE[0], clean=cut)
+        found = kv.Found(item, disc, False, 0, len(extra) // 2352)
+        mods = os.path.join(game, "mods")
+        margin, kv.STOP_MARGIN = kv.STOP_MARGIN, 2  # ten frames are shorter than the real margin
+        try:
+            root = kv.install(found, mods, log=lambda *_: None, subtitles=False)
+            movie = os.path.join(root, "files", "MOVIE", "SC10.STR")
+            with open(movie, "rb") as f:
+                check("install without subtitles writes the clean cut", f.read() == out)
+            with open(os.path.join(root, "mod.json"), encoding="utf-8") as f:
+                check("mod name says which version it is", json.load(f)["name"] == "Clean")
+            kv.install(found, mods, log=lambda *_: None)
+            with open(movie, "rb") as f:
+                check("importing again brings the subtitles back", f.read() == extra)
+            with open(os.path.join(df, "SC10.raw"), "ab") as f:
+                f.write(bytes(2352))
+            try:
+                kv.install(found, mods, log=lambda *_: None, subtitles=False)
+                check("unknown release movie refused", False)
+            except ValueError:
+                with open(movie, "rb") as f:
+                    check("unknown release movie refused, old mod kept", f.read() == extra)
+        finally:
+            kv.STOP_MARGIN = margin
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main() -> int:
     test_stop_math()
+    test_clean_cut()
     test_patch_diskno()
     test_install()
     if FAILURES:

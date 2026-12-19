@@ -18,11 +18,16 @@ takes each movie's LBA and byte length from the disc's BIN/DISKNO<n>.BIN (64-byt
 records from 0x10: LE32 LBA, LE32 length) and stops at frame
 floor(length / 23400) - 10. A longer cut therefore also needs a DISKNO with a
 bigger length, built here from the player's own installed copy.
+
+The prototype's movies have Japanese subtitles drawn into the picture, the US ones do
+not. Where both cuts show the same frame, the tool can take the picture from the player's
+own US movie instead and keep the prototype's sound and length (see build_clean_str).
 """
 from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import shutil
@@ -43,6 +48,22 @@ MARKER_FILE = "nocturne_extra.json"
 
 
 @dataclass(frozen=True)
+class CleanCut:
+    """How to take subtitles out of an extra movie with frames from the installed release.
+
+    Frame N of the extra shows the same picture as release frame N - offset, except in the
+    keep ranges (first, last), which only the extra has. The hashes are of the raw 2352-byte
+    streams this was measured on, so a different dump is refused instead of cut wrongly.
+    """
+    offset: int
+    keep: tuple[tuple[int, int], ...]
+    extra_sha256: str
+    release_sha256: str
+    name: str
+    description: str
+
+
+@dataclass(frozen=True)
 class Extra:
     id: str
     mod_dir: str
@@ -55,6 +76,7 @@ class Extra:
     target_disc: int          # Koudelka disc (1-4) the file replaces on
     target_iso_path: str      # file it replaces
     diskno_iso_path: str = ""  # movie list to give the new length (movies only)
+    clean: Optional[CleanCut] = None  # set when the subtitles can be taken out
 
 
 CATALOGUE: tuple[Extra, ...] = (
@@ -73,6 +95,16 @@ CATALOGUE: tuple[Extra, ...] = (
         target_disc=3,
         target_iso_path="MOVIE/SC10.STR",
         diskno_iso_path="BIN/DISKNO3.BIN",
+        clean=CleanCut(
+            offset=174,
+            keep=((1, 174), (257, 293)),
+            extra_sha256="41e1fa52b175e8821bfb3cf0149440216c3fbef597b814399ffef98412855f6d",
+            release_sha256="94cfa071166f2f9e7870da59f976a832b7203168fd83027c4c25f47d6737b49f",
+            name="Prototype Cut: Ogden Movie (No Subtitles)",
+            description=("The October 1999 prototype's version of the disc 3 Ogden movie (SC10), without its "
+                         "Japanese subtitles. It runs about 12 seconds longer than the release. The sound comes "
+                         "from that Japanese build. Made from your own prototype disc and your installed game."),
+        ),
     ),
 )
 
@@ -185,6 +217,79 @@ def last_str_frame(path: str) -> int:
     return last
 
 
+def _is_video(raw: bytes) -> bool:
+    return raw[24:26] == b"\x60\x01"
+
+
+def _video_frames(stream: bytes) -> dict[int, list[int]]:
+    """STR frame number -> the sector indexes that carry it, in stream order."""
+    frames: dict[int, list[int]] = {}
+    for i in range(len(stream) // SECTOR_RAW):
+        at = i * SECTOR_RAW
+        if stream[at + 24:at + 26] == b"\x60\x01":
+            frames.setdefault(int.from_bytes(stream[at + 32:at + 36], "little"), []).append(i)
+    for n, secs in frames.items():
+        want = int.from_bytes(stream[secs[0] * SECTOR_RAW + 30:secs[0] * SECTOR_RAW + 32], "little")
+        if len(secs) != want:
+            raise ValueError(f"video frame {n} has {len(secs)} sectors, expected {want}")
+    return frames
+
+
+def build_clean_str(extra: bytes, release: bytes, cut: CleanCut) -> bytes:
+    """The extra movie with its picture taken from the release wherever both show the same frame.
+
+    Nothing is re-encoded. Audio sectors stay where they are, so the sound keeps its timing.
+    Frames take 8 or 9 sectors and the two cuts do not agree on which, so the video sectors
+    are laid down again in order in the places between the audio, rather than frame for frame.
+    """
+    ours, theirs = _video_frames(extra), _video_frames(release)
+    last = max(ours)
+    sectors: list[tuple[bytes, int]] = []
+    for n in range(1, last + 1):
+        kept = any(a <= n <= b for a, b in cut.keep)
+        stream, secs = (extra, ours.get(n)) if kept else (release, theirs.get(n - cut.offset))
+        if not secs:
+            raise ValueError(f"no picture for movie frame {n}")
+        sectors += [(stream[i * SECTOR_RAW:(i + 1) * SECTOR_RAW], n) for i in secs]
+
+    out = bytearray(extra)
+    # Sub-mode bit 2 marks XA audio (psx-spx, "CDROM XA Subheader").
+    free = [i for i in range(len(extra) // SECTOR_RAW) if not extra[i * SECTOR_RAW + 18] & 0x04]
+    if len(sectors) > len(free):
+        raise ValueError(f"the movie needs {len(sectors)} video sectors but has room for {len(free)}")
+    for i, (raw, n) in zip(free, sectors):
+        at = i * SECTOR_RAW
+        out[at + 16:at + SECTOR_RAW] = raw[16:]  # the 16-byte sync and address belong to the place
+        # The frame number is in the data, so the copied EDC/ECC no longer match. The engine
+        # serves sectors as they are and does not check them.
+        out[at + 32:at + 36] = n.to_bytes(4, "little")
+    for i in free[len(sectors):]:
+        at = i * SECTOR_RAW
+        if _is_video(out[at:at + SECTOR_RAW]):  # leftover of the old layout
+            out[at + 24:at + SECTOR_RAW] = bytes(SECTOR_RAW - 24)
+    return bytes(out)
+
+
+def _check_sha256(data: bytes, want: str, what: str) -> None:
+    if hashlib.sha256(data).hexdigest() != want:
+        raise ValueError(f"{what} is not the version this was made for, so the subtitles can't be taken out. "
+                         "Run the import again and keep the subtitles")
+
+
+def remove_subtitles(movie_path: str, extra: Extra, disc_files_dir: str) -> None:
+    """Rewrite an extracted extra movie in place without its subtitles."""
+    assert extra.clean is not None
+    with open(movie_path, "rb") as f:
+        ours = f.read()
+    _check_sha256(ours, extra.clean.extra_sha256, f"the movie on your {extra.source_label}")
+    with open(_installed_row(disc_files_dir, extra.target_disc, extra.target_iso_path)[3], "rb") as f:
+        release = f.read()
+    _check_sha256(release, extra.clean.release_sha256, f"{extra.target_iso_path} in your install")
+    clean = build_clean_str(ours, release, extra.clean)
+    with open(movie_path, "wb") as f:
+        f.write(clean)
+
+
 def stop_length_for(last_frame: int) -> int:
     """A DISKNO byte length (a whole number of 2336-byte sectors) that makes the movie
     player stop STOP_MARGIN frames before last_frame."""
@@ -208,30 +313,37 @@ def patch_diskno(diskno: bytes, movie_lba: int, new_length: int) -> bytes:
     return bytes(out)
 
 
-def read_installed_file(disc_files_dir: str, disc: int, iso_path: str) -> tuple[int, bytes]:
-    """(lba, bytes) of one file from the player's installed Koudelka (disc_files/)."""
+def _installed_row(disc_files_dir: str, disc: int, iso_path: str) -> tuple[int, int, str, str]:
+    """(lba, size, mode, path on disk) of one file in the player's installed Koudelka (disc_files/)."""
     manifest = os.path.join(disc_files_dir, "disc_manifest.tsv")
     want = _norm(iso_path)
     with open(manifest, "r", encoding="utf-8") as mf:
         for line in mf:
             cols = line.rstrip("\r\n").split("\t")
             if len(cols) >= 8 and cols[0] == "FILE" and int(cols[1]) == disc and _norm(cols[6]) == want:
-                lba, size, mode = int(cols[2]), int(cols[4]), cols[5]
-                if mode != "F1":
-                    return lba, b""
-                with open(os.path.join(disc_files_dir, cols[7]), "rb") as f:
-                    data = f.read()
-                if len(data) != size:
-                    raise ValueError(f"{iso_path} in your install is {len(data)} bytes, expected {size}")
-                return lba, data
+                return int(cols[2]), int(cols[4]), cols[5], os.path.join(disc_files_dir, cols[7])
     raise FileNotFoundError(f"disc {disc} {iso_path} is not in your Koudelka install")
 
 
-def install(found: Found, mods_dir: str, log=print, disc_files_dir: Optional[str] = None) -> str:
+def read_installed_file(disc_files_dir: str, disc: int, iso_path: str) -> tuple[int, bytes]:
+    """(lba, bytes) of one plain data file from the player's install; no bytes for raw streams."""
+    lba, size, mode, path = _installed_row(disc_files_dir, disc, iso_path)
+    if mode != "F1":
+        return lba, b""
+    with open(path, "rb") as f:
+        data = f.read()
+    if len(data) != size:
+        raise ValueError(f"{iso_path} in your install is {len(data)} bytes, expected {size}")
+    return lba, data
+
+
+def install(found: Found, mods_dir: str, log=print, disc_files_dir: Optional[str] = None,
+            subtitles: bool = True) -> str:
     """Copy one extra off the player's disc into its own Layer 1a mod. Returns the mod folder.
 
     disc_files_dir is the installed games/koudelka/disc_files; movie extras need it for
-    the movie list. The mod is built in a side folder and swapped in only when complete.
+    the movie list. subtitles=False takes burned-in subtitles out where the extra supports it.
+    The mod is built in a side folder and swapped in only when complete.
     """
     e = found.extra
     mod_root = os.path.join(mods_dir, e.mod_dir)
@@ -243,7 +355,7 @@ def install(found: Found, mods_dir: str, log=print, disc_files_dir: Optional[str
     stage = mod_root + ".new"
     shutil.rmtree(stage, ignore_errors=True)
     try:
-        _build_mod(found, stage, disc_files_dir, log)
+        _build_mod(found, stage, disc_files_dir, log, subtitles)
         old = mod_root + ".old"
         shutil.rmtree(old, ignore_errors=True)
         if os.path.isdir(mod_root):
@@ -252,12 +364,13 @@ def install(found: Found, mods_dir: str, log=print, disc_files_dir: Optional[str
         shutil.rmtree(old, ignore_errors=True)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
-    log(f"  Installed {e.name} -> {mod_root}")
+    log(f"  Installed {e.clean.name if e.clean and not subtitles else e.name} -> {mod_root}")
     return mod_root
 
 
-def _build_mod(found: Found, mod_root: str, disc_files_dir: str, log) -> None:
+def _build_mod(found: Found, mod_root: str, disc_files_dir: str, log, subtitles: bool = True) -> None:
     e = found.extra
+    clean = e.clean if not subtitles else None
     marker = os.path.join(mod_root, MARKER_FILE)
     out_file = os.path.join(mod_root, "files", *e.target_iso_path.split("/"))
     if found.is_chd:
@@ -270,6 +383,9 @@ def _build_mod(found: Found, mod_root: str, disc_files_dir: str, log) -> None:
             shutil.rmtree(tmp, ignore_errors=True)
     else:
         _copy_raw_sectors(found.image, found.lba, found.sectors, out_file)
+    if clean:
+        log("  Taking the subtitles out...")
+        remove_subtitles(out_file, e, disc_files_dir)
     stop_length = 0
     if e.diskno_iso_path:
         movie_lba, _ = read_installed_file(disc_files_dir, e.target_disc, e.target_iso_path)
@@ -283,7 +399,7 @@ def _build_mod(found: Found, mod_root: str, disc_files_dir: str, log) -> None:
             fp.write(patch_diskno(diskno, movie_lba, stop_length))
     manifest = {
         "id": f"kdl_extra_{e.id}",
-        "name": e.name,
+        "name": clean.name if clean else e.name,
         "version": "1.0.0",
         "author": "Nocturne (made from your own disc)",
         "game": "koudelka",
@@ -291,7 +407,7 @@ def _build_mod(found: Found, mod_root: str, disc_files_dir: str, log) -> None:
         "optional": True,
         "default_enabled": True,
         "category": "Content",
-        "description": e.description,
+        "description": clean.description if clean else e.description,
     }
     with open(os.path.join(mod_root, "mod.json"), "w", encoding="utf-8") as fp:
         json.dump(manifest, fp, indent=2)
@@ -307,9 +423,26 @@ def _build_mod(found: Found, mod_root: str, disc_files_dir: str, log) -> None:
             "target_file": e.target_iso_path,
             "movie_list": e.diskno_iso_path,
             "movie_list_length": stop_length,
+            "subtitles": clean is None,
             "made": datetime.datetime.now().isoformat(timespec="seconds"),
         }, fp, indent=2)
         fp.write("\n")
+
+
+def ask_subtitles(extra: Extra) -> bool:
+    """True to keep the subtitles. Enter takes them out; with no input to read they stay."""
+    print(f"\n  {extra.name} has Japanese subtitles in the picture. The voices are Japanese either way.")
+    print("    [1] Without subtitles (picture from your US disc where it is the same)")
+    print("    [2] With the original subtitles")
+    while True:
+        try:
+            answer = input("  Choose 1 or 2 [1]: ").strip()
+        except EOFError:
+            return True
+        if answer in ("", "1"):
+            return False
+        if answer == "2":
+            return True
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -318,6 +451,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--game-dir", default=None, help="Explicit games/koudelka folder (tests)")
     ap.add_argument("--source", action="append", default=[], help="Folder or disc image to scan (repeatable)")
     ap.add_argument("--list", action="store_true", help="Only list what was found")
+    ap.add_argument("--subtitles", choices=("keep", "remove"), default=None,
+                    help="Burned-in subtitles of imported movies (default: ask, or keep with --non-interactive)")
     ap.add_argument("--non-interactive", action="store_true", help="Never prompt")
     ap.add_argument("--pause", action="store_true", help="Wait for a key before closing")
     args = ap.parse_args(argv)
@@ -366,8 +501,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     mods_dir = os.path.join(game_dir, "mods")
     failures = 0
     for item in found:
+        keep = True
+        if item.extra.clean:
+            if args.subtitles:
+                keep = args.subtitles == "keep"
+            elif not args.non_interactive:
+                keep = ask_subtitles(item.extra)
         try:
-            install(item, mods_dir, disc_files_dir=os.path.join(game_dir, "disc_files"))
+            install(item, mods_dir, disc_files_dir=os.path.join(game_dir, "disc_files"), subtitles=keep)
         except Exception as exc:  # report and keep going with the rest
             failures += 1
             print(ui.paint(f"  [ERROR] {item.extra.name}: {exc}", ui.Style.CRIMSON))
