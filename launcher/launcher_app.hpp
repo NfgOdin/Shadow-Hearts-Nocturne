@@ -110,6 +110,8 @@ public:
     Page current_page() const { return page_; }
     void set_gamepad_nav_preview(bool active, const std::string &focus_id, bool sony = false);
     LauncherState &state() { return state_; }
+    void open_kdl_subtitles_modal();
+    bool any_modal_open() const;
     bool render_to_png(const std::filesystem::path &out_png, int width = 1220, int height = 740);
     bool render_stress_frames(int home_frames, int trophy_frames, int width = 1220, int height = 740);
 
@@ -209,6 +211,10 @@ private:
     float draw_version_content_buttons(ID2D1RenderTarget *rt, float left, float y, float width, float btn_h,
                                        float btn_step, const Palette &pal);
     void launch_dc_upgrade();
+    // [BETA] Koudelka subtitles made on this PC (launcher_kdl_subtitles.cpp).
+    void make_kdl_subtitles();
+    void use_own_kdl_subtitles();
+    void render_kdl_subtitles_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
     void render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_ring_dojo(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
@@ -250,6 +256,7 @@ private:
                    D2D1_RECT_F rect, D2D1_COLOR_F col, DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING,
                    DWRITE_PARAGRAPH_ALIGNMENT valign = DWRITE_PARAGRAPH_ALIGNMENT_NEAR, bool ellipsis = true);
     float text_width(const std::string &text, IDWriteTextFormat *fmt) const;
+    float text_height(const std::string &text, IDWriteTextFormat *fmt, float width) const;
     void draw_button(ID2D1RenderTarget *rt, const std::string &id, D2D1_RECT_F rect, const std::string &label,
                      D2D1_COLOR_F bg, D2D1_COLOR_F border, D2D1_COLOR_F text_col, bool primary,
                      std::function<void()> on_click);
@@ -266,7 +273,6 @@ private:
     void draw_activity_bar(ID2D1RenderTarget *rt, D2D1_RECT_F rect, float progress, bool active, bool ok, const Palette &pal);
 
     // Actions & Win32 message handling
-    bool any_modal_open() const;
     void launch_game(int load_slot = -1);
     void poll_gamepad();
     bool handle_card_duel_gamepad(std::uint32_t pressed, int dx, int dy);
@@ -607,6 +613,7 @@ private:
     bool card_rules_open_ = false;     // Illustrated "How to Play" Gothic Grimoire modal
     nfg::card_packs::PackManager card_packs_;
     bool card_packs_modal_open_ = false;
+    bool kdl_subs_modal_open_ = false;
     float card_packs_scroll_ = 0.0f;
     float card_packs_max_scroll_ = 0.0f;
     int card_packs_edit_field_ = 0;    // 0=none, 1=pack name, 2=artist credit, 3=version

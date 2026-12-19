@@ -68,6 +68,10 @@ int main(int argc, char **argv) {
         check(std::abs(sub::scene_seconds("MOVIE/SC01.STR", 1500) - 10.0) < 1e-9 &&
                   std::abs(sub::scene_seconds("MOVIE/SC01_0.MCF", 750) - (10.0 - sub::kCutsceneVoiceLag)) < 1e-9 &&
                   sub::scene_seconds("MOVIE/SC01_0.MCF", 0) == 0.0, "sectors to seconds");
+        check(std::abs(sub::scene_seconds("MOVIE/SC10.STR", 1740 + 1500, 34496) - 10.0) < 1e-9 &&
+                  sub::scene_seconds("MOVIE/SC10.STR", 100, 34496) < 0.0 &&
+                  std::abs(sub::scene_seconds("MOVIE/SC10.STR", 1500, 32512) - 10.0) < 1e-9 &&
+                  std::abs(sub::scene_seconds("MOVIE/SC01.STR", 1500, 34496) - 10.0) < 1e-9, "the longer Ogden movie starts its lines later");
     }
     const fs::path root = fs::temp_directory_path() / ("nfg_subtitles_test_" + std::to_string(reinterpret_cast<std::uintptr_t>(&g_failed)));
     {
@@ -136,9 +140,11 @@ int main(int argc, char **argv) {
                 if (argc > 1) {
                     std::ofstream out(fs::path(argv[1]) / ("subtitle_" + std::to_string(n) + "_" + std::to_string(h) + ".ppm"), std::ios::binary);
                     out << "P6 " << full_w << " " << h << " 255\n";
-                    for (const std::uint32_t p : px) {
+                    for (std::size_t i = 0; i < px.size(); ++i) {
+                        const std::uint32_t p = px[i];
                         const int a = static_cast<int>(p >> 24);
-                        for (int k = 0; k < 3; ++k) out.put(static_cast<char>((static_cast<int>((p >> (8 * k)) & 255u) * a + 120 * (255 - a)) / 255));
+                        const int back = static_cast<int>(i % static_cast<std::size_t>(full_w)) * 255 / full_w;  // black to white
+                        for (int k = 0; k < 3; ++k) out.put(static_cast<char>((static_cast<int>((p >> (8 * k)) & 255u) * a + back * (255 - a)) / 255));
                     }
                 }
             }

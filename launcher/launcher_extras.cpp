@@ -3,7 +3,7 @@
 // "Advanced & Maintenance" panel so both show the same buttons:
 // - Covenant: upgrade to the Director's Cut, switch its audio, and re-run the upgrade to pick up newer fixes.
 // - Koudelka: import extras from the player's other Koudelka discs (scripts/koudelka_versions.py) and turn each
-//   imported extra on or off.
+//   imported extra on or off. With Beta on, also make subtitles (launcher_kdl_subtitles.cpp).
 #include "launcher_internal.hpp"
 #include "../host/i18n.hpp"
 
@@ -48,7 +48,7 @@ int LauncherApp::version_content_button_count() const {
         return (can_instant_switch && state_.dc_edition != "jp_native") ? 2 : 1;
     }
     if (active_game_ == GameId::Koudelka) {
-        return 1 + static_cast<int>(imported_extras(state_).size());
+        return 1 + (global_cfg_.experimental_beta ? 1 : 0) + static_cast<int>(imported_extras(state_).size());
     }
     return 0;
 }
@@ -162,6 +162,15 @@ float LauncherApp::draw_version_content_buttons(ID2D1RenderTarget *rt, float lef
             "Scans a folder of your own Koudelka disc images, such as the October 1999 prototype, and adds the extras they "
             "carry (like its longer Ogden movie) as mods you can turn on or off right here. Nothing on your discs changes."));
         y += btn_step;
+        if (global_cfg_.experimental_beta) {
+            const D2D1_RECT_F rs = D2D1::RectF(left, y, left + width, y + btn_h);
+            draw_button(rt, "tool_kdl_subtitles", rs, "[BETA] " + i18n::tr("launcher.maint.kdl_subs", "Make English Subtitles"),
+                        with_a(pal.accent_crimson, 0.55f), pal.border_hi, pal.text, false, [this]() { open_kdl_subtitles_modal(); });
+            register_tooltip(rs, i18n::tr("launcher.maint.kdl_subs_tip",
+                "Your PC listens to the voices on your own discs and writes English subtitles for the cutscenes and movies, or uses .srt "
+                "files you already have. A message explains it first. Nothing is downloaded until you agree."));
+            y += btn_step;
+        }
         for (const std::size_t i : imported_extras(state_)) {
             const ModInfo &m = state_.mods[i];
             const D2D1_RECT_F r = D2D1::RectF(left, y, left + width, y + btn_h);

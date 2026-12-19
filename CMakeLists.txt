@@ -840,6 +840,7 @@ if(PS2_GENERATED)
                 host/ra_credentials.cpp
                 launcher/launcher_mods.cpp
                 launcher/launcher_extras.cpp
+                launcher/launcher_kdl_subtitles.cpp
                 launcher/launcher_library.cpp
                 launcher/launcher_cards.cpp
                 launcher/launcher_card_packs_modal.cpp
@@ -980,6 +981,7 @@ if(PSX_GENERATED AND NOT EMSCRIPTEN)
                     host/ra_credentials.cpp
                     launcher/launcher_mods.cpp
                     launcher/launcher_extras.cpp
+                    launcher/launcher_kdl_subtitles.cpp
                     launcher/launcher_library.cpp
                     launcher/launcher_cards.cpp
                     launcher/launcher_card_packs_modal.cpp
@@ -1067,6 +1069,7 @@ if(NOT EMSCRIPTEN)
             host/ra_credentials.cpp
             launcher/launcher_mods.cpp
             launcher/launcher_extras.cpp
+            launcher/launcher_kdl_subtitles.cpp
             launcher/launcher_library.cpp
             launcher/launcher_cards.cpp
             launcher/launcher_card_packs_modal.cpp

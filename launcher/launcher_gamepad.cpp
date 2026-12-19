@@ -455,6 +455,11 @@ void LauncherApp::gamepad_back() {
         audio_.play(SoundCue::Back);
         return;
     }
+    if (kdl_subs_modal_open_) {
+        kdl_subs_modal_open_ = false;
+        audio_.play(SoundCue::Back);
+        return;
+    }
     if (mc_place_step_ != 0) {
         memcard_placement_back();
         audio_.play(SoundCue::Back);

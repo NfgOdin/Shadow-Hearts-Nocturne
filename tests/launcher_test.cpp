@@ -738,6 +738,28 @@ void test_headless_d2d_renders(const std::string &dump_dir) {
         const std::filesystem::path kdl_tr = out_dir / "launcher_koudelka_trophies.png";
         check(app.render_to_png(kdl_tr, 1220, 740), "Direct2D Koudelka 50-Trophy Gallery page render succeeded");
 
+        // The message before subtitles are made (Beta). It closes by itself when Beta goes off.
+        const bool beta_was = app.global_config().experimental_beta;
+        app.global_config().experimental_beta = true;
+        app.set_page(launcher::Page::Tools);
+        app.open_kdl_subtitles_modal();
+        const std::filesystem::path kdl_subs = out_dir / "launcher_koudelka_subtitles.png";
+        check(app.render_to_png(kdl_subs, 1220, 740) && app.any_modal_open(), "Koudelka subtitle message render succeeded");
+        if (dump_dir.empty()) std::filesystem::remove(kdl_subs, ec);
+        const std::string lang_was = nocturne::i18n::active_code();
+        for (const char *lang : {"de", "ru", "ja"}) {
+            nocturne::i18n::set_language(lang);
+            const std::filesystem::path p = out_dir / (std::string("launcher_koudelka_subtitles_") + lang + ".png");
+            check(app.render_to_png(p, 1220, 740), "Koudelka subtitle message renders in a longer language");
+            if (dump_dir.empty()) std::filesystem::remove(p, ec);
+        }
+        nocturne::i18n::set_language(lang_was);
+        app.global_config().experimental_beta = false;
+        const std::filesystem::path kdl_off = out_dir / "launcher_koudelka_subtitles_off.png";
+        check(app.render_to_png(kdl_off, 1220, 740) && !app.any_modal_open(), "The subtitle message closes when Beta is off");
+        std::filesystem::remove(kdl_off, ec);
+        app.global_config().experimental_beta = beta_was;
+
         app.select_game(launcher::GameId::ShadowHearts1, true);
         check(app.active_game() == launcher::GameId::ShadowHearts1 && app.current_page() == launcher::Page::Home,
               "Selecting Shadow Hearts 1 opens its dedicated Home hub");

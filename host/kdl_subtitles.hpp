@@ -32,8 +32,13 @@ namespace kdl_subtitles {
 inline constexpr double kMovieSectorsPerSec = 150.0;
 inline constexpr double kCutsceneSectorsPerSec = 75.0;
 inline constexpr double kCutsceneVoiceLag = 0.14;  // seconds from a voice sector being read to it being heard
+// The October 1999 prototype's Ogden movie (an extra the player can import) has 174 frames more at the start, then runs
+// like the release. SC10.srt is timed for the release, so its lines come that much later. Told apart by its length.
+inline constexpr std::uint32_t kLongOgdenSectors = 34496u;
+inline constexpr double kLongOgdenExtra = 174.0 / 15.0;
 inline constexpr std::size_t kMaxFileBytes = 2u * 1024u * 1024u;
 inline constexpr std::size_t kMaxCueBytes = 600u;
+inline constexpr int kBoxAlpha = 64;  // of 255, about a quarter
 inline constexpr int kHoldFrames = 30;  // how long a line stays once the drive stops reading (skip, end of the scene)
 
 struct Cue {
@@ -253,7 +258,9 @@ inline std::string scene_name(std::string_view iso_path) {
     return std::string(iso_path.substr(0, iso_path.size() - 4u));
 }
 
-inline double scene_seconds(std::string_view iso_path, std::uint32_t sector) {
+inline double scene_seconds(std::string_view iso_path, std::uint32_t sector, std::uint32_t total_sectors = 0u) {
+    if (total_sectors == kLongOgdenSectors && scene_name(iso_path) == "SC10")
+        return static_cast<double>(sector) / kMovieSectorsPerSec - kLongOgdenExtra;
     const bool cutscene = iso_path.size() >= 4u && iso_path.substr(iso_path.size() - 4u) == ".MCF";
     return cutscene ? std::max(0.0, static_cast<double>(sector) / kCutsceneSectorsPerSec - kCutsceneVoiceLag)
                     : static_cast<double>(sector) / kMovieSectorsPerSec;
@@ -306,7 +313,7 @@ public:
         idle_ = 0;
     }
     // Once per frame. iso_path is null when the drive is not in a movie or cutscene. True when the line changed.
-    bool update(const std::string *iso_path, std::uint32_t sector, bool reading) {
+    bool update(const std::string *iso_path, std::uint32_t sector, bool reading, std::uint32_t total_sectors = 0u) {
         idle_ = reading ? 0 : std::min(idle_ + 1, kHoldFrames + 1);
         std::string next;
         if (iso_path && idle_ <= kHoldFrames) {
@@ -316,7 +323,7 @@ public:
                 const std::filesystem::path file = name.empty() ? std::filesystem::path() : find_file(root_, name, lang_);
                 cues_ = file.empty() ? std::vector<Cue>() : load(file);
             }
-            if (!cues_.empty()) next = text_at(cues_, scene_seconds(scene_, sector));
+            if (!cues_.empty()) next = text_at(cues_, scene_seconds(scene_, sector, total_sectors));
         } else {
             scene_.clear();  // read the file again next time, so an edited one counts
             cues_.clear();
@@ -370,7 +377,8 @@ inline std::vector<std::string> wrap(const std::string &text, int px, int max_wi
     return out;
 }
 
-// Centered near the bottom of the game picture (x, y, w, h on the UI surface), white on a dark see-through box.
+// Centered near the bottom of the game picture (x, y, w, h on the UI surface), white with a dark outline on a faint box.
+// The outline carries the text over bright scenes, so the box can let most of the picture through.
 inline void draw(ui_draw::Surface &s, const std::string &text, int x, int y, int w, int h) {
     if (text.empty() || w < 64 || h < 48) return;
     const int full_w = std::min(w, h * 16 / 9);  // keep lines readable on very wide pictures
@@ -392,10 +400,18 @@ inline void draw(ui_draw::Surface &s, const std::string &text, int x, int y, int
     const int box_h = line_h * static_cast<int>(lines.size()) + pad_y * 2;
     const int top = y + h - h * 5 / 100 - box_h;
     s.fill_rounded_rect(x + (w - widest) / 2 - pad_x, top, widest + pad_x * 2, box_h, static_cast<float>(px) * 0.3f,
-                        ui_draw::rgba(0, 0, 0, 150));
-    for (std::size_t i = 0; i < lines.size(); ++i)
-        ui_draw::draw_text(s, x + (w - widths[i]) / 2, top + pad_y + line_h * static_cast<int>(i), ui_draw::FontStyle::Sans, px,
-                           false, lines[i], ui_draw::rgba(255, 255, 255), true);
+                        ui_draw::rgba(0, 0, 0, kBoxAlpha));
+    const int edge = std::max(1, px / 16);
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        const int tx = x + (w - widths[i]) / 2, ty = top + pad_y + line_h * static_cast<int>(i);
+        const auto put = [&](int dx, int dy, std::uint32_t color) {
+            ui_draw::draw_text(s, tx + dx, ty + dy, ui_draw::FontStyle::Sans, px, false, lines[i], color, false);
+        };
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+                if (dx != 0 || dy != 0) put(dx * edge, dy * edge, ui_draw::rgba(0, 0, 0, 170));
+        put(0, 0, ui_draw::rgba(255, 255, 255));
+    }
 }
 
 }  // namespace kdl_subtitles

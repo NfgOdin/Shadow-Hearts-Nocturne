@@ -4,6 +4,15 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Koudelka: make English subtitles on your PC
+
+- **Make English Subtitles (Beta)** listens to the voices on your own discs and writes subtitles for the cutscenes and the movies. It is in the launcher under **Mods & Packs -> System Health** and in **Settings -> Advanced & Maintenance**.
+- It asks first. It downloads Whisper, a free speech-to-text tool, and its English model once, about 500 MB. Everything after that happens on your PC, and the voices and subtitles stay there.
+- Already have `.srt` files? Pick **Use my own files** instead. Nothing is downloaded, and your files always win over the made ones.
+- The text is made automatically, so expect some mistakes. You can fix any line, and the tool never replaces a file you changed.
+- With the prototype's longer Ogden movie imported, the lines for that movie wait for its extra 12 seconds.
+- The box behind the subtitles is more see-through, and the letters have a dark outline.
+
 ### Koudelka: subtitles from your own files
 
 - **Subtitles (Beta)** shows your own `.srt` files in Koudelka's cutscenes and movies. Put them in `games/koudelka/subtitles/en/`, named after the scene, like `SC01.srt`. The Player Guide lists the names.

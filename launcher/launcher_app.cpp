@@ -426,7 +426,7 @@ bool LauncherApp::any_modal_open() const {
     return !lightbox_image_.empty() || reader_open_ || launcher_settings_open_ ||
            dev_branch_modal_step_ > 0 || bug_modal_open_ || quick_upd_open_ ||
            card_rules_open_ || card_packs_modal_open_ || credits_rules_open_ ||
-           credit_proof_open_ || !card_inspect_id_.empty() || lang_popup_open_ || mc_xfer_mode_ != 0 || mc_place_step_ != 0;
+           credit_proof_open_ || !card_inspect_id_.empty() || lang_popup_open_ || mc_xfer_mode_ != 0 || mc_place_step_ != 0 || kdl_subs_modal_open_;
 }
 
 LauncherApp::Palette LauncherApp::palette_for_game(GameId id, int theme_override) const {
@@ -1066,6 +1066,20 @@ float LauncherApp::text_width(const std::string &text, IDWriteTextFormat *fmt) c
     layout->GetMetrics(&m);
     layout->Release();
     return m.widthIncludingTrailingWhitespace;
+}
+
+float LauncherApp::text_height(const std::string &text, IDWriteTextFormat *fmt, float width) const {
+    const std::wstring w = utf8_to_wide(text);
+    IDWriteTextLayout *layout = nullptr;
+    if (!dwrite_factory_ || !fmt ||
+        FAILED(dwrite_factory_->CreateTextLayout(w.c_str(), static_cast<UINT32>(w.size()), fmt, width, 4096.0f, &layout)) || !layout) {
+        return 0.0f;
+    }
+    layout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+    DWRITE_TEXT_METRICS m{};
+    layout->GetMetrics(&m);
+    layout->Release();
+    return m.height;
 }
 
 void LauncherApp::draw_button(ID2D1RenderTarget *rt, const std::string &id, D2D1_RECT_F rect, const std::string &label,
@@ -1860,6 +1874,7 @@ void LauncherApp::render_frame(ID2D1RenderTarget *rt, float w, float h) {
         render_card_packs_modal(rt, w, h, pal);
         render_memcard_transfer_modal(rt, w, h, pal);
         render_memcard_place_modal(rt, w, h, pal);
+        render_kdl_subtitles_modal(rt, w, h, pal);
     }
     render_lightbox(rt, w, h, pal);
     render_reader_overlay(rt, w, h, pal);
@@ -2606,7 +2621,7 @@ LRESULT LauncherApp::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         // Allow scrolling any hovered slider directly with the mouse wheel (main Settings tab and Launcher Settings modal).
         if (lightbox_image_.empty() && !lang_popup_open_ && !bug_modal_open_ && !quick_upd_open_ &&
             dev_branch_modal_step_ <= 0 && !card_rules_open_ && !card_packs_modal_open_ && !credits_rules_open_ &&
-            !credit_proof_open_ && !reader_open_ && card_inspect_id_.empty()) {
+            !credit_proof_open_ && !reader_open_ && card_inspect_id_.empty() && !kdl_subs_modal_open_) {
             for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
                 if (!it->is_slider || !it->on_drag || it->id == "tr_scroll" || it->id == "settings_sb") continue;
                 if (!pt_in(it->rect, mouse_pt_.x, mouse_pt_.y)) continue;

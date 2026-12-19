@@ -126,6 +126,7 @@ try {
         "sync_credits_test",
         "psx_disc_unpack_test",
         "koudelka_versions_test",
+        "koudelka_subtitles_test",
         "ra_hash_test",
         "kdl_ram_diff_test",
         "state_regress_test",

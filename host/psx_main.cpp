@@ -990,7 +990,7 @@ int main(int argc, char **argv) {
             }
             if (cfg.experimental_beta != 0 && vex.kdl_subtitles) {
                 const psx::Cdrom::StreamPosition sp = sys.cdrom.stream_position();
-                if (headless_subs.update(sp.iso_path, sp.sector, sp.reading))
+                if (headless_subs.update(sp.iso_path, sp.sector, sp.reading, sp.total_sectors))
                     std::fprintf(stderr, "[kdl-subtitles] f=%d %s +%u: %s\n", f + 1, sp.iso_path ? sp.iso_path->c_str() : "none",
                                  sp.sector, headless_subs.text().empty() ? "off" : "on");
             }
@@ -4310,7 +4310,7 @@ int main(int argc, char **argv) {
             {
                 const bool want = cfg.experimental_beta != 0 && vex.kdl_subtitles;
                 const psx::Cdrom::StreamPosition sp = want ? sys.cdrom.stream_position() : psx::Cdrom::StreamPosition{};
-                if (want ? kdl_subs.update(sp.iso_path, sp.sector, sp.reading) : !kdl_subs.text().empty()) {
+                if (want ? kdl_subs.update(sp.iso_path, sp.sector, sp.reading, sp.total_sectors) : !kdl_subs.text().empty()) {
                     if (!want) kdl_subs.reset();
                     full_ui_cache.force_dirty = true;
                 }
