@@ -69,7 +69,9 @@ enum class Command {
     // [BETA] Koudelka Examine Hint (host/kdl_examine_hint.hpp)
     ps1_examine_hint,
     // [BETA] Koudelka No Random Battles (host/kdl_no_battles.hpp)
-    ps1_no_battles
+    ps1_no_battles,
+    // [BETA] Koudelka Subtitles (host/kdl_subtitles.hpp)
+    ps1_subtitles
 };
 
 struct Values {
@@ -255,6 +257,7 @@ struct Values {
     bool ps1_equip_swap = false;
     bool ps1_examine_hint = false;
     bool ps1_no_battles = false;
+    bool ps1_subtitles = false;
 };
 
 struct Picture {

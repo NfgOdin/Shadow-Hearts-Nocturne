@@ -691,6 +691,8 @@ struct LauncherApp::GameSettingsPage {
                tr("launcher.settings.kdl_equip_swap_sub", "In Equip, pick a greyed item another character has on to move it over"), &Settings::kdl_equip_swap);
         toggle("set_kdl_no_battles", beta(tr("launcher.settings.kdl_no_battles", "No Random Battles")),
                tr("launcher.settings.kdl_no_battles_sub", "Walking never starts a random battle; story battles still happen"), &Settings::kdl_no_battles);
+        toggle("set_kdl_subtitles", beta(tr("launcher.settings.kdl_subtitles", "Subtitles")),
+               tr("launcher.settings.kdl_subtitles_sub", "Shows your own .srt files in cutscenes and movies"), &Settings::kdl_subtitles);
     }
 
     // ---- Advanced & Maintenance ----

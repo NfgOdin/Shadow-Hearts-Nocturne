@@ -136,6 +136,7 @@ struct Settings {
     bool kdl_quick_map = true;      // [BETA] Koudelka: an R3 press while walking opens the game's map (on by default, settings_schema 3)
     bool kdl_equip_swap = false;    // [BETA] Koudelka: Equip takes an item another character has on
     bool kdl_examine_hint = false;  // [BETA] Koudelka: prompt while a Look/Open press would examine something
+    bool kdl_subtitles = false;   // [BETA] Koudelka: the player's own .srt files in cutscenes and movies
     bool kdl_no_battles = false;  // [BETA] Koudelka: walking never starts a random battle (keys.ini kdl_no_random_battles)
     int filter_3d = 2;              // 0 = Nearest (stock), 1 = Bilinear, 2 = Sharp-3D (default)
     // Wave G: Expert Engine & GPU Controls (persisted in keys.ini & exported to PS2_* env vars)

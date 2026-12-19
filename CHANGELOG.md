@@ -4,6 +4,12 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Koudelka: subtitles from your own files
+
+- **Subtitles (Beta)** shows your own `.srt` files in Koudelka's cutscenes and movies. Put them in `games/koudelka/subtitles/en/`, named after the scene, like `SC01.srt`. The Player Guide lists the names.
+- The lines follow the scene itself, so pausing, fast forward and save states keep them in time.
+- No subtitles are included. It is off by default, in **F1 -> Settings -> Controls** and in the launcher's Settings.
+
 ### Koudelka: the longer Ogden movie without subtitles
 
 - **Import Extras From Your Other Koudelka Discs** now asks whether you want the prototype's longer Ogden movie with or without its Japanese subtitles. Without them, the picture comes from your US disc wherever both versions show the same thing, so nothing is blurred or cropped. The extra 12 seconds are still there, and the voices are still Japanese.

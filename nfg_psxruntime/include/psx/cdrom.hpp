@@ -158,6 +158,17 @@ public:
     const ActiveStrStream &active_str_stream() const noexcept { return active_str_; }
     void clear_active_str_stream() noexcept { active_str_ = {}; }
 
+    // Where the drive stands in a movie or cutscene file (.STR, .MCF): the last sector it read, counted from the start of
+    // the file. Also answers while the drive is paused between reads, so the caller decides when a stream is over.
+    // Computed on the spot: no new members, because sizeof(Cdrom) is part of the game module layout check.
+    struct StreamPosition {
+        const std::string *iso_path = nullptr;  // owned by the disc table, nullptr = not in such a file
+        std::uint32_t sector = 0;
+        std::uint32_t total_sectors = 0;
+        bool reading = false;
+    };
+    StreamPosition stream_position() const noexcept;
+
     void serialize_state(std::ostream &os) const;
     bool deserialize_state(std::istream &is);
 

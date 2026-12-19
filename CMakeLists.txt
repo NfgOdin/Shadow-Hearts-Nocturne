@@ -1230,6 +1230,14 @@ if(NOT EMSCRIPTEN)
             target_link_libraries(nocturne_button_prompts_test PRIVATE gdi32 ole32 windowscodecs uuid psapi)
         endif()
 
+        # Koudelka subtitles: .srt reading, timing, file lookup, wrapping and drawing: ninja nocturne_subtitles_test
+        add_executable(nocturne_subtitles_test EXCLUDE_FROM_ALL tests/kdl_subtitles_test.cpp host/ui_draw.cpp)
+        target_include_directories(nocturne_subtitles_test PRIVATE host)
+        target_compile_options(nocturne_subtitles_test PRIVATE -Wall -Wextra)
+        if(WIN32)
+            target_link_libraries(nocturne_subtitles_test PRIVATE gdi32 ole32 windowscodecs uuid)
+        endif()
+
         # RetroAchievements (casual only): disc hash, memory maps, login and unlock against a fake server, saved login,
         # the engine link, the achievement list, its popups and the launcher's metadata-only copy: ninja nocturne_ra_test
         if(TARGET nocturne_rcheevos)
@@ -1273,6 +1281,7 @@ if(NOT EMSCRIPTEN)
         add_test(NAME nocturne_stutter_test COMMAND nocturne_stutter_test)
         add_test(NAME nocturne_i18n_test COMMAND nocturne_i18n_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
         add_test(NAME nocturne_debug_hud_test COMMAND nocturne_debug_hud_test)
+        add_test(NAME nocturne_subtitles_test COMMAND nocturne_subtitles_test)
         add_test(NAME nocturne_button_prompts_test COMMAND nocturne_button_prompts_test WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
         add_test(NAME nocturne_gamedll_test COMMAND nocturne_gamedll_test)
         if(TARGET nocturne_ra_test)

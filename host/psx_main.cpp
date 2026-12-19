@@ -13,6 +13,7 @@
 #include "npc_duel_prompt.hpp"
 #include "kdl_item_desc.hpp"
 #include "kdl_save_hint.hpp"
+#include "kdl_subtitles.hpp"
 #include "kdl_equip_swap.hpp"
 #include "kdl_examine_hint.hpp"
 #include "kdl_no_battles.hpp"
@@ -912,6 +913,8 @@ int main(int argc, char **argv) {
         bool headless_examine = false;  // logs the Examine Hint (host/kdl_examine_hint.hpp)
         kdl_item_desc::Finder headless_item_finder;  // logs the highlighted item's description (host/kdl_item_desc.hpp)
         kdl_item_desc::Selection headless_item_sel;
+        kdl_subtitles::Tracker headless_subs;  // logs when a subtitle comes and goes, never its words (host/kdl_subtitles.hpp)
+        headless_subs.configure(game_dir / "subtitles", nocturne::i18n::active_code());
         // Quick Map (host/kdl_quick_map.hpp): a scripted R3 tap drives it; time is the emulated 60 Hz clock.
         static_assert(kdl_quick_map::kPadUp == psx::kPadUp && kdl_quick_map::kPadDown == psx::kPadDown &&
                       kdl_quick_map::kPadCross == psx::kPadCross && kdl_quick_map::kPadCircle == psx::kPadCircle &&
@@ -984,6 +987,12 @@ int main(int argc, char **argv) {
             if (const bool ex = kdl_examine_hint::examinable(sys.mem.ram, psx::kRamSize); ex != headless_examine) {
                 headless_examine = ex;
                 std::fprintf(stderr, "[kdl-examine-hint] f=%d %s\n", f + 1, ex ? "on" : "off");
+            }
+            if (cfg.experimental_beta != 0 && vex.kdl_subtitles) {
+                const psx::Cdrom::StreamPosition sp = sys.cdrom.stream_position();
+                if (headless_subs.update(sp.iso_path, sp.sector, sp.reading))
+                    std::fprintf(stderr, "[kdl-subtitles] f=%d %s +%u: %s\n", f + 1, sp.iso_path ? sp.iso_path->c_str() : "none",
+                                 sp.sector, headless_subs.text().empty() ? "off" : "on");
             }
             if (const kdl_item_desc::Selection is = headless_item_finder.update(sys.mem.ram, psx::kRamSize); is != headless_item_sel) {
                 headless_item_sel = is;
@@ -1290,6 +1299,7 @@ int main(int argc, char **argv) {
         bool save_prompt = false;
         bool swap_prompt = false;
         bool examine_prompt = false;
+        bool subtitle = false;
         int item_desc = 0;  // (where << 16) | picture of the item description drawn, 0 = none
         double last_draw_t = -1.0;
         bool force_dirty = true;
@@ -1355,6 +1365,10 @@ int main(int argc, char **argv) {
     int kdl_item_text_pic = 0;   // picture index kdl_item_text came from (0 = none read yet)
     int kdl_item_text_disc = 0;  // and the disc it was read from
     bool kdl_item_desc_on = false;
+    // [BETA] Subtitles (host/kdl_subtitles.hpp): the player's own .srt files for cutscenes and movies.
+    const fs::path kdl_subs_dir = game_dir / "subtitles";
+    kdl_subtitles::Tracker kdl_subs;
+    kdl_subs.configure(kdl_subs_dir, nocturne::i18n::active_code());
     bool kdl_save_prompt_on = false;
     kdl_save_hint::Prompt kdl_examine_prompt;  // [BETA] Examine Hint (host/kdl_examine_hint.hpp)
     // [BETA] No Random Battles (host/kdl_no_battles.hpp). Off in co-op: a RAM write on one side only would split the game.
@@ -2394,6 +2408,7 @@ int main(int argc, char **argv) {
         v.ps1_quick_map = (cfg.experimental_beta != 0) && vex.kdl_quick_map;
         v.ps1_equip_swap = (cfg.experimental_beta != 0) && vex.kdl_equip_swap;
         v.ps1_no_battles = (cfg.experimental_beta != 0) && vex.kdl_no_battles;
+        v.ps1_subtitles = (cfg.experimental_beta != 0) && vex.kdl_subtitles;
         v.coop_active = coop_session.active();
         v.coop_is_host = coop_session.is_host();
         v.coop_room_code = coop::format_room_code_pretty(coop_session.room_code());
@@ -2755,6 +2770,20 @@ int main(int argc, char **argv) {
             persist_keys();
             show_toast("[BETA] " + (vex.kdl_item_desc ? nocturne::i18n::tr("qm.toast.item_desc_on", "Item Descriptions: ON")
                                                        : nocturne::i18n::tr("qm.toast.item_desc_off", "Item Descriptions: OFF")));
+            break;
+        }
+        case C::ps1_subtitles: {
+            vex.kdl_subtitles = !vex.kdl_subtitles;  // the frame loop follows it from the next frame
+            keys_text = keymap::with_setting(keys_text, "kdl_subtitles", vex.kdl_subtitles ? "on" : "off");
+            persist_keys();
+            if (vex.kdl_subtitles && !kdl_subtitles::any_file(kdl_subs_dir)) {
+                std::error_code ec;
+                fs::create_directories(kdl_subs_dir, ec);  // so there is a folder to put them in
+                show_toast("[BETA] " + nocturne::i18n::tr("qm.toast.subtitles_none", "Subtitles: ON. Put your .srt files in games/koudelka/subtitles"));
+            } else {
+                show_toast("[BETA] " + (vex.kdl_subtitles ? nocturne::i18n::tr("qm.toast.subtitles_on", "Subtitles: ON")
+                                                           : nocturne::i18n::tr("qm.toast.subtitles_off", "Subtitles: OFF")));
+            }
             break;
         }
         case C::ps1_no_battles: {
@@ -4277,6 +4306,15 @@ int main(int argc, char **argv) {
                     full_ui_cache.force_dirty = true;
                 }
             }
+            // [BETA] Subtitles (host/kdl_subtitles.hpp): the line for where the drive is in the movie or cutscene.
+            {
+                const bool want = cfg.experimental_beta != 0 && vex.kdl_subtitles;
+                const psx::Cdrom::StreamPosition sp = want ? sys.cdrom.stream_position() : psx::Cdrom::StreamPosition{};
+                if (want ? kdl_subs.update(sp.iso_path, sp.sector, sp.reading) : !kdl_subs.text().empty()) {
+                    if (!want) kdl_subs.reset();
+                    full_ui_cache.force_dirty = true;
+                }
+            }
             if ((sys.frame_count % 15u) == 0u && !kdl_ach_paused) {
                 const std::vector<std::string> recent_unlocks = kdl_ra ? kdl_ra->take_new_unlocks() : std::vector<std::string>{};
                 for (const auto &u : recent_unlocks) {
@@ -4495,10 +4533,11 @@ int main(int argc, char **argv) {
             const bool show_save_prompt = kdl_save_prompt_on && !menu_open && !photo_mode;
             const bool show_swap_prompt = kdl_take_prompt_on && !menu_open && !photo_mode;
             const bool show_examine_prompt = kdl_examine_prompt_on && !menu_open && !photo_mode;
+            const bool show_subtitle = !kdl_subs.text().empty() && !menu_open && !photo_mode;
             const int show_item_desc = (kdl_item_desc_on && !menu_open && !photo_mode)
                 ? (static_cast<int>(kdl_item_sel.where) << 16) | kdl_item_sel.picture : 0;
             const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov || show_debug_full || show_save_prompt || show_swap_prompt || show_examine_prompt ||
-                                      show_item_desc != 0;
+                                      show_item_desc != 0 || show_subtitle;
             const bool need_hud_strip = !need_full_ui && ((!photo_mode && (cfg.perf_hud == 1 || turbo_active)) || toast_active);
 
             const std::uint32_t *ui_ptr = nullptr;
@@ -4557,6 +4596,7 @@ int main(int argc, char **argv) {
                                    full_ui_cache.swap_prompt != show_swap_prompt ||
                                    full_ui_cache.examine_prompt != show_examine_prompt ||
                                    full_ui_cache.item_desc != show_item_desc ||
+                                   full_ui_cache.subtitle != show_subtitle ||
                                    (toast_active && full_ui_cache.toast_msg != toast_msg);
                 if (!need_redraw && show_coop_ov &&
                     (full_ui_cache.last_draw_t < 0.0 || (now - full_ui_cache.last_draw_t) >= 0.10)) {
@@ -4613,6 +4653,10 @@ int main(int argc, char **argv) {
                         kdl_item_desc::draw(ui_surf, kdl_item_text, kdl_item_sel.where, dst.x * uw / win_w, dst.y * uh / win_h,
                                             dst.w * uw / win_w, dst.h * uh / win_h);
                     }
+                    if (show_subtitle && win_w > 0 && win_h > 0) {
+                        kdl_subtitles::draw(ui_surf, kdl_subs.text(), dst.x * uw / win_w, dst.y * uh / win_h,
+                                            dst.w * uw / win_w, dst.h * uh / win_h);
+                    }
                     if (show_photo_bar) {
                         draw_photo_mode_bar(ui_surf, gpu.photo_zoom, gpu.photo_roll_deg,
                                             gpu.photo_pan_x, gpu.photo_pan_y, photo_frozen, gpu.photo_hide_hud,
@@ -4646,6 +4690,7 @@ int main(int argc, char **argv) {
                     full_ui_cache.swap_prompt = show_swap_prompt;
                     full_ui_cache.examine_prompt = show_examine_prompt;
                     full_ui_cache.item_desc = show_item_desc;
+                    full_ui_cache.subtitle = show_subtitle;
                     full_ui_cache.toast_msg = toast_active ? toast_msg : std::string();
                     full_ui_cache.last_draw_t = now;
                     full_ui_cache.force_dirty = false;
@@ -4729,10 +4774,11 @@ int main(int argc, char **argv) {
             const bool show_save_prompt = kdl_save_prompt_on && !menu_open && !photo_mode;
             const bool show_swap_prompt = kdl_take_prompt_on && !menu_open && !photo_mode;
             const bool show_examine_prompt = kdl_examine_prompt_on && !menu_open && !photo_mode;
+            const bool show_subtitle = !kdl_subs.text().empty() && !menu_open && !photo_mode;
             const int show_item_desc = (kdl_item_desc_on && !menu_open && !photo_mode)
                 ? (static_cast<int>(kdl_item_sel.where) << 16) | kdl_item_sel.picture : 0;
             const bool need_full_ui = menu_open || trophy_toast || show_photo_bar || show_mod_hud || show_mod_dev || show_coop_ov || show_debug_full || show_save_prompt || show_swap_prompt || show_examine_prompt ||
-                                      show_item_desc != 0;
+                                      show_item_desc != 0 || show_subtitle;
             const bool need_hud_strip = !need_full_ui && ((!photo_mode && (cfg.perf_hud == 1 || turbo_active)) || toast_active);
             if (need_hud_strip && win_w > 0 && win_h > 0) {
                 int uw = 960, uh = 720;
@@ -4799,6 +4845,7 @@ int main(int argc, char **argv) {
                                    full_ui_cache.swap_prompt != show_swap_prompt ||
                                    full_ui_cache.examine_prompt != show_examine_prompt ||
                                    full_ui_cache.item_desc != show_item_desc ||
+                                   full_ui_cache.subtitle != show_subtitle ||
                                    (toast_active && full_ui_cache.toast_msg != toast_msg);
                 if (!need_redraw && show_coop_ov &&
                     (full_ui_cache.last_draw_t < 0.0 || (now - full_ui_cache.last_draw_t) >= 0.10)) {
@@ -4856,6 +4903,10 @@ int main(int argc, char **argv) {
                         kdl_item_desc::draw(ui_surf, kdl_item_text, kdl_item_sel.where, dst.x * uw / win_w, dst.y * uh / win_h,
                                             dst.w * uw / win_w, dst.h * uh / win_h);
                     }
+                    if (show_subtitle && win_w > 0 && win_h > 0) {
+                        kdl_subtitles::draw(ui_surf, kdl_subs.text(), dst.x * uw / win_w, dst.y * uh / win_h,
+                                            dst.w * uw / win_w, dst.h * uh / win_h);
+                    }
                     if (show_photo_bar) {
                         draw_photo_mode_bar(ui_surf, gpu.photo_zoom, gpu.photo_roll_deg,
                                             gpu.photo_pan_x, gpu.photo_pan_y, photo_frozen, gpu.photo_hide_hud,
@@ -4893,6 +4944,7 @@ int main(int argc, char **argv) {
                     full_ui_cache.swap_prompt = show_swap_prompt;
                     full_ui_cache.examine_prompt = show_examine_prompt;
                     full_ui_cache.item_desc = show_item_desc;
+                    full_ui_cache.subtitle = show_subtitle;
                     full_ui_cache.toast_msg = toast_active ? toast_msg : std::string();
                     full_ui_cache.last_draw_t = now;
                     full_ui_cache.force_dirty = false;

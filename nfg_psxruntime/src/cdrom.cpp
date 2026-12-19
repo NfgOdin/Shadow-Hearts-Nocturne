@@ -1456,6 +1456,23 @@ void Cdrom::tick(System &sys, std::uint32_t cycles) {
     }
 }
 
+Cdrom::StreamPosition Cdrom::stream_position() const noexcept {
+    StreamPosition pos;
+    const DiscImage *disc = find_disc(active_disc_);
+    if (!disc || cur_lba_ == 0u) return pos;
+    const std::uint32_t lba = cur_lba_ - 1u;  // cur_lba_ is the next sector
+    auto it = std::upper_bound(disc->entries.begin(), disc->entries.end(), lba,
+                               [](std::uint32_t target, const Entry &e) { return target < e.start_lba; });
+    if (it == disc->entries.begin()) return pos;
+    --it;
+    if (lba >= it->end_lba || !it->is_realtime_av) return pos;
+    pos.iso_path = &it->iso_path;
+    pos.sector = lba - it->start_lba;
+    pos.total_sectors = it->end_lba - it->start_lba;
+    pos.reading = reading_;
+    return pos;
+}
+
 void Cdrom::serialize_state(std::ostream &os) const {
     auto wr = [&](const void *p, std::size_t n) {
         os.write(reinterpret_cast<const char *>(p), static_cast<std::streamsize>(n));
