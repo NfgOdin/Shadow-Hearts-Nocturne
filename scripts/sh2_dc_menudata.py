@@ -13,7 +13,7 @@ The US release cut or left in Japanese a few things the Director's Cut content n
 - Accessory 53, a prize in Jimote's treasure-chest game, is also "Unknown" with no text, though it works (more Soul
   Energy). The DC names it.
 - Lenny's and Veronica's battle skills (and Nicolai's Divine Light) have "Unknown" names or help lines, and their
-  battle commands read "Clow" and "Panish".
+  battle commands read "Clow" and "Panish", both with the help line "Unknown".
 - The party and cutscene name lists call Lenny "Rene", though the US Library names him Lenny.
 - Item 41, the Azure Orb, has no note or explanation, and key item 103, the Noble Thief Soul, has no name at all.
 - Costume 10, the Beautiful Fool, has no costume record, name, note or Change Dress page in the US. The DC's Mr. Meiyuan
@@ -307,6 +307,11 @@ PARTY_SKILLS = {
 }
 LENNY_PC, LENNY_NPC = 12, 4  # PC_N / DEMO name index, Library > People record with his official English name
 BATTLE_COMMANDS = {22: (b"Clow", "Iron Claw"), 23: (b"Panish", "Punishment")}  # SSHMES BM_I names
+COMMAND_RECORD = 8  # BTL_ records: u16 id, u16 name (BM_I), u16 help line (BM_N), u16 0xFFFF
+COMMAND_HELP = {  # BTL_ record: (name index it must have, help line in our own words)
+    24: (22, "Attack with Lenny's iron claw."),
+    25: (23, "Use Aroma Oils and magic to bring pain or healing."),
+}
 ITEM_RECORD, AZURE_ORB = 48, 41  # ITEM records: u16 id, u16 name, ..., s16 note at +34
 AZURE_NOTE = "A pale blue orb with a faint glow."
 AZURE_EXPLAIN = ("A strange orb that drinks in Malice. It glows a soft pale blue, but turns blood red as it "
@@ -580,6 +585,18 @@ def build(src: Sources, translate: Callable[[bytes], str]) -> Tuple[Dict[str, by
             raw = new.encode("ascii")
             bm[18 * i : 18 * i + 18] = raw + bytes(18 - len(raw))
 
+    def command_help() -> None:
+        # The US points both commands at one "Unknown" line. The DC gives Punishment a line of its own.
+        commands, notes = dat.sec(b"BTL_"), mes.sec(b"BM_N")
+        n_notes = struct.unpack_from("<I", notes, 0)[0] // 4
+        for i, (name_i, _text) in COMMAND_HELP.items():
+            got_id, got_name, help_i, _ = struct.unpack_from("<4H", commands, COMMAND_RECORD * i)
+            if ((got_id, got_name) != (i, name_i) or help_i >= n_notes
+                    or _cstr(notes, struct.unpack_from("<I", notes, 4 * help_i)[0]) != b"Unknown"):
+                raise MenuDataError("battle command %d does not have the \"Unknown\" help line" % i)
+        for i, (_name_i, text) in COMMAND_HELP.items():
+            struct.pack_into("<H", commands, COMMAND_RECORD * i + 4, add_note(notes, text))
+
     def azure_orb() -> None:
         it = dat.sec(b"ITEM")
         r = AZURE_ORB * ITEM_RECORD
@@ -615,6 +632,7 @@ def build(src: Sources, translate: Callable[[bytes], str]) -> Tuple[Dict[str, by
     step("Beautiful Fool costume (costume 10)", fool_costume)
     step("Lenny and Veronica battle skills", party_skills)
     step("Iron Claw and Punishment battle commands", battle_commands)
+    step("Iron Claw and Punishment help lines", command_help)
     step("Lenny's party name", lenny_name)
     step("Azure Orb note and explanation", azure_orb)
     step("Noble Thief Soul (key item 103)", noble_soul)

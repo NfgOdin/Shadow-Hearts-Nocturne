@@ -4,6 +4,12 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Covenant Director's Cut: save names and help lines
+
+- Saves made in the Nahash Temple and the Sea of Woods now show where they were made, instead of an empty name.
+- Iron Claw and Punishment have a proper help line in battle. Both said "Unknown".
+- These are made by the upgrader, so run the Director's Cut upgrade again to get them.
+
 ### Settings at the top, and the F1 menu in your language
 
 - The launcher's **Settings** button (the gear) is now in the top bar, next to the language flag. The copies on the hub and in the sidebar are gone.

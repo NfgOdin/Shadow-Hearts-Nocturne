@@ -27,6 +27,8 @@ Key capabilities:
   - Makes the Sea of Woods reachable: Shintaro's scene in KT_03_U opens world map
     location 45 (`sh2_dc_graft`), and the world map gets that location's name
     (`sh2_dc_worldmap`).
+  - Names the save places only the DC has: Nahash Temple and Sea of Woods
+    (`sh2_dc_savelist`).
   - Optional `--edition undub`: clean-room lossless UnDub swapping all 202
     Japanese battle voice banks (`BTLDATA/SOUND/SE/*.SSE`), 150 field story
     voice banks (`FIELD/SOUND/SE/*.SSE`), and 161 48 kHz cutscene `PCMS` tracks
@@ -68,6 +70,7 @@ import sh2_dc_subtitles  # noqa: E402
 import sh2_dc_titles  # noqa: E402
 import sh2_pcms  # noqa: E402
 import sh2_dc_translate  # noqa: E402
+import sh2_dc_savelist  # noqa: E402
 import sh2_dc_worldmap  # noqa: E402
 import sh2_prepare_overlays  # noqa: E402
 
@@ -1371,6 +1374,16 @@ def apply_dc_upgrade_to_virtual_discs(
             print(f"        [Warning] Skipped the world map names: {exc}")
         print(f"        World map locations named: {', '.join(dc_world_map_names) or 'none'}")
 
+        # The save and load screens' names for the places only the DC has (Nahash Temple, Sea of Woods).
+        dc_save_names: List[str] = []
+        try:
+            path = sh2_dc_savelist.PATH
+            base_shared_items.append((path, sh2_dc_savelist.add_save_names(us1.read(path), dc1.read(path))))
+            dc_save_names = list(sh2_dc_savelist.NEW_NAMES.values())
+        except Exception as exc:
+            print(f"        [Warning] Skipped the save file names: {exc}")
+        print(f"        Save file names added: {', '.join(dc_save_names) or 'none'}")
+
         base_shared_items.append(("OPENING/DEMO.LSD", dc1.read("OPENING/DEMO.LSD")))
         base_shared_items.append(("SHOP/TAILOR.DAT", patched_tailor))
 
@@ -1614,6 +1627,7 @@ def apply_dc_upgrade_to_virtual_discs(
             "dc_menu_fixes": dc_menu_fixes,
             "dc_map_files": dc_map_files,
             "dc_world_map_names": dc_world_map_names,
+            "dc_save_names": dc_save_names,
             "dc_msc_localized_files": dc_msc_localized_files,
             "dc_msc_localized_strings": dc_msc_localized_strings,
             "tailor_patches": tailor_stats,

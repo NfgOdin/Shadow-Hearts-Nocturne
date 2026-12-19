@@ -953,6 +953,37 @@ def test_world_map_names() -> None:
         pass
 
 
+def test_save_names() -> None:
+    import sh2_dc_savelist as sl
+
+    def save_list(recs) -> bytes:
+        pool, body = b"\x00", b""
+        for place, text in recs:
+            body += struct.pack("<II", 16 + 8 * len(recs) + len(pool), place)
+            pool += text + b"\x00"
+        out = struct.pack("<HBBHHII", 47, 1, 0, 0, 8, len(recs), 0) + body + pool
+        return out + bytes(-len(out) % 8)
+
+    places = list(range(87)) + list(range(257, 260))
+    us = save_list([(i, b"Place %d" % i) for i in places])
+    dc_places = list(range(91)) + list(range(257, 260))
+    dc_list = save_list([(i, b"\x82\xa0") for i in dc_places])
+    out = sl.add_save_names(us, dc_list)
+    got = sl.names(out)
+    assert [i for i, _t in got] == dc_places, "the new places sit where the DC has them"
+    assert [n for n in got if n[0] not in sl.NEW_NAMES] == sl.names(us), "every US name stays"
+    assert {i: t.decode() for i, t in got if i in sl.NEW_NAMES} == sl.NEW_NAMES
+    assert all(len(t) <= 32 for t in sl.NEW_NAMES.values()), "no longer than the longest US name"
+    assert sl.add_save_names(out, dc_list) == out, "running it again changes nothing"
+    wrong = save_list([(i, b"x") for i in places])
+    for bad_us, bad_dc in ((us, wrong), (us[:16] + b"\xff\xff\0\0" + us[20:], dc_list), (b"\x01" + us[1:], dc_list), (us[:8], dc_list)):
+        try:
+            sl.add_save_names(bad_us, bad_dc)
+            raise AssertionError("expected SaveListError")
+        except sl.SaveListError:
+            pass
+
+
 if __name__ == "__main__":
     test_pkf_key_roundtrip()
     test_pkf_tree_insert_and_serialize()
@@ -974,4 +1005,5 @@ if __name__ == "__main__":
     test_menu_data_editing()
     test_personal_titles()
     test_world_map_names()
-    print("sh2_dc_test: ALL 20 TESTS PASSED")
+    test_save_names()
+    print("sh2_dc_test: ALL 21 TESTS PASSED")
