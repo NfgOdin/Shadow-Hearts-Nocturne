@@ -35,6 +35,7 @@ std::map<std::string, Entry> g_index;
 // copy of \BG\DATA, read its directory (whose sectors count from layer 1's start) and loaded its data from the wrong layer.
 std::map<std::string, Entry> g_index1;
 bool g_walking_layer1 = false;
+std::atomic<bool> g_needs_drive_speed{false};
 bool g_indexed = false;  // the reads while the file system is being read are not the game's
 
 std::uint32_t u32(const std::uint8_t *p) {
@@ -176,6 +177,10 @@ bool open(const std::string &name, std::uint64_t size, Reader reader, Probe prob
     std::fprintf(stderr, "[disc] %s: %zu files, %llu sectors, layer 1 at %u\n", name.c_str(), g_index.size(),
                  static_cast<unsigned long long>(g_size / kSector), g_layer1);
     g_indexed = true;
+    // From the New World: NTSC-U, PAL and the two NTSC-J pressings, by boot program.
+    bool drive_speed = false;
+    for (const char *boot : {"SLUS_213.26", "SLES_547.11", "SLPM_660.70", "SLPM_660.71"}) drive_speed |= g_index.count(boot) != 0;
+    g_needs_drive_speed.store(drive_speed, std::memory_order_relaxed);
     if (!os::env("PS2_DISC_CHECK").empty()) self_check();
     return true;
 }
@@ -389,7 +394,8 @@ std::atomic<bool> &fast_loading_flag() {
 }
 }  // namespace
 
-bool fast_loading() { return fast_loading_flag().load(std::memory_order_relaxed); }
+bool fast_loading() { return fast_loading_flag().load(std::memory_order_relaxed) && !needs_drive_speed(); }
+bool needs_drive_speed() { return g_needs_drive_speed.load(std::memory_order_relaxed); }
 void set_fast_loading(bool on) { fast_loading_flag().store(on, std::memory_order_relaxed); }
 std::uint64_t read_bytes_total() { return g_read_bytes_total.load(std::memory_order_relaxed); }
 

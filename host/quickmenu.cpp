@@ -1249,6 +1249,13 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
         r.label = nocturne::i18n::tr("launcher.settings.fast_disc", "Fast SSD Disc Loading");
         r.kind = WidgetKind::toggle;
         r.toggle_on = v.fast_disc;
+        if (v.disc_drive_speed) {
+            r.kind = WidgetKind::selector;
+            r.locked = true;
+            r.value = nocturne::i18n::tr("qm.controls.disc_dvd_speed", "DVD speed");
+            r.help = nocturne::i18n::tr("qm.help.fast_disc_ftnw", "This game always loads at DVD speed. Faster reading can freeze it on a black screen when you change areas.");
+            return r;
+        }
         r.help = nocturne::i18n::tr("launcher.tooltip.set_fast", "Eliminates emulated CD/DVD seek delays for near-instant area transitions and battles.");
         return r;
     case Command::switch_disc:

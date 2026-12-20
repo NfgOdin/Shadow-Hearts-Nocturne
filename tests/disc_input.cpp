@@ -79,6 +79,25 @@ void open_image(const std::vector<std::uint8_t> &img, const char *name) {
     });
 }
 
+// From the New World hangs on a black screen when the disc outruns its loading buffer, so the fast setting must not reach it.
+void drive_speed_tests() {
+    const auto with_boot = [](const char *boot) {
+        auto img = image(20, disc::kSector);
+        const std::size_t at = dots(img, 20 * disc::kSector, 20, 20);
+        record(img, at, 30, 100, false, boot);
+        open_image(img, "speed.iso");
+    };
+    const bool before = disc::fast_loading();
+    disc::set_fast_loading(true);
+    for (const char *boot : {"SLUS_213.26;1", "SLES_547.11;1", "SLPM_660.70;1", "SLPM_660.71;1"}) {
+        with_boot(boot);
+        check(disc::needs_drive_speed() && !disc::fast_loading(), "drive speed: From the New World never loads fast");
+    }
+    with_boot("SLUS_210.41;1");
+    check(!disc::needs_drive_speed() && disc::fast_loading(), "drive speed: the next disc loads fast again");
+    disc::set_fast_loading(before);
+}
+
 void disc_tests() {
     const std::size_t S = disc::kSector;
     {   // a valid image: a file in the root and one in a sub-directory
@@ -783,6 +802,7 @@ void disc_change_tests() {
 
 int main() {
     disc_tests();
+    drive_speed_tests();
     disc_folder_tests();
     dc_pack_v2_mount_tests();
     disc_folder_hot_cache_and_gap_tests();

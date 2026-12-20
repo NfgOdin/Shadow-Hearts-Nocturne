@@ -602,6 +602,8 @@ struct LauncherApp::GameSettingsPage {
         begin(left, tr("launcher.settings.game_behav_hdr", "TURBO, AUTOSAVE & DISC BEHAVIOR"));
         toggle("set_fast", tr("launcher.settings.fast_disc", "Fast SSD Disc Loading"),
                ps1 ? tr("launcher.settings.fast_disc_ps1_sub", "Accelerates PS1 CD-ROM room & battle loads (OFF for authentic 2x CD speed)")
+               : app.active_game_ == GameId::FromTheNewWorld
+                   ? tr("launcher.settings.fast_disc_ftnw_sub", "No effect here: this game always loads at DVD speed, so area changes cannot freeze")
                    : tr("launcher.settings.fast_disc_sub", "~16x faster area loads (OFF for authentic PS2 DVD speed)"),
                &Settings::fast_disc);
         if (!ps1) {

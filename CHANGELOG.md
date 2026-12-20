@@ -4,6 +4,12 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### From the New World: area changes no longer freeze on a black screen
+
+- Walking into some areas could leave the screen black for good. Fast SSD Disc Loading filled the game's loading buffer faster than the game could empty it.
+- From the New World now always loads at the speed of a real PS2 drive. In the area we measured, the black screen is as short as before, because the game spends that time unpacking.
+- **Fast SSD Disc Loading** has no effect in this game, and the launcher and the `F1` menu say so. The other games load as fast as before.
+
 ### Koudelka: hats, and a smaller F1 menu
 
 - **Hats (Beta)** puts a hat on Koudelka, Edward and James in rooms, scenes and battles. Santa Hat, Elf Hat, Reindeer Antlers, Witch Hat, Top Hat and Crown are included. Turn it on in Koudelka's **Settings -> Gameplay & Audio**, then use the arrows to pick one for each character.

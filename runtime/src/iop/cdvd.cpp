@@ -89,7 +89,7 @@ void finish_cd(std::uint32_t func = 1) {
 std::uint64_t read_cycles(std::uint32_t sectors) {
     if (disc::fast_loading())
         return usec_to_cycles(20) + static_cast<std::uint64_t>(sectors) * usec_to_cycles(1);
-    return usec_to_cycles(400) + static_cast<std::uint64_t>(sectors) * usec_to_cycles(250);
+    return usec_to_cycles(400) + static_cast<std::uint64_t>(sectors) * usec_to_cycles(disc::needs_drive_speed() ? disc::kDriveSectorUsec : 250);
 }
 
 bool start_read(std::uint32_t lsn, std::uint32_t sectors, std::uint32_t buffer, std::uint32_t mode, bool ee_memory);

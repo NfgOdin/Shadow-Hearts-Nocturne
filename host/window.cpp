@@ -1913,7 +1913,7 @@ debug_hud::Snapshot build_ps2_debug_hud_snapshot(int win_w, int win_h) {
                       beta_now_core ? "ON" : "OFF",
                       (beta_now_core && g_gameplay_60fps.load(std::memory_order_relaxed)) ? "ON" : "OFF",
                       (beta_now_core && g_low_latency.load(std::memory_order_relaxed)) ? "ON" : "OFF",
-                      g_fast_disc ? "ON" : "OFF");
+                      ps2::disc::fast_loading() ? "ON" : "OFF");
         sec.rows.push_back({"Runtime Modes", buf, beta_now_core ? debug_hud::Tone::Accent : debug_hud::Tone::Muted});
 
         const auto ps = g_pipe ? g_pipe->stats() : ps2sound::PipeStats{};
@@ -2298,6 +2298,7 @@ void menu_paint(bool show_again) {
         v.title_perf = g_title_perf;
         v.active_slot = g_save_slot;
         v.fast_disc = g_fast_disc;
+        v.disc_drive_speed = ps2::disc::needs_drive_speed();
         v.active_disc = ps2::disc::active_disc();
         v.disc_count = ps2::disc::disc_count();
         v.slot_picker_on_quickkey = g_slot_picker_on_quickkey;
@@ -4387,6 +4388,10 @@ void menu_command(quickmenu::Command c, int step, bool from_choose = false) {
         set_notice(nocturne::i18n::tr("toast.packs_reloading", "Reloading texture and video packs..."));
         break;
     case Command::fast_disc:
+        if (ps2::disc::needs_drive_speed()) {
+            set_notice(nocturne::i18n::tr("qm.help.fast_disc_ftnw", "This game always loads at DVD speed. Faster reading can freeze it on a black screen when you change areas."));
+            break;
+        }
         g_fast_disc = !g_fast_disc;
         g_keys.fast_disc = g_fast_disc ? 1 : 0;
         ps2::disc::set_fast_loading(g_fast_disc);

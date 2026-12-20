@@ -173,6 +173,7 @@ struct Values {
     // Controls / Save Slots
     int active_slot = 0;
     bool fast_disc = true;
+    bool disc_drive_speed = false;  // the game must read at DVD speed (ps2::disc::needs_drive_speed), so Fast Disc is shown locked
     int active_disc = 0;           // 0-based active disc index
     int disc_count = 1;            // total mounted discs (2 for Disc 1 + Disc 2)
     bool slot_picker_on_quickkey = false;

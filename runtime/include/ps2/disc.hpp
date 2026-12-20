@@ -42,6 +42,12 @@ std::uint64_t sector_count();
 // Fast SSD disc loading (on by default): reduces artificial PS2 DVD read/seek delays while preserving safe async callback timing.
 bool fast_loading();
 void set_fast_loading(bool on);
+// True for a disc that must never read faster than a real drive, whatever set_fast_loading says. From the New World queues
+// a whole area's archives into one 3 MB buffer and empties it while the disc reads. An archive that arrives when the buffer
+// is full is kept as a null pointer, the game then reads its own code as a model and stops on a black screen.
+bool needs_drive_speed();
+// The time one sector takes at that speed: a 4x DVD drive, 5.5 MB/s.
+inline constexpr std::uint32_t kDriveSectorUsec = 370;
 std::uint64_t read_bytes_total();
 
 // Read SYSTEM.CNF's BOOT2 file from the open ISO without extracting it. Returns its guest path and exact ELF bytes.

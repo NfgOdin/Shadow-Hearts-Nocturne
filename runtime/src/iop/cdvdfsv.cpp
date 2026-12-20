@@ -91,7 +91,7 @@ namespace {
 std::uint64_t delay(std::uint32_t sectors) {
     if (disc::fast_loading())
         return usec_to_cycles(20) + static_cast<std::uint64_t>(sectors) * usec_to_cycles(2);
-    return usec_to_cycles(400) + static_cast<std::uint64_t>(sectors) * usec_to_cycles(200);
+    return usec_to_cycles(400) + static_cast<std::uint64_t>(sectors) * usec_to_cycles(disc::needs_drive_speed() ? disc::kDriveSectorUsec : 200);
 }
 
 void read_to_ee(std::uint32_t sector, std::uint32_t count, std::uint32_t dst) {
