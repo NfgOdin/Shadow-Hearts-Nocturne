@@ -1,5 +1,6 @@
 // Written by NFG.
 #include "psx/gpu_hw.hpp"
+#include "psx/hats.hpp"
 #include "psx/backdrop_canvas.hpp"
 #include "psx/hdr_swap_policy.hpp"
 #include "psx/hdr_levels.hpp"
@@ -813,6 +814,7 @@ struct GpuHwBackend::Impl {
         glb_cbo.Reset(); glb_bones_cbo.Reset();
         glb_dsv.Reset(); glb_depth_tex.Reset(); glb_ds_state.Reset(); glb_rs.Reset();
         glb_white_srv.Reset(); glb_white_tex.Reset();
+        hat_mask_vb.Reset(); hat_mask_cap = 0;
         glb_flat_nrm_srv.Reset(); glb_flat_nrm_tex.Reset();
         glb_dsv_w = 0; glb_dsv_h = 0;
         glb_pipeline_init_attempted = false;
@@ -1044,6 +1046,51 @@ struct GpuHwBackend::Impl {
     ComPtr<ID3D11DepthStencilView> glb_dsv;
     ComPtr<ID3D11DepthStencilState> glb_ds_state;
     ComPtr<ID3D11RasterizerState> glb_rs;
+    ComPtr<ID3D11Buffer> hat_mask_vb;
+    int hat_mask_cap = 0;  // in triangles
+
+    // The wearer's own triangles, into the depth buffer only. A screen point and its depth give the camera-space point
+    // back, so they go through the .glb shader like the hat does. Needs the .glb pipeline set, and leaves it set.
+    void draw_hat_mask(const model_swap::ModelDrawParams &p) {
+        if (!hat_mask_vb || hat_mask_cap < p.mask_count) {
+            hat_mask_vb.Reset();
+            hat_mask_cap = std::max(p.mask_count, 1024);
+            D3D11_BUFFER_DESC bd{};
+            bd.ByteWidth = static_cast<UINT>(static_cast<std::size_t>(hat_mask_cap) * 3u * sizeof(model_swap::GlbVertex));
+            bd.Usage = D3D11_USAGE_DYNAMIC;
+            bd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+            bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            if (FAILED(device->CreateBuffer(&bd, nullptr, &hat_mask_vb))) { hat_mask_cap = 0; return; }
+        }
+        D3D11_MAPPED_SUBRESOURCE map{};
+        if (FAILED(ctx->Map(hat_mask_vb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &map))) return;
+        auto *out = static_cast<model_swap::GlbVertex *>(map.pData);
+        const float h = std::max(16.0f, p.cam_h);
+        for (int i = 0; i < p.mask_count; ++i) {
+            const hats::MaskTri &t = p.mask[i];
+            for (int k = 0; k < 3; ++k) {
+                model_swap::GlbVertex v;
+                v.px = (t.x[k] - p.cam_ofx) * t.z[k] / h;
+                v.py = (t.y[k] - p.cam_ofy) * t.z[k] / h;
+                v.pz = t.z[k];
+                v.joints[0] = v.joints[1] = v.joints[2] = v.joints[3] = 1;
+                *out++ = v;
+            }
+        }
+        ctx->Unmap(hat_mask_vb.Get(), 0);
+
+        ComPtr<ID3D11Buffer> hat_vb;
+        UINT stride = 0, offset = 0;
+        ctx->IAGetVertexBuffers(0, 1, &hat_vb, &stride, &offset);
+        const UINT mask_stride = sizeof(model_swap::GlbVertex), zero = 0;
+        ID3D11Buffer *vb = hat_mask_vb.Get();
+        ctx->IASetVertexBuffers(0, 1, &vb, &mask_stride, &zero);
+        ctx->PSSetShader(nullptr, nullptr, 0);
+        ctx->Draw(static_cast<UINT>(p.mask_count * 3), 0);
+        ctx->PSSetShader(ps_glb.Get(), nullptr, 0);
+        vb = hat_vb.Get();
+        ctx->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
+    }
     ComPtr<ID3D11Texture2D> glb_white_tex;
     ComPtr<ID3D11ShaderResourceView> glb_white_srv;
     ComPtr<ID3D11Texture2D> glb_flat_nrm_tex;
@@ -3094,10 +3141,10 @@ float4 ps_glb(GlbPSIn i) : SV_Target {
 
     // 4. Flush pending PS1 triangles in exact painter's order, then render high-poly .glb with Z-buffer
     impl_->flush_batch();
-    impl_->ctx->ClearDepthStencilView(impl_->glb_dsv.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
+    if (!p.keep_depth) impl_->ctx->ClearDepthStencilView(impl_->glb_dsv.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
 
     GlbFrameCB fcb{};
-    if (p.has_ps1_skeleton && model.has_skin) {
+    if (p.rigid || (p.has_ps1_skeleton && model.has_skin)) {
         fcb.anchor[0] = p.cam_ofx;
         fcb.anchor[1] = p.cam_ofy + p.y_offset_px;
         fcb.anchor[2] = std::max(16.0f, p.cam_h);
@@ -3131,12 +3178,17 @@ float4 ps_glb(GlbPSIn i) : SV_Target {
     fcb.light_rgb[0] = p.light_rgb[0];
     fcb.light_rgb[1] = p.light_rgb[1];
     fcb.light_rgb[2] = p.light_rgb[2];
-    fcb.light_rgb[3] = model.has_skin ? 1.0f : 0.0f;
+    fcb.light_rgb[3] = (p.rigid || model.has_skin) ? 1.0f : 0.0f;
     impl_->ctx->UpdateSubresource(impl_->glb_cbo.Get(), 0, nullptr, &fcb, 0, 0);
 
-    if (model.has_skin) {
+    if (p.rigid || model.has_skin) {
         std::array<std::array<float, 16>, model_swap::kMaxSkinBones> skin_mats{};
-        model_swap::evaluate_skin_matrices(model, p, skin_mats);
+        if (p.rigid) {
+            skin_mats[0] = p.rigid_mat;  // a hat uses joint 0 and its mask joint 1
+            skin_mats[1] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        } else {
+            model_swap::evaluate_skin_matrices(model, p, skin_mats);
+        }
         GlbBonesCB bcb{};
         for (int bi = 0; bi < model_swap::kMaxSkinBones; ++bi) {
             std::memcpy(bcb.bones[bi], skin_mats[static_cast<std::size_t>(bi)].data(), 16 * sizeof(float));
@@ -3187,6 +3239,7 @@ float4 ps_glb(GlbPSIn i) : SV_Target {
     ID3D11SamplerState *samps[1] = {impl_->samp_linear.Get()};
     impl_->ctx->PSSetSamplers(0, 1, samps);
 
+    if (p.mask && p.mask_count > 0) impl_->draw_hat_mask(p);
     impl_->ctx->DrawIndexed(gm.index_count, 0, 0);
 
     // Restore PS1 2D/3D render target without depth buffer so foreground masks occlude cleanly

@@ -633,6 +633,13 @@ struct LauncherApp::GameSettingsPage {
 
         audio();
 
+        if (ps1) {
+            begin(left, tr("launcher.hats.hdr", "KOUDELKA HATS"));
+            if (beta_on) {
+                card->rows.push_back({app.kdl_hats_height(), [this](float x, float y, float w) { app.draw_kdl_hats(rt, x, y, w, pal); }});
+            }
+        }
+
         // Koudelka's hints make this the longer card, so it goes under the shorter column on each engine.
         begin(ps1 ? right : left, tr("launcher.settings.controls_hdr", "CONTROLS & HINTS"));
         if (beta_on) controls_and_hints();
@@ -846,6 +853,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                         stock.launcher_chimes = state_.settings.launcher_chimes;
                         stock.chime_volume = state_.settings.chime_volume;
                         stock.cover_mode = state_.settings.cover_mode;
+                        stock.kdl_hats.hat = state_.settings.kdl_hats.hat;  // off again, but the picks stay
                         state_.settings = stock;
                         // A full reset: compare with what keys.ini holds now, so a value changed in the game is reset too.
                         state_.settings_baseline = load_settings(state_.paths.keys_ini);
@@ -879,6 +887,7 @@ void LauncherApp::render_settings(ID2D1RenderTarget *rt, D2D1_RECT_F area, const
                         stock.launcher_chimes = state_.settings.launcher_chimes;
                         stock.chime_volume = state_.settings.chime_volume;
                         stock.cover_mode = state_.settings.cover_mode;
+                        stock.kdl_hats.hat = state_.settings.kdl_hats.hat;  // off again, but the picks stay
                         state_.settings = stock;
                         // A full reset: compare with what keys.ini holds now, so a value changed in the game is reset too.
                         state_.settings_baseline = load_settings(state_.paths.keys_ini);

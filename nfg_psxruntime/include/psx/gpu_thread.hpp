@@ -115,7 +115,7 @@ private:
     std::uint32_t glow_rgb_ = 0xFFCC44u;
     float glow_speed_ = 1.0f;
 
-    bool swap_xforms_ = false;                     // a model swap is loaded: forward GTE transforms
+    bool swap_xforms_ = false;                     // a model swap or a hat is on: forward GTE transforms
     std::uint32_t xform_seq_sent_ = 0u;
     std::unique_ptr<Gpu::GteRing> worker_xforms_;  // the worker's copy of the GTE transform ring
 

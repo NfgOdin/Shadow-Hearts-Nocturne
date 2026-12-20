@@ -1011,6 +1011,7 @@ Settings load_settings(const std::filesystem::path &keys_ini_path) {
         else if (k == "kdl_examine_hint") s.kdl_examine_hint = parse_bool(v, false);
         else if (k == "kdl_subtitles") s.kdl_subtitles = parse_bool(v, false);
         else if (k == "kdl_no_random_battles") s.kdl_no_battles = parse_bool(v, false);
+        else if (kdl_hats::read_setting(s.kdl_hats, k, v)) {}
         else if (k == "filter_3d") {
             if (vl == "nearest" || vl == "0") s.filter_3d = 0;
             else if (vl == "bilinear" || vl == "1") s.filter_3d = 1;
@@ -1154,6 +1155,7 @@ std::vector<std::pair<std::string, std::string>> settings_pairs(const Settings &
     set("kdl_examine_hint", s.kdl_examine_hint ? "on" : "off");
     set("kdl_no_random_battles", s.kdl_no_battles ? "on" : "off");
     set("kdl_subtitles", s.kdl_subtitles ? "on" : "off");
+    kdl_hats::write_settings(s.kdl_hats, [&](const std::string &k, const std::string &v) { set(k.c_str(), v); });
     set("filter_3d", s.filter_3d == 0 ? "nearest" : (s.filter_3d == 1 ? "bilinear" : "sharp"));
     set("vram_budget", std::to_string(std::clamp(s.vram_budget, 0, 8192)));
     set("vram_guard", s.vram_guard ? "on" : "off");

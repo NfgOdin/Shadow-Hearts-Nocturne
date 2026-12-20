@@ -11,6 +11,8 @@
 #include "stb_image.h"
 
 #include <algorithm>
+#include <iterator>
+#include <fstream>
 #include <cctype>
 #include <climits>
 #include <cmath>
@@ -192,14 +194,51 @@ bool decode_gltf_image(const cgltf_image *img, GlbTexture &out) {
 
 }  // namespace
 
-bool load_glb_file(const std::filesystem::path &path, GlbModel &out, std::string *err_out) {
+namespace {
+
+// Moves a prop's vertices to where its node puts them.
+void apply_node(GlbModel &out, std::size_t first, const cgltf_node &node) {
+    float m[16];
+    cgltf_node_transform_world(&node, m);
+    auto turn = [&](float &a, float &b, float &c) {
+        const float x = m[0] * a + m[4] * b + m[8] * c;
+        const float y = m[1] * a + m[5] * b + m[9] * c;
+        const float z = m[2] * a + m[6] * b + m[10] * c;
+        const float l = std::sqrt(x * x + y * y + z * z);
+        if (l > 1e-8f) { a = x / l; b = y / l; c = z / l; }
+    };
+    for (std::size_t i = first; i < out.vertices.size(); ++i) {
+        GlbVertex &v = out.vertices[i];
+        const float x = v.px, y = v.py, z = v.pz;
+        v.px = m[0] * x + m[4] * y + m[8] * z + m[12];
+        v.py = m[1] * x + m[5] * y + m[9] * z + m[13];
+        v.pz = m[2] * x + m[6] * y + m[10] * z + m[14];
+        turn(v.nx, v.ny, v.nz);
+        turn(v.tx, v.ty, v.tz);
+    }
+}
+
+std::uint8_t to_srgb8(float c) {
+    c = std::clamp(c, 0.0f, 1.0f);
+    const float s = (c <= 0.0031308f) ? 12.92f * c : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
+    return static_cast<std::uint8_t>(s * 255.0f + 0.5f);
+}
+
+}  // namespace
+
+bool load_glb_file(const std::filesystem::path &path, GlbModel &out, std::string *err_out, bool prop) {
     out = GlbModel{};
-    out.source_path = path.string();
+    const auto u8 = path.u8string();
+    const std::string pstr(u8.begin(), u8.end());
+    out.source_path = pstr;
+
+    // Read through the path, so a file name in any language works
+    std::string bytes;
+    if (std::ifstream in(path, std::ios::binary); in) bytes.assign(std::istreambuf_iterator<char>(in), {});
 
     cgltf_options opts{};
     cgltf_data *data = nullptr;
-    const std::string pstr = path.string();
-    if (cgltf_parse_file(&opts, pstr.c_str(), &data) != cgltf_result_success || !data) {
+    if (bytes.empty() || cgltf_parse(&opts, bytes.data(), bytes.size(), &data) != cgltf_result_success || !data) {
         if (err_out) *err_out = "Failed to parse glTF/GLB file: " + pstr;
         return false;
     }
@@ -211,7 +250,7 @@ bool load_glb_file(const std::filesystem::path &path, GlbModel &out, std::string
 
     // 1. Extract primary skin / skeleton if present
     bool saw_mixamo = false, saw_meshy = false;
-    if (data->skins_count > 0) {
+    if (data->skins_count > 0 && !prop) {
         const cgltf_skin &sk = data->skins[0];
         const std::size_t jcount = std::min<std::size_t>(sk.joints_count, static_cast<std::size_t>(kMaxSkinBones));
         out.joints.resize(jcount);
@@ -248,8 +287,18 @@ bool load_glb_file(const std::filesystem::path &path, GlbModel &out, std::string
 
     // 2. Extract all mesh primitives + first available embedded Albedo & Normal textures
     bool first_vert = true;
-    for (std::size_t mi = 0; mi < data->meshes_count; ++mi) {
-        const cgltf_mesh &mesh = data->meshes[mi];
+    // A prop is read node by node, because the nodes place its parts. A character is posed by its skeleton instead.
+    struct MeshUse { const cgltf_mesh *mesh; const cgltf_node *node; };
+    std::vector<MeshUse> uses;
+    for (std::size_t ni = 0; prop && ni < data->nodes_count; ++ni)
+        if (data->nodes[ni].mesh) uses.push_back({data->nodes[ni].mesh, &data->nodes[ni]});
+    if (uses.empty())
+        for (std::size_t mi = 0; mi < data->meshes_count; ++mi) uses.push_back({&data->meshes[mi], nullptr});
+    std::vector<std::uint8_t> colours;  // RGBA of each part of a prop
+    struct Part { std::size_t first, count; };
+    std::vector<Part> parts;
+    for (const MeshUse &use : uses) {
+        const cgltf_mesh &mesh = *use.mesh;
         for (std::size_t pi = 0; pi < mesh.primitives_count; ++pi) {
             const cgltf_primitive &prim = mesh.primitives[pi];
             if (prim.type != cgltf_primitive_type_triangles) continue;
@@ -356,6 +405,15 @@ bool load_glb_file(const std::filesystem::path &path, GlbModel &out, std::string
                 }
             }
 
+            if (prop) {
+                if (use.node) apply_node(out, base_v, *use.node);
+                const bool pbr = prim.material && prim.material->has_pbr_metallic_roughness;
+                for (int k = 0; k < 3; ++k)
+                    colours.push_back(pbr ? to_srgb8(prim.material->pbr_metallic_roughness.base_color_factor[k]) : 255);
+                colours.push_back(255);
+                parts.push_back({base_v, pos_acc->count});
+            }
+
             if (prim.indices) {
                 const std::size_t ic = (prim.indices->count / 3u) * 3u;
                 out.indices.reserve(out.indices.size() + ic);
@@ -374,6 +432,19 @@ bool load_glb_file(const std::filesystem::path &path, GlbModel &out, std::string
     }
 
     cgltf_free(data);
+
+    if (!out.albedo.valid() && !parts.empty()) {
+        // No texture: one texel per part, and every vertex samples the middle of its own.
+        out.albedo.width = static_cast<int>(parts.size());
+        out.albedo.height = 1;
+        out.albedo.rgba = std::move(colours);
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            for (std::size_t v = parts[i].first; v < parts[i].first + parts[i].count; ++v) {
+                out.vertices[v].u = (static_cast<float>(i) + 0.5f) / static_cast<float>(parts.size());
+                out.vertices[v].v = 0.5f;
+            }
+        }
+    }
 
     if (!out.valid()) {
         if (err_out) *err_out = "GLB contains no triangle geometry: " + pstr;
@@ -467,7 +538,7 @@ bool load_glb_file(const std::filesystem::path &path, GlbModel &out, std::string
     char buf[384];
     std::snprintf(buf, sizeof(buf),
                   "%s: %zu tris | %zu verts | Albedo %dx%d | Normal %dx%d | %s (%zu joints, %d humanoid mapped, preset=%s)",
-                  path.filename().string().c_str(),
+                  pstr.substr(pstr.find_last_of("/\\") + 1).c_str(),
                   out.triangle_count(), out.vertices.size(),
                   out.albedo.width, out.albedo.height,
                   out.normal_map.width, out.normal_map.height,

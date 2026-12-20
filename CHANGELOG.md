@@ -4,6 +4,15 @@ What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (th
 
 ## Since v1.0.0
 
+### Koudelka: hats, and a smaller F1 menu
+
+- **Hats (Beta)** puts a hat on Koudelka, Edward and James in rooms, scenes and battles. Santa Hat, Elf Hat, Reindeer Antlers, Witch Hat, Top Hat and Crown are included. Turn it on in Koudelka's **Settings -> Gameplay & Audio**, then use the arrows to pick one for each character.
+- Each character has their own **Hat Size** and **Hat Height**.
+- **Add Hats...** takes your own `.glb` models. The Player Guide explains how to make one fit.
+- The same rows are in game under **F1 -> Settings -> Controls**, and changes show right away even though the game is paused.
+- Hats need Direct3D 11 and PGXP. Movies are prerecorded, so there are no hats in them.
+- **Compact View** shrinks the `F1` settings to one slim bar, so you can see the picture while you change things. Press `V`, Triangle on a controller, or click the button. It works in all four games.
+
 ### Koudelka: make English subtitles on your PC
 
 - **Make English Subtitles (Beta)** listens to the voices on your own discs and writes subtitles for the cutscenes and the movies. It is in the launcher under **Mods & Packs -> System Health** and in **Settings -> Advanced & Maintenance**.

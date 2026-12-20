@@ -12,6 +12,7 @@
 #include "../host/psx_rewind.hpp"
 #include "../host/kdl_no_battles.hpp"
 #include "psx/system.hpp"
+#include "psx_hats_test.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -1419,6 +1420,7 @@ int main() {
     test_seam_fill_expand();
     test_backdrop_canvas();
     test_kdl_no_battles();
+    g_failures += hats_test::run();
     {
         auto g = std::make_unique<psx::Gpu>();
         g->set_pgxp_enabled(false);

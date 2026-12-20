@@ -112,10 +112,17 @@ constexpr Command kPs1AudCmds[kPs1AudEntries] = {
     Command::audio_stretch, Command::chime_volume, Command::bgm_volume, Command::sfx_volume, Command::none
 };
 
-constexpr int kPs1CtlEntries = 26;
+constexpr const char *kHatWho[3] = {"Koudelka", "Edward", "James"};  // names, the same in every language
+
+constexpr int kPs1CtlEntries = 36;
 constexpr Command kPs1CtlCmds[kPs1CtlEntries] = {
     Command::fast_disc, Command::switch_disc, Command::turbo_speed, Command::turbo_loads, Command::low_latency,
-    Command::ps1_pad_modern, Command::button_icons, Command::ps1_save_hint, Command::ps1_examine_hint, Command::ps1_item_desc, Command::ps1_quick_map, Command::ps1_equip_swap, Command::ps1_no_battles, Command::ps1_subtitles, Command::change_keys, Command::ps1_flush_memcard,
+    Command::ps1_pad_modern, Command::button_icons, Command::ps1_save_hint, Command::ps1_examine_hint, Command::ps1_item_desc, Command::ps1_quick_map, Command::ps1_equip_swap, Command::ps1_no_battles, Command::ps1_subtitles,
+    Command::ps1_hats,
+    Command::ps1_hat_koudelka, Command::ps1_hat_koudelka_size, Command::ps1_hat_koudelka_height,
+    Command::ps1_hat_edward, Command::ps1_hat_edward_size, Command::ps1_hat_edward_height,
+    Command::ps1_hat_james, Command::ps1_hat_james_size, Command::ps1_hat_james_height,
+    Command::change_keys, Command::ps1_flush_memcard,
     Command::coop_pass_control, Command::coop_resync,
     Command::coop_slot_1, Command::coop_slot_2, Command::coop_slot_3,
     Command::coop_auto_turn, Command::coop_hud_toggle, Command::coop_ping_toggle,
@@ -180,6 +187,16 @@ bool is_beta_command(Command c) {
     case Command::ps1_equip_swap:
     case Command::ps1_no_battles:
     case Command::ps1_subtitles:
+    case Command::ps1_hats:
+    case Command::ps1_hat_koudelka:
+    case Command::ps1_hat_edward:
+    case Command::ps1_hat_james:
+    case Command::ps1_hat_koudelka_size:
+    case Command::ps1_hat_edward_size:
+    case Command::ps1_hat_james_size:
+    case Command::ps1_hat_koudelka_height:
+    case Command::ps1_hat_edward_height:
+    case Command::ps1_hat_james_height:
         return true;
     default:
         return false;
@@ -470,6 +487,13 @@ bool is_side_command(Command c) {
     case Command::ps1_vsync: case Command::ps1_dedither: case Command::ps1_visual_preset:
     case Command::ps1_hdr_mode: case Command::ps1_hdr_peak: case Command::ps1_hdr_paper: case Command::ps1_pad_modern:
     case Command::ps1_save_hint: case Command::ps1_examine_hint: case Command::ps1_item_desc: case Command::ps1_quick_map: case Command::ps1_equip_swap: case Command::ps1_no_battles: case Command::ps1_subtitles:
+    case Command::ps1_hats: case Command::ps1_hat_koudelka: case Command::ps1_hat_edward: case Command::ps1_hat_james:
+    case Command::ps1_hat_koudelka_size:
+    case Command::ps1_hat_edward_size:
+    case Command::ps1_hat_james_size:
+    case Command::ps1_hat_koudelka_height:
+    case Command::ps1_hat_edward_height:
+    case Command::ps1_hat_james_height:
         return true;
     default:
         return false;
@@ -1275,6 +1299,47 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
             "qm.ps1.subtitles_help",
             "Shows your own subtitle files in cutscenes and movies. Put .srt files in games/koudelka/subtitles.");
         return r;
+    case Command::ps1_hats:
+        r.label = "[BETA] " + nocturne::i18n::tr("launcher.hats.toggle", "Hats");
+        r.kind = WidgetKind::toggle;
+        r.toggle_on = v.ps1_hats;
+        r.help = nocturne::i18n::tr("qm.ps1.hats_help", "Koudelka, Edward and James wear hats in rooms, scenes and battles. Needs Direct3D 11 and PGXP.");
+        return r;
+    case Command::ps1_hat_koudelka:
+    case Command::ps1_hat_edward:
+    case Command::ps1_hat_james: {
+        const int who = hat_row(row_cmd, Command::ps1_hat_koudelka);
+        r.label = "[BETA] " + nocturne::i18n::tr_fmt("launcher.hats.who", "{0}'s Hat", {kHatWho[who]});
+        r.kind = WidgetKind::selector;
+        r.value = v.ps1_hat[who];
+        r.locked = !v.ps1_hats;
+        r.help = nocturne::i18n::tr("qm.ps1.hat_pick_help", "Left and right step through the hats. Add your own .glb hats in the launcher, under Settings, Gameplay & Audio.");
+        return r;
+    }
+    case Command::ps1_hat_koudelka_size:
+    case Command::ps1_hat_edward_size:
+    case Command::ps1_hat_james_size: {
+        const int who = hat_row(row_cmd, Command::ps1_hat_koudelka_size);
+        r.label = std::string("[BETA] ") + kHatWho[who] + ": " + nocturne::i18n::tr("launcher.hats.size", "Hat Size");
+        r.kind = WidgetKind::slider;
+        r.slider_ratio = static_cast<float>(v.ps1_hat_size[who] - 50) / 150.0f;
+        r.value = std::to_string(v.ps1_hat_size[who]) + "%";
+        r.locked = !v.ps1_hats;
+        r.help = nocturne::i18n::tr("launcher.hats.size_tip", "Makes this character's hat bigger or smaller. 100% fits the head.");
+        return r;
+    }
+    case Command::ps1_hat_koudelka_height:
+    case Command::ps1_hat_edward_height:
+    case Command::ps1_hat_james_height: {
+        const int who = hat_row(row_cmd, Command::ps1_hat_koudelka_height);
+        r.label = std::string("[BETA] ") + kHatWho[who] + ": " + nocturne::i18n::tr("launcher.hats.height", "Hat Height");
+        r.kind = WidgetKind::slider;
+        r.slider_ratio = static_cast<float>(v.ps1_hat_height[who] + 50) / 100.0f;
+        r.value = std::to_string(v.ps1_hat_height[who]) + "%";
+        r.locked = !v.ps1_hats;
+        r.help = nocturne::i18n::tr("launcher.hats.height_tip", "Moves this character's hat up or down on the head. 0% is the normal place.");
+        return r;
+    }
     case Command::ps1_quick_map:
         r.label = "[BETA] " + nocturne::i18n::tr("qm.ps1.quick_map", "Quick Map (tap R3)");
         r.kind = WidgetKind::toggle;
@@ -1467,6 +1532,7 @@ void Menu::open() {
     scale_pristine_ = false;
     scale_input_.clear();
     drag_active_ = false;
+    compact_ = false;
 }
 
 void Menu::open_save_picker(SavePickerMode mode, int initial_slot) {
@@ -1554,6 +1620,7 @@ void Menu::reset_position() {
 bool Menu::begin_drag_at(int x, int y) {
     if (!open_) return false;
     if (!header_drag_rect_.contains(x, y)) return false;
+    if (page_ == Page::settings && view_button_rect_.contains(x, y)) return false;
     if (page_ == Page::achievements) {
         if (ach_back_rect_.contains(x, y)) return false;
         for (int st = 0; st < 3; ++st) {
@@ -1572,6 +1639,13 @@ bool Menu::update_drag(int x, int y) {
     const int max_y = std::max(0, win_h_ - panel_h_);
     const int nx = std::clamp(x - drag_grab_x_, 0, max_x);
     const int ny = std::clamp(y - drag_grab_y_, 0, max_y);
+    if (compact()) {
+        if (compact_moved_ && nx == compact_x_ && ny == compact_y_) return false;
+        compact_moved_ = true;
+        compact_x_ = panel_x_ = nx;
+        compact_y_ = panel_y_ = ny;
+        return true;
+    }
     if (custom_pos_ && nx == custom_x_ && ny == custom_y_) return false;
     custom_pos_ = true;
     custom_x_ = nx;
@@ -1596,7 +1670,10 @@ void Menu::place_panel(int window_width, int window_height, int panel_w, int pan
     panel_h_ = panel_h;
     const int max_x = std::max(0, window_width - panel_w);
     const int max_y = std::max(0, window_height - panel_h);
-    if (custom_pos_) {
+    if (compact()) {
+        out.x = compact_moved_ ? std::clamp(compact_x_, 0, max_x) : max_x / 2;
+        out.y = compact_moved_ ? std::clamp(compact_y_, 0, max_y) : std::max(0, max_y - window_height / 40);
+    } else if (custom_pos_) {
         out.x = std::clamp(custom_x_, 0, max_x);
         out.y = std::clamp(custom_y_, 0, max_y);
     } else {
@@ -1607,6 +1684,12 @@ void Menu::place_panel(int window_width, int window_height, int panel_w, int pan
     panel_y_ = out.y;
     header_drag_rect_ = { out.x, out.y, panel_w, std::max(28, std::min(panel_h, header_drag_h)) };
     out.rgba.assign(static_cast<std::size_t>(panel_w) * panel_h, 0u);
+}
+
+void Menu::toggle_compact() {
+    if (page_ != Page::settings || typing_scale_) return;
+    compact_ = !compact_;
+    drag_active_ = false;
 }
 
 void Menu::switch_tab(int delta) {
@@ -1726,6 +1809,10 @@ int Menu::finish_scale_input(int min_val, int max_val) {
 bool Menu::back() {
     if (typing_scale_) {
         cancel_scale_input();
+        return true;
+    }
+    if (compact()) {
+        toggle_compact();
         return true;
     }
     if (slot_save_armed_ || slot_delete_armed_) {
@@ -1924,6 +2011,11 @@ bool Menu::hit_row(int x, int y, int &out_row) const {
         out_row = (y - entry_y_) / entry_h_;
         return true;
     }
+    if (compact()) {
+        if (y < rows_y_ || y >= rows_y_ + entry_h_) return false;
+        out_row = selected_;
+        return true;
+    }
     if (page_ == Page::settings) {
         if (y < rows_y_ || y >= rows_y_ + visible_count_ * entry_h_) return false;
         const int now = top_ + (y - rows_y_) / entry_h_;
@@ -1993,6 +2085,10 @@ bool Menu::select_at(int x, int y) {
 
 bool Menu::click_at(int x, int y, Command &out_cmd) {
     out_cmd = Command::none;
+    if (page_ == Page::settings && view_button_rect_.contains(x, y)) {
+        toggle_compact();
+        return true;
+    }
     if (page_ == Page::settings && y >= tabs_y_ && y < tabs_y_ + tabs_h_) {
         for (int t = 0; t < static_cast<int>(SettingsTab::count); ++t) {
             if (x >= tab_x0_[t] && x < tab_x1_[t]) {
@@ -2099,6 +2195,12 @@ bool Menu::wheel_at(int x, int y, Command &out_cmd) {
     case Command::fmv_deblock:
     case Command::fmv_sharpness:
     case Command::fmv_split_preview:
+    case Command::ps1_hat_koudelka_size:
+    case Command::ps1_hat_edward_size:
+    case Command::ps1_hat_james_size:
+    case Command::ps1_hat_koudelka_height:
+    case Command::ps1_hat_edward_height:
+    case Command::ps1_hat_james_height:
         selected_ = now;
         out_cmd = c;
         return true;
@@ -2282,6 +2384,134 @@ void Menu::draw_main(int window_width, int window_height, const Values &values, 
     ui_draw::draw_text(surf, ix + std::max(0, (iw - hm.width) / 2), fy, ui_draw::FontStyle::Sans, hpx, false, hint, pal::kDim, false);
 }
 
+// One settings row with its widget. Returns the row's help text.
+std::string Menu::draw_setting_row(ui_draw::Surface &surf, const Values &values, int idx, int n, int ix, int ry, int list_w, int row_h, float sc) {
+    const auto spx = [&](float base, int lo = 1) -> int { return std::max(lo, static_cast<int>(base * sc + 0.5f)); };
+    const int lbl_px = spx(13.5f, 10);
+    const int badge_px = spx(10.5f, 8);
+    const int slider_bar_w = spx(136.0f, 84);
+    const int sel_max_w = std::min(spx(300.0f, 170), list_w * 46 / 100);
+
+    const bool lit = (idx == selected_);
+    SettingRowInfo info = describe_setting_row(tab_, idx, values, typing_scale_, scale_input_);
+    if (is_beta_command(tab_cmd_at(tab_, idx, beta_on_, profile_, supports_60fps_, supports_ring_hud_)) && !info.label.empty() && info.label.rfind("[BETA]", 0) != 0) {
+        info.label = "[BETA] " + info.label;
+    }
+
+    const bool is_back = (idx == n - 1);
+    draw_nocturne_row(surf, ix, ry, list_w, row_h, sc, lit, info.danger, is_back);
+
+    const int cy = ry + row_h / 2;
+    const int lx = ix + spx(14.0f, 9);
+    const int rx = ix + list_w - spx(12.0f, 8);
+
+    // Draw right-side widget first so we know exact space left for label & badge
+    int widget_w = 0;
+    switch (info.kind) {
+    case WidgetKind::toggle:
+        widget_w = draw_toggle_widget(surf, rx, cy, row_h, info.toggle_on, lit, sc) + spx(8.0f, 6);
+        break;
+    case WidgetKind::slider:
+        widget_w = draw_slider_widget(surf, rx, cy, slider_bar_w, info.slider_ratio, info.value, lit, sc) + spx(8.0f, 6);
+        break;
+    case WidgetKind::selector:
+        widget_w = draw_selector_pill(surf, rx, cy, row_h, info.value, lit, info.locked, sel_max_w, sc) + spx(8.0f, 6);
+        break;
+    case WidgetKind::text_input: {
+        const bool typing_here = typing_scale_ && lit;
+        widget_w = draw_selector_pill(surf, rx, cy, row_h, info.value, lit || typing_here, info.locked, sel_max_w, sc) + spx(8.0f, 6);
+        break;
+    }
+    case WidgetKind::action:
+        if (!info.value.empty()) {
+            widget_w = draw_keycap_pill(surf, rx, cy, row_h, info.value, lit, sc) + spx(8.0f, 6);
+        }
+        break;
+    }
+
+    // Optional status badge (e.g. "next start", "(2 packs)", "~240 MB") to left of widget
+    int badge_w = 0;
+    if (!info.badge.empty()) {
+        const int bph = spx(20.0f, 15);
+        const std::string bfit = ui_draw::fit_text_px(ui_draw::FontStyle::Sans, badge_px, false, info.badge, spx(150.0f, 90));
+        const int bw = ui_draw::measure_text(ui_draw::FontStyle::Sans, badge_px, false, bfit).width + spx(12.0f, 8);
+        const int bx = rx - widget_w - bw - spx(4.0f, 2);
+        if (bx > lx + spx(140.0f, 90)) {
+            ui_draw::draw_pill(surf, bx, cy - bph / 2, bph, ui_draw::FontStyle::Sans, badge_px, false, bfit,
+                               ui_draw::rgba(18, 20, 34, 215), ui_draw::rgba(110, 102, 86, 170),
+                               lit ? pal::kTitle : pal::kTextSoft);
+            badge_w = bw + spx(10.0f, 6);
+        }
+    }
+
+    // Left-side label
+    const int max_lbl_w = std::max(80, (rx - widget_w - badge_w) - lx - spx(8.0f, 4));
+    const std::string lfit = ui_draw::fit_text_px(ui_draw::FontStyle::Sans, lbl_px, lit, info.label, max_lbl_w);
+    const auto lm = ui_draw::measure_text(ui_draw::FontStyle::Sans, lbl_px, lit, lfit);
+    const std::uint32_t lcol = info.danger ? (lit ? ui_draw::rgba(255, 236, 228, 255) : ui_draw::rgba(236, 158, 158, 240))
+                                           : (lit ? ui_draw::rgba(255, 246, 214, 255) : (info.locked ? pal::kDim : pal::kText));
+    ui_draw::draw_text(surf, lx, cy - lm.height / 2, ui_draw::FontStyle::Sans, lbl_px, lit, lfit, lcol, lit);
+    return info.help;
+}
+
+// "Compact View  V" or "Full Menu  V" at the right end of the header. Returns its width.
+int Menu::draw_view_button(ui_draw::Surface &surf, const Picture &out, int right_x, int y, int h, float sc) {
+    const int px = std::max(9, static_cast<int>(11.5f * sc + 0.5f));
+    const std::string text = (compact_ ? nocturne::i18n::tr("prompts.do.full_menu", "Full Menu")
+                                       : nocturne::i18n::tr("prompts.do.compact_view", "Compact View")) +
+                             "  " + nocturne::prompts::act(Act::View);
+    const auto tm = ui_draw::measure_text(ui_draw::FontStyle::Sans, px, true, text);
+    const int w = tm.width + std::max(14, static_cast<int>(22.0f * sc + 0.5f)), x = right_x - w;
+    const float rad = static_cast<float>(h) * 0.5f;
+    surf.fill_rounded_rect(x, y, w, h, rad, pal::kKeyBg);
+    surf.stroke_rounded_rect(x, y, w, h, rad, 1.1f, pal::kKeyBdr);
+    ui_draw::draw_text(surf, x + (w - tm.width) / 2, y + (h - tm.height) / 2, ui_draw::FontStyle::Sans, px, true, text, pal::kTitle, false);
+    view_button_rect_ = {out.x + x, out.y + y, w, h};
+    return w;
+}
+
+void Menu::draw_settings_compact(int window_width, int window_height, const Values &values, Picture &out) {
+    const int n = count();
+    const float sc = std::clamp(std::min(static_cast<float>(window_width) / 1280.0f, static_cast<float>(window_height) / 720.0f), 0.75f, 1.60f);
+    const auto spx = [&](float base, int lo = 1) -> int { return std::max(lo, static_cast<int>(base * sc + 0.5f)); };
+    const int pad = spx(14.0f, 9), head_h = spx(24.0f, 18), row_h = spx(36.0f, 26), gap = spx(8.0f, 5), hint_h = spx(16.0f, 12);
+    const int panel_w = std::min(window_width - 16, spx(760.0f, 480));
+    const int panel_h = pad + head_h + gap + row_h + gap + hint_h + pad;
+    place_panel(window_width, window_height, panel_w, panel_h, out, pad + head_h);
+
+    ui_draw::Surface surf(out.rgba.data(), panel_w, panel_h);
+    draw_nocturne_panel(surf, panel_w, panel_h, sc);
+    const int ix = pad, iw = panel_w - pad * 2;
+    int y = pad;
+
+    static constexpr const char *kTabKeys[5][2] = {{"qm.tab.graphics_short", "Graphics"}, {"qm.tab.postfx", "Post-FX"}, {"qm.tab.packs", "HD Packs"},
+                                                   {"qm.tab.audio_short", "Audio"}, {"qm.tab.controls_short", "Controls"}};
+    const auto &tab = kTabKeys[static_cast<std::size_t>(tab_)];
+    const int view_w = draw_view_button(surf, out, ix + iw, y, head_h, sc);
+    const int tpx = spx(13.0f, 10);
+    const std::string title = ui_draw::fit_text_px(ui_draw::FontStyle::Sans, tpx, true,
+                                                   nocturne::i18n::tr(tab[0], tab[1]) + "  " + std::to_string(selected_ + 1) + " / " + std::to_string(n),
+                                                   iw - view_w - spx(12.0f, 8));
+    const auto tm = ui_draw::measure_text(ui_draw::FontStyle::Sans, tpx, true, title);
+    ui_draw::draw_text(surf, ix, y + (head_h - tm.height) / 2, ui_draw::FontStyle::Sans, tpx, true, title, pal::kTitle, false);
+    y += head_h + gap;
+
+    draw_setting_row(surf, values, selected_, n, ix, y, iw, row_h, sc);
+    entry_x_ = out.x + ix;
+    entry_w_ = iw;
+    entry_h_ = row_h;
+    rows_y_ = out.y + y;
+    tabs_h_ = 0;  // neither is there to click
+    settings_scroll_rect_ = {};
+    y += row_h + gap;
+
+    const int hpx = spx(11.0f, 8);
+    const std::string hint = typing_scale_
+        ? nocturne::prompts::hint({{Act::Digits, "type_scale", "Type Scale"}, {Act::Erase, "erase", "Erase"}, {Act::Enter, "apply", "Apply Live"}, {Act::Escape, "cancel", "Cancel"}})
+        : nocturne::prompts::hint({{Act::PickRow, "pick_row", "Other Setting"}, {Act::Adjust, "adjust", "Adjust"}, {Act::Tab, "switch_tab", "Switch Tab"}});
+    ui_draw::draw_text(surf, ix, y, ui_draw::FontStyle::Sans, hpx, false, ui_draw::fit_text_px(ui_draw::FontStyle::Sans, hpx, false, hint, iw), pal::kDim, false);
+}
+
 void Menu::draw_settings(int window_width, int window_height, const Values &values, Picture &out) {
     const int n = count();
     const int shown = std::min(n, kSettingsVisible);
@@ -2306,11 +2536,12 @@ void Menu::draw_settings(int window_width, int window_height, const Values &valu
     const int title_px = spx(22.0f, 15);
     ui_draw::draw_text(surf, ix, y, ui_draw::FontStyle::Serif, title_px, true,
                        nocturne::i18n::tr_fmt("qm.settings.header", "{0}  —  Settings", {game_display_title(profile_)}), pal::kTitle, true);
+    const int view_w = draw_view_button(surf, out, ix + iw, y, spx(24.0f, 18), sc) + spx(12.0f, 8);
     if (n > shown) {
         const std::string rng = nocturne::i18n::tr_fmt("qm.common.range", "{0}-{1} of {2}", {std::to_string(top_ + 1), std::to_string(top_ + shown), std::to_string(n)});
         const int rpx = spx(12.0f, 9);
         const auto rm = ui_draw::measure_text(ui_draw::FontStyle::Sans, rpx, true, rng);
-        ui_draw::draw_text(surf, ix + iw - rm.width, y + spx(6.0f, 3), ui_draw::FontStyle::Sans, rpx, true, rng, pal::kDim, false);
+        ui_draw::draw_text(surf, ix + iw - view_w - rm.width, y + spx(6.0f, 3), ui_draw::FontStyle::Sans, rpx, true, rng, pal::kDim, false);
     }
     y += spx(34.0f, 24);
 
@@ -2379,75 +2610,11 @@ void Menu::draw_settings(int window_width, int window_height, const Values &valu
     entry_h_ = row_stride;
     rows_y_ = out.y + y;
 
-    const int lbl_px = spx(13.5f, 10);
-    const int badge_px = spx(10.5f, 8);
-    const int slider_bar_w = spx(136.0f, 84);
-    const int sel_max_w = std::min(spx(300.0f, 170), list_w * 46 / 100);
-
     std::string active_help;
     for (int r = 0; r < shown; ++r) {
         const int idx = top_ + r;
-        const bool lit = (idx == selected_);
-        SettingRowInfo info = describe_setting_row(tab_, idx, values, typing_scale_, scale_input_);
-        if (is_beta_command(tab_cmd_at(tab_, idx, beta_on_, profile_, supports_60fps_, supports_ring_hud_)) && !info.label.empty() && info.label.rfind("[BETA]", 0) != 0) {
-            info.label = "[BETA] " + info.label;
-        }
-        if (lit) active_help = info.help;
-
-        const int ry = y + r * row_stride;
-        const bool is_back = (idx == n - 1);
-        draw_nocturne_row(surf, ix, ry, list_w, row_h, sc, lit, info.danger, is_back);
-
-        const int cy = ry + row_h / 2;
-        const int lx = ix + spx(14.0f, 9);
-        const int rx = ix + list_w - spx(12.0f, 8);
-
-        // Draw right-side widget first so we know exact space left for label & badge
-        int widget_w = 0;
-        switch (info.kind) {
-        case WidgetKind::toggle:
-            widget_w = draw_toggle_widget(surf, rx, cy, row_h, info.toggle_on, lit, sc) + spx(8.0f, 6);
-            break;
-        case WidgetKind::slider:
-            widget_w = draw_slider_widget(surf, rx, cy, slider_bar_w, info.slider_ratio, info.value, lit, sc) + spx(8.0f, 6);
-            break;
-        case WidgetKind::selector:
-            widget_w = draw_selector_pill(surf, rx, cy, row_h, info.value, lit, info.locked, sel_max_w, sc) + spx(8.0f, 6);
-            break;
-        case WidgetKind::text_input: {
-            const bool typing_here = typing_scale_ && lit;
-            widget_w = draw_selector_pill(surf, rx, cy, row_h, info.value, lit || typing_here, info.locked, sel_max_w, sc) + spx(8.0f, 6);
-            break;
-        }
-        case WidgetKind::action:
-            if (!info.value.empty()) {
-                widget_w = draw_keycap_pill(surf, rx, cy, row_h, info.value, lit, sc) + spx(8.0f, 6);
-            }
-            break;
-        }
-
-        // Optional status badge (e.g. "next start", "(2 packs)", "~240 MB") to left of widget
-        int badge_w = 0;
-        if (!info.badge.empty()) {
-            const int bph = spx(20.0f, 15);
-            const std::string bfit = ui_draw::fit_text_px(ui_draw::FontStyle::Sans, badge_px, false, info.badge, spx(150.0f, 90));
-            const int bw = ui_draw::measure_text(ui_draw::FontStyle::Sans, badge_px, false, bfit).width + spx(12.0f, 8);
-            const int bx = rx - widget_w - bw - spx(4.0f, 2);
-            if (bx > lx + spx(140.0f, 90)) {
-                ui_draw::draw_pill(surf, bx, cy - bph / 2, bph, ui_draw::FontStyle::Sans, badge_px, false, bfit,
-                                   ui_draw::rgba(18, 20, 34, 215), ui_draw::rgba(110, 102, 86, 170),
-                                   lit ? pal::kTitle : pal::kTextSoft);
-                badge_w = bw + spx(10.0f, 6);
-            }
-        }
-
-        // Left-side label
-        const int max_lbl_w = std::max(80, (rx - widget_w - badge_w) - lx - spx(8.0f, 4));
-        const std::string lfit = ui_draw::fit_text_px(ui_draw::FontStyle::Sans, lbl_px, lit, info.label, max_lbl_w);
-        const auto lm = ui_draw::measure_text(ui_draw::FontStyle::Sans, lbl_px, lit, lfit);
-        const std::uint32_t lcol = info.danger ? (lit ? ui_draw::rgba(255, 236, 228, 255) : ui_draw::rgba(236, 158, 158, 240))
-                                               : (lit ? ui_draw::rgba(255, 246, 214, 255) : (info.locked ? pal::kDim : pal::kText));
-        ui_draw::draw_text(surf, lx, cy - lm.height / 2, ui_draw::FontStyle::Sans, lbl_px, lit, lfit, lcol, lit);
+        const std::string help = draw_setting_row(surf, values, idx, n, ix, y + r * row_stride, list_w, row_h, sc);
+        if (idx == selected_) active_help = help;
     }
 
     // Gothic scrollbar for 33-item Graphics tab
@@ -3598,7 +3765,9 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
     if (n_cur > 0 && selected_ >= n_cur) selected_ = n_cur - 1;
     switch (page_) {
     case Page::main: draw_main(window_width, window_height, values, out); break;
-    case Page::settings: draw_settings(window_width, window_height, values, out); break;
+    case Page::settings:
+        if (compact_) draw_settings_compact(window_width, window_height, values, out);
+        else draw_settings(window_width, window_height, values, out); break;
     case Page::keys: draw_keys(window_width, window_height, values, out); break;
     case Page::achievements: draw_achievements(window_width, window_height, values, out); break;
     case Page::mods: draw_mods(window_width, window_height, values, out); break;

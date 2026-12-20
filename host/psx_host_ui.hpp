@@ -3,6 +3,7 @@
 
 // NFG PS1 Host UI, Save-State Thumbnails, Debug HUD & Input Helpers (extracted from host/psx_main.cpp)
 
+#include "kdl_hat_list.hpp"
 #include "psx/gpu.hpp"
 #include "psx/hdr_levels.hpp"
 #include "psx/mdec.hpp"
@@ -92,6 +93,7 @@ struct PsxVideoExtras {
     bool kdl_quick_map = true;    // [BETA] an R3 press while walking opens the game's map (kdl_quick_map.hpp); on unless turned off
     bool kdl_equip_swap = false;  // [BETA] Equip: confirm on another character's item takes it (kdl_equip_swap.hpp)
     bool kdl_subtitles = false;   // [BETA] the player's own .srt files in cutscenes and movies (kdl_subtitles.hpp)
+    kdl_hats::Choice kdl_hats;    // [BETA] who wears which hat (kdl_hat_list.hpp)
     bool kdl_no_battles = false;  // [BETA] walking never starts a random battle (kdl_no_battles.hpp)
     bool vsync = false;   // false = DXGI ALLOW_TEARING unlocked FPS (safe on 30Hz TVs)
     int hdr_mode = 0;     // 0=Off, 1=Auto (Windows HDR), 2=On (scRGB R16G16B16A16F)
@@ -143,6 +145,7 @@ inline void parse_psx_video_extras(const std::string &text, const keymap::Config
     vex.kdl_equip_swap = false;
     vex.kdl_no_battles = false;
     vex.kdl_subtitles = false;
+    vex.kdl_hats = {};
     vex.kdl_examine_hint = false;
     vex.kdl_cpu_clock = 0;
     vex.vsync = false;
@@ -248,6 +251,7 @@ inline void parse_psx_video_extras(const std::string &text, const keymap::Config
             else if (v == "21:9") vex.aspect_mode = 4;
             else if (v == "32:9") vex.aspect_mode = 5;
             else if (v == "stretch" || v == "2") vex.aspect_mode = 6;
+        } else if (kdl_hats::read_setting(vex.kdl_hats, k, v)) {
         } else if (k.rfind("hotkey_", 0) == 0) {
             nocturne::hotkeys::apply_ini_setting(vex.hotkeys, k, v);
         }

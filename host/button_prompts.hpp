@@ -130,6 +130,7 @@ inline std::string words(std::string_view t) {
         {"circle", "prompts.key.circle", "Circle"},    {"square", "prompts.key.square", "Square"},
         {"triangle", "prompts.key.triangle", "Triangle"}, {"click", "prompts.key.click", "Click"},
         {"left", "prompts.key.left", "Left"},          {"right", "prompts.key.right", "Right"},
+        {"up", "prompts.key.up", "Up"},                {"down", "prompts.key.down", "Down"},
         {"arrows", "prompts.key.arrows", "Arrows"},    {"wheel", "prompts.key.wheel", "Wheel"},
         {"drag", "prompts.key.drag", "Drag"},          {"rdrag", "prompts.key.rdrag", "R-Drag"},
         {"lstick", "prompts.key.lstick", "L-Stick"},   {"rstick", "prompts.key.rstick", "R-Stick"},
@@ -158,6 +159,7 @@ enum class Act {
     Pan, Zoom, Tilt, Step, Live, Hud, Reset, Bar, Shot, Exit, FreeCam,
     Move, UpDown, Orbit, Dolly, Slide,
     Navigate, Bet250, MaxBet, Strike, DuelNext, PickCard, PadOk,
+    View, PickRow,
     Count
 };
 
@@ -212,6 +214,8 @@ inline const ActRow &row(Act a) {
         {"{space} / Start", "{space}", {B::Start}, 1},
         {"{click} / {dpad} + {cross}", "{click}", {B::DPad, B::A}, 2},
         {"{cross}", "", {B::A}, 1},
+        {"V / {triangle}", "V", {B::Y}, 1},
+        {"{up} / {down}", "{up} / {down}", {B::UpDown}, 1},
     };
     return kRows[static_cast<int>(a)];
 }

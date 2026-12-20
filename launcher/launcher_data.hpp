@@ -4,6 +4,7 @@
 // Pure C++20 data, configuration, save-slot, achievement, screenshot, and maintenance layer
 // for Shadow Hearts Nocturne.exe (zero PS2 emulator runtime dependency).
 
+#include "../host/kdl_hat_list.hpp"
 #include "achievements_catalog.hpp"
 #include "cheat_engine.hpp"
 #include "mod_engine.hpp"
@@ -137,6 +138,7 @@ struct Settings {
     bool kdl_equip_swap = false;    // [BETA] Koudelka: Equip takes an item another character has on
     bool kdl_examine_hint = false;  // [BETA] Koudelka: prompt while a Look/Open press would examine something
     bool kdl_subtitles = false;   // [BETA] Koudelka: the player's own .srt files in cutscenes and movies
+    kdl_hats::Choice kdl_hats;    // [BETA] Koudelka: who wears which hat (host/kdl_hat_list.hpp)
     bool kdl_no_battles = false;  // [BETA] Koudelka: walking never starts a random battle (keys.ini kdl_no_random_battles)
     int filter_3d = 2;              // 0 = Nearest (stock), 1 = Bilinear, 2 = Sharp-3D (default)
     // Wave G: Expert Engine & GPU Controls (persisted in keys.ini & exported to PS2_* env vars)

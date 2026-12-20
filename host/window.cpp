@@ -4981,6 +4981,12 @@ bool menu_event(const SDL_Event &e) {
                 menu_paint();
             }
             break;
+        case SDL_SCANCODE_V:
+            if (!e.key.repeat && g_menu.on_settings_page()) {
+                g_menu.toggle_compact();
+                menu_paint();
+            }
+            break;
         case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE:
             if (!e.key.repeat) {
                 const Command c = g_menu.choose();
@@ -5085,6 +5091,9 @@ bool menu_event(const SDL_Event &e) {
         case SDL_CONTROLLER_BUTTON_Y:
             if (g_menu.on_save_states_page()) {
                 menu_command(Command::slot_delete, 1);
+            } else if (g_menu.on_settings_page()) {
+                g_menu.toggle_compact();
+                menu_paint();
             }
             break;
         case SDL_CONTROLLER_BUTTON_A: {

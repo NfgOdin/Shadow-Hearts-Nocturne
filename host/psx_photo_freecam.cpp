@@ -54,8 +54,7 @@ psx::GtePhotoCam to_gte(const Pose &pose) {
 FreeCam::FreeCam() = default;
 FreeCam::~FreeCam() = default;
 
-Refusal FreeCam::begin(psx::System &sys, psx::Gpu &gpu, psx::Mdec &mdec, psx::Spu &spu) {
-    if (active_) return Refusal::none;
+Refusal FreeCam::take_save(psx::System &sys, psx::Gpu &gpu, psx::Mdec &mdec, psx::Spu &spu) {
     // A movie is MDEC pictures, not 3D: nothing for the camera to move, and its FIFOs are mid stream.
     if (gpu.is_24bit || sys.cdrom.active_str_stream().active) return Refusal::movie;
     snapshot_.clear();
@@ -67,6 +66,25 @@ Refusal FreeCam::begin(psx::System &sys, psx::Gpu &gpu, psx::Mdec &mdec, psx::Sp
     psx::pgxp::save(pgxp_live_);
     spu_live_ = std::make_unique<psx::Spu>(spu);
     mdec_live_ = std::make_unique<psx::Mdec>(mdec);
+    return Refusal::none;
+}
+
+Refusal FreeCam::begin_still(psx::System &sys, psx::Gpu &gpu, psx::Mdec &mdec, psx::Spu &spu) {
+    if (active_) return Refusal::none;
+    const Refusal r = take_save(sys, gpu, mdec, spu);
+    active_ = r == Refusal::none;
+    return r;
+}
+
+int FreeCam::redraw_still(psx::System &sys, psx::Gpu &gpu, psx::Mdec &mdec, psx::Spu &spu) {
+    if (!active_ || !restore(sys, gpu, mdec, spu)) return 0;
+    sys.hw.pads[0].buttons = 0xFFFFu;  // what the player holds is for the menu
+    return run_until_shown(sys, gpu);
+}
+
+Refusal FreeCam::begin(psx::System &sys, psx::Gpu &gpu, psx::Mdec &mdec, psx::Spu &spu) {
+    if (active_) return Refusal::none;
+    if (const Refusal r = take_save(sys, gpu, mdec, spu); r != Refusal::none) return r;
 
     // One redraw through the unchanged camera measures how deep the middle of the picture is; that is the orbit point.
     const psx::GtePhotoCam identity{};

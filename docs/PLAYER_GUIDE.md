@@ -102,6 +102,37 @@ You can replace Koudelka, Edward and James with your own rigged `.glb` models, i
 
 When running with `--mod-dev`, `F9` reloads the model without restarting. The swap is visual only, so it's safe in co-op. `NFG-ModelOverhauls` replaces the older `KoudelkaModelSwap`. If you have that one it keeps working. To move over, copy your `.glb` files to the new folder and turn the old mod off.
 
+## Koudelka hats (Beta)
+
+Koudelka, Edward and James can wear hats in rooms, scenes and battles, on the original models and on swapped ones. Only how they look changes. Movies are prerecorded, so there are no hats in them.
+
+1. Turn Beta on, open Koudelka's **Settings -> Gameplay & Audio** and turn on **Hats**. Hats need Direct3D 11 and PGXP, so the launcher turns those on too if they are off.
+2. Use the arrows next to each character to step through the hats and pick one. Santa Hat, Elf Hat, Reindeer Antlers, Witch Hat, Top Hat and Crown come with Nocturne. **No Hat** leaves that character bareheaded.
+3. **Hat Size** and **Hat Height** under each character adjust that character's hat only.
+
+The same rows are in the game under **F1 -> Settings -> Controls**, and changes there show right away, even though the game is paused.
+
+On any settings page of the `F1` menu, press `V` (Triangle on a controller) or click **Compact View** to shrink the menu to one slim bar with the setting you are on. Up and down move to the next setting, left and right change it, and you can drag the bar by its top edge. Press `V` again or go back for the full menu. It works in all four games.
+
+**Your own hats.** **Add Hats...** copies one or more `.glb` models (or `.gltf` with the data embedded) into `games\koudelka\hats\`, and they join the list under their file names. You can also put files there yourself. Delete a file to remove the hat.
+
+- Embed the textures in the `.glb`. Plain material colours work too, and it needs no rig.
+- Up is +Y and the front is +Z. That is Blender's normal glTF export of a hat that faces you in front view.
+- Any scale works. The opening is measured from the lowest fifth of the model and fitted to the head, so a hat with a wide brim comes out too small until you raise its size.
+- To fix the fit of one hat only, put a text file with the same name next to it, such as `fez.ini` for `fez.glb`. Every line is optional:
+
+```ini
+size = 1.4
+up = 0.1
+forward = 0
+left = 0
+pitch = 0
+roll = 0
+turn = 0
+```
+
+`size` 1 makes the opening as wide as the head. `up`, `forward` and `left` are in head widths, the last three are degrees.
+
 ## HD texture packs
 
 Each pack goes in its own folder: `games\<slug>\texture_packs\<PackName>\`. The older locations (`games\<slug>\mods\textures\` and a mod's own `textures\` folder) still load too.

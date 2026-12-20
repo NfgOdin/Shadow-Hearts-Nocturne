@@ -738,6 +738,25 @@ void test_headless_d2d_renders(const std::string &dump_dir) {
         const std::filesystem::path kdl_tr = out_dir / "launcher_koudelka_trophies.png";
         check(app.render_to_png(kdl_tr, 1220, 740), "Direct2D Koudelka 50-Trophy Gallery page render succeeded");
 
+        // The hats card (Beta), off and on
+        {
+            const bool beta_before = app.global_config().experimental_beta;
+            app.global_config().experimental_beta = true;
+            const launcher::Settings before = app.state().settings;
+            app.set_page(launcher::Page::Settings);
+            app.set_settings_subtab(2);
+            for (const bool on : {false, true}) {
+                app.state().settings.kdl_hats.on = on;
+                app.state().settings.kdl_hats.size = {100, 70, 130};
+                app.state().settings.kdl_hats.height = {0, -10, 25};
+                const std::filesystem::path png = out_dir / (on ? "launcher_koudelka_hats_on.png" : "launcher_koudelka_hats_off.png");
+                check(app.render_to_png(png, 1220, 1100), "Koudelka hats card render succeeded");
+                if (dump_dir.empty()) std::filesystem::remove(png, ec);
+            }
+            app.state().settings = before;
+            app.global_config().experimental_beta = beta_before;
+        }
+
         // The message before subtitles are made (Beta). It closes by itself when Beta goes off.
         const bool beta_was = app.global_config().experimental_beta;
         app.global_config().experimental_beta = true;

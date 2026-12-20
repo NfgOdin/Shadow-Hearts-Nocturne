@@ -125,6 +125,7 @@ void Gpu::reset() {
     glow_anim_phase_ = 0.0f;
     reset_model_swap_frame();
     for (auto &tr : ms_tracks_) tr = SwapTrack{};
+    for (auto &tr : hat_tracks_) tr = HatTrack{};
     disp_h1 = 0x200;
     disp_h2 = 0xC00;
     disp_v1 = 0x010;
@@ -526,6 +527,15 @@ void Gpu::draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2,
              clip_x1 != pending_glow_clip_x1_ || clip_y1 != pending_glow_clip_y1_ ||
              clip_x2 != pending_glow_clip_x2_ || clip_y2 != pending_glow_clip_y2_)) {
             flush_pending_item_glow();
+        }
+
+        // [BETA] Hats on characters who keep their original model
+        if (hats_active()) {
+            hats_before_triangle(v0, v1, v2, use_pgxp);
+            const int wearer = (textured && !semi_trans && use_pgxp) ? swap_character_of_clut(clut_x, clut_y, tex_depth) : -1;
+            if (wearer >= 0 && hats_worn[wearer].hat && !(model_swap_models[wearer] && model_swap_models[wearer]->valid())) {
+                track_hat(wearer, v0, v1, v2, shaded);
+            }
         }
 
         // Layer 1d: find the swapped characters' triangles by palette. It stays the same in rooms and battles,
@@ -1073,6 +1083,7 @@ void Gpu::draw_rectangle(const Vertex &v0, int w, int h, bool textured, bool sem
         const HwVertex q11 = make_rv(v0.x + w, v0.y + h, v0.u + w, v0.v + h);
         if (pending_glow_count_ > 0) flush_pending_item_glow();
         const bool is_small_mask_tile = (w <= 32 && h <= 32 && !model_swap_params.in_battle);
+        if (hats_active()) hats_before_sprite(is_small_mask_tile);
         if (model_swap_pending(is_small_mask_tile ? 140 : 12)) {
             flush_model_swap();
         }
@@ -2299,6 +2310,7 @@ void Gpu::end_item_glow_frame() const {
     }
     // Nothing 2D was drawn over the characters this frame, so the swapped models go in last
     if (model_swap_pending(12)) flush_model_swap();
+    end_hat_frame();
     reset_model_swap_frame();
     if (!glow_frame_dirty_) return;
     glow_frame_dirty_ = false;

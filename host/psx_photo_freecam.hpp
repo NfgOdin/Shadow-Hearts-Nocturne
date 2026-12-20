@@ -61,6 +61,10 @@ public:
     Refusal begin(psx::System &sys, psx::Gpu &gpu, psx::Mdec &mdec, psx::Spu &spu);
     // Redraws from the save with the current pose. Returns how many emulated frames it ran (0 on failure).
     int redraw(psx::System &sys, psx::Gpu &gpu, psx::Mdec &mdec, psx::Spu &spu);
+    // The same save and redraw through the game's own camera, for a paused picture that should show a changed setting
+    // (the hats, while the F1 menu is open). end() puts the game back here too.
+    Refusal begin_still(psx::System &sys, psx::Gpu &gpu, psx::Mdec &mdec, psx::Spu &spu);
+    int redraw_still(psx::System &sys, psx::Gpu &gpu, psx::Mdec &mdec, psx::Spu &spu);
     // Puts the save back and turns the free camera off.
     void end(psx::System &sys, psx::Gpu &gpu, psx::Mdec &mdec, psx::Spu &spu);
 
@@ -79,6 +83,7 @@ public:
     int probe_samples() const noexcept { return probe_samples_; }
 
 private:
+    Refusal take_save(psx::System &sys, psx::Gpu &gpu, psx::Mdec &mdec, psx::Spu &spu);
     bool restore(psx::System &sys, psx::Gpu &gpu, psx::Mdec &mdec, psx::Spu &spu);
     int run_until_shown(psx::System &sys, psx::Gpu &gpu);
     void drop_save();

@@ -215,6 +215,11 @@ private:
     void make_kdl_subtitles();
     void use_own_kdl_subtitles();
     void render_kdl_subtitles_modal(ID2D1RenderTarget *rt, float w, float h, const Palette &pal);
+    // [BETA] Koudelka hats (launcher_hats.cpp).
+    float kdl_hats_height() const;
+    void draw_kdl_hats(ID2D1RenderTarget *rt, float x, float y, float w, const Palette &pal);
+    void set_kdl_hats(bool on);
+    void add_kdl_hats();
     void render_coop_lobby(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_ring_dojo(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
     void render_library(ID2D1RenderTarget *rt, D2D1_RECT_F area, const Palette &pal);
@@ -614,6 +619,9 @@ private:
     nfg::card_packs::PackManager card_packs_;
     bool card_packs_modal_open_ = false;
     bool kdl_subs_modal_open_ = false;
+    std::vector<kdl_hats::Item> kdl_hat_list_;
+    float kdl_hat_list_at_ = -1.0f;  // time_sec_ when the list was read, below 0: read it now
+    std::string kdl_hat_list_lang_;
     float card_packs_scroll_ = 0.0f;
     float card_packs_max_scroll_ = 0.0f;
     int card_packs_edit_field_ = 0;    // 0=none, 1=pack name, 2=artist credit, 3=version

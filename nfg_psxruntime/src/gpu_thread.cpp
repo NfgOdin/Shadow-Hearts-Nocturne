@@ -176,7 +176,7 @@ void GpuThread::set_threaded(bool on) {
         thread_ = std::thread([this] { worker(); });
     }
     threaded_ = on;
-    swap_xforms_ = on && gpu_.model_swap_active();
+    swap_xforms_ = on && (gpu_.model_swap_active() || gpu_.hats_active());
     if (swap_xforms_) {
         if (!worker_xforms_) worker_xforms_ = std::make_unique<Gpu::GteRing>();
         const pgxp::State &ps = pgxp::state();

@@ -12,6 +12,10 @@
 #include <string>
 #include <vector>
 
+namespace psx::hats {
+struct MaskTri;
+}
+
 namespace psx::model_swap {
 
 constexpr int kMaxSkinBones = 96;
@@ -154,11 +158,20 @@ struct ModelDrawParams {
     float cam_h = 246.0f;     // exact GTE focal length H
     std::array<Ps1BonePose, 16> ps1_bones{};
     float standing_height = kSwapCharacters[0].standing_height;
+
+    // A hat (hats.hpp): the whole model moves with one matrix into PS1 camera space instead of with the skeleton.
+    bool rigid = false;
+    std::array<float, 16> rigid_mat{};
+    const hats::MaskTri *mask = nullptr;  // drawn into the depth buffer only, before the model
+    int mask_count = 0;
+    bool keep_depth = false;              // test against the model drawn just before
 };
 
 // Load a .glb / .gltf file from disk, decode embedded textures, classify humanoid skeleton,
 // and fill `out.diagnostic_summary` (also useful for verifying Meshy.ai exports).
-bool load_glb_file(const std::filesystem::path &path, GlbModel &out, std::string *err_out = nullptr);
+// prop: a loose object such as a hat. Its rig is ignored, its parts are placed by their nodes, and materials that are
+// only a colour keep that colour.
+bool load_glb_file(const std::filesystem::path &path, GlbModel &out, std::string *err_out = nullptr, bool prop = false);
 
 // Compute column-major skinning matrices (up to kMaxSkinBones) for the current frame pose.
 void evaluate_skin_matrices(const GlbModel &model, const ModelDrawParams &p,

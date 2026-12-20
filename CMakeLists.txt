@@ -188,6 +188,8 @@ if(NOT EMSCRIPTEN)
         nfg_psxruntime/src/gpu_hw_d3d11.cpp
         nfg_psxruntime/src/model_swap.cpp
         nfg_psxruntime/src/gpu_model_swap.cpp
+        nfg_psxruntime/src/hats.cpp
+        nfg_psxruntime/src/gpu_hats.cpp
         nfg_psxruntime/src/mdec.cpp
         nfg_psxruntime/src/spu.cpp
         nfg_psxruntime/src/state.cpp
@@ -841,6 +843,7 @@ if(PS2_GENERATED)
                 launcher/launcher_mods.cpp
                 launcher/launcher_extras.cpp
                 launcher/launcher_kdl_subtitles.cpp
+                launcher/launcher_hats.cpp
                 launcher/launcher_library.cpp
                 launcher/launcher_cards.cpp
                 launcher/launcher_card_packs_modal.cpp
@@ -982,6 +985,7 @@ if(PSX_GENERATED AND NOT EMSCRIPTEN)
                     launcher/launcher_mods.cpp
                     launcher/launcher_extras.cpp
                     launcher/launcher_kdl_subtitles.cpp
+                    launcher/launcher_hats.cpp
                     launcher/launcher_library.cpp
                     launcher/launcher_cards.cpp
                     launcher/launcher_card_packs_modal.cpp
@@ -1070,6 +1074,7 @@ if(NOT EMSCRIPTEN)
             launcher/launcher_mods.cpp
             launcher/launcher_extras.cpp
             launcher/launcher_kdl_subtitles.cpp
+            launcher/launcher_hats.cpp
             launcher/launcher_library.cpp
             launcher/launcher_cards.cpp
             launcher/launcher_card_packs_modal.cpp

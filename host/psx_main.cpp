@@ -34,6 +34,7 @@
 #include "psx_game_state.hpp"
 #include "psx_mod_pad.hpp"
 #include "psx_rewind.hpp"
+#include "psx_hats.hpp"
 #include "psx_model_swap.hpp"
 #include "ra_engine.hpp"
 #include "ra_memory.hpp"
@@ -325,6 +326,7 @@ int main(int argc, char **argv) {
     bool aot_dll_mismatch = false;
     std::string dump_frame_path;
     std::string photo_cam_arg;  // --photo-cam yaw_deg,pitch_deg,dolly,strafe,rise[,end] (headless free camera check)
+    std::string hat_still_arg;  // --hat-still hat,size,height[,end]: the paused redraw of a hat change, headless (--photo-cam-at N too)
     int photo_cam_at = 0;       // --photo-cam-at N: do the check after frame N instead of at the end
     std::string load_state_arg;
     std::string load_slot_arg;
@@ -419,6 +421,8 @@ int main(int argc, char **argv) {
             dump_frame_path = argv[++i];
         } else if (std::strcmp(argv[i], "--photo-cam") == 0 && i + 1 < argc) {
             photo_cam_arg = argv[++i];
+        } else if (std::strcmp(argv[i], "--hat-still") == 0 && i + 1 < argc) {
+            hat_still_arg = argv[++i];
         } else if (std::strcmp(argv[i], "--photo-cam-at") == 0 && i + 1 < argc) {
             photo_cam_at = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--load-state") == 0 && i + 1 < argc) {
@@ -672,8 +676,46 @@ int main(int argc, char **argv) {
     bool kdl_mod_inspector_open = false;
     std::vector<mod_engine::InstalledMod> kdl_installed_mods;
     kdl_model_swap::Swapper kdl_swap;
-    auto kdl_model_swap_missing_hint = [&]() { return kdl_model_swap::missing_hint(gpu); };
+    auto kdl_model_swap_missing_hint = [&]() {
+        const std::string swap = kdl_model_swap::missing_hint(gpu);
+        return swap.empty() ? kdl_hats::missing_hint(gpu) : swap;
+    };
     auto refresh_kdl_model_swap = [&](bool force = false) { kdl_swap.refresh(kdl_mod_engine, gpu, force); };
+    // [BETA] Hats (psx_hats.hpp). Call it after any change to vex.kdl_hats or Beta, with the GPU thread idle.
+    const fs::path kdl_hats_dir = kdl_hats::folder(game_dir);
+    kdl_hats::Wardrobe kdl_wardrobe;
+    std::vector<kdl_hats::Item> kdl_hat_items;  // empty: the F1 menu reads the folder
+    auto refresh_kdl_hats = [&](bool force = false) {
+        kdl_wardrobe.refresh(vex.kdl_hats, cfg.experimental_beta != 0, kdl_hats_dir, gpu, force);
+        if (force) kdl_hat_items.clear();
+    };
+    refresh_kdl_hats();
+    psx_freecam::FreeCam hat_still_cam;
+    auto hat_still_check = [&]() {  // what a hat row in the paused F1 menu does, for all three characters
+        gpu_link.sync();
+        const bool was_threaded = gpu_link.threaded();
+        gpu_link.set_threaded(false);
+        char hat[64] = {};
+        int size = 100, height = 0, end = 0;
+        std::sscanf(hat_still_arg.c_str(), "%63[^,],%d,%d,%d", hat, &size, &height, &end);
+        const kdl_hats::Choice before = vex.kdl_hats;
+        const double t0 = steady_seconds();
+        const auto r = hat_still_cam.begin_still(sys, gpu, mdec, spu);
+        vex.kdl_hats.on = true;
+        vex.kdl_hats.hat.fill(hat);
+        vex.kdl_hats.size.fill(size);
+        vex.kdl_hats.height.fill(height);
+        refresh_kdl_hats();
+        const int frames = hat_still_cam.redraw_still(sys, gpu, mdec, spu);
+        std::printf("[hat-still] %s size=%d height=%d refused=%d frames=%d %.1fms\n", hat, size, height, static_cast<int>(r), frames,
+                    (steady_seconds() - t0) * 1000.0);
+        if (end) {
+            hat_still_cam.end(sys, gpu, mdec, spu);
+            vex.kdl_hats = before;
+            refresh_kdl_hats();
+        }
+        gpu_link.set_threaded(was_threaded);
+    };
     auto refresh_kdl_fmv_overrides = [&]() {
         const bool allow_beta = (cfg.experimental_beta != 0) || kdl_mod_engine.dev_mode();
         const auto mod_vid_dirs = allow_beta ? kdl_mod_engine.video_override_dirs() : std::vector<fs::path>{};
@@ -970,7 +1012,7 @@ int main(int argc, char **argv) {
                 kdl_mod_engine.automation().set_player_pad(psx_mod_pad::read(sys.hw.pads[0]));
                 kdl_mod_engine.on_frame(sys.mem.ram, psx::kRamSize);
                 psx_mod_pad::apply(kdl_mod_engine, sys.hw.pads[0]);
-                if (gpu.model_swap_active()) gpu_link.set_model_swap_live(kdl_model_swap::live_params(sys));
+                if (gpu.model_swap_active() || gpu.hats_active()) gpu_link.set_model_swap_live(kdl_model_swap::live_params(sys));
                 gpu_link.set_item_glow(psx_state::walking_in_room(sys.mem.ram) ? kdl_mod_engine.item_glow_strength() : 0.0f,
                                        kdl_mod_engine.item_glow_rgb(), kdl_mod_engine.item_glow_pulse_speed());
             } else {
@@ -1006,6 +1048,7 @@ int main(int argc, char **argv) {
                 gpu_link.sync();
                 psx_mod_pad::serve_picture(kdl_mod_engine, gpu);
             }
+            if (!hat_still_arg.empty() && photo_cam_at > 0 && f + 1 == photo_cam_at) hat_still_check();
             if (!photo_cam_arg.empty() && photo_cam_at > 0 && f + 1 == photo_cam_at) {
                 gpu_link.sync();
                 psx_freecam::headless_check(photo_cam_arg, sys, gpu, mdec, spu);
@@ -1045,6 +1088,7 @@ int main(int argc, char **argv) {
                          static_cast<unsigned long long>(gpu_link.sync_waits()), gpu_link.sync_wait_ms());
         }
         gpu_link.set_threaded(false);
+        if (!hat_still_arg.empty() && photo_cam_at <= 0) hat_still_check();
         if (!photo_cam_arg.empty() && photo_cam_at <= 0) psx_freecam::headless_check(photo_cam_arg, sys, gpu, mdec, spu);
         std::vector<std::uint32_t> frame_rgba;
         int fw = 0, fh = 0;
@@ -1490,7 +1534,24 @@ int main(int argc, char **argv) {
     debug_hud::FullHudCache kdl_debug_hud_cache;  // F10 Full HUD card backgrounds, reused between redraws
     bool kdl_frozen_debug_valid = false;
 
+    // Hats changed while the F1 menu has the game paused: draw the frozen moment again with them. The game is put back to
+    // that moment before it goes on, and before any other menu command runs.
+    psx_freecam::FreeCam kdl_hat_still;
+    auto hat_still_stop = [&]() {
+        if (!kdl_hat_still.active()) return;
+        gpu_link.set_threaded(false);
+        kdl_hat_still.end(sys, gpu, mdec, spu);
+    };
+    auto hat_still_show = [&]() {
+        gpu_link.set_threaded(false);  // it reads the GPU between frames
+        if (kdl_hat_still.begin_still(sys, gpu, mdec, spu) != psx_freecam::Refusal::none) return;  // a movie: no hats in it
+        suppress_catchup_audio = true;
+        kdl_hat_still.redraw_still(sys, gpu, mdec, spu);
+        suppress_catchup_audio = false;
+    };
+
     auto set_menu_open = [&](bool open) {
+        hat_still_stop();
         const bool was_open = menu_open;
         menu_open = open;
         capturing_key_row = -1;
@@ -1641,6 +1702,7 @@ int main(int argc, char **argv) {
         gpu.seam_fill_enabled = (cli_seam_fill == 1) || (beta_on && vex.seam_fill);
         gpu.backdrop_upscale_enabled = (cli_bg_upscale == 1) || (beta_on && vex.bg_upscale);
         sys.set_cpu_clock_mul((cli_cpu_clock >= 0) ? cpu_mul_from_idx(cli_cpu_clock) : (beta_on ? cpu_mul_from_idx(vex.kdl_cpu_clock) : 1u));
+        refresh_kdl_hats(true);
         gpu.set_filter_3d(vex.filter_3d);
     gpu.set_anisotropy(cfg.anisotropy);
         gpu.set_disable_dithering(cfg.dedither != 0);
@@ -1783,6 +1845,7 @@ int main(int argc, char **argv) {
             coop_session.set_local_mod_manifest(kdl_mod_engine.coop_gameplay_hash(), kdl_mod_engine.coop_gameplay_summary());
         }
         refresh_kdl_model_swap(true);
+        refresh_kdl_hats();
         kdl_cheat_boot_done = false;
         kdl_cheat_engine.load(game_dir, /*is_ps1=*/true, cfg.active_cheats, now_beta && !coop_session.active());
         refresh_kdl_fmv_overrides();
@@ -2069,12 +2132,14 @@ int main(int argc, char **argv) {
     psx_freecam::FreeCam photo_freecam;
     bool photo_freecam_wanted = false;  // asked for while the HUD-less frame was still pending; started next loop
     auto freecam_redraw = [&]() {
+        gpu_link.set_threaded(false);  // the redraw reads the GPU between frames
         suppress_catchup_audio = true;  // redraw frames are a replay of the frozen moment, never heard
         photo_freecam.redraw(sys, gpu, mdec, spu);
         suppress_catchup_audio = false;
     };
     auto freecam_stop = [&](bool toast) {
         if (!photo_freecam.active()) return;
+        gpu_link.set_threaded(false);
         suppress_catchup_audio = true;
         photo_freecam.end(sys, gpu, mdec, spu);
         suppress_catchup_audio = false;
@@ -2090,6 +2155,7 @@ int main(int argc, char **argv) {
         sound_pipe.set_paused(true);
         gpu.photo_pan_x = gpu.photo_pan_y = gpu.photo_roll_deg = 0.0f;
         gpu.photo_zoom = 1.0f;
+        gpu_link.set_threaded(false);
         suppress_catchup_audio = true;
         const psx_freecam::Refusal r = photo_freecam.begin(sys, gpu, mdec, spu);
         suppress_catchup_audio = false;
@@ -2409,6 +2475,15 @@ int main(int argc, char **argv) {
         v.ps1_equip_swap = (cfg.experimental_beta != 0) && vex.kdl_equip_swap;
         v.ps1_no_battles = (cfg.experimental_beta != 0) && vex.kdl_no_battles;
         v.ps1_subtitles = (cfg.experimental_beta != 0) && vex.kdl_subtitles;
+        v.ps1_hats = (cfg.experimental_beta != 0) && vex.kdl_hats.on;
+        if (cfg.experimental_beta != 0) {
+            if (kdl_hat_items.empty()) kdl_hat_items = kdl_hats::list(kdl_hats_dir);
+            for (std::size_t i = 0; i < kdl_hats::kCount; ++i) {
+                v.ps1_hat[i] = kdl_hats::label(kdl_hat_items, vex.kdl_hats.hat[i]);
+                v.ps1_hat_size[i] = vex.kdl_hats.size[i];
+                v.ps1_hat_height[i] = vex.kdl_hats.height[i];
+            }
+        }
         v.coop_active = coop_session.active();
         v.coop_is_host = coop_session.is_host();
         v.coop_room_code = coop::format_room_code_pretty(coop_session.room_code());
@@ -2516,7 +2591,7 @@ int main(int argc, char **argv) {
         }
     };
 
-    auto dispatch_qm_command = [&](quickmenu::Command cmd, int step, bool from_side = false) {
+    auto run_qm_command = [&](quickmenu::Command cmd, int step, bool from_side = false) {
         using C = quickmenu::Command;
         if (cmd == C::none) return;
         const int dir = (step < 0) ? -1 : 1;
@@ -2786,6 +2861,42 @@ int main(int argc, char **argv) {
             }
             break;
         }
+        case C::ps1_hats:
+        case C::ps1_hat_koudelka:
+        case C::ps1_hat_edward:
+        case C::ps1_hat_james:
+        case C::ps1_hat_koudelka_size:
+        case C::ps1_hat_edward_size:
+        case C::ps1_hat_james_size:
+        case C::ps1_hat_koudelka_height:
+        case C::ps1_hat_edward_height:
+        case C::ps1_hat_james_height: {
+            kdl_hats::Choice &hats = vex.kdl_hats;
+            const int who = quickmenu::hat_row(cmd, C::ps1_hat_koudelka);
+            const int size = quickmenu::hat_row(cmd, C::ps1_hat_koudelka_size), height = quickmenu::hat_row(cmd, C::ps1_hat_koudelka_height);
+            auto nudge = [dir](int &n, int lo, int hi) { n = std::clamp(n + dir * 5, lo, hi); };
+            if (cmd == C::ps1_hats) hats.on = !hats.on;
+            else if (!hats.on) break;  // the row is shown locked
+            else if (size >= 0) nudge(hats.size[static_cast<std::size_t>(size)], kdl_hats::kSizeMin, kdl_hats::kSizeMax);
+            else if (height >= 0) nudge(hats.height[static_cast<std::size_t>(height)], kdl_hats::kHeightMin, kdl_hats::kHeightMax);
+            else {
+                kdl_hat_items = kdl_hats::list(kdl_hats_dir);
+                hats.hat[static_cast<std::size_t>(who)] = kdl_hats::step(kdl_hat_items, hats.hat[static_cast<std::size_t>(who)], dir);
+            }
+            refresh_kdl_hats();
+            kdl_hats::write_settings(hats, [&](const std::string &key, const std::string &value) {
+                keys_text = keymap::with_setting(keys_text, key, value);
+            });
+            persist_keys();
+            if (who >= 0 && kdl_wardrobe.unreadable(hats.hat[static_cast<std::size_t>(who)])) {
+                show_toast("[BETA] " + nocturne::i18n::tr_fmt("toast.hat_unreadable", "{0} can't be read as a hat model", {hats.hat[static_cast<std::size_t>(who)]}));
+            } else if (cmd == C::ps1_hats) {
+                const std::string hint = kdl_hats::missing_hint(gpu);
+                show_toast(!hint.empty() ? hint : "[BETA] " + (hats.on ? nocturne::i18n::tr("launcher.hats.toast_on", "Hats are on")
+                                                                      : nocturne::i18n::tr("launcher.hats.toast_off", "Hats are off")));
+            }
+            break;
+        }
         case C::ps1_no_battles: {
             vex.kdl_no_battles = !vex.kdl_no_battles;  // the frame loop follows it from the next frame
             keys_text = keymap::with_setting(keys_text, "kdl_no_random_battles", vex.kdl_no_battles ? "on" : "off");
@@ -2949,6 +3060,7 @@ int main(int argc, char **argv) {
             sys.set_cpu_clock_mul(1u);
             vex.fmv_upscale = 0; vex.fmv_deblock = 50; vex.fmv_sharpness = 50; vex.bloom = 0; vex.fxaa = false; vex.vignette = 0;
             vex.kdl_pad_modern = false;
+            vex.kdl_hats.on = false; vex.kdl_hats.size = kdl_hats::Choice{}.size; vex.kdl_hats.height = {};  // the picks stay
             cfg.tex_dump = 0;
             gpu.set_pgxp_enabled(false);
             gpu.seam_fill_enabled = false;
@@ -2987,6 +3099,9 @@ int main(int argc, char **argv) {
             keys_text = keymap::with_setting(keys_text, "cas_sharpen", "0");
             keys_text = keymap::with_setting(keys_text, "aa_mode", "off");
             keys_text = keymap::with_setting(keys_text, "kdl_pad_modern", "off");
+            kdl_hats::write_settings(vex.kdl_hats, [&](const std::string &key, const std::string &value) {
+                keys_text = keymap::with_setting(keys_text, key, value);
+            });
             keys_text = keymap::with_setting(keys_text, "tex_dump", "off");
             keys_text = keymap::with_setting(keys_text, "brightness", "0");
             keys_text = keymap::with_setting(keys_text, "contrast", "100");
@@ -3165,6 +3280,13 @@ int main(int argc, char **argv) {
             cmd != C::slot_save && cmd != C::slot_load && cmd != C::slot_delete && cmd != C::bug_snapshot) {
             kdl_chimes.trigger(ui_chimes::Kind::MenuSelect);
         }
+    };
+    auto dispatch_qm_command = [&](quickmenu::Command cmd, int step, bool from_side = false) {
+        if (cmd == quickmenu::Command::none) return;
+        const bool hat = quickmenu::is_hat_command(cmd), showing = kdl_hat_still.active();
+        if (showing && !hat) hat_still_stop();
+        run_qm_command(cmd, step, from_side);
+        if (menu_open && !coop_session.active() && (hat || showing)) hat_still_show();
     };
 
     double fps_smooth = 60.0;
@@ -3377,6 +3499,9 @@ int main(int argc, char **argv) {
                             else if (qm.on_achievements_page()) { qm.cycle_ach_status(1); kdl_chimes.trigger(ui_chimes::Kind::MenuMove); }
                         } else if (btn == SDL_CONTROLLER_BUTTON_X && qm.on_save_states_page()) {
                             dispatch_qm_command(quickmenu::Command::slot_save, 1);
+                        } else if (btn == SDL_CONTROLLER_BUTTON_Y && qm.on_settings_page()) {
+                            qm.toggle_compact();
+                            kdl_chimes.trigger(ui_chimes::Kind::MenuMove);
                         } else if (btn == SDL_CONTROLLER_BUTTON_Y && qm.on_save_states_page()) {
                             dispatch_qm_command(quickmenu::Command::slot_delete, 1);
                         } else if (btn == SDL_CONTROLLER_BUTTON_A) {
@@ -3511,6 +3636,7 @@ int main(int argc, char **argv) {
                     if (kdl_mod_engine.dev_mode()) {
                         kdl_mod_engine.manual_reload(sys.mem.ram, psx::kRamSize, false);
                         refresh_kdl_model_swap(true);
+                        refresh_kdl_hats(true);
                         refresh_kdl_fmv_overrides();
                         show_toast(nocturne::i18n::tr("toast.dev_reloaded", "Mod Dev: all active mods reloaded (F9)"));
                     } else {
@@ -3707,6 +3833,9 @@ int main(int argc, char **argv) {
                     } else if (sym == SDLK_RIGHT || sym == SDLK_d) {
                         if (qm.on_achievements_page()) { qm.cycle_ach_tier(1); kdl_chimes.trigger(ui_chimes::Kind::MenuMove); }
                         else dispatch_qm_command(qm.side(), 1, true);
+                    } else if (sym == SDLK_v && qm.on_settings_page()) {
+                        qm.toggle_compact();
+                        kdl_chimes.trigger(ui_chimes::Kind::MenuMove);
                     } else if (sym == SDLK_DELETE && qm.on_save_states_page()) {
                         dispatch_qm_command(quickmenu::Command::slot_delete, 1);
                     } else if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER || sym == SDLK_SPACE) {
@@ -3986,6 +4115,7 @@ int main(int argc, char **argv) {
         const bool idle_minimized = psave_on && win_minimized;
         const bool idle_unfocused = psave_on && !win_minimized && !win_focused;
         const bool coop_holding = coop_session.active() && coop_session.hold_emulation_frame();
+        if (coop_session.active()) hat_still_stop();  // a partner joined while the menu was open
         const bool emu_paused = (!coop_session.active() && menu_open) || idle_minimized ||
                                 (!coop_session.active() && photo_mode && photo_frozen && !photo_step_once) ||
                                 coop_holding || (rewinding && !rewind_refresh);
@@ -4115,7 +4245,7 @@ int main(int argc, char **argv) {
                     kdl_mod_engine.automation().set_allowed(!coop_session.active());
                     kdl_mod_engine.automation().set_player_pad(psx_mod_pad::read(sys.hw.pads[0]));
                     kdl_mod_engine.on_frame(sys.mem.ram, psx::kRamSize);
-                    if (gpu.model_swap_active()) gpu_link.set_model_swap_live(kdl_model_swap::live_params(sys));
+                    if (gpu.model_swap_active() || gpu.hats_active()) gpu_link.set_model_swap_live(kdl_model_swap::live_params(sys));
                     // What mods do to the controller: plugin override first, then Lua pad_press / pad_block
                     psx_mod_pad::apply(kdl_mod_engine, sys.hw.pads[0]);
                     gpu_link.set_item_glow(psx_state::walking_in_room(sys.mem.ram) ? kdl_mod_engine.item_glow_strength() : 0.0f,

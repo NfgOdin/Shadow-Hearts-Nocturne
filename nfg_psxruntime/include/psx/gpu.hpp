@@ -1,6 +1,7 @@
 // Written by NFG.
 #pragma once
 
+#include "psx/hats.hpp"
 #include "psx/model_swap.hpp"
 #include "psx/pgxp.hpp"
 #include "psx/system.hpp"
@@ -202,6 +203,13 @@ public:
     }
     model_swap::ModelDrawParams model_swap_params{};
     bool model_swap_hide_original = true;
+    // [BETA] Hats, one slot per kSwapCharacters entry (gpu_hats.cpp). Worn by the original model or by a swapped one.
+    std::array<hats::Worn, model_swap::kSwapCharacterCount> hats_worn{};
+    bool hats_active() const noexcept {
+        for (const auto &w : hats_worn)
+            if (w.hat) return true;
+        return false;
+    }
 
 private:
     enum class Phase : std::uint8_t {
@@ -313,6 +321,48 @@ private:
     // Index into model_swap::kSwapCharacters, or -1 when the palette is nobody's.
     int swap_character_of_clut(int clut_x, int clut_y, int tex_depth) const noexcept;
     bool model_swap_pending(int min_tris) const noexcept;
+    struct Skeleton {
+        std::array<model_swap::Ps1BonePose, 16> bones{};
+        float cam_h = 0.0f, ofx = 0.0f, ofy = 0.0f;
+        std::uint16_t head_slot = 0xFFFFu;  // the head bone's place in the GTE transform ring
+    };
+    bool find_skeleton(const std::uint16_t *slots, int slot_count, float avg_z, Skeleton &out) const;
+
+    // What a hat wearer who keeps the original model drew this frame.
+    struct HatTrack {
+        int tri_count = 0;
+        int last_head_tris = 0;
+        std::uint16_t gte_slots[64]{};
+        int slot_tris[64]{};  // triangles drawn with each of them
+        int gte_slot_count = 0, searched_slots = 0;
+        float z_sum = 0.0f, r_sum = 0.0f, g_sum = 0.0f, b_sum = 0.0f;
+        int clip_x1 = 0, clip_y1 = 0, clip_x2 = 320, clip_y2 = 240;
+        int off_x = 0, off_y = 0;
+        bool found = false, drawn = false;
+        Skeleton skel;
+        std::vector<hats::MaskTri> mask;
+        int head_tris() const noexcept {
+            for (int i = 0; found && i < gte_slot_count; ++i)
+                if (gte_slots[i] == skel.head_slot) return slot_tris[i];
+            return 0;
+        }
+    };
+    mutable std::array<HatTrack, model_swap::kSwapCharacterCount> hat_tracks_{};
+    struct HatModelHead {
+        const void *vertices = nullptr;
+        std::string path;
+        hats::ModelHead head;
+    };
+    mutable std::array<HatModelHead, model_swap::kSwapCharacterCount> hat_model_heads_{};
+    // Called before each triangle or sprite: draws the hats that everything from here on is in front of.
+    void hats_before_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2, bool use_pgxp) const;
+    void hats_before_sprite(bool small) const;
+    void track_hat(int who, const Vertex &v0, const Vertex &v1, const Vertex &v2, bool shaded) const;
+    void draw_hat(int who) const;
+    void draw_hat_on_model(int who, const model_swap::GlbModel &model, const model_swap::ModelDrawParams &body) const;
+    void end_hat_frame() const;
+    void log_hat_head(int who) const;
+
     void reset_model_swap_frame() const noexcept;
     void flush_model_swap_track(int who) const;
     void replay_weapon_tris(SwapTrack &tr) const;

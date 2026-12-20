@@ -214,11 +214,35 @@ int main(int argc, char **argv) {
             settings.move(7);
             settings.draw(1280, 720, v, pic);
             if (save) write_ppm(base + "_controls.ppm", pic);
+            // Compact view: a slim bar at the bottom with the same row, which steps, clicks and goes back like the menu.
+            const int full_h = pic.height;
+            settings.toggle_compact();
+            settings.draw(1280, 720, v, pic);
+            const quickmenu::Command before = settings.side();
+            pages = pages && settings.compact() && pic.height * 4 < full_h && pic.y + pic.height <= 720 && pic.y > 720 / 2;
+            if (save) write_ppm(base + "_compact.ppm", pic);
+            settings.move(1);
+            settings.draw(1280, 720, v, pic);
+            pages = pages && settings.compact() && settings.side() != before;
+            quickmenu::Command hit = quickmenu::Command::none;
+            pages = pages && !settings.click_at(pic.x + pic.width / 2, pic.y - 40, hit);  // above the bar is the game
+            const int grab_x = pic.x + 60, grab_y = pic.y + 6;
+            pages = pages && settings.begin_drag_at(grab_x, grab_y) && settings.update_drag(grab_x, 6) && settings.end_drag();
+            settings.draw(1280, 720, v, pic);
+            pages = pages && pic.y == 0 && !settings.has_custom_position();  // the full menu keeps its own place
+            pages = pages && settings.back() && settings.on_settings_page() && !settings.compact();
+            settings.draw(1280, 720, v, pic);
+            pages = pages && pic.height == full_h;
             quickmenu::Menu::draw_photo_mode_bar(1280, 720, 1.0f, 0.0f, 0.0f, 0.0f, true, false, pic);
             if (save) write_ppm(base + "_photo.ppm", pic);
         }
     }
     check(pages, "every page draws for every device and language");
+    nocturne::i18n::set_language("en");
+    pr::configure(static_cast<int>(pr::Mode::Keyboard), true);
+    check(pr::act(Act::PickRow) == "Up / Down" && pr::act(Act::View) == "V", "keyboard: compact view keys");
+    pr::configure(static_cast<int>(pr::Mode::Xbox), true);
+    check(pr::act(Act::PickRow) == one(Family::Xbox, Button::UpDown) && pr::act(Act::View) == one(Family::Xbox, Button::Y), "Xbox: compact view buttons");
 
     // Save Point Hint (host/kdl_save_hint.hpp): Show once when the banner byte turns 1 with a save point's window up,
     // Hide when it leaves 1 (2 and 3 are the save screen opening), and Show again after reset() if the banner is still up.

@@ -11,6 +11,10 @@
 #include <string>
 #include <vector>
 
+namespace ui_draw {
+struct Surface;
+}
+
 namespace quickmenu {
 
 inline constexpr int kExitCodeRestart = 41;
@@ -71,8 +75,22 @@ enum class Command {
     // [BETA] Koudelka No Random Battles (host/kdl_no_battles.hpp)
     ps1_no_battles,
     // [BETA] Koudelka Subtitles (host/kdl_subtitles.hpp)
-    ps1_subtitles
+    ps1_subtitles,
+    // [BETA] Koudelka hats (host/kdl_hat_list.hpp). Keep each three in this order: hat_row() counts on it
+    ps1_hats, ps1_hat_koudelka, ps1_hat_edward, ps1_hat_james,
+    ps1_hat_koudelka_size, ps1_hat_edward_size, ps1_hat_james_size,
+    ps1_hat_koudelka_height, ps1_hat_edward_height, ps1_hat_james_height
 };
+
+// Which character a hat row is about, counted from the first of its three commands. -1: not one of them.
+constexpr int hat_row(Command c, Command first) {
+    const int i = static_cast<int>(c) - static_cast<int>(first);
+    return i >= 0 && i < 3 ? i : -1;
+}
+constexpr bool is_hat_command(Command c) {
+    return c == Command::ps1_hats || hat_row(c, Command::ps1_hat_koudelka) >= 0 || hat_row(c, Command::ps1_hat_koudelka_size) >= 0 ||
+           hat_row(c, Command::ps1_hat_koudelka_height) >= 0;
+}
 
 struct Values {
     // Graphics
@@ -258,6 +276,10 @@ struct Values {
     bool ps1_examine_hint = false;
     bool ps1_no_battles = false;
     bool ps1_subtitles = false;
+    bool ps1_hats = false;
+    std::string ps1_hat[3];  // the names of the picked hats
+    int ps1_hat_size[3] = {100, 100, 100};
+    int ps1_hat_height[3] = {};
 };
 
 struct Picture {
@@ -321,6 +343,9 @@ public:
     void open_save_picker(SavePickerMode mode, int initial_slot);
     void select_slot(int slot);
     SettingsTab settings_tab() const { return tab_; }
+    // Compact view of the settings pages: one slim bar with the picked row, so the game stays in sight.
+    bool compact() const { return compact_ && page_ == Page::settings; }
+    void toggle_compact();
     void switch_tab(int delta);
     void set_tab(SettingsTab t);
 
@@ -382,6 +407,9 @@ private:
     void rebuild_ach_filter(const Values &values);
     void draw_main(int window_width, int window_height, const Values &values, Picture &out);
     void draw_settings(int window_width, int window_height, const Values &values, Picture &out);
+    void draw_settings_compact(int window_width, int window_height, const Values &values, Picture &out);
+    std::string draw_setting_row(ui_draw::Surface &surf, const Values &values, int idx, int n, int ix, int ry, int list_w, int row_h, float sc);
+    int draw_view_button(ui_draw::Surface &surf, const Picture &out, int right_x, int y, int h, float sc);
     void draw_keys(int window_width, int window_height, const Values &values, Picture &out);
     void draw_achievements(int window_width, int window_height, const Values &values, Picture &out);
     void draw_mods(int window_width, int window_height, const Values &values, Picture &out);
@@ -461,6 +489,13 @@ private:
     int panel_w_ = 0;
     int panel_h_ = 0;
     Rect header_drag_rect_{};
+
+    // Compact view. It has its own place (the bottom, or where it was dragged) and leaves the menu's saved one alone.
+    bool compact_ = false;
+    bool compact_moved_ = false;
+    int compact_x_ = 0;
+    int compact_y_ = 0;
+    Rect view_button_rect_{};
 
     // Bug Snapshot confirmation card state
     bool bug_ok_ = false;
