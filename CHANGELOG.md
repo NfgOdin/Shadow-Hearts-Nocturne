@@ -1,6 +1,6 @@
 # Changelog
 
-What changed on `nightly` since v1.0.0, newest first. To try it: **Updates** (the `↻` icon, bottom left of the launcher), pick the Nightly channel, then **Quick Update**.
+What changed since v1.0.0, newest first. To get it: **Updates** (the `↻` icon, bottom left of the launcher), then **Quick Update**. New changes reach the Nightly channel first.
 
 ## Since v1.0.0
 
