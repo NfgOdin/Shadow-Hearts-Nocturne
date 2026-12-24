@@ -121,6 +121,7 @@ struct Values {
     bool gameplay_60fps = false;   // [BETA] 60 FPS gameplay mode (Covenant & From the New World; FMV-safe)
     bool supports_60fps = true;    // False on SH1 (hides 60 FPS Gameplay toggle where unsupported)
     bool supports_ring_hud = true; // False on SH1 (Judgment Ring streak telemetry is SH2/SH3 only)
+    bool supports_foliage = true;  // Covenant only (hides Foliage Sway where no leaf texture is listed)
     int hud_anchor_mode = 2;       // 0 = Off (Stretched), 1 = Ultrawide Only (21:9/32:9), 2 = All Widescreen (16:10+)
     int anisotropy = 16;           // 1 = Off, 4 = 4x, 8 = 8x, 16 = 16x
     bool force_bilinear_3d = true;  // Forced bilinear filtering on 3D triangles (default ON)
@@ -426,6 +427,7 @@ private:
     bool beta_on_ = false;
     bool supports_60fps_ = true;
     bool supports_ring_hud_ = true;
+    bool supports_foliage_ = true;
     int selected_ = 0;
     int top_ = 0;
     int main_selected_ = 0;

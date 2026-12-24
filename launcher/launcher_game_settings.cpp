@@ -469,10 +469,12 @@ struct LauncherApp::GameSettingsPage {
                        tr("launcher.settings.arachnophobia_sub", "Blurs spider enemies into a soft blob, everything else stays sharp"), &Settings::arachnophobia,
                        tr("launcher.settings.arachnophobia_tip",
                           "[BETA] Blurs spider enemies into a soft dark blob while everything else stays sharp. Covers the spiders found so far in Shadow Hearts."));
-                toggle("set_foliage_sway", beta(tr("launcher.settings.foliage_sway", "Foliage Sway")),
-                       tr("launcher.settings.foliage_sway_sub", "A slow breeze moves the leaves in Covenant's forests"), &Settings::foliage_sway,
-                       tr("launcher.settings.foliage_sway_tip",
-                          "[BETA] A slow, gentle breeze moves the leaves, ferns and branch sprigs in Shadow Hearts: Covenant's forests. Covers the leaf textures found so far; everything else stays still."));
+                if (app.active_game_ == GameId::Covenant) {
+                    toggle("set_foliage_sway", beta(tr("launcher.settings.foliage_sway", "Foliage Sway")),
+                           tr("launcher.settings.foliage_sway_sub", "A slow breeze moves the leaves in Covenant's forests"), &Settings::foliage_sway,
+                           tr("launcher.settings.foliage_sway_tip",
+                              "[BETA] A slow, gentle breeze moves the leaves, ferns and branch sprigs in Shadow Hearts: Covenant's forests. Covers the leaf textures found so far; everything else stays still."));
+                }
             }
         }
     }

@@ -1810,9 +1810,15 @@ std::atomic<bool> g_tex_pack_reload_requested{false};
 std::atomic<bool> g_shadow_vram_sync_needed{false};
 std::uint64_t g_submit_serial = 1;
 
+// The full copy, texels and palettes, kept up to date with every upload and palette load. That is work per texel on the drawing
+// thread (13 ms a frame in one From the New World battle), so only what reads texels or palettes back turns it on.
 inline bool tex_shadow_active() {
-    return g_tex_pack.overrides_active() || g_tex_pack.dump_active() || tex_census::on() || arachno::on() || foliage::on();
+    return g_tex_pack.overrides_active() || g_tex_pack.dump_active() || tex_census::on();
 }
+
+// The texture hash per base pointer (g_dbp_tex_key). Arachnophobia Mode and the foliage sway need nothing else: an upload's hash
+// comes from its own bytes, and the copy filled at a state load or when they are turned on covers what was uploaded before.
+inline bool tex_keys_active() { return tex_shadow_active() || arachno::on() || foliage::on(); }
 
 void ensure_tex_shadow() {
     if (g_shadow_vram.size() < kMemorySize) g_shadow_vram.assign(kMemorySize, 0u);
@@ -2162,6 +2168,10 @@ void ensure_decoded_override_pool_live() {
 }
 
 void poll_tex_overrides_frame() {
+    // Packs or dumping turned on while only the hashes were kept: the copy missed uploads since then, so it is filled again.
+    static bool keys_only = false;
+    if (keys_only && tex_shadow_active()) g_shadow_vram_sync_needed.store(true, std::memory_order_relaxed);
+    keys_only = tex_keys_active() && !tex_shadow_active();
     if (g_shadow_vram_sync_needed.exchange(false, std::memory_order_relaxed) && g_device) {
         ensure_tex_shadow();
         download(g_shadow_vram.data(), 0, kMemorySize);
@@ -3096,7 +3106,7 @@ std::uint64_t queue_upload(const std::uint8_t *bytes, std::size_t size, std::uin
         }
         if (cached) source = 0x80000000u;
         if (g_cache_seen.size() > 65536) g_cache_seen.clear();
-    } else if (tex_shadow_active() && im.done == 0 && n >= 64) {
+    } else if (tex_keys_active() && im.done == 0 && n >= 64) {
         upload_key = content_key(bytes, n);
     }
     if (!source) offset = arena_append(bytes, n);
@@ -3113,7 +3123,7 @@ std::uint64_t queue_upload(const std::uint8_t *bytes, std::size_t size, std::uin
     const Range pal_range_of_upload = op.range;
     queue_pre(op);
     stream_update_upload(im.dbp, im.dbw, im.dpsm, im.dsax, im.dsay, im.rrw, im.total, im.done, pixels, lead_bits, op.range, bytes);
-    if (tex_shadow_active()) {
+    if (tex_keys_active()) {
         shadow_write_upload(op.rec, bytes, n);
         if (op.range.lo < op.range.hi) {
             const std::uint32_t b0 = static_cast<std::uint32_t>(op.range.lo >> 8) & 0x3FFFu;
@@ -5396,7 +5406,7 @@ bool init(Mode m) {
     }
     ensure_capacity();
     if (hw::enabled() && !g_bench.configured && os::env("PS2_GPU_HW_LIVE") != "0") {  // PS2_GPU_HW=1 without the bench draws the running game's plain shapes on the card
-        if (tex_shadow_active()) {
+        if (tex_keys_active()) {
             std::fprintf(stderr, "[hw-live] bypassed while HD texture packs or dumping are active: the painter draws everything\n");
         } else {
             hw::Context hc{g_device, g_queue, g_vram, g_tables, g_clut, g_scratch, g_cache, g_layout, {}, kUpload, kLoadClut, kRaster, kDecode, kSnapshot, g_scale, nullptr, bytes_of_vram(), kGsShader};
@@ -5442,9 +5452,9 @@ void draw(const State &st, const Vertex *v, int count) {
         cache.serial = ++g_setup_serials;
         const std::uint32_t *w = cache.setup;
         cache.flags = make_setup(st, attr, cache.setup);
-        cache.route = (g_live && !tex_shadow_active()) ? hw::live_route(cache.setup) : 0;
-        cache.look = (g_live && !tex_shadow_active()) ? hw::live_look() : -1;
-        cache.waits = g_live && !tex_shadow_active() && cache.route == 0 && hw::live_waits();
+        cache.route = (g_live && !tex_keys_active()) ? hw::live_route(cache.setup) : 0;
+        cache.look = (g_live && !tex_keys_active()) ? hw::live_look() : -1;
+        cache.waits = g_live && !tex_keys_active() && cache.route == 0 && hw::live_waits();
         cache.key = static_cast<std::uint64_t>(w[1]) | (static_cast<std::uint64_t>(w[2]) << 14) | (static_cast<std::uint64_t>(w[3]) << 20) |
                     (static_cast<std::uint64_t>(w[5]) << 26) | (static_cast<std::uint64_t>(w[6]) << 40);
         cache.mip_top = make_mip(st, attr, cache.mip);
@@ -5972,7 +5982,7 @@ void local_copy(const State &s) {
     mark_rendered(dst_pages, dst_psm);
     stream_invalidate_range(dst_pages);
     if (g_dec_on) stamp_pages(dst_pages, true, dst_psm);
-    if (tex_shadow_active() && dst_pages.lo < dst_pages.hi) {
+    if (tex_keys_active() && dst_pages.lo < dst_pages.hi) {
         const std::uint32_t b0 = static_cast<std::uint32_t>(dst_pages.lo >> 8) & 0x3FFFu;
         const std::uint32_t b1 = static_cast<std::uint32_t>((dst_pages.hi - 1) >> 8) & 0x3FFFu;
         if (b0 <= b1) {
@@ -6257,7 +6267,7 @@ void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, co
     stream_clear_all();
     const std::size_t words = kMemorySize / 4;
     const std::uint32_t from = scale * scale, to = g_scale * g_scale;
-    if (tex_shadow_active() && from > 0 && vram.size() >= words * from) {
+    if (tex_keys_active() && from > 0 && vram.size() >= words * from) {
         ensure_tex_shadow();
         std::memset(g_dbp_tex_key, 0, sizeof g_dbp_tex_key);
         std::memset(g_dbp_churn_count, 0, sizeof g_dbp_churn_count);

@@ -253,7 +253,7 @@ void raw_tab_cmds(SettingsTab t, ConsoleProfile prof, const Command *&arr, int &
 }
 
 int tab_entry_count(SettingsTab t, bool beta_on = true, ConsoleProfile prof = ConsoleProfile::ps2,
-                    bool supports_60fps = true, bool supports_ring_hud = true) {
+                    bool supports_60fps = true, bool supports_ring_hud = true, bool supports_foliage = true) {
     const Command *arr = nullptr;
     int raw_n = 0;
     raw_tab_cmds(t, prof, arr, raw_n);
@@ -261,6 +261,7 @@ int tab_entry_count(SettingsTab t, bool beta_on = true, ConsoleProfile prof = Co
     for (int i = 0; i < raw_n; ++i) {
         if (!beta_on && is_beta_command(arr[i])) continue;
         if (!supports_60fps && arr[i] == Command::gameplay_60fps) continue;
+        if (!supports_foliage && arr[i] == Command::foliage_sway) continue;
         if (!supports_ring_hud && (arr[i] == Command::ring_hud || arr[i] == Command::strict_ring)) continue;
         ++n;
     }
@@ -268,7 +269,7 @@ int tab_entry_count(SettingsTab t, bool beta_on = true, ConsoleProfile prof = Co
 }
 
 Command tab_cmd_at(SettingsTab t, int idx, bool beta_on = true, ConsoleProfile prof = ConsoleProfile::ps2,
-                   bool supports_60fps = true, bool supports_ring_hud = true) {
+                   bool supports_60fps = true, bool supports_ring_hud = true, bool supports_foliage = true) {
     const Command *arr = nullptr;
     int raw_n = 0;
     raw_tab_cmds(t, prof, arr, raw_n);
@@ -276,6 +277,7 @@ Command tab_cmd_at(SettingsTab t, int idx, bool beta_on = true, ConsoleProfile p
     for (int i = 0; i < raw_n; ++i) {
         if (!beta_on && is_beta_command(arr[i])) continue;
         if (!supports_60fps && arr[i] == Command::gameplay_60fps) continue;
+        if (!supports_foliage && arr[i] == Command::foliage_sway) continue;
         if (!supports_ring_hud && (arr[i] == Command::ring_hud || arr[i] == Command::strict_ring)) continue;
         if (k++ == idx) return arr[i];
     }
@@ -519,9 +521,9 @@ SettingRowInfo describe_setting_row(SettingsTab tab, int i, const Values &v, boo
     const ConsoleProfile prof = v.profile;
     const bool is_ps1 = (prof == ConsoleProfile::ps1);
     SettingRowInfo r;
-    const Command row_cmd = tab_cmd_at(tab, i, beta_on, prof, v.supports_60fps, v.supports_ring_hud);
+    const Command row_cmd = tab_cmd_at(tab, i, beta_on, prof, v.supports_60fps, v.supports_ring_hud, v.supports_foliage);
     if (tab == SettingsTab::graphics || tab == SettingsTab::postfx || tab == SettingsTab::packs) {
-        if (i == tab_entry_count(tab, beta_on, prof, v.supports_60fps, v.supports_ring_hud) - 1) {
+        if (i == tab_entry_count(tab, beta_on, prof, v.supports_60fps, v.supports_ring_hud, v.supports_foliage) - 1) {
             r.label = nocturne::i18n::tr("qm.common.back_main", "Back to Main Menu");
             r.value = "Esc";
             r.help = nocturne::i18n::tr("qm.help.back", "Return to the main pause menu.");
@@ -1504,7 +1506,7 @@ int Menu::count(const Values *) const {
     switch (page_) {
     case Page::main: return main_entry_count(beta_on_);
     case Page::settings:
-        return tab_entry_count(tab_, beta_on_, profile_, supports_60fps_, supports_ring_hud_);
+        return tab_entry_count(tab_, beta_on_, profile_, supports_60fps_, supports_ring_hud_, supports_foliage_);
     case Page::keys: return key_rows_ + 2;
     case Page::achievements: return static_cast<int>(ach_filtered_.size()) + 1;  // +1 for Back
     case Page::mods: return (mod_settings_idx_ >= 0) ? (mod_settings_rows_ + 2) : (mod_rows_ + 1);  // +Reset/+Back or +Back
@@ -1913,7 +1915,7 @@ Command Menu::choose() {
             back();
             return Command::none;
         }
-        const Command c = tab_cmd_at(tab_, selected_, beta_on_, profile_, supports_60fps_, supports_ring_hud_);
+        const Command c = tab_cmd_at(tab_, selected_, beta_on_, profile_, supports_60fps_, supports_ring_hud_, supports_foliage_);
         if (c == Command::change_keys) {
             settings_selected_ = selected_;
             page_ = Page::keys;
@@ -1988,7 +1990,7 @@ Command Menu::side() const {
     if (page_ != Page::settings) return Command::none;
     const int n = count();
     if (selected_ >= n - 1) return Command::none;
-    const Command c = tab_cmd_at(tab_, selected_, beta_on_, profile_, supports_60fps_, supports_ring_hud_);
+    const Command c = tab_cmd_at(tab_, selected_, beta_on_, profile_, supports_60fps_, supports_ring_hud_, supports_foliage_);
     return is_side_command(c) ? c : Command::none;
 }
 
@@ -2176,7 +2178,7 @@ bool Menu::wheel_at(int x, int y, Command &out_cmd) {
     if (!hit_row(x, y, now)) return false;
     const int n = count();
     if (now < 0 || now >= n - 1) return false;
-    const Command c = tab_cmd_at(tab_, now, beta_on_, profile_, supports_60fps_, supports_ring_hud_);
+    const Command c = tab_cmd_at(tab_, now, beta_on_, profile_, supports_60fps_, supports_ring_hud_, supports_foliage_);
     switch (c) {
     case Command::scale_pow2:
     case Command::ps1_scale:
@@ -2401,7 +2403,7 @@ std::string Menu::draw_setting_row(ui_draw::Surface &surf, const Values &values,
 
     const bool lit = (idx == selected_);
     SettingRowInfo info = describe_setting_row(tab_, idx, values, typing_scale_, scale_input_);
-    if (is_beta_command(tab_cmd_at(tab_, idx, beta_on_, profile_, supports_60fps_, supports_ring_hud_)) && !info.label.empty() && info.label.rfind("[BETA]", 0) != 0) {
+    if (is_beta_command(tab_cmd_at(tab_, idx, beta_on_, profile_, supports_60fps_, supports_ring_hud_, supports_foliage_)) && !info.label.empty() && info.label.rfind("[BETA]", 0) != 0) {
         info.label = "[BETA] " + info.label;
     }
 
@@ -3756,6 +3758,7 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
     beta_on_ = values.experimental_beta;
     supports_60fps_ = values.supports_60fps;
     supports_ring_hud_ = values.supports_ring_hud;
+    supports_foliage_ = values.supports_foliage;
     if (!beta_on_) {
         if (page_ == Page::mods) {
             page_ = Page::main;

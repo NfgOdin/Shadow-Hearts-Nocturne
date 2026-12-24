@@ -4,6 +4,11 @@ What changed since v1.0.0, newest first. To get it: **Updates** (the `↻` icon,
 
 ## Since v1.0.0
 
+### Foliage Sway no longer slows the game down
+
+- **Foliage Sway (Beta)** copied every texture the game loaded a second time while it was on, which cost several frames a second in busy scenes. It skips that copy now. **Arachnophobia Mode (Beta)** did the same and is faster too.
+- **Foliage Sway** only shows up in Covenant now. The leaves it knows are all from Covenant's forests, so in Shadow Hearts and From the New World it slowed the game and moved nothing.
+
 ### From the New World: area changes no longer freeze on a black screen
 
 - Walking into some areas could leave the screen black for good. Fast SSD Disc Loading filled the game's loading buffer faster than the game could empty it.

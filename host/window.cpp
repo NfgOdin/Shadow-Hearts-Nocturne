@@ -246,9 +246,12 @@ bool g_fmv_keep_43 = false;     // [BETA] Keep FMVs 4:3 while gameplay is widesc
 bool g_arachnophobia = false;   // [BETA] Blur spider enemies into a blob (forced OFF when Beta OFF)
 bool g_foliage_sway = false;    // [BETA] Slow breeze in listed leaf textures (forced OFF when Beta OFF)
 
+// Every listed leaf texture (foliage.cpp) is Covenant's, so the other games never turn it on, whatever keys.ini says.
+bool foliage_supported() { return nocturne::active_ps2_game() == nocturne::Ps2GameProfile::Sh2; }
+
 void apply_foliage_sway() {
 #ifdef PS2_GPU
-    ps2::gs::gpu::set_foliage_sway(g_foliage_sway);
+    ps2::gs::gpu::set_foliage_sway(g_foliage_sway && foliage_supported());
 #endif
 }
 
@@ -2224,6 +2227,7 @@ void menu_paint(bool show_again) {
         v.supports_60fps = (nocturne::active_ps2_game() == nocturne::Ps2GameProfile::Sh2 ||
                             nocturne::active_ps2_game() == nocturne::Ps2GameProfile::Sh3);
         v.supports_ring_hud = (nocturne::active_ps2_game() != nocturne::Ps2GameProfile::Sh1);
+        v.supports_foliage = foliage_supported();
         v.hud_anchor_mode = g_hud_anchor_mode;
         v.anisotropy = g_anisotropy;
         v.force_bilinear_3d = g_force_bilinear_3d;
