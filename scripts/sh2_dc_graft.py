@@ -87,10 +87,13 @@ class Script:
         self.insns: Dict[int, Tuple[int, int]] = {}  # ip -> (opcode, length)
         self._walk()
 
-    def _event_sections(self):
+    def _event_sections(self, head=None):
+        """(offset, kind, table offset, count, 16-byte units) of each event list, in `head` when it is an edited copy."""
+        raw = self.raw if head is None else head
         p = self.sections * 16
-        while p < self.code0:
-            magic, table, units, kind, count = struct.unpack_from("<IHHHH", self.raw, p)
+        end = p + _u16(raw, 6) * 16
+        while p < end:
+            magic, table, units, kind, count = struct.unpack_from("<IHHHH", raw, p)
             if magic == EVNT:
                 yield p, kind, table, count, units
             if units == 0:
@@ -608,11 +611,15 @@ class Graft:
                 raise GraftError("event %d/%d not found" % (kind, eid))
             self.log.append("event %d/%d now runs the DC function at %#x" % (kind, eid, at))
         for kind, eid, at in new_events:
-            for p, k, table, count, units in u._event_sections():
+            # Read the list from `head`: an event added before this one already took a slot.
+            for p, k, table, count, units in u._event_sections(head):
                 if k != kind:
                     continue
-                if table + (count + 1) * 8 > units * 16:
-                    raise GraftError("no room for another kind %d event" % kind)
+                if table + (count + 1) * 8 > units * 16:  # full: one more 16-byte unit, the code moves along
+                    at_end = p + units * 16
+                    head[at_end:at_end] = bytes(16)
+                    struct.pack_into("<H", head, p + 6, units + 1)
+                    struct.pack_into("<H", head, 6, _u16(head, 6) + 1)
                 struct.pack_into("<IHH", head, p + table + count * 8, eid, 0, at)
                 struct.pack_into("<H", head, p + 10, count + 1)
                 self.log.append("event %d/%d added at %#x" % (kind, eid, at))
@@ -625,6 +632,10 @@ class Graft:
         lost = [ip for ip in u.insns if ip not in out.insns and not any(h["x"] < ip < h["end"] for h in self.hunks)]
         if lost and not repointed:
             raise GraftError("US instruction %#x is no longer reachable" % lost[0])
+        moved = {(k, i) for k, i, _ in repointed}
+        want = [e for e in u.events if e[:2] not in moved] + list(repointed) + list(new_events)
+        if sorted(out.events) != sorted(want):
+            raise GraftError("the event list came out as %s, not %s" % (sorted(out.events), sorted(want)))
         check_script(out)
         return bytes(raw)
 

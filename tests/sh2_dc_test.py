@@ -765,6 +765,20 @@ def test_graft_dc_block_into_us_script() -> None:
     assert trace(g, f5 + 6) == [b"A", b"\xc2\x10\x01", b" obtained.", b"\xc2\x10\x01", b"  ", b"\xc2\x10\x01",
                                 b"\x99"], trace(g, f5 + 6)
 
+    # Two new events (issue #48: the second one was written over the first). The US list is full, so it grows and the
+    # code moves with it; the US event keeps its function.
+    us6 = script(b"\x00\x00\x99" + b"\x00\x00" + b"\x0a\x05\xa4\x01" + b"\x99", b"A\x00", [(1, 0), (2, 3)])
+    ev3, ev4 = 10, 17
+    dc6 = script(b"\x00\x00\x99" + b"\x00\x00" + b"\x0a\x05\xa4\x01" + b"\x99"
+                 + b"\x00\x00" + b"\x0a\x03\xa4\x01" + b"\x99" + b"\x00\x00" + b"\x0a\x04\xa4\x01" + b"\x99",
+                 b"A\x00", [(3, ev3), (4, ev4)])
+    out, log = gr.graft_map(dc6, us6, [("event", 0, 3), ("event", 0, 4)], lambda raw: b"NOT USED")
+    g = gr.Script(out)
+    gr.check_script(g)
+    assert [(k, i) for k, i, _ in g.events] == [(0, 1), (0, 2), (0, 3), (0, 4)], (g.events, log)
+    assert g.dir_units == 3 and g.code0 == gr.Script(us6).code0 + 16
+    assert [trace(g, f + 2) for _, _, f in g.events[1:]] == [[bytes([0x0A, n]), b"\xa4\x01", b"\x99"] for n in (5, 3, 4)]
+
     # A block that is not there is refused, and nothing is written
     try:
         gr.graft_map(dc_raw, us, [("block", 0x7)], lambda raw: b"x")

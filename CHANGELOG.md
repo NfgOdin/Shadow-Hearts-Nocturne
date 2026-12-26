@@ -4,6 +4,11 @@ What changed since v1.0.0, newest first. To get it: **Updates** (the `↻` icon,
 
 ## Since v1.0.0
 
+### Covenant Director's Cut: talking to Shintaro no longer locks the game
+
+- Talking to Shintaro in the Forest of Wind stopped the game from taking any input, so the Sea of Woods could not be reached (issue 48). His first conversation was missing from the upgraded map. It plays now and puts the Sea of Woods on the world map.
+- This is made by the upgrader, so run the Director's Cut upgrade again to get it. Your saves are fine.
+
 ### Foliage Sway no longer slows the game down
 
 - **Foliage Sway (Beta)** copied every texture the game loaded a second time while it was on, which cost several frames a second in busy scenes. It skips that copy now. **Arachnophobia Mode (Beta)** did the same and is faster too.
